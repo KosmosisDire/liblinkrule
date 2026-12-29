@@ -9,7 +9,7 @@ namespace verify {
 
 class Random {
 public:
-    explicit Random(uint64_t seed) : state_(seed * 0x9E3779B97F4A7C15u + 1) {}
+    explicit Random(uint64_t seed) : state_(seed) {}
     uint64_t next() { // splitmix64
         uint64_t z = (state_ += 0x9E3779B97F4A7C15u);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9u;
