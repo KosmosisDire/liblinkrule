@@ -1,0 +1,36 @@
+# Plan
+
+**Goal:** a generic, dependency-free C++11 library that encodes the C and C++ binary interface for all major compilers
+and platforms, so a language can link to C++ and be linked from it. Correctness is shown against real compilers.
+
+## Shape
+- **Core** (`include/`, `src/`): description in, answer out. Itanium and Microsoft C++ ABIs.
+- **Verification** (`verify/`): see docs/verification.md.
+- **Headers module** (later, optional, needs Clang): C/C++ headers to the core's model, plus generated C++ for what has no
+  symbol to link to (templates, inline functions).
+
+## Decisions
+- **C++ versions.** The binary interface mostly follows the compiler and its version, not the C++ standard; that is why old
+  binaries keep working. The standard matters in a few places (`noexcept` in names since C++17, `char8_t`,
+  `[[no_unique_address]]`, what counts as an aggregate). So there is one implementation of each rule, reading named
+  facts; only `facts_for` compares versions. No per-version copies.
+- **The core itself is C++11**, so any project that can use what it describes can also build it.
+- **Exceptions** become returned values at the boundary. A generated C++ wrapper catches and fills a generic result (state,
+  value or error storage) whose layout the library reports, so a result type in any language can map onto it. Native
+  unwinding is out of scope for now.
+- **Standard library types** (`std::string`...) are read from the real headers, never hard-coded: they change with the
+  library and its flags.
+- **Fern** is the first user; it needs answers for a VM (registers and stack) and for LLVM (types and attributes).
+- **Calypso** only runs tests, never agents.
+
+## Order
+Platforms: Windows x64, Linux x64 and arm64, macOS arm64 and x64, then wasm32, Windows arm64, x86-32, Android, iOS,
+arm32, riscv64.
+
+1. [x] Model, facts, harness, built-in types
+2. [ ] Record layout · call plans · symbol names (in parallel)
+3. [ ] Vtables, type info, object lifetime, member pointers · LLVM view
+4. [ ] Evidence table that turns unverified answers into errors
+5. [ ] Headers module, wrappers, exceptions as results, standard library types
+6. [ ] C API, real C++ libraries end to end
+7. [ ] Remaining platforms
