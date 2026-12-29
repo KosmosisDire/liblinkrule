@@ -22,10 +22,6 @@ struct Program {
 };
 
 // How C++ spells a type. Every use can put a name straight after it, because wrapped types go through the alias
-<<<<<<< HEAD
-// template Id: Id<int(char)>* is a pointer to function. The alias is transparent, so it changes no symbol.
-std::string spell(linkrule::QualType type);
-=======
 // template Id: Id<int(char)>* is a pointer to function. Aliases are transparent, so they change no symbol.
 std::string spell(linkrule::QualType type);
 // The definition of a class or enum, as C++ text. Everything it uses must be defined before it. Constructors and
@@ -33,14 +29,10 @@ std::string spell(linkrule::QualType type);
 // that never returns. Any class lets LrProbe<N> look at its private members.
 std::string define(const linkrule::Record& record);
 std::string define(const linkrule::Enum& enumeration);
->>>>>>> origin/main
 // What every generated program starts with (Id and the reporting helpers).
 std::string prelude();
 
 Program check_scalars(const Request& request);
-<<<<<<< HEAD
-=======
 Program check_records(const Request& request);
->>>>>>> origin/main
 
 } // namespace verify

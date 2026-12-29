@@ -24,10 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHECKS = {
     "scalars": ["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double", "align_8byte_scalar",
                 "pointer_size"],
-<<<<<<< HEAD
-=======
     "records": ["long_size", "long_double", "pointer_size", "align_8byte_scalar"],
->>>>>>> origin/main
 }
 WINDOWS = os.name == "nt"
 
@@ -69,18 +66,6 @@ def msvc_toolchains():
             if os.path.exists(cl) and os.path.exists(vcvars):
                 installs.setdefault(".".join(os.path.basename(tools).split(".")[:2]), (cl, vcvars))
 
-<<<<<<< HEAD
-    def load(item):
-        toolset, (cl, vcvars) = item
-        code, text = output_of(f'"{vcvars}" x64 -vcvars_ver={toolset} >nul && set', shell=True)
-        env = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
-        major, minor = toolset.split(".")
-        # Toolset 14.44 is _MSC_VER 19.44. An install that cannot set itself up is reported, not skipped quietly.
-        return (cl, f"{int(major) + 5}.{minor}", env if code == 0 and "INCLUDE" in env else None)
-
-    with concurrent.futures.ThreadPoolExecutor() as pool:
-        return list(pool.map(load, sorted(installs.items())))
-=======
     # vcvarsall takes up to a minute, so what it sets is kept in out/ until that installation changes. Only the variables
     # the compiler reads are kept, not the user's whole environment.
     kept_in = ROOT / "out" / "msvc.json"
@@ -110,7 +95,6 @@ def msvc_toolchains():
         kept_in.parent.mkdir(exist_ok=True)
         kept_in.write_text(json.dumps(kept))
     return loaded
->>>>>>> origin/main
 
 
 def gnu_version(driver):

@@ -44,10 +44,7 @@ int main(int argc, char** argv) {
     typedef verify::Program (*Check)(const verify::Request&);
     const std::map<std::string, Check> checks = {
         {"scalars", verify::check_scalars},
-<<<<<<< HEAD
-=======
         {"records", verify::check_records},
->>>>>>> origin/main
     };
     if (argc < 2 || !checks.count(argv[1])) return fail("the first argument must name a check");
 

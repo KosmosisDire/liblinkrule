@@ -1,11 +1,7 @@
-<<<<<<< HEAD
-#include "linkrule/abi.hpp"
-=======
 // Size and alignment of every type, and the layout of classes.
 #include "records.hpp"
 
 #include <algorithm>
->>>>>>> origin/main
 
 namespace linkrule {
 
@@ -21,16 +17,6 @@ Result<Abi> make_abi(const Target& target) {
 namespace {
 // Whether the target's compiler has this type at all: a pointer to a type that does not exist does not exist either.
 bool exists(const AbiFacts& f, const Type* type) {
-<<<<<<< HEAD
-    while (type && type->element.type) type = type->element.type;
-    if (type && (type->kind == TypeKind::Int128 || type->kind == TypeKind::UInt128)) return f.has_int128;
-    return true;
-}
-} // namespace
-
-Result<SizeAlign> layout_of(const Abi& abi, QualType type) {
-    const AbiFacts& f = abi.facts;
-=======
     for (; type && type->element.type; type = type->element.type)
         if (type->kind == TypeKind::Complex && !f.has_complex) return false;
     if (type && (type->kind == TypeKind::Int128 || type->kind == TypeKind::UInt128)) return f.has_int128;
@@ -91,7 +77,6 @@ Result<SizeAlign> vector(const AbiFacts& f, SizeAlign element, uint64_t count) {
 
 Result<SizeAlign> Records::size_of(QualType type) {
     const AbiFacts& f = facts_;
->>>>>>> origin/main
     const auto same = [](uint64_t n) { return SizeAlign{n, n}; };
     if (!type.type) return invalid("no type given");
     if (!exists(f, type.type)) return unsupported("the compiler has no such type for this target");
@@ -123,22 +108,6 @@ Result<SizeAlign> Records::size_of(QualType type) {
     case TypeKind::Pointer:
     case TypeKind::LValueRef: // as a member: a reference is stored as a pointer
     case TypeKind::RValueRef: return same(f.pointer_size);
-<<<<<<< HEAD
-    case TypeKind::Enum: return layout_of(abi, type.type->enumeration->underlying);
-    case TypeKind::Array: {
-        Result<SizeAlign> element = layout_of(abi, type.type->element);
-        if (!element) return element;
-        return SizeAlign{element->size * type.type->count, element->align};
-    }
-    case TypeKind::Record: {
-        Result<RecordLayout> r = record_layout(abi, *type.type->record);
-        if (!r) return r.error();
-        return SizeAlign{r->size, r->align};
-    }
-    case TypeKind::Complex:
-    case TypeKind::Vector:
-    case TypeKind::MemberPointer: return unsupported("layout of this kind of type is not implemented yet");
-=======
     case TypeKind::Enum: return size_of(type.type->enumeration->underlying);
     case TypeKind::Array: {
         Result<SizeAlign> element = size_of(type.type->element);
@@ -162,7 +131,6 @@ Result<SizeAlign> Records::size_of(QualType type) {
         return vector(f, *element, type.type->count);
     }
     case TypeKind::MemberPointer: return member_pointer(f, *type.type);
->>>>>>> origin/main
     case TypeKind::Void:
     case TypeKind::FunctionProto:
     case TypeKind::TemplateParam: break;
@@ -170,12 +138,6 @@ Result<SizeAlign> Records::size_of(QualType type) {
     return invalid("this type has no size");
 }
 
-<<<<<<< HEAD
-Result<RecordLayout> record_layout(const Abi&, const Record&) {
-    return unsupported("record layout is not implemented yet");
-}
-
-=======
 const Result<RecordLayout>& Records::layout(const Record& r) {
     std::unique_ptr<Result<RecordLayout>>& slot = layouts_[&r];
     if (!slot) {
@@ -216,5 +178,4 @@ Result<RecordLayout> Records::work_out_layout(const Record& r) {
 Result<SizeAlign> layout_of(const Abi& abi, QualType type) { return Records(abi).size_of(type); }
 Result<RecordLayout> record_layout(const Abi& abi, const Record& record) { return Records(abi).layout(record); }
 
->>>>>>> origin/main
 } // namespace linkrule
