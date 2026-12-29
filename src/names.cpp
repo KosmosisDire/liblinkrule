@@ -84,6 +84,11 @@ bool has_plain_name(const AbiFacts& facts, const Function& f) {
            (f.name == "wmain" || f.name == "WinMain" || f.name == "wWinMain" || f.name == "DllMain");
 }
 
+Result<bool> check_thread_local(const Abi& abi, const Variable& v) {
+    if (!v.is_thread_local || !abi.facts.thread_locals_emulated) return true;
+    return unsupported("a thread_local variable where the compiler may emulate them, which changes its symbol");
+}
+
 Result<bool> check_integral(const Abi& abi, const TemplateArg& a) {
     const Type* t = a.type.type;
     if (t && t->kind == TypeKind::Enum) t = t->enumeration->underlying.type;
@@ -141,6 +146,8 @@ Result<std::string> symbol_name(const Abi& abi, const Function& f, StructorVaria
 Result<std::string> symbol_name(const Abi& abi, const Variable& v) {
     if (!v.link_name.empty()) return v.link_name;
     if (v.name.empty()) return invalid("the variable has no name");
+    const Result<bool> known = check_thread_local(abi, v);
+    if (!known) return known.error();
     if (v.extern_c) return with_prefix(abi, v.name);
     if (!v.scope && abi.facts.cxx_abi == CxxAbi::Itanium) {
         // A global variable is its own symbol, unless ABI tags have to be part of the name.

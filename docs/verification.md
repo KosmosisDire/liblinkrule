@@ -25,6 +25,12 @@ missing symbol fails and so does an extra one. The programs include no system he
 whose systems are not here (`object-...` toolchains). GCC's own names there need GCC itself.
 Apple's Clang is only asked about Apple's systems, and the library declines it for others: nobody builds for them with it
 (LLVM's own Clang does that, also in the Android NDK).
+What some compilers define and others leave out is listed as `allowed`, also by its exact name, so a wrong one is still extra.
+Functions that only start up or clean up their own file (`_GLOBAL__`, `__cxx_global_`, `??__F`, GCC's `__tcf` on Windows) are left
+out by the start of their name (`other_symbols`): no other file can use them, so the library has no kind for them.
+The `special` check does this for what compilers make by themselves. It puts one family of classes, with every kind of
+base, into many namespaces, templates and classes. The offsets in those names are inputs: they are written in
+`verify/special.cpp`, for 64-bit systems.
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`.
 

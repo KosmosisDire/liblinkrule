@@ -1,5 +1,7 @@
 #include "verify/generate.hpp"
 
+#include "verify/check.hpp"
+
 #include <string>
 
 using namespace linkrule;
@@ -184,6 +186,49 @@ void Generator::random_record(const Features& features) {
 void Generator::random_records(unsigned count, const Features& features) {
     const size_t goal = records_.size() + count;
     while (records_.size() < goal) random_record(features);
+}
+
+const char* Declarations::keyword(Tag tag) {
+    return tag == Tag::Struct ? "struct " : tag == Tag::Class ? "class " : "union ";
+}
+TemplateArg Declarations::type_arg(QualType t) {
+    TemplateArg a;
+    a.type = t;
+    return a;
+}
+const Scope* Declarations::add_scope(const Scope* parent, const std::string& name, bool is_inline, const std::string& tag) {
+    Scope* s = c_.new_scope();
+    s->kind = is_inline ? ScopeKind::InlineNamespace : ScopeKind::Namespace;
+    s->parent = parent;
+    s->name = name;
+    if (!tag.empty()) s->abi_tags.push_back(tag);
+    const std::string mark = tag.empty() ? "" : " LR_ABI_TAG(\"" + tag + "\")";
+    world_ += in_namespaces(parent, (is_inline ? "inline namespace " : "namespace ") + name + mark + " {}");
+    return s;
+}
+Record* Declarations::new_record(const Scope* scope, Tag tag, const std::string& name, const std::vector<std::string>& tags) {
+    Record* r = c_.new_record();
+    r->name = name;
+    r->scope = scope;
+    r->tag = tag;
+    r->complete = true;
+    r->abi_tags = tags;
+    return r;
+}
+Function* Declarations::new_function(const Scope* scope, FunctionKind kind, const std::string& name, const FunctionType& type) {
+    Function* f = c_.new_function();
+    f->scope = scope;
+    f->kind = kind;
+    f->name = name;
+    f->type = c_.function(type)->function;
+    return f;
+}
+const Scope* Declarations::inside(const Function& f) {
+    Scope* s = c_.new_scope();
+    s->kind = ScopeKind::Function;
+    s->parent = f.scope;
+    s->function = &f;
+    return s;
 }
 
 } // namespace verify

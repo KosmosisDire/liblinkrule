@@ -63,6 +63,12 @@ CHECKS = {
         "default_conv_unclear": "^x86_64-.* gcc",
         "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
     }},
+    "special": {"object": True, "declined": 0, "facts": {
+        "underscore_prefix": "", "thread_locals_emulated": "",
+        **dict.fromkeys(["compiler_names_counted", "guards_follow_linkage", "covariant_thunks_are_public", "type_info_keeps_array_quals"], MICROSOFT),
+        "temporaries_counted_by_file": "",
+        **dict.fromkeys(["temporaries_guarded", "c_variables_keep_scope", "construction_base"], ITANIUM),
+    }},
 }
 WINDOWS = os.name == "nt"
 TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
@@ -261,8 +267,9 @@ def find_nm():
 NM = find_nm()
 
 
-def judge_object(obj, symbols, others):
-    """What is wrong with the symbols an object file defines, as lines; none when they are exactly `symbols`."""
+def judge_object(obj, symbols, others, allowed=()):
+    """What is wrong with the symbols an object file defines, as lines; none when they are exactly `symbols`, with or without
+    those in `allowed`."""
     if not NM:
         return ["cannot read object files: no llvm-nm or nm"]
     # -a: llvm-nm takes the static functions of MinGW GCC 15 for sections and leaves them out otherwise.
@@ -273,12 +280,14 @@ def judge_object(obj, symbols, others):
     for line in text.splitlines():
         name, kind = (line.split() + ["", ""])[:2]
         # U and w are only used here; a, n and N hold no code or data, and what has no name is a section. Names no C++ compiler gives to a declaration:
-        # sections, marks of the assembler and calls at start-up (.text, @feat.00, $LN3, ltmp0, x$initializer$).
-        if line.startswith(" ") or kind in "UwanN" or re.match(r"[.@$]|ltmp\d+$|GCC_except_table|.*\$initializer\$|DW\.ref\.", name) or name.startswith(tuple(others)):
+        # sections, marks of the assembler, calls at start-up and first values (.text, @feat.00, $LN3, ltmp0, _volmd, x$initializer$, x$tlv$init).
+        if line.startswith(" ") or kind in "UwanN" or re.match(r"[.@$]|ltmp\d+$|GCC_except_table|_volmd$|.*\$(initializer\$|tlv\$init$)|DW\.ref\.", name) or name.startswith(tuple(others)):
             continue
         found[name] += 1
     expected = collections.Counter(symbols)
-    missing, extra = sorted((expected - found).elements()), sorted((found - expected).elements())
+    allowed = set(allowed)
+    missing = sorted((expected - found).elements())
+    extra = sorted(n for n in (found - expected).elements() if n not in allowed)
     if not missing and not extra:
         return []
     # Two names of one declaration contain the same generated names, such as f1148.
@@ -411,7 +420,7 @@ def run_case(gen, check, tool, std, seed, count, broken=None):
     if code != 0:
         return {**row, "result": "failed", "detail": text.strip()}
     answer = json.loads(text)
-    symbols, others = answer.pop("symbols", []), answer.pop("other_symbols", [])
+    symbols, others, allowed = (answer.pop(key, []) for key in ("symbols", "other_symbols", "allowed"))
     row.update(answer)
     if row["cases"] == 0:
         return {**row, "result": "failed", "detail": "the program checks nothing"}
@@ -427,7 +436,7 @@ def run_case(gen, check, tool, std, seed, count, broken=None):
     if code != 0:
         return {**row, "result": "failed", "detail": "does not compile: " + text.strip()[:600]}
     if is_object:
-        wrong = judge_object(result, symbols, others)
+        wrong = judge_object(result, symbols, others, allowed)
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
         code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
     else:

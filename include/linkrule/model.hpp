@@ -192,7 +192,7 @@ struct Record {
     std::string name; // empty for an unnamed record
     const Scope* scope = nullptr;
     Tag tag = Tag::Struct;
-    bool complete = false;
+    bool complete = false; // it is defined, and `bases`, `fields` and `methods` say all that it has: answers rely on that
     bool is_template = false;
     std::vector<TemplateArg> template_args;
     std::vector<std::string> abi_tags;

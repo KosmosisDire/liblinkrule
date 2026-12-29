@@ -22,10 +22,21 @@ struct Program {
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
 
     // A check whose answers are in the object file fills these in, and the program is then only compiled. The object
-    // must define exactly `symbols`, each once, apart from names that start with one of `other_symbols`: what the
-    // compiler adds and no rule here describes yet.
+    // must define exactly `symbols`, each once, apart from those in `allowed` and names that start with one of
+    // `other_symbols`: what the compiler adds and no rule here describes yet.
     std::vector<std::string> symbols;
     std::vector<std::string> other_symbols;
+    std::vector<std::string> allowed; // the library's names of what some compilers define here and others do not
+
+    // What the library must not answer, because its answer would be wrong.
+    void refuse(const std::string& what, const linkrule::Result<std::string>& name) {
+        if (name) symbols.push_back("<answered for " + what + ": " + *name + ">");
+    }
+    // What nothing can have: the library must say that the question is wrong, not that it does not know.
+    void reject(const std::string& what, const linkrule::Result<std::string>& name) {
+        refuse(what, name);
+        if (!name && name.error().code != linkrule::Errc::InvalidInput) symbols.push_back("<not called invalid: " + what + ">");
+    }
 };
 
 // Whether the target's compiler has 128-bit integers. Not asked from the facts: a wrong one would hide itself.
@@ -55,5 +66,6 @@ std::string declaration_prelude();
 Program check_scalars(const Request& request);
 Program check_names(const Request& request);
 Program check_records(const Request& request);
+Program check_special(const Request& request);
 
 } // namespace verify

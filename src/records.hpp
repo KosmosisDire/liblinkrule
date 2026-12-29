@@ -15,6 +15,8 @@ enum class Inheritance { Single, Multiple, Virtual, Unknown };
 Inheritance inheritance_of(const Record& record);
 bool has_virtual_bases(const Record& record);     // also those of its bases
 bool has_virtual_functions(const Record& record); // the same
+// Adds the class and all its bases; false when one was there already.
+bool collect_bases(const Record& record, std::set<const Record*>& out);
 
 // The class behind a type, through any arrays; null for everything else.
 const Record* record_of(QualType type);

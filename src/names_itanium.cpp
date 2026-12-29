@@ -115,7 +115,10 @@ class Itanium : public NameWriter {
 public:
     explicit Itanium(const Abi& abi, bool raw = false) : abi_(abi), raw_(raw), derive_(!raw) {}
 
-    void text(const std::string& s) { out_ += s; }
+    void text(const std::string& s) {
+        out_ += s;
+        special_ = true;
+    }
 
     void type(QualType t) {
         if (!t.type) return fail(invalid("a type is missing"));
@@ -191,7 +194,7 @@ public:
         // A name with its result in it shows the tags already, except where Clang looks at the text (see from_type).
         if (derive_ && (!writes_result(f) || !abi_.facts.tags_by_declaration)) {
             const FromType from = from_type(f, signature);
-            check_implied(from, in_local_name || f.kind == FunctionKind::Conversion || enclosing_function(f.scope));
+            check_implied(from, special_ || in_local_name || f.kind == FunctionKind::Conversion || enclosing_function(f.scope));
             // Clang looks for them in every function but has no place for them in a template inside a scope.
             if (abi_.facts.tags_by_declaration || !f.is_template || !is_nested(f.scope)) implied = from.tags;
             // Observed: when the result has tags at all, Clang leaves implied ones out of names in the parameters.
@@ -202,6 +205,27 @@ public:
 
     void encoding(const Variable& v) {
         if (v.extern_c) return source_name(v.name);
+        variable_name(v);
+    }
+    // For the names of what belongs to a variable.
+    void name(const Variable& v) {
+        if (abi_.facts.c_variables_keep_scope) return variable_name(v);
+        encoding(v);
+    }
+    void name(const Record& r) {
+        entity(r.scope, [&](Itanium& e) { e.prefix(r); });
+    }
+    void construction_base(const Record& r) {
+        const auto write = [&](Itanium& e) { e.prefix(r); };
+        const std::string key = raw(write);
+        if (abi_.facts.construction_base == ConstructionBase::Unknown &&
+            std::find(substitutions_.begin(), substitutions_.end(), key) != substitutions_.end())
+            fail(unsupported("a base that is also in the name of the class, with a version of this compiler that was not seen"));
+        entity(r.scope, write, abi_.facts.construction_base == ConstructionBase::InFull);
+    }
+
+private:
+    void variable_name(const Variable& v) {
         FromType from;
         if (derive_) from = from_type(v.type, has_linkage(v.scope), [&](Itanium& e) { e.encoding(v); });
         check_implied(from, enclosing_function(v.scope) != nullptr);
@@ -215,7 +239,6 @@ public:
         if (nested) out_ += "E";
     }
 
-private:
     const Abi& abi_;
     const bool raw_;
     bool derive_; // whether to add the ABI tags that types imply
@@ -223,14 +246,23 @@ private:
     std::set<std::string> used_tags_;    // the ABI tags of everything in the name
     std::set<std::string> written_tags_; // without those of namespaces
     bool tagged_template_ = false; // a class template with ABI tags is
+    bool special_ = false; // the name of something that the compiler makes by itself
+    bool in_full_ = false; // the next component is written out even if it was seen before
+    std::set<const Function*> results_; // whose results are being looked at: a deduced one can be a class in the function
     bool internal_ = false; // something in an anonymous namespace is part of it
 
+    // An encoder for a part of this name.
+    Itanium inner(bool raw) const {
+        Itanium e(abi_, raw);
+        e.results_ = results_;
+        return e;
+    }
     // Makes a component different from one that is written the same.
     void mark_key() {
         if (raw_) out_ += "#"; // which is in no name
     }
     template <class Write> std::string raw(Write write) {
-        Itanium e(abi_, true);
+        Itanium e = inner(true);
         write(e);
         absorb(e);
         return e.out_;
@@ -240,22 +272,15 @@ private:
     bool substituted(const std::string& key) {
         const auto found = std::find(substitutions_.begin(), substitutions_.end(), key);
         if (found == substitutions_.end()) return false;
-        size_t index = static_cast<size_t>(found - substitutions_.begin());
-        std::string digits;
-        if (index) {
-            --index;
-            do {
-                digits.insert(digits.begin(), "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[index % 36]);
-                index /= 36;
-            } while (index);
-        }
-        out_ += "S" + digits + "_";
+        out_ += "S" + itanium_sequence(static_cast<size_t>(found - substitutions_.begin())) + "_";
         return true;
     }
     template <class Write> void component(Write write) {
         if (raw_) return write(*this);
         const std::string key = raw(write);
-        if (substituted(key)) return;
+        const bool in_full = in_full_;
+        in_full_ = false;
+        if (!in_full && substituted(key)) return;
         write(*this);
         substitutions_.push_back(key);
     }
@@ -269,7 +294,7 @@ private:
     };
     template <class Write> FromType from_type(QualType type, bool linkage, Write write) {
         const bool raw = abi_.facts.tags_by_declaration;
-        Itanium of_type(abi_, raw), of_name(abi_, raw);
+        Itanium of_type = inner(raw), of_name = inner(raw);
         if (!raw) of_type.substitutions_ = of_name.substitutions_ = substitutions_;
         of_type.derive_ = of_name.derive_ = false;
         of_type.type(type);
@@ -400,7 +425,7 @@ private:
                 e.prefix(f.scope);
                 own_name(e);
                 if (!e.raw_) return;
-                Itanium overload(abi_, true); // another template of the same name is another component
+                Itanium overload = inner(true); // another template of the same name is another component
                 overload.function_type(signature);
                 e.absorb(overload);
                 e.out_ += "#" + overload.out_ + "#";
@@ -442,29 +467,34 @@ private:
             used_tags_.insert(written_tags_.begin(), written_tags_.end());
         } else if (!has_plain_name(abi_.facts, *s->function)) {
             const Function& f = *s->function;
-            Itanium around(abi_, true);
+            Itanium around = inner(true);
             around.prefix(f.scope);
             used_tags_.insert(around.used_tags_.begin(), around.used_tags_.end());
             used_tags_.insert(f.abi_tags.begin(), f.abi_tags.end());
             if (scope->kind != ScopeKind::Function && f.is_template) { // a class in a template has its arguments too
-                Itanium args(abi_, true);
+                Itanium args = inner(true);
                 args.template_args(f.template_args);
                 used_tags_.insert(args.used_tags_.begin(), args.used_tags_.end());
             }
-            if (!f.type || !written(f)) return; // encoding() has reported it
+            if (!f.type || !written(f) || results_.count(&f)) return; // encoding() has reported what is missing
+            results_.insert(&f);
             const FromType from = from_type(f, *written(f));
+            results_.erase(&f);
             used_tags_.insert(from.tags.begin(), from.tags.end());
             internal_ = internal_ || from.internal;
         }
     }
 
-    // The name of a type or template, which may have been seen before as a prefix.
-    template <class Write> void entity(const Scope* scope, Write write_prefix) {
-        if (!raw_ && substituted(raw(write_prefix))) return;
+    // The name of a type or template, which may have been seen before as a prefix. In full: only what it is made of is
+    // replaced then, not the whole.
+    template <class Write> void entity(const Scope* scope, Write write_prefix, bool in_full = false) {
+        if (!raw_ && !in_full && substituted(raw(write_prefix))) return;
         local_part(scope);
+        in_full_ = in_full;
         const bool nested = is_nested(scope);
         if (nested) out_ += "N";
         write_prefix(*this);
+        in_full_ = false;
         if (nested) out_ += "E";
     }
 
@@ -545,10 +575,13 @@ private:
         const bool unified = in_local_name && abi_.facts.unified_structor_locals;
         switch (f.kind) {
         case FunctionKind::Constructor: // 5.1.4.3
-            if (variant == StructorVariant::Deleting) return fail(invalid("a constructor has no deleting variant"));
+            if (variant == StructorVariant::Deleting || variant == StructorVariant::VectorDeleting)
+                return fail(invalid("a constructor has no deleting variant"));
             out_ += unified ? "C4" : variant == StructorVariant::Complete ? "C1" : "C2";
             break;
         case FunctionKind::Destructor:
+            if (variant == StructorVariant::VectorDeleting)
+                return fail(invalid("only the Microsoft ABI has a destructor that deletes arrays"));
             out_ += unified                                    ? "D4"
                     : variant == StructorVariant::Deleting ? "D0"
                     : variant == StructorVariant::Complete ? "D1"
@@ -660,6 +693,17 @@ private:
 };
 } // namespace
 
+std::string itanium_sequence(size_t index) {
+    std::string digits;
+    if (!index) return digits;
+    --index;
+    do {
+        digits.insert(digits.begin(), "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[index % 36]);
+        index /= 36;
+    } while (index);
+    return digits;
+}
+
 Result<std::string> itanium_name(const Abi& abi, const std::vector<NamePiece>& pieces) {
     Itanium e(abi);
     for (const NamePiece& p : pieces) {
@@ -668,6 +712,9 @@ Result<std::string> itanium_name(const Abi& abi, const std::vector<NamePiece>& p
         case NamePiece::Type: e.type(p.type); break;
         case NamePiece::Function: e.encoding(*p.function, p.variant); break;
         case NamePiece::Variable: e.encoding(*p.variable); break;
+        case NamePiece::VariableName: e.name(*p.variable); break;
+        case NamePiece::RecordName: e.name(*p.record); break;
+        case NamePiece::ConstructionBase: e.construction_base(*p.record); break;
         default: return invalid("this piece of a name only exists in the Microsoft ABI");
         }
     }

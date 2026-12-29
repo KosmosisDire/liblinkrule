@@ -56,6 +56,16 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "member_pointers_ask_offsets") f.member_pointers_ask_offsets = !f.member_pointers_ask_offsets;
     else if (fact == "converted_args_written") f.converted_args_written = !f.converted_args_written;
     else if (fact == "reference_args_differ") f.reference_args_differ = !f.reference_args_differ;
+    else if (fact == "thread_locals_emulated") f.thread_locals_emulated = !f.thread_locals_emulated;
+    else if (fact == "compiler_names_counted") f.compiler_names_counted = !f.compiler_names_counted;
+    else if (fact == "guards_follow_linkage") f.guards_follow_linkage = !f.guards_follow_linkage;
+    else if (fact == "covariant_thunks_are_public") f.covariant_thunks_are_public = !f.covariant_thunks_are_public;
+    else if (fact == "type_info_keeps_array_quals") f.type_info_keeps_array_quals = !f.type_info_keeps_array_quals;
+    else if (fact == "temporaries_counted_by_file") f.temporaries_counted_by_file = !f.temporaries_counted_by_file;
+    else if (fact == "temporaries_guarded") f.temporaries_guarded = !f.temporaries_guarded;
+    else if (fact == "c_variables_keep_scope") f.c_variables_keep_scope = !f.c_variables_keep_scope;
+    else if (fact == "construction_base")
+        f.construction_base = f.construction_base == ConstructionBase::InFull ? ConstructionBase::Substituted : ConstructionBase::InFull;
     else if (fact == "has_vectorcall") f.has_vectorcall = !f.has_vectorcall;
     else if (fact == "intel_vectors_in_names") f.intel_vectors_in_names = !f.intel_vectors_in_names;
     else if (fact == "restrict_tells_params") f.restrict_tells_params = !f.restrict_tells_params;
@@ -85,6 +95,7 @@ int main(int argc, char** argv) {
         {"scalars", verify::check_scalars},
         {"names", verify::check_names},
         {"records", verify::check_records},
+        {"special", verify::check_special},
     };
     if (argc < 2 || !checks.count(argv[1])) return fail("the first argument must name a check");
 
@@ -116,8 +127,8 @@ int main(int argc, char** argv) {
     if (!out) return fail("cannot write --out");
     std::printf("{\"cases\":%u,\"unsupported\":%u", program.cases, program.unsupported);
     if (!program.symbols.empty())
-        std::printf(",\"symbols\":%s,\"other_symbols\":%s", json_list(program.symbols).c_str(),
-                    json_list(program.other_symbols).c_str());
+        std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json_list(program.symbols).c_str(),
+                    json_list(program.other_symbols).c_str(), json_list(program.allowed).c_str());
     std::printf("}\n");
     return 0;
 }

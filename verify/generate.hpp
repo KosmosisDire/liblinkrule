@@ -1,6 +1,7 @@
 // Makes classes to test with: every small one, and random larger ones. Shared by every check that needs classes.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "linkrule/abi.hpp"
@@ -62,6 +63,26 @@ private:
     std::vector<const linkrule::Enum*> enums_;
     std::vector<const linkrule::Record*> records_;
     unsigned names_ = 0;
+};
+
+// What the checks of symbols make their declarations with.
+class Declarations {
+protected:
+    linkrule::Context c_;
+    std::string world_; // declared before everything else in the program
+
+    const linkrule::Type* scalar(linkrule::TypeKind k) { return c_.scalar(k); }
+    static const char* keyword(linkrule::Tag tag);
+    static linkrule::TemplateArg type_arg(linkrule::QualType t);
+    // Also written to the program, empty, so that it can be named.
+    const linkrule::Scope* add_scope(const linkrule::Scope* parent, const std::string& name, bool is_inline = false,
+                                     const std::string& tag = "");
+    linkrule::Record* new_record(const linkrule::Scope* scope, linkrule::Tag tag, const std::string& name,
+                                 const std::vector<std::string>& tags);
+    linkrule::Function* new_function(const linkrule::Scope* scope, linkrule::FunctionKind kind, const std::string& name,
+                                     const linkrule::FunctionType& type);
+    // The scope of what is declared in a function.
+    const linkrule::Scope* inside(const linkrule::Function& f);
 };
 
 } // namespace verify

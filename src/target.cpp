@@ -129,6 +129,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.convs_in_names = !clang_before(8) && !(t.compiler == Compiler::Gcc && t.compiler_major < 6);
     f.win64_is_default_conv = windows && t.arch == Arch::X86_64;
     f.windows_entry_points = windows;
+    f.thread_locals_emulated = t.os == OS::Android || (windows && gcc); // Android before API 29, GCC as it is often built
     f.has_vectorcall = x86;
     f.intel_vectors_in_names = x86;
     f.restrict_tells_params = t.compiler == Compiler::Msvc;
@@ -149,11 +150,24 @@ Result<AbiFacts> facts_for(const Target& t) {
                                   (t.compiler_major == 19 && t.compiler_minor < 43);
     f.null_data_member_by_template = t.compiler == Compiler::Msvc;
     f.static_members_start_over = t.compiler == Compiler::Msvc;
+    // Symbols that a compiler makes by itself: seen with cl from 19.20 to 19.50, GCC 5 to 16, Clang 7 to 22.
+    f.compiler_names_counted = !clang_before(19);
+    f.guards_follow_linkage = t.compiler != Compiler::Msvc;
+    f.covariant_thunks_are_public = !clang_before(8);
+    f.type_info_keeps_array_quals = t.compiler == Compiler::Msvc;
+    f.temporaries_counted_by_file = t.compiler == Compiler::Msvc || (gcc && t.compiler_major < 9);
+    f.temporaries_guarded = gcc && t.compiler_major >= 9;
+    f.c_variables_keep_scope = gcc;
+    // Apple Clang 17 is Clang 19 here; no flag for older names changes it, and which of Apple's versions does was not seen.
+    const bool apple_clang = t.compiler == Compiler::AppleClang;
+    f.construction_base = clang_before(20) || (apple_clang && t.compiler_major == 17) ? ConstructionBase::InFull
+                          : apple_clang                                             ? ConstructionBase::Unknown
+                                                                                    : ConstructionBase::Substituted;
     // Seen with GCC 5 to 16 and Clang 7 to 22. Apple's compiler writes names as Clang does with
     // -fclang-abi-compat=6: seen with Apple Clang 17, all of whose names that Clang 20 gives with that flag. Clang's
     // source has the versions: after 11 it writes conversions, after 6 it no longer numbers auto.
     f.converted_args_written = t.compiler == Compiler::Clang && t.compiler_major >= 12;
-    f.auto_is_component = t.compiler == Compiler::AppleClang || clang_before(7);
+    f.auto_is_component = apple_clang || clang_before(7);
     f.default_conv_unclear = gcc && f.convs_in_names;
     f.nullptr_arg_has_zero = !gcc || t.compiler_major < 10;
     f.unified_structor_locals = gcc;

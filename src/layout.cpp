@@ -41,6 +41,12 @@ bool has_virtual_functions(const Record& r) {
     return false;
 }
 
+bool collect_bases(const Record& r, std::set<const Record*>& out) {
+    bool fresh = out.insert(&r).second;
+    for (const Base& b : r.bases) fresh &= collect_bases(*b.record, out);
+    return fresh;
+}
+
 Inheritance inheritance_of(const Record& r) {
     if (!r.complete) return Inheritance::Unknown;
     if (has_virtual_bases(r)) return Inheritance::Virtual;

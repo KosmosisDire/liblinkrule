@@ -12,7 +12,7 @@ option(LINKRULE_BUILD_VERIFY "Build the generator that checks the rules against 
 
 add_library(linkrule
             src/model.cpp src/target.cpp src/layout.cpp src/traits.cpp src/call.cpp src/names.cpp
-            src/names_itanium.cpp src/names_microsoft.cpp)
+            src/names_itanium.cpp src/names_microsoft.cpp src/special_names.cpp)
 add_library(linkrule::linkrule ALIAS linkrule)
 target_include_directories(linkrule PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_include_directories(linkrule PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -34,7 +34,7 @@ linkrule_strict(linkrule)
 
 if(LINKRULE_BUILD_VERIFY)
   add_executable(linkrule-gen verify/main.cpp verify/emit.cpp verify/generate.cpp verify/scalars.cpp verify/records.cpp
-                 verify/names.cpp)
+                 verify/names.cpp verify/special.cpp)
   target_link_libraries(linkrule-gen PRIVATE linkrule)
   target_include_directories(linkrule-gen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   linkrule_strict(linkrule-gen)

@@ -104,13 +104,6 @@ bool has_fields(const Record& r) {
     return false;
 }
 
-// Adds the class and all its bases; false when one was there already.
-bool collect_bases(const Record& r, std::set<const Record*>& out) {
-    bool fresh = out.insert(&r).second;
-    for (const Base& b : r.bases) fresh &= collect_bases(*b.record, out);
-    return fresh;
-}
-
 // Whether a field that shares its address with the start of the class has one of these types.
 bool starts_with(const Record& r, const std::set<const Record*>& types) {
     if (types.empty()) return false;

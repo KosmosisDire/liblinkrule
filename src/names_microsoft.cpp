@@ -192,7 +192,8 @@ public:
     void encoding(const Function& f, StructorVariant variant) {
         name(f, variant);
         const bool in_class = f.scope && f.scope->kind == ScopeKind::Record;
-        const char* const letters = f.kind == FunctionKind::StaticMethod ? "SKC" : f.is_virtual ? "UME" : "QIA";
+        const bool called_virtually = f.is_virtual && !destroys_virtual_bases(f, variant); // that one never is
+        const char* const letters = f.kind == FunctionKind::StaticMethod ? "SKC" : called_virtually ? "UME" : "QIA";
         out_ += in_class ? letters[access(f.access)] : 'Y';
         type_of(f, variant);
     }
@@ -203,8 +204,8 @@ public:
         if (f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor) {
             this_quals(*f.type);
             convention(f.type->conv);
-            // Destructors that the compiler writes itself: (void*, flags) for ??_G, () for ??_D.
-            if (f.kind == FunctionKind::Destructor && variant == StructorVariant::Deleting) out_ += "PEAXI@Z";
+            // Destructors that the compiler writes itself: (void*, flags) for ??_G and ??_E, () for ??_D.
+            if (f.kind == FunctionKind::Destructor && deletes(variant)) out_ += "PEAXI@Z";
             else if (destroys_virtual_bases(f, variant)) out_ += "XXZ";
             else {
                 out_ += "@";
@@ -226,9 +227,14 @@ public:
         out_ += "Z";
     }
 
+    void compiler_name(const std::string& name) {
+        if (abi_.facts.compiler_names_counted) source_name(name);
+        else out_ += name + "@";
+    }
+    void scope(const Variable& v) { scopes(v.scope, true); }
     void encoding(const Variable& v) {
         source_name(v.name);
-        scopes(v.scope, true);
+        scope(v);
         const bool in_class = v.scope && v.scope->kind == ScopeKind::Record;
         const bool local = v.scope && v.scope->kind == ScopeKind::Function;
         out_ += in_class ? "210"[access(v.access)] : local ? '4' : '3';
@@ -270,6 +276,7 @@ private:
     }
     static unsigned access(Access a) { return a == Access::Public ? 0 : a == Access::Protected ? 1 : 2; }
 
+    static bool deletes(StructorVariant v) { return v == StructorVariant::Deleting || v == StructorVariant::VectorDeleting; }
     static bool destroys_virtual_bases(const Function& f, StructorVariant variant) {
         return f.kind == FunctionKind::Destructor && variant == StructorVariant::Complete && f.scope &&
                f.scope->record && has_virtual_bases(*f.scope->record);
@@ -346,9 +353,10 @@ private:
         switch (f.kind) {
         case FunctionKind::Constructor: out_ += "?0"; return;
         case FunctionKind::Destructor:
-            out_ += variant == StructorVariant::Deleting  ? "?_G"
-                    : destroys_virtual_bases(f, variant) ? "?_D"
-                                                         : "?1";
+            out_ += variant == StructorVariant::Deleting         ? "?_G"
+                    : variant == StructorVariant::VectorDeleting ? "?_E"
+                    : destroys_virtual_bases(f, variant)         ? "?_D"
+                                                                 : "?1";
             return;
         case FunctionKind::Conversion: out_ += "?B"; return;
         case FunctionKind::Literal:
@@ -391,11 +399,11 @@ private:
         unsigned count = 0;
         const unsigned quals = all_quals(t);
         while (t.type && t.type->kind == TypeKind::Array) {
-            dimensions += number(t.type->count, false);
+            dimensions += microsoft_number(t.type->count, false);
             ++count;
             t = t.type->element;
         }
-        out_ += "Y" + number(count, false) + dimensions;
+        out_ += "Y" + microsoft_number(count, false) + dimensions;
         type(QualType(t.type, quals), Escape);
     }
 
@@ -423,7 +431,7 @@ private:
         inner.out_ = "?$";
         inner.source_name(name);
         inner.type(element, Escape);
-        if (count) inner.out_ += "$0" + number(count, false);
+        if (count) inner.out_ += "$0" + microsoft_number(count, false);
         absorb(inner);
         out_ += name == "__vector" ? "T" : "U";
         source_name(inner.out_);
@@ -493,19 +501,7 @@ private:
         if (out_.size() - before > 1) remember(params_, key);
     }
 
-    // ---- Numbers and template arguments ----
-
-    // 1 to 10 are one digit, one less. Others are hexadecimal with the digits A to P, ended by @.
-    static std::string number(uint64_t magnitude, bool negative) {
-        const std::string sign = negative ? "?" : "";
-        if (magnitude >= 1 && magnitude <= 10) return sign + static_cast<char>('0' + magnitude - 1);
-        std::string digits;
-        do {
-            digits.insert(digits.begin(), static_cast<char>('A' + (magnitude & 15)));
-            magnitude >>= 4;
-        } while (magnitude);
-        return sign + digits + "@";
-    }
+    // ---- Template arguments ----
 
     void template_args(const std::vector<TemplateArg>& args, bool of_function = false) {
         for (size_t i = 0; i < args.size(); ++i) {
@@ -534,7 +530,7 @@ private:
             if (!fits) return fail(fits.error());
             const bool negative = a.value < 0;
             const uint64_t bits = static_cast<uint64_t>(a.value);
-            out_ += "$0" + number(negative ? 0 - bits : bits, negative);
+            out_ += "$0" + microsoft_number(negative ? 0 - bits : bits, negative);
             return;
         }
         case TemplateArg::NullPointer: {
@@ -595,6 +591,17 @@ private:
 };
 } // namespace
 
+std::string microsoft_number(uint64_t magnitude, bool negative) {
+    const std::string sign = negative ? "?" : "";
+    if (magnitude >= 1 && magnitude <= 10) return sign + static_cast<char>('0' + magnitude - 1);
+    std::string digits;
+    do {
+        digits.insert(digits.begin(), static_cast<char>('A' + (magnitude & 15)));
+        magnitude >>= 4;
+    } while (magnitude);
+    return sign + digits + "@";
+}
+
 Result<std::string> microsoft_name(const Abi& abi, const std::vector<NamePiece>& pieces) {
     Microsoft e(abi);
     for (const NamePiece& p : pieces) {
@@ -602,11 +609,15 @@ Result<std::string> microsoft_name(const Abi& abi, const std::vector<NamePiece>&
         case NamePiece::Text: e.text(p.text); break;
         case NamePiece::Type: e.type(p.type, Microsoft::Drop); break;
         case NamePiece::TypeResult: e.type(p.type, Microsoft::Result); break;
-        case NamePiece::RecordName: e.name(*p.type.type->record); break;
+        case NamePiece::RecordName: e.name(*p.record); break;
         case NamePiece::Function: e.encoding(*p.function, p.variant); break;
         case NamePiece::FunctionName: e.name(*p.function, p.variant); break;
         case NamePiece::FunctionType: e.type_of(*p.function, p.variant); break;
         case NamePiece::Variable: e.encoding(*p.variable); break;
+        case NamePiece::VariableScope: e.scope(*p.variable); break;
+        case NamePiece::SourceName: e.compiler_name(p.text); break;
+        case NamePiece::ConstructionBase:
+        case NamePiece::VariableName: return invalid("this piece of a name only exists in the Itanium ABI");
         }
     }
     return e.result();
