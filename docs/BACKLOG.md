@@ -1,12 +1,13 @@
 # Backlog
 
 ## Working now
-- Record layout: fixing what its review and GitHub found, all for Microsoft's compiler; then a last review
-- Call plans: in review; the last full run waits for Record layout
-- Special symbols: vtables, type info, guards, thunks and the other names a compiler makes up itself
+- Record layout: what its last review asked for; then the final check on all machines, and into main
+- Call plans: in its fourth review; two wrong answers for `...` with older GCC and Clang; merges after Record layout
+- Virtual tables: what is in them and where, and how to call and override through them
 
 ## Next
-- Vtables, type info, constructors and destructors, member pointers
+- Type info objects: what a language must write so that `dynamic_cast` and `catch` work with its classes
+- Constructors, destructors and member pointers: hidden parameters, who calls what, how a member pointer is stored
 - LLVM view of a call plan (types and attributes), compared with Clang's output
 - Evidence table: unverified answers become errors
 

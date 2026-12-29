@@ -33,7 +33,7 @@ arm32, riscv64.
 
 1. [x] Model, facts, harness, built-in types
 2. [ ] Record layout · call plans · [x] symbol names (in parallel)
-3. [ ] Vtables, type info, object lifetime, member pointers · LLVM view
+3. [ ] Virtual tables · type info · object lifetime, member pointers · LLVM view · [x] names of compiler-made symbols
 4. [ ] Evidence table that turns unverified answers into errors
 5. [ ] Headers module, wrappers, exceptions as results, standard library types
 6. [ ] C API, real C++ libraries end to end
