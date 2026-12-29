@@ -12,12 +12,20 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+        # Side by side, so that a failed check does not hide the self-test.
+        run: ["", --self-test]
+        # The self-test on Windows takes over 20 minutes in one job. Every toolchain there has one of these in its name.
+        exclude:
+          - {os: windows-latest, run: --self-test}
+        include:
+          - {os: windows-latest, run: --self-test --only msvc}
+          - {os: windows-latest, run: --self-test --only mingw}
+          - {os: windows-latest, run: --self-test --only clang}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-      - run: cmake --build build --parallel
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel
       - run: python3 verify/run.py --list
-      - run: python3 verify/run.py
-      - run: python3 verify/run.py --self-test
+      - run: python3 verify/run.py ${{ matrix.run }}

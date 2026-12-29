@@ -50,3 +50,13 @@ A toolchain that is missing is listed as missing, never counted as passed. A cas
 the others just above what the library declines today (25% for names with GCC 5 and 6, whose ABI tags have no known rule).
 So a check makes no case of what the compiler itself lacks, such as `__int128` with cl, and tells that from the
 target, not from the library's facts. What the library must decline because any answer would be wrong is in `refusals()` in `verify/names.cpp`.
+
+**A bug of GCC, not a rule.** GCC 5 to 9 miss that a function overrides another when the parameter's type comes from a
+template argument and only an outer `__restrict` differs, which the language ignores there. GCC 10 to 16 and Clang 20 are
+right, and so is every version with `const` in its place or with the types written out:
+
+```cpp
+template <class A, class B> struct Base { virtual void f(A) = 0; };
+template <class A, class B> struct Derived : Base<A, B> { void f(B); };
+static_assert(!__is_abstract(Derived<int*, int* __restrict>), "does not override");
+```

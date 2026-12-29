@@ -3,7 +3,7 @@
 ## Working now
 - Record layout: fixing what its review and GitHub found, all for Microsoft's compiler; then a last review
 - Call plans: in review; the last full run waits for Record layout
-- Linux toolchains in Docker: GCC 5 to newest, Clang, arm64 under QEMU; the full run is done, review next
+- Special symbols: vtables, type info, guards, thunks and the other names a compiler makes up itself
 
 ## Next
 - Vtables, type info, constructors and destructors, member pointers
