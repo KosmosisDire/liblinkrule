@@ -377,13 +377,16 @@ def discover(only="", every=False):
         else:
             add(f"linux-{arch}-gcc", f"{arch}-linux-gnu", "gcc", ["g++"])
             add(f"linux-{arch}-clang", f"{arch}-linux-gnu", "clang", ["clang++"])
-    # Apple numbers its versions differently, also when it compiles for another system.
-    clang = "appleclang" if sys.platform == "darwin" else "clang"
-    # Clang compiles for every system without its headers, which is enough for an object file.
+    # Clang compiles for every system without its headers, which is enough for an object file. Apple's is only asked about
+    # Apple's systems, the library declines the others.
+    mac = sys.platform == "darwin"
+    clang = "appleclang" if mac else "clang"
     for target, triple in [("x86_64-linux-gnu", "x86_64-linux-gnu"), ("aarch64-linux-gnu", "aarch64-linux-gnu"),
                            ("x86_64-macos", "x86_64-apple-macos12"), ("aarch64-macos", "arm64-apple-macos12"),
                            ("x86_64-windows-gnu", "x86_64-w64-mingw32"), ("aarch64-windows-msvc", "aarch64-pc-windows-msvc"),
                            ("x86_64-android", "x86_64-linux-android24")]:
+        if mac and not target.endswith("macos"):
+            continue
         add(f"object-{target}-{clang}", target, clang, ["clang++", f"--target={triple}"], object_only=True)
     for name, target, compiler, driver, place, why in containers(only, every):
         if place:

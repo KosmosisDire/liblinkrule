@@ -499,7 +499,7 @@ private:
     // A function type as part of another type. It is written through the alias Id, and MSVC and Clang before 20 then lose
     // const on its parameters; written directly they do not, which direct_function_types() has cases for.
     FunctionType nested(FunctionType f) {
-        if (msvc_ || (!itanium_ && abi_.target.compiler_major < 20)) // Apple Clang 17 is Clang 19, 21 is 21
+        if (msvc_ || (!itanium_ && abi_.target.compiler_major < 20))
             for (QualType& p : f.params) p.quals &= msvc_ ? QualRestrict | 0u : 0u;
         return f;
     }

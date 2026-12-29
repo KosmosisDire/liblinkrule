@@ -16,8 +16,8 @@
   data members, to virtual members, to members of classes with virtual bases, and with cl of classes with an empty
   base in front of another, or one that has bases itself, as traits do not know those yet
   (`member_pointers_ask_offsets`: ask the layout once it knows the offsets), vectorcall and
-  32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29 and of Apple Clang other
-  than 17, names in nested blocks. With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
+  32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
+  names in nested blocks. With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions)
 
 ## Later

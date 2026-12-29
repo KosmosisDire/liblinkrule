@@ -23,6 +23,8 @@ A symbol is visible in the object file, so these programs are compiled and never
 and lists the symbols the library expects; `run.py` reads the object file with `llvm-nm` and compares one to one, so a
 missing symbol fails and so does an extra one. The programs include no system headers, which lets Clang check targets
 whose systems are not here (`object-...` toolchains). GCC's own names there need GCC itself.
+Apple's Clang is only asked about Apple's systems, and the library declines it for others: nobody builds for them with it
+(LLVM's own Clang does that, also in the Android NDK).
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`.
 

@@ -74,6 +74,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     if (!env_fits(t.os, t.env)) return invalid("the environment does not belong to this operating system");
     if (t.compiler == Compiler::Msvc && t.env != Env::Msvc) return invalid("MSVC only targets the msvc environment");
     if (t.compiler == Compiler::Gcc && t.env == Env::Msvc) return unsupported("GCC has no msvc environment");
+    if (t.compiler == Compiler::AppleClang && !apple) return unsupported("Apple's Clang for a system that is not Apple's");
     if (t.cxx_std < 11) return unsupported("C++ before C++11");
 
     AbiFacts f;
@@ -139,22 +140,20 @@ Result<AbiFacts> facts_for(const Target& t) {
     // Clang from 20 on writes the word as well when it imitates cl before 19.20 (-fms-compatibility-version): cl itself
     // was not seen doing that.
     const bool old_cl = t.compiler == Compiler::Msvc && t.compiler_major == 19 && t.compiler_minor < 29;
-    // Apple Clang 17 is older than Clang 20. Which of its versions stops writing the word was not seen.
-    const bool apple_clang = t.compiler == Compiler::AppleClang;
-    f.deduced_results = clang_before(20) || (apple_clang && t.compiler_major == 17) ? DeducedResults::Word
-                        : old_cl || apple_clang                                    ? DeducedResults::Unknown
-                                                                                   : DeducedResults::AsWritten;
+    f.deduced_results = clang_before(20) ? DeducedResults::Word
+                        : old_cl         ? DeducedResults::Unknown
+                                         : DeducedResults::AsWritten;
     f.member_pointers_ask_offsets = t.compiler == Compiler::Msvc;
     // cl 19.42 is the last that goes by the class as well.
     f.null_data_member_by_class = t.compiler != Compiler::Msvc || t.compiler_major < 19 ||
                                   (t.compiler_major == 19 && t.compiler_minor < 43);
     f.null_data_member_by_template = t.compiler == Compiler::Msvc;
     f.static_members_start_over = t.compiler == Compiler::Msvc;
-    // Seen with GCC 5 to 16 and Clang 7 to 22. Apple's compiler, for any target, writes names as Clang does with
+    // Seen with GCC 5 to 16 and Clang 7 to 22. Apple's compiler writes names as Clang does with
     // -fclang-abi-compat=6: seen with Apple Clang 17, all of whose names that Clang 20 gives with that flag. Clang's
     // source has the versions: after 11 it writes conversions, after 6 it no longer numbers auto.
     f.converted_args_written = t.compiler == Compiler::Clang && t.compiler_major >= 12;
-    f.auto_is_component = apple_clang || clang_before(7);
+    f.auto_is_component = t.compiler == Compiler::AppleClang || clang_before(7);
     f.default_conv_unclear = gcc && f.convs_in_names;
     f.nullptr_arg_has_zero = !gcc || t.compiler_major < 10;
     f.unified_structor_locals = gcc;

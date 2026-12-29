@@ -23,6 +23,8 @@ and platforms, so a language can link to C++ and be linked from it. Correctness 
 - **Standard library types** (`std::string`...) are read from the real headers, never hard-coded: they change with the
   library and its flags.
 - **Fern** is the first user; it needs answers for a VM (registers and stack) and for LLVM (types and attributes).
+- **Apple's Clang counts only for Apple's systems.** For Windows, Linux and Android it is declined: software there is built
+  with LLVM's own Clang, and Apple's differs in small ways that nobody would meet (coordinator, 29 Dec).
 - **Calypso** only runs tests, never agents.
 
 ## Order
