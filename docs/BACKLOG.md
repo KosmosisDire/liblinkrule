@@ -1,15 +1,16 @@
 # Backlog
 
 ## Working now
-- Record layout: plain structs, unions and arrays are in; next bit-fields, inheritance, virtual bases
-- Call plans and the call stubs that prove them
+- Record layout: fixing what its review and GitHub found, all for Microsoft's compiler; then a last review
+- Call plans: in review; the last full run waits for Record layout
+- Linux toolchains in Docker: GCC 5 to newest, Clang, arm64 under QEMU; the full run is done, review next
 
 ## Next
-- Linux toolchains in Docker: GCC 5 to newest, Clang, arm64 under QEMU
 - Vtables, type info, constructors and destructors, member pointers
 - LLVM view of a call plan (types and attributes), compared with Clang's output
 - Evidence table: unverified answers become errors
 
+## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
   `auto` parameters), Microsoft anonymous namespaces and 32-bit names, as Microsoft template arguments pointers to
   data members, to virtual members, to members of classes with virtual bases, and with cl of classes with an empty

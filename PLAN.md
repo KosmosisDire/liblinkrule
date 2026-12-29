@@ -18,6 +18,8 @@ and platforms, so a language can link to C++ and be linked from it. Correctness 
 - **Exceptions** become returned values at the boundary. A generated C++ wrapper catches and fills a generic result (state,
   value or error storage) whose layout the library reports, so a result type in any language can map onto it. Native
   unwinding is out of scope for now.
+- **Headers are the only input.** Nothing is read out of library files or debug info (decided with the human, 29 Dec): a
+  library comes with its headers, and a bare binary cannot tell sizes, fields or C signatures.
 - **Standard library types** (`std::string`...) are read from the real headers, never hard-coded: they change with the
   library and its flags.
 - **Fern** is the first user; it needs answers for a VM (registers and stack) and for LLVM (types and attributes).
@@ -28,7 +30,7 @@ Platforms: Windows x64, Linux x64 and arm64, macOS arm64 and x64, then wasm32, W
 arm32, riscv64.
 
 1. [x] Model, facts, harness, built-in types
-2. [ ] Record layout · call plans · symbol names (in parallel)
+2. [ ] Record layout · call plans · [x] symbol names (in parallel)
 3. [ ] Vtables, type info, object lifetime, member pointers · LLVM view
 4. [ ] Evidence table that turns unverified answers into errors
 5. [ ] Headers module, wrappers, exceptions as results, standard library types
