@@ -41,6 +41,8 @@ struct RecordLayout {
 
 Result<RecordLayout> record_layout(const Abi& abi, const Record& record);
 
+<<<<<<< HEAD
+=======
 // ---- Class traits -------------------------------------------------------------------------------------------
 
 struct RecordTraits {
@@ -64,6 +66,7 @@ struct RecordTraits {
 
 Result<RecordTraits> record_traits(const Abi& abi, const Record& record);
 
+>>>>>>> origin/main
 // ---- Calls --------------------------------------------------------------------------------------------------
 
 enum class RegClass { Int, Float }; // Int: general purpose. Float: xmm, v, d...

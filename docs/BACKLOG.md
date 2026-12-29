@@ -1,7 +1,7 @@
 # Backlog
 
 ## Working now
-- Record layout, Itanium and Microsoft
+- Record layout: plain structs, unions and arrays are in; next bit-fields, inheritance, virtual bases
 - Call plans and the call stubs that prove them
 - Symbol names, Itanium and Microsoft
 
@@ -12,6 +12,7 @@
 - Evidence table: unverified answers become errors
 
 ## Later
+- Compiler flags that change the interface (-mavx on macOS, /Zp, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions
 - Exceptions as returned results
 - C API

@@ -38,9 +38,12 @@ struct SizeAlign {
     uint64_t align;
 };
 
+<<<<<<< HEAD
+=======
 // When a union whose members are all const can be default constructed.
 enum class ConstUnion { Always, WithInitializer, Never };
 
+>>>>>>> origin/main
 struct AbiFacts {
     CxxAbi cxx_abi;
     unsigned pointer_size;
@@ -52,6 +55,8 @@ struct AbiFacts {
     FloatFormat long_double_format;
     SizeAlign long_double;
     bool has_int128;
+<<<<<<< HEAD
+=======
     bool has_complex; // _Complex in C++
     bool gnu_vectors; // __attribute__((vector_size)); without it only the __m64 to __m512 types exist
     unsigned max_vector_align; // 0 for no limit
@@ -69,6 +74,7 @@ struct AbiFacts {
     // declared; the same for a deleted copy. Decides how it is passed, too.
     bool unusable_copies_count;
     ConstUnion const_union;
+>>>>>>> origin/main
 };
 
 Result<AbiFacts> facts_for(const Target& target);

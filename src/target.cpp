@@ -100,9 +100,12 @@ Result<AbiFacts> facts_for(const Target& t) {
         f.long_double = SizeAlign{16, 16};
     }
     f.has_int128 = (bits64 || t.arch == Arch::Wasm32) && t.compiler != Compiler::Msvc;
+<<<<<<< HEAD
+=======
     f.has_complex = t.compiler != Compiler::Msvc;
     f.gnu_vectors = t.compiler != Compiler::Msvc;
-    f.max_vector_align = arm ? 16 : 0;
+    // On Intel macOS Clang raises this with -mavx and -mavx512f; without such a flag it is 16.
+    f.max_vector_align = arm || apple ? 16 : 0;
     f.max_register_class = t.arch == Arch::AArch64 ? 16 : 8;
 
     const bool gcc = t.compiler == Compiler::Gcc;
@@ -117,6 +120,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.unusable_copies_count = gcc;
     f.const_union = gcc ? ConstUnion::WithInitializer
                         : t.compiler == Compiler::Msvc ? ConstUnion::Always : ConstUnion::Never;
+>>>>>>> origin/main
     return f;
 }
 
