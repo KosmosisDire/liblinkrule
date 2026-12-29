@@ -35,9 +35,8 @@ bool is_member(const Field& f) { return !(f.is_bitfield && f.name.empty()); }
 bool same_function(const Function& a, const Function& b) {
     if (a.kind == FunctionKind::Destructor || b.kind == FunctionKind::Destructor) return a.kind == b.kind;
     if (a.kind != b.kind || a.op != b.op || a.name != b.name) return false;
-    if (a.kind == FunctionKind::Conversion && a.type->result != b.type->result) return false;
-    return a.type->params == b.type->params && a.type->variadic == b.type->variadic &&
-           a.type->this_quals == b.type->this_quals && a.type->ref_qual == b.type->ref_qual;
+    if (a.kind == FunctionKind::Conversion && !same_type(a.type->result, b.type->result)) return false;
+    return same_parameters(*a.type, *b.type) && a.type->this_quals == b.type->this_quals && a.type->ref_qual == b.type->ref_qual;
 }
 
 // The base subobjects of a class: a virtual base appears once, any other base once per path.
@@ -136,6 +135,26 @@ const Record* record_of(QualType type) {
     while (type.type && type.type->kind == TypeKind::Array) type = type.type->element;
     return type.type && type.type->kind == TypeKind::Record ? type.type->record : nullptr;
 }
+
+namespace {
+bool holds_nothing(Records& all, const Record& r);
+
+// Whether the field is a [[no_unique_address]] one that takes no room. An array of empty objects does.
+bool has_no_size(Records& all, const Field& f) {
+    const bool object = f.no_unique_address && f.type.type && f.type.type->kind == TypeKind::Record;
+    return object && holds_nothing(all, *f.type.type->record);
+}
+
+bool is_nothing(Records& all, const Field& f) { return f.is_bitfield ? f.bit_width == 0 : has_no_size(all, f); }
+
+// std::is_empty never holds for a union, and still one without data takes no room. The traits must be known.
+bool holds_nothing(Records& all, const Record& r) {
+    if (r.tag != Tag::Union) return all.traits(r)->empty;
+    for (const Field& f : r.fields)
+        if (!is_nothing(all, f)) return false;
+    return true;
+}
+} // namespace
 
 const Result<RecordTraits>& Records::traits(const Record& r) {
     std::unique_ptr<Result<RecordTraits>>& slot = traits_[&r];
@@ -278,9 +297,7 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
     const Field* first = nullptr;
     for (size_t i = 0; i < r.bases.size(); ++i) t.empty &= parts[i].traits->empty;
     for (const Field& f : r.fields) {
-        const Record* record = record_of(f.type);
-        const bool empty_field = f.no_unique_address && record && traits(*record)->empty;
-        if (!(f.is_bitfield && f.bit_width == 0) && !empty_field) t.empty = false;
+        if (!is_nothing(*this, f)) t.empty = false;
         if (!is_member(f)) continue;
         if (!first) first = &f;
         same_access &= f.access == first->access;

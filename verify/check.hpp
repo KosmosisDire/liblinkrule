@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "linkrule/abi.hpp"
 
@@ -19,20 +20,40 @@ struct Program {
     std::string source;
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
+
+    // A check whose answers are in the object file fills these in, and the program is then only compiled. The object
+    // must define exactly `symbols`, each once, apart from names that start with one of `other_symbols`: what the
+    // compiler adds and no rule here describes yet.
+    std::vector<std::string> symbols;
+    std::vector<std::string> other_symbols;
 };
 
+// Whether the target's compiler has 128-bit integers. Not asked from the facts: a wrong one would hide itself.
+bool has_int128(const linkrule::Target& target);
 // How C++ spells a type. Every use can put a name straight after it, because wrapped types go through the alias
 // template Id: Id<int(char)>* is a pointer to function. Aliases are transparent, so they change no symbol.
 std::string spell(linkrule::QualType type);
+// How C++ declares a function, up to its body or semicolon. Definition and Instantiation go inside in_namespaces().
+enum class Spelling { InClass, Definition, Instantiation };
+std::string declare(const linkrule::Function& function, Spelling how);
+// `template <class T0, int T1> ` for a template with such arguments. A template parameter that is a template itself is
+// taken to have one type parameter.
+std::string template_header(const std::vector<linkrule::TemplateArg>& args);
+std::string attributes(const std::vector<std::string>& abi_tags);
+// The text inside the namespaces around `scope`; the classes around it are left out.
+std::string in_namespaces(const linkrule::Scope* scope, const std::string& text);
 // The definition of a class or enum, as C++ text. Everything it uses must be defined before it. Constructors and
 // destructors written by the user get an empty body, copies and moves are only declared, and an inline function gets a body
 // that never returns. Any class lets LrProbe<N> look at its private members.
 std::string define(const linkrule::Record& record);
 std::string define(const linkrule::Enum& enumeration);
-// What every generated program starts with (Id and the reporting helpers).
+// What every generated program starts with: Id and the reporting helpers. A program that is only compiled uses the
+// second, which needs no headers, so that it compiles for systems whose headers are not here.
 std::string prelude();
+std::string declaration_prelude();
 
 Program check_scalars(const Request& request);
+Program check_names(const Request& request);
 Program check_records(const Request& request);
 
 } // namespace verify

@@ -3,13 +3,21 @@
 ## Working now
 - Record layout: plain structs, unions and arrays are in; next bit-fields, inheritance, virtual bases
 - Call plans and the call stubs that prove them
-- Symbol names, Itanium and Microsoft
 
 ## Next
 - Linux toolchains in Docker: GCC 5 to newest, Clang, arm64 under QEMU
 - Vtables, type info, constructors and destructors, member pointers
 - LLVM view of a call plan (types and attributes), compared with Clang's output
 - Evidence table: unverified answers become errors
+
+- Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
+  `auto` parameters), Microsoft anonymous namespaces and 32-bit names, as Microsoft template arguments pointers to
+  data members, to virtual members, to members of classes with virtual bases, and with cl of classes with an empty
+  base in front of another, or one that has bases itself, as traits do not know those yet
+  (`member_pointers_ask_offsets`: ask the layout once it knows the offsets), vectorcall and
+  32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29 and of Apple Clang other
+  than 17, names in nested blocks. With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
+  template, or in local names and conversions)
 
 ## Later
 - Compiler flags that change the interface (-mavx on macOS, /Zp, -fpack-struct, -fshort-enums...) as part of Target

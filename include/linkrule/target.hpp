@@ -41,6 +41,10 @@ struct SizeAlign {
 // When a union whose members are all const can be default constructed.
 enum class ConstUnion { Always, WithInitializer, Never };
 
+// How Microsoft names write a deduced result. AsWritten: ?A_P for auto, PEA_P for auto*, and nothing for a function that
+// is not a template. Word: always ?<auto>. Unknown: no compiler of that version was seen.
+enum class DeducedResults { AsWritten, Word, Unknown };
+
 struct AbiFacts {
     CxxAbi cxx_abi;
     unsigned pointer_size;
@@ -69,6 +73,49 @@ struct AbiFacts {
     // declared; the same for a deleted copy. Decides how it is passed, too.
     bool unusable_copies_count;
     ConstUnion const_union;
+
+    // Names
+    bool underscore_prefix;     // every symbol starts with one more '_'
+    bool noexcept_in_names;     // of function types: part of the type since C++17
+    bool convs_in_names;        // ms_abi and sysv_abi are written where they are not the default
+    bool win64_is_default_conv; // which of ms_abi and sysv_abi is the ordinary convention
+    bool windows_entry_points;  // wmain, WinMain, wWinMain and DllMain are C names, as main is everywhere
+    // Microsoft names
+    bool has_vectorcall;          // a convention of its own, not another word for the ordinary one
+    bool intel_vectors_in_names;  // __m128 and the like have names of their own
+    bool restrict_tells_params;   // void(int* __restrict) and void(int*) are different types to a back-reference
+    bool array_quals_in_variables; // `const int (*v)[2]` ends with the const of the elements
+    bool c_scopes_are_plain;       // a name in an extern "C" function: Clang writes that function the same way for all
+    unsigned longest_name;         // a longer symbol is replaced by its hash
+    bool reference_args_differ;    // a variable that a template argument refers to is $E, not $1 as for a pointer to it
+    DeducedResults deduced_results;
+    bool member_pointers_ask_offsets; // several bases that all sit at offset zero count as one
+    // As a template argument, a null pointer to a data member is written as 0 where one of these says so, else as -1.
+    bool null_data_member_by_class;    // for a class that has virtual functions
+    bool null_data_member_by_template; // for a function template, whatever the class
+    bool static_members_start_over; // as template arguments they neither use nor make back-references
+    // The rest is about Itanium names, where compilers differ from each other.
+    bool default_conv_unclear;     // whether sysv_abi or ms_abi is written where it is the default depends on the rest
+                                   // of the source file
+    bool converted_args_written;   // how a template argument becomes the parameter's type: that an array decays, and for
+                                   // function templates any other conversion
+    bool auto_is_component;        // auto and decltype(auto) in a result take a substitution number, as a class does
+    bool nullptr_arg_has_zero;     // nullptr as a template argument is LDn0E, not LDnE
+    bool unified_structor_locals;  // a local name in a constructor says C4 (all variants), not C1
+    bool long_double_is_float128;  // long double is written 'g', as __float128 is
+    bool linkage_in_names;         // tags implied by a type are only written with external linkage, and a constant
+                                   // without it is marked L
+    bool volatile_constants_marked; // const volatile counts as a constant there
+    bool implied_tags_unclear;     // those of a type with several or with a tagged template, and in local names and
+                                   // conversions
+    bool tags_by_declaration;      // which ABI tags a name already has: GCC looks at the declarations and their scopes,
+                                   // Clang at the text it wrote, where a substitution hides them
+    bool member_template_args_new; // a member template as an argument is not the component it is in front of its own
+                                   // arguments, so neither replaces the other
+    bool tags_on_template_args;    // a template as an argument is written with its ABI tags
+    bool tags_on_unscoped_templates; // so is a function template directly in the global namespace or std
+    bool anonymous_names_marked;   // a name with L for being internal: also functions, their templates and variables in
+                                   // an anonymous namespace, not only constants
 };
 
 Result<AbiFacts> facts_for(const Target& target);

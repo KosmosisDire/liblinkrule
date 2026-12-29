@@ -118,6 +118,54 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.unusable_copies_count = gcc;
     f.const_union = gcc ? ConstUnion::WithInitializer
                         : t.compiler == Compiler::Msvc ? ConstUnion::Always : ConstUnion::Never;
+
+    f.underscore_prefix = apple || (windows && t.arch == Arch::X86);
+    const auto clang_before = [&](int major) { return t.compiler == Compiler::Clang && t.compiler_major < major; };
+    const bool microsoft_names = f.cxx_abi == CxxAbi::Microsoft;
+    f.noexcept_in_names = t.cxx_std >= 17 && !(microsoft_names && clang_before(13));
+    f.reference_args_differ = clang_before(17);
+    f.longest_name = clang_before(12) ? 4096 : 4095;
+    f.convs_in_names = !clang_before(8) && !(t.compiler == Compiler::Gcc && t.compiler_major < 6);
+    f.win64_is_default_conv = windows && t.arch == Arch::X86_64;
+    f.windows_entry_points = windows;
+    f.has_vectorcall = x86;
+    f.intel_vectors_in_names = x86;
+    f.restrict_tells_params = t.compiler == Compiler::Msvc;
+    // Clang differs from the compiler it imitates in these.
+    f.array_quals_in_variables = t.compiler != Compiler::Msvc;
+    f.c_scopes_are_plain = t.compiler != Compiler::Msvc;
+    // What follows about cl was seen with 19.43 and 19.50 here, 19.29, 19.44 and 19.52 on GitHub, and small examples on
+    // versions from 19.20 to 19.51. Up to 19.28 it wrote a deduced result as the type it turned out to be.
+    // Clang from 20 on writes the word as well when it imitates cl before 19.20 (-fms-compatibility-version): cl itself
+    // was not seen doing that.
+    const bool old_cl = t.compiler == Compiler::Msvc && t.compiler_major == 19 && t.compiler_minor < 29;
+    // Apple Clang 17 is older than Clang 20. Which of its versions stops writing the word was not seen.
+    const bool apple_clang = t.compiler == Compiler::AppleClang;
+    f.deduced_results = clang_before(20) || (apple_clang && t.compiler_major == 17) ? DeducedResults::Word
+                        : old_cl || apple_clang                                    ? DeducedResults::Unknown
+                                                                                   : DeducedResults::AsWritten;
+    f.member_pointers_ask_offsets = t.compiler == Compiler::Msvc;
+    // cl 19.42 is the last that goes by the class as well.
+    f.null_data_member_by_class = t.compiler != Compiler::Msvc || t.compiler_major < 19 ||
+                                  (t.compiler_major == 19 && t.compiler_minor < 43);
+    f.null_data_member_by_template = t.compiler == Compiler::Msvc;
+    f.static_members_start_over = t.compiler == Compiler::Msvc;
+    // Seen with GCC 5 to 16 and Clang 7 to 22. Apple's compiler, for any target, writes names as Clang does with
+    // -fclang-abi-compat=6: seen with Apple Clang 17, all of whose names that Clang 20 gives with that flag. Clang's
+    // source has the versions: after 11 it writes conversions, after 6 it no longer numbers auto.
+    f.converted_args_written = t.compiler == Compiler::Clang && t.compiler_major >= 12;
+    f.auto_is_component = apple_clang || clang_before(7);
+    f.default_conv_unclear = gcc && f.convs_in_names;
+    f.nullptr_arg_has_zero = !gcc || t.compiler_major < 10;
+    f.unified_structor_locals = gcc;
+    f.linkage_in_names = gcc;
+    f.volatile_constants_marked = f.implied_tags_unclear = gcc && t.compiler_major < 7;
+    f.tags_by_declaration = gcc;
+    f.member_template_args_new = gcc;
+    f.tags_on_template_args = gcc;
+    f.tags_on_unscoped_templates = !gcc || t.compiler_major < 7 || t.compiler_major >= 14;
+    f.anonymous_names_marked = gcc && t.compiler_major >= 15;
+    f.long_double_is_float128 = t.os == OS::Android && t.arch == Arch::X86_64;
     return f;
 }
 

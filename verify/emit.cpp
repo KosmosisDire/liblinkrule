@@ -52,18 +52,32 @@ const char* conv_text(CallConv conv) {
 
 std::string scope_text(const Scope* scope);
 
+std::string number_text(int64_t n) { // the lowest number has no literal of its own
+    return n == INT64_MIN ? "(-9223372036854775807LL - 1)" : std::to_string(n) + "LL";
+}
+
+const char* address(const TemplateArg& a) {
+    if (!a.type.type) return "&";
+    const bool decays = a.variable && a.variable->type.type->kind == TypeKind::Array &&
+                        same_type(QualType(a.type.type->element.type), QualType(a.variable->type.type->element.type));
+    return decays || a.type.type->kind == TypeKind::LValueRef ? "" : "&";
+}
+
 std::string args_text(const std::vector<TemplateArg>& args) {
     std::string s;
     for (const TemplateArg& a : args) {
         if (!s.empty() && !(a.kind == TemplateArg::Pack && a.pack.empty())) s += ", ";
         switch (a.kind) {
         case TemplateArg::TypeArg: s += spell(a.type); break;
-        case TemplateArg::Integral: s += "(" + spell(a.type) + ")" + std::to_string(a.value) + "LL"; break;
-        case TemplateArg::FunctionAddress: s += "&" + scope_text(a.function->scope) + a.function->name; break;
-        case TemplateArg::VariableAddress: s += "&" + scope_text(a.variable->scope) + a.variable->name; break;
+        case TemplateArg::Integral: s += "(" + spell(a.type) + ")" + number_text(a.value); break;
+        case TemplateArg::FunctionAddress: s += address(a) + scope_text(a.function->scope) + a.function->name +
+                 (a.function->is_template ? "<" + args_text(a.function->template_args) + ">" : "");
+            break;
+        case TemplateArg::VariableAddress: s += address(a) + scope_text(a.variable->scope) + a.variable->name; break;
         case TemplateArg::NullPointer: s += "nullptr"; break;
         case TemplateArg::Template: s += scope_text(a.scope) + a.name; break;
         case TemplateArg::Pack: s += args_text(a.pack); break;
+        case TemplateArg::ParamValue: s += "T" + std::to_string(a.value); break;
         }
     }
     return s;
@@ -88,8 +102,9 @@ std::string scope_text(const Scope* scope) {
     return s;
 }
 
-std::string function_text(const FunctionType& f) {
-    std::string s = spell(f.result) + " " + conv_text(f.conv) + "(";
+// Everything after a function's name.
+std::string signature_text(const FunctionType& f) {
+    std::string s = "(";
     for (size_t i = 0; i < f.params.size(); ++i) s += (i ? ", " : "") + spell(f.params[i]);
     if (f.variadic) s += f.params.empty() ? "..." : ", ...";
     s += ")";
@@ -99,6 +114,20 @@ std::string function_text(const FunctionType& f) {
     if (f.ref_qual == RefQual::RValue) s += " &&";
     if (f.is_noexcept) s += " noexcept";
     return s;
+}
+
+// The result and the convention. Id keeps the convention from applying to a function type inside the result.
+std::string result_text(const FunctionType& f) {
+    return f.conv == CallConv::Default ? spell(f.result) + " " : "Id<" + spell(f.result) + "> " + conv_text(f.conv);
+}
+std::string function_text(const FunctionType& f) { return result_text(f) + signature_text(f); }
+
+const char* operator_text(Operator op) {
+    static const char* const kText[] = {
+        "", " new", " new[]", " delete", " delete[]", "+", "-", "*", "/", "%", "^", "&", "|", "~", "!", "=", "<", ">",
+        "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<", ">>", "<<=", ">>=", "==", "!=", "<=", ">=", "<=>", "&&",
+        "||", "++", "--", ",", "->*", "->", "()", "[]", " co_await"};
+    return kText[static_cast<int>(op)];
 }
 
 std::string unqualified(const Type& t) {
@@ -115,10 +144,19 @@ std::string unqualified(const Type& t) {
     case TypeKind::Record: return record_text(*t.record);
     case TypeKind::Enum: return scope_text(t.enumeration->scope) + t.enumeration->name;
     case TypeKind::TemplateParam: return "T" + std::to_string(t.count);
+    case TypeKind::PackExpansion: return spell(t.element) + "...";
+    case TypeKind::Auto: return "auto";
+    case TypeKind::DecltypeAuto: return "decltype(auto)";
     default: return "/* unknown type */";
     }
 }
 } // namespace
+
+bool has_int128(const Target& target) {
+    const bool wide = target.arch == Arch::X86_64 || target.arch == Arch::AArch64 || target.arch == Arch::RiscV64 ||
+                      target.arch == Arch::Wasm32;
+    return wide && target.compiler != Compiler::Msvc;
+}
 
 std::string spell(QualType type) {
     std::string s = unqualified(*type.type);
@@ -127,6 +165,70 @@ std::string spell(QualType type) {
     if (type.quals & QualVolatile) s += " volatile";
     if (type.quals & QualRestrict) s += " __restrict";
     return s;
+}
+
+std::string template_header(const std::vector<TemplateArg>& args) {
+    std::string s;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const bool pack = args[i].kind == TemplateArg::Pack;
+        const TemplateArg& a = pack && !args[i].pack.empty() ? args[i].pack[0] : args[i];
+        s += i ? ", " : "";
+        if (a.kind == TemplateArg::Template) s += "template <class> class";
+        else if (a.kind == TemplateArg::TypeArg || !a.type.type) s += "class";
+        else s += spell(a.type);
+        s += (pack ? "... T" : " T") + std::to_string(i);
+    }
+    return "template <" + s + "> ";
+}
+
+std::string in_namespaces(const Scope* scope, const std::string& text) {
+    if (!scope) return text + "\n";
+    if (scope->kind != ScopeKind::Namespace && scope->kind != ScopeKind::InlineNamespace)
+        return in_namespaces(scope->parent, text);
+    const char* keyword = scope->kind == ScopeKind::InlineNamespace ? "inline namespace " : "namespace ";
+    return in_namespaces(scope->parent, keyword + scope->name + " { " + text + " }");
+}
+
+std::string attributes(const std::vector<std::string>& abi_tags) {
+    std::string s;
+    for (const std::string& tag : abi_tags) s += (s.empty() ? "" : ", ") + ("\"" + tag + "\"");
+    return s.empty() ? s : "LR_ABI_TAG(" + s + ") ";
+}
+
+std::string declare(const Function& f, Spelling how) {
+    FunctionType type = f.is_template && how != Spelling::Instantiation ? *f.pattern : *f.type;
+    if (f.deduced_result) type.result = f.pattern->result;
+    std::string name = f.name;
+    switch (f.kind) {
+    case FunctionKind::Constructor: name = f.scope->record->name; break;
+    case FunctionKind::Destructor: name = "~" + f.scope->record->name; break;
+    case FunctionKind::Conversion: name = "operator " + spell(type.result); break;
+    case FunctionKind::Literal: name = "operator\"\"" + f.name; break;
+    default:
+        if (f.op != Operator::None) name = std::string("operator") + operator_text(f.op);
+    }
+    const bool deduced = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Conversion;
+    std::string s;
+    if (how == Spelling::Instantiation) {
+        s = "template ";
+        if (!deduced) name += "<" + args_text(f.template_args) + ">";
+    } else {
+        if (f.is_template) s = template_header(f.template_args);
+        if (f.is_inline && how == Spelling::Definition) s += "inline ";
+        s += attributes(f.abi_tags);
+        if (f.extern_c) s = "extern \"C\" " + s;
+    }
+    if (how == Spelling::InClass) {
+        if (f.kind == FunctionKind::StaticMethod) s += "static ";
+        if (f.is_virtual) s += "virtual ";
+    } else {
+        for (const Scope* at = f.scope; at && at->kind == ScopeKind::Record; at = at->parent) {
+            const Record& r = *at->record;
+            name = r.name + (r.is_template ? "<" + args_text(r.template_args) + ">" : "") + "::" + name;
+        }
+    }
+    s += !deduced && f.kind != FunctionKind::Destructor ? result_text(type) : conv_text(type.conv);
+    return s + name + signature_text(type);
 }
 
 namespace {
@@ -145,15 +247,7 @@ std::string special_text(Special s, const std::string& declaration, const char* 
 }
 
 std::string method_text(const Function& f) {
-    std::string s = f.is_virtual ? "    virtual " : f.kind == FunctionKind::StaticMethod ? "    static " : "    ";
-    s += spell(f.type->result) + " " + conv_text(f.type->conv) + f.name + "(";
-    for (size_t i = 0; i < f.type->params.size(); ++i) s += (i ? ", " : "") + spell(f.type->params[i]);
-    s += f.type->variadic ? (f.type->params.empty() ? "...)" : ", ...)") : ")";
-    if (f.type->this_quals & QualConst) s += " const";
-    if (f.type->this_quals & QualVolatile) s += " volatile";
-    if (f.type->ref_qual != RefQual::None) s += f.type->ref_qual == RefQual::LValue ? " &" : " &&";
-    if (f.type->is_noexcept) s += " noexcept";
-    if (f.is_final) s += " final";
+    const std::string s = "    " + declare(f, Spelling::InClass) + (f.is_final ? " final" : "");
     if (f.is_pure) return s + " = 0;\n";
     return s + (f.is_inline ? " { for (;;) {} }\n" : ";\n");
 }
@@ -170,7 +264,7 @@ std::string field_text(const Field& f) {
 } // namespace
 
 std::string define(const Enum& e) {
-    return std::string(e.scoped ? "enum class " : "enum ") + e.name + " : " + spell(e.underlying) + " {};\n";
+    return std::string(e.scoped ? "enum class " : "enum ") + attributes(e.abi_tags) + e.name + " : " + spell(e.underlying) + " {};\n";
 }
 
 std::string define(const Record& r) {
@@ -221,17 +315,43 @@ std::string prelude() {
     return R"(// Generated by linkrule-gen. Do not edit.
 #include <stddef.h>
 #include <stdio.h>
+)" + declaration_prelude() +
+           R"(template <class T> struct Member { char before; T value; };
+struct LrPlace { void* at; }; // new (LrPlace{p}) T; without <new>, which not every standard library has for C++11
+inline void* operator new(size_t, LrPlace p) noexcept { return p.at; }
+inline void operator delete(void*, LrPlace) noexcept {}
+template <int> struct LrProbe; // a friend of every generated class
+template <class T> struct Show; // an incomplete type: naming Show<X> in an error prints X
+
+static int lr_failures = 0;
+static void lr_equal(const char* what, unsigned long long library, unsigned long long compiler) {
+    if (library == compiler) return;
+    ++lr_failures;
+    printf("MISMATCH %s: the library says %llu, the compiler says %llu\n", what, library, compiler);
+}
+)";
+}
+
+std::string declaration_prelude() {
+    return R"(
 #ifdef _MSC_VER
-#define LR_PACKED
-#define LR_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
 #define LR_CDECL __cdecl
 #define LR_STDCALL __stdcall
 #define LR_FASTCALL __fastcall
 #define LR_THISCALL __thiscall
 #define LR_VECTORCALL __vectorcall
+#define LR_PACKED
+#define LR_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
+#define LR_USED
+#define LR_ABI_TAG(...)
+#ifndef __clang__
+#include <immintrin.h>
+#endif
 #else
 #define LR_PACKED __attribute__((packed))
 #define LR_NO_UNIQUE_ADDRESS [[no_unique_address]]
+#define LR_USED __attribute__((used))
+#define LR_ABI_TAG(...) __attribute__((abi_tag(__VA_ARGS__)))
 #define LR_CDECL __attribute__((cdecl))
 #define LR_STDCALL __attribute__((stdcall))
 #define LR_FASTCALL __attribute__((fastcall))
@@ -242,10 +362,6 @@ std::string prelude() {
 #define LR_WIN64 __attribute__((ms_abi))
 template <class T> using Id = T;
 template <class T, class C> using MemberPtr = T C::*;
-template <class T> struct Member { char before; T value; };
-#ifdef _MSC_VER
-#include <immintrin.h>
-#endif
 #if defined(_MSC_VER) && !defined(__clang__) // only the types of the intrinsics exist
 template <class T, int Size> struct LrVec { typedef typename LrVec<long long, Size>::type type; };
 template <> struct LrVec<long long, 8> { typedef __m64 type; };
@@ -263,18 +379,6 @@ template <class T, int N> using Vec = typename LrVec<T, N * sizeof(T)>::type;
 template <class T, int N> struct LrVec { typedef T type __attribute__((vector_size(N * sizeof(T)))); };
 template <class T, int N> using Vec = typename LrVec<T, N>::type;
 #endif
-struct LrPlace { void* at; }; // new (LrPlace{p}) T; without <new>, which not every standard library has for C++11
-inline void* operator new(size_t, LrPlace p) noexcept { return p.at; }
-inline void operator delete(void*, LrPlace) noexcept {}
-template <int> struct LrProbe; // a friend of every generated class
-template <class T> struct Show; // an incomplete type: naming Show<X> in an error prints X
-
-static int lr_failures = 0;
-static void lr_equal(const char* what, unsigned long long library, unsigned long long compiler) {
-    if (library == compiler) return;
-    ++lr_failures;
-    printf("MISMATCH %s: the library says %llu, the compiler says %llu\n", what, library, compiler);
-}
 )";
 }
 

@@ -147,7 +147,10 @@ void Generator::every_special_member() {
 }
 
 QualType Generator::random_type(unsigned depth) {
-    if (depth < 2 && random_.chance(15)) return context_.array(random_type(depth + 1), 1 + random_.below(4));
+    if (depth < 2 && random_.chance(15)) {
+        const QualType element = random_type(depth + 1);
+        return context_.array(element, 1 + random_.below(4));
+    }
     if (!records_.empty() && random_.chance(30)) {
         const Record* r = random_.pick(records_);
         const Result<RecordTraits> t = record_traits(abi_, *r);

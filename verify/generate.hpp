@@ -16,6 +16,8 @@ public:
         z = (z ^ (z >> 27)) * 0x94D049BB133111EBu;
         return z ^ (z >> 31);
     }
+    // Two choices never go into the arguments of one call: compilers evaluate those in different orders, and a seed must
+    // give the same program whatever built the generator.
     unsigned below(unsigned n) { return static_cast<unsigned>(next() % n); }
     bool chance(unsigned percent) { return below(100) < percent; }
     template <class T> const T& pick(const std::vector<T>& from) { return from[below(static_cast<unsigned>(from.size()))]; }

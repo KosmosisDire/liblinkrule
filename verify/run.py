@@ -4,56 +4,192 @@
     python verify/run.py --only linux --check scalars --std 17
     python verify/run.py --self-test             breaks one fact at a time: every check must notice
     python verify/run.py --list                  the toolchains found here, and the ones that are missing
+    python verify/run.py --all-versions          also every Linux compiler of verify/images.json, in Docker; downloads them
 
 Each case: linkrule-gen writes a C++ program holding the library's answers, the real compiler compiles it, and it runs.
+A check of symbols is judged on the object file instead: linkrule-gen lists what it must define, and nothing runs. Such a
+check also uses compilers for systems that are not here.
 A toolchain that is missing is listed as missing, never counted as passed. Prints JSON lines for `atrium run --live`.
 """
 import argparse
+import collections
 import concurrent.futures
+import contextlib
 import glob
 import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# Every check, with the facts it must notice being wrong (--self-test).
+OUT = ROOT / "out"
+# Linux compilers in Docker images, each pinned by the digest of one processor: a tag, or the digest of a whole tag, gives
+# whichever processor was downloaded last.
+IMAGES = json.loads((ROOT / "verify" / "images.json").read_text())
+# The ones a run uses without --all-versions: the oldest and the newest.
+FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64"), ("silkeh/clang:22", "amd64"),
+              ("gcc:16", "arm64"), ("silkeh/clang:22", "arm64")}
+# Every check: the facts it must notice being wrong (--self-test), each with the targets and compilers it matters to as
+# a pattern for "x86_64-linux-gnu gcc"; whether an object file is enough to judge the check; and the largest part of its
+# cases that the library may decline, which is just above what it does, so that it cannot decline more unnoticed.
+ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
 CHECKS = {
-    "scalars": ["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double", "align_8byte_scalar",
-                "pointer_size"],
-    "records": ["long_size", "long_double", "pointer_size", "align_8byte_scalar"],
+    "scalars": {"facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
+                                        "align_8byte_scalar", "pointer_size"], ""), "declined": 0},
+    "records": {"declined": 0.0005, "facts": dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar"], "")},
+    "names": {"object": True, "declined": 0.0006, "declined_by_gcc": 0.002, "facts": {
+        **dict.fromkeys(["underscore_prefix", "noexcept_in_names"], ""),
+        **dict.fromkeys(["restrict_tells_params", "array_quals_in_variables", "c_scopes_are_plain",
+                         "static_members_start_over", "deduced_results", "null_data_member_by_class",
+                         "null_data_member_by_template",
+                         "reference_args_differ", "longest_name", "intel_vectors_in_names"], MICROSOFT),
+        **dict.fromkeys(["nullptr_arg_has_zero", "unified_structor_locals",
+                         "long_double_is_float128", "linkage_in_names", "tags_by_declaration",
+                         "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",
+                         "anonymous_names_marked"], ITANIUM),
+        **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
+        "windows_entry_points": "",
+        "member_pointers_ask_offsets": "msvc msvc$", # breaking it for Clang only makes the library refuse more
+        "volatile_constants_marked": " gcc",
+        "convs_in_names": "^x86_64-(?!windows-msvc)",
+        "win64_is_default_conv": "^x86_64-(?!windows-msvc).*clang",
+        "default_conv_unclear": "^x86_64-.* gcc",
+        "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
+    }},
 }
 WINDOWS = os.name == "nt"
+TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
 
 
-def output_of(command, **kw):
+def output_of(command, timeout=TIMEOUT, **kw):
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=120, errors="replace", **kw)
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+                              errors="replace", **kw)
         return done.returncode, done.stdout + done.stderr
     except (OSError, subprocess.TimeoutExpired) as error:
         return -1, str(error)
 
 
-class Toolchain:
-    """One real compiler for one target: how to compile a file to a program, and how to run it."""
+class Here:
+    """A place where compilers and programs run: this system itself. The others differ in how a command gets there and in
+    what a file in out/ is called there."""
 
-    def __init__(self, name, target, compiler, version, stds, compile, run=None, env=None):
+    def execute(self, command, **kw):
+        return output_of(command, **kw)
+
+    def path(self, file):
+        return str(file)
+
+    def program(self, file):
+        """Where a program is written, which need not be seen from here."""
+        return self.path(file)
+
+    def run(self, exe):
+        return self.execute([self.program(exe)])
+
+
+class Elsewhere(Here):
+    """A Linux system with paths of its own. Programs stay inside it: writing a large one to out/ is slow from there."""
+
+    def program(self, file):
+        return f"/tmp/linkrule-{pathlib.Path(file).name}"
+
+    def run(self, exe):
+        return self.execute(["sh", "-c", '"$0"; code=$?; rm -f "$0"; exit $code', self.program(exe)])
+
+
+class Wsl(Elsewhere):
+    def __init__(self, distro):
+        self.prefix = ["wsl.exe", "-d", distro, "-e"]
+
+    def execute(self, command, **kw):
+        return output_of([*self.prefix, *command], **kw)
+
+    def path(self, file):
+        file = pathlib.Path(file).resolve()
+        return f"/mnt/{file.drive[0].lower()}{file.as_posix()[2:]}"
+
+
+class Container(Elsewhere):
+    """One Docker container for the whole run. Its only process is a shell that reads commands from us, because starting
+    a process with `docker exec` takes longer than most compilations. When we end, however that happens, the shell reads
+    the end of its input, and the container stops and is removed."""
+
+    def __init__(self, image, arch):
+        user = [] if WINDOWS else ["--user", f"{os.getuid()}:{os.getgid()}"]
+        self.docker = subprocess.Popen(
+            ["docker", "run", "--rm", "--interactive", "--pull", "never", "--platform", f"linux/{arch}", "--network", "none",
+             "--label", "linkrule-verify", "--volume", f"{OUT}:/out", "--workdir", "/tmp", *user, image, "sh"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        self.lock, self.waiting, self.count, self.ended = threading.Lock(), {}, 0, None
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def listen(self):
+        for line in self.docker.stdout:
+            number, code = line.split()
+            self.waiting.pop(int(number)).set_result(int(code))
+        with self.lock:
+            self.ended = "the container ended: " + self.docker.stderr.read().strip()[:300]
+            for answer in self.waiting.values():
+                answer.set_result(-1)
+
+    def execute(self, command, **kw):
+        answer = concurrent.futures.Future()
+        with self.lock:
+            if self.ended:
+                return -1, self.ended
+            self.count += 1
+            log = f".docker-{self.docker.pid}-{self.count}"
+            self.waiting[self.count] = answer
+            with contextlib.suppress(OSError):  # then listen() is about to find out, too
+                self.docker.stdin.write(f"{{ timeout {TIMEOUT} {shlex.join(command)} </dev/null >/out/{log} 2>&1; "
+                                        f"echo {self.count} $?; }} &\n")
+        code = answer.result()
+        if self.ended:
+            return -1, self.ended
+        text = (OUT / log).read_text(errors="replace")
+        (OUT / log).unlink()
+        return code, text
+
+    def path(self, file):
+        return "/out/" + pathlib.Path(file).resolve().relative_to(OUT).as_posix()
+
+    def close(self):
+        with contextlib.suppress(OSError):
+            self.docker.stdin.close()
+        self.docker.wait()
+
+
+class Toolchain:
+    """One real compiler for one target, and the place where it and its programs run."""
+
+    def __init__(self, name, target, compiler, version, stds, command, place, env=None, object_only=False):
         self.name, self.target, self.compiler, self.version = name, target, compiler, version
-        self.stds, self.compile, self.env = stds, compile, env
-        self.run = run or (lambda exe: [exe])
+        self.stds, self.command, self.place, self.env, self.object_only = stds, command, place, env, object_only
+
+    def compile(self, src, out, std, obj=False):
+        """To a program, or to an object file, which is always written to `out` itself."""
+        env = self.env and {**self.env, "PATH": self.env.get("PATH", self.env.get("Path", "")) + os.pathsep + os.environ["PATH"]}
+        out = self.place.path(out) if obj else self.place.program(out)
+        return self.place.execute(self.command(self.place.path(src), out, std, obj), env=env, cwd=OUT)
+
+    def run(self, exe):
+        return self.place.run(exe)
 
 
 def gnu_compile(driver, *extra):
-    return lambda src, exe, std: [*driver, f"-std=gnu++{std}", "-w", *extra, src, "-o", exe]
+    return lambda src, out, std, obj: [*driver, f"-std=gnu++{std}", "-w", *(["-c"] if obj else extra), src, "-o", out]
 
 
 def cl_compile(cl):
     # cl has no switch below C++14: that mode is what C++11 code gets built with.
-    return lambda src, exe, std: [cl, "/nologo", "/w", "/EHsc", f"/std:c++{max(std, 14)}", src,
-                                  f"/Fe{exe}", f"/Fo{exe}.obj"]
+    return lambda src, out, std, obj: [cl, "/nologo", "/w", "/EHsc", "/bigobj", f"/std:c++{max(std, 14)}", src,
+                                        *(["/c", f"/Fo{out}"] if obj else [f"/Fe{out}", f"/Fo{out}.obj"])]
 
 
 def msvc_toolchains():
@@ -68,7 +204,7 @@ def msvc_toolchains():
 
     # vcvarsall takes up to a minute, so what it sets is kept in out/ until that installation changes. Only the variables
     # the compiler reads are kept, not the user's whole environment.
-    kept_in = ROOT / "out" / "msvc.json"
+    kept_in = OUT / "msvc.json"
     try:
         kept = json.loads(kept_in.read_text())
     except (OSError, ValueError):
@@ -92,70 +228,169 @@ def msvc_toolchains():
     with concurrent.futures.ThreadPoolExecutor() as pool:
         loaded = list(pool.map(load, sorted(installs.items())))
     if kept:
-        kept_in.parent.mkdir(exist_ok=True)
         kept_in.write_text(json.dumps(kept))
     return loaded
 
 
-def gnu_version(driver):
-    code, text = output_of([*driver, "-dumpfullversion", "-dumpversion"])
-    match = re.search(r"^(\d+)\.?(\d*)", text, re.M)
-    return f"{match[1]}.{match[2] or 0}" if code == 0 and match else None
+def gnu_version(driver, place, processor=None):
+    """What the compiler says about itself: `clang -dumpversion` was 4.2.1 for years. None when it does not start, or
+    compiles for another processor than expected."""
+    code, text = place.execute([*driver, "-dM", "-E", "-x", "c++", "-"])
+    macros = dict(re.findall(r"^#define (\w+) (\w+)", text, re.M))
+    if code != 0 or (processor and f"__{processor}__" not in macros):
+        return None
+    names = ("__clang_major__", "__clang_minor__") if "__clang__" in macros else ("__GNUC__", "__GNUC_MINOR__")
+    return ".".join(macros[n] for n in names)
 
 
-def discover():
-    found, missing = [], []
+def find_nm():
+    """llvm-nm reads the objects of every system; the system's own nm reads those of the system."""
+    versioned = sorted(glob.glob("/usr/lib/llvm-*/bin/llvm-nm") + glob.glob("/usr/bin/llvm-nm-*"))
+    return shutil.which("llvm-nm") or (versioned[-1] if versioned else None) or shutil.which("nm")
 
-    def add(name, target, compiler, driver, stds, extra=(), run=None, env=None):
-        version = gnu_version(driver) if shutil.which(driver[0]) else None
-        if version:
-            found.append(Toolchain(f"{name}-{version.split('.')[0]}", target, compiler, version, stds,
-                                   gnu_compile(driver, *extra), run, env))
+
+NM = find_nm()
+
+
+def judge_object(obj, symbols, others):
+    """What is wrong with the symbols an object file defines, as lines; none when they are exactly `symbols`."""
+    if not NM:
+        return ["cannot read object files: no llvm-nm or nm"]
+    # -a: llvm-nm takes the static functions of MinGW GCC 15 for sections and leaves them out otherwise.
+    code, text = output_of([NM, "-a", "-P", obj])
+    if code != 0:
+        return [f"{NM}: {text.strip()[:300]}"]
+    found = collections.Counter()
+    for line in text.splitlines():
+        name, kind = (line.split() + ["", ""])[:2]
+        # U and w are only used here; a, n and N hold no code or data, and what has no name is a section. Names no C++ compiler gives to a declaration:
+        # sections, marks of the assembler and calls at start-up (.text, @feat.00, $LN3, ltmp0, x$initializer$).
+        if line.startswith(" ") or kind in "UwanN" or re.match(r"[.@$]|ltmp\d+$|GCC_except_table|.*\$initializer\$|DW\.ref\.", name) or name.startswith(tuple(others)):
+            continue
+        found[name] += 1
+    expected = collections.Counter(symbols)
+    missing, extra = sorted((expected - found).elements()), sorted((found - expected).elements())
+    if not missing and not extra:
+        return []
+    # Two names of one declaration contain the same generated names, such as f1148.
+    of_same = collections.defaultdict(list)
+    for n in extra:
+        of_same[frozenset(re.findall(r"[a-zA-Z]\d{3,}", n))].append(n)
+    pairs, alone = [], []
+    for n in missing:
+        same = of_same[frozenset(re.findall(r"[a-zA-Z]\d{3,}", n))]
+        if same:
+            pairs.append([f"  the library says  {n}", f"  the compiler says {same.pop(0)}"])
         else:
-            missing.append(name)
+            alone.append(f"  only the library  {n}")
+    others = [f"  only the compiler {n}" for left in of_same.values() for n in left]
+    # The start of it is all that a report shows, so it has some of each.
+    lines = sum(pairs[:3], []) + alone[:2] + others[:2] + sum(pairs[3:], []) + alone[2:] + others[2:]
+    return [f"MISMATCH {len(missing)} missing, {len(extra)} extra of {len(symbols)}", *lines]
 
-    modern = [11, 14, 17, 20]
+
+def standards(compiler, version):
+    """The standards a GCC or Clang has, not counting those whose support had only begun."""
+    major = int(version.split(".")[0])
+    first = {17: 7, 20: 10} if compiler == "gcc" else {17: 5, 20: 10}
+    return [11, 14] + [std for std, since in first.items() if major >= since]
+
+
+def containers(only, every):
+    """(name, target, compiler, driver, a running container, or None and why not) for each image that is wanted."""
+    wanted = []
+    for tag, digests in IMAGES.items():
+        compiler, number = tag.split("/")[-1].split(":")
+        for arch, digest in digests.items():
+            name = f"docker-linux-{'x64' if arch == 'amd64' else arch}-{compiler}-{number}"
+            if only in name and (every or (tag, arch) in FEW_IMAGES):
+                wanted.append((name, arch, compiler, f"{tag.split(':')[0]}@{digest}"))
+    if not wanted:
+        return []
+    running = output_of(["docker", "version"])[0] == 0
+
+    def start(item):
+        name, arch, compiler, image = item
+        target = {"amd64": "x86_64", "arm64": "aarch64"}[arch] + "-linux-gnu"
+        place, why = None, "Docker is not running"
+        if running:
+            here = output_of(["docker", "image", "inspect", image])[0] == 0
+            if not here and every:
+                print(f"downloading {name}", file=sys.stderr, flush=True)
+                code, text = output_of(["docker", "pull", "--quiet", "--platform", f"linux/{arch}", image], timeout=3600)
+                here, why = code == 0, "the download failed: " + text.strip()[:200]
+            elif not here:
+                why = "not downloaded, --all-versions does"
+            place = Container(image, arch) if here else None
+        return name, target, compiler, "g++" if compiler == "gcc" else "clang++", place, why
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        return list(pool.map(start, wanted))
+
+
+def discover(only="", every=False):
+    """The toolchains found, and the names of those missing. `only` and `every` limit what is started in Docker."""
+    found, missing, asked = [], [], []
+    here = Here()
+
+    # Each answers with a toolchain or the name of one that is missing. Asked all at once: starting them takes a while.
+    pool = concurrent.futures.ThreadPoolExecutor(8)
+
+    def ask(name, target, compiler, driver, extra=(), place=here, env=None, object_only=False, numbered=True):
+        version = gnu_version(driver, place, target.split("-")[0])
+        if not version:
+            return name
+        if compiler == "gcc":  # else it also defines the names that older versions gave, as aliases
+            driver = [*driver, "-fabi-compat-version=0"]
+        return Toolchain(name + (f"-{version.split('.')[0]}" if numbered else ""), target, compiler, version,
+                         standards(compiler, version), gnu_compile(driver, *extra), place, env, object_only)
+
+    def add(*args, **kw):
+        asked.append(pool.submit(ask, *args, **kw))
+
     if WINDOWS:
         msvc = msvc_toolchains()
         missing += [f"windows-x64-msvc-{version} (vcvarsall fails)" for _, version, env in msvc if not env]
         msvc = [m for m in msvc if m[2]]
         for cl, version, env in msvc:
             found.append(Toolchain(f"windows-x64-msvc-{version}", "x86_64-windows-msvc", "msvc", version,
-                                   [14, 17, 20], cl_compile(cl), env=env))
+                                   [14, 17, 20], cl_compile(cl), here, env=env))
         if not msvc:
             missing.append("windows-x64-msvc")
-        add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"], modern,
+        add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"],
             env=msvc[-1][2] if msvc else None)
-        code, machine = output_of(["g++", "-dumpmachine"])
-        if code == 0 and machine.startswith("x86_64"):
-            add("windows-x64-mingw", "x86_64-windows-gnu", "gcc", ["g++"], modern, extra=["-static"])
-        else:
-            missing.append("windows-x64-mingw")
-        wsl = ["wsl.exe", "-d", "Ubuntu-22.04", "--"]
-        version = gnu_version([*wsl, "g++"])
-        if version:
-            def to_wsl(path):
-                path = pathlib.Path(path).resolve()
-                return f"/mnt/{path.drive[0].lower()}{path.as_posix()[2:]}"
-            found.append(Toolchain(
-                f"linux-x64-gcc-{version.split('.')[0]}", "x86_64-linux-gnu", "gcc", version, modern,
-                lambda src, exe, std: gnu_compile([*wsl, "g++"])(to_wsl(src), to_wsl(exe), std),
-                run=lambda exe: [*wsl, to_wsl(exe)]))
-        else:
-            missing.append("linux-x64-gcc")
+        add("windows-x64-mingw", "x86_64-windows-gnu", "gcc", ["g++"], extra=["-static"])
+        add("linux-x64-gcc", "x86_64-linux-gnu", "gcc", ["g++"], place=Wsl("Ubuntu-22.04"))
     else:
         arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[os.uname().machine]
         if sys.platform == "darwin":
-            add(f"macos-{arch}-appleclang", f"{arch}-macos", "appleclang", ["clang++"], modern)
+            add(f"macos-{arch}-appleclang", f"{arch}-macos", "appleclang", ["clang++"])
         else:
-            add(f"linux-{arch}-gcc", f"{arch}-linux-gnu", "gcc", ["g++"], modern)
-            add(f"linux-{arch}-clang", f"{arch}-linux-gnu", "clang", ["clang++"], modern)
+            add(f"linux-{arch}-gcc", f"{arch}-linux-gnu", "gcc", ["g++"])
+            add(f"linux-{arch}-clang", f"{arch}-linux-gnu", "clang", ["clang++"])
+    # Apple numbers its versions differently, also when it compiles for another system.
+    clang = "appleclang" if sys.platform == "darwin" else "clang"
+    # Clang compiles for every system without its headers, which is enough for an object file.
+    for target, triple in [("x86_64-linux-gnu", "x86_64-linux-gnu"), ("aarch64-linux-gnu", "aarch64-linux-gnu"),
+                           ("x86_64-macos", "x86_64-apple-macos12"), ("aarch64-macos", "arm64-apple-macos12"),
+                           ("x86_64-windows-gnu", "x86_64-w64-mingw32"), ("aarch64-windows-msvc", "aarch64-pc-windows-msvc"),
+                           ("x86_64-android", "x86_64-linux-android24")]:
+        add(f"object-{target}-{clang}", target, clang, ["clang++", f"--target={triple}"], object_only=True)
+    for name, target, compiler, driver, place, why in containers(only, every):
+        if place:
+            add(name, target, compiler, [driver], place=place, numbered=False)
+        else:
+            missing.append(f"{name} ({why})")
+    for answer in asked:
+        (missing if isinstance(answer.result(), str) else found).append(answer.result())
+    pool.shutdown()
     return found, missing
 
 
-def run_case(gen, out, check, tool, std, seed, count, broken=None):
+def run_case(gen, check, tool, std, seed, count, broken=None):
     """With `broken`, one fact is wrong on purpose and the row passes only if the program ran and found it."""
-    stem = out / f"{check}-{tool.name}-{std}-{seed}{'-' + broken if broken else ''}"
+    is_object = CHECKS[check].get("object", False)
+    stem = OUT / f"{check}-{tool.name}-{std}-{seed}{'-' + broken if broken else ''}"
     src, exe = f"{stem}.cpp", f"{stem}.exe"
     row = {"row": f"{check} {tool.name} C++{std}{' without ' + broken if broken else ''}", "check": check, "toolchain": tool.name, "std": std}
     sabotage = ["--sabotage", broken] if broken else []
@@ -163,18 +398,33 @@ def run_case(gen, out, check, tool, std, seed, count, broken=None):
                             tool.version, "--std", str(std), "--seed", str(seed), "--count", str(count), "--out", src, *sabotage])
     if code != 0:
         return {**row, "result": "failed", "detail": text.strip()}
-    row.update(json.loads(text))
+    answer = json.loads(text)
+    symbols, others = answer.pop("symbols", []), answer.pop("other_symbols", [])
+    row.update(answer)
     if row["cases"] == 0:
         return {**row, "result": "failed", "detail": "the program checks nothing"}
-    env = tool.env and {**tool.env, "PATH": tool.env.get("PATH", tool.env.get("Path", "")) + os.pathsep + os.environ["PATH"]}
-    code, text = output_of(tool.compile(src, exe, std), env=env, cwd=out)
+    # A library that refuses to answer must not pass for a right one. GCC adds names that depend on the rest of the source
+    # file, and GCC 5 and 6 have ABI tags that no rule is known for.
+    limit = CHECKS[check]["declined"]
+    if tool.compiler == "gcc" and "declined_by_gcc" in CHECKS[check]:
+        limit = CHECKS[check]["declined_by_gcc"] if float(tool.version) >= 7 else 0.25
+    if not broken and row.get("unsupported", 0) > row["cases"] * limit:
+        return {**row, "result": "failed", "detail": "the library refuses too much"}
+    result = f"{stem}.o" if is_object else exe
+    code, text = tool.compile(src, result, std, is_object)
     if code != 0:
         return {**row, "result": "failed", "detail": "does not compile: " + text.strip()[:600]}
-    code, text = output_of(tool.run(exe))
+    if is_object:
+        wrong = judge_object(result, symbols, others)
+        pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
+        code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
+    else:
+        code, text = tool.run(exe)
     if broken:
         noticed = code == 1 and "MISMATCH" in text
-        return {**row, "result": "passed" if noticed else "failed", "detail": text.strip().split("\n")[0]}
-    return {**row, "result": "passed" if code == 0 else "failed", **({"detail": text.strip()[:600]} if code else {})}
+        return {**row, "result": "passed" if noticed else "failed", "detail": text.strip().split("\n")[0]
+                if noticed else "not noticed: " + (text.strip()[:600] or "the check passes")}
+    return {**row, "result": "passed" if code == 0 else "failed", **({"detail": text.strip()[:2000]} if code else {})}
 
 
 def main():
@@ -187,28 +437,37 @@ def main():
     parser.add_argument("--gen", default=None, help="linkrule-gen; found in build*/ by default")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--all-versions", action="store_true", help="every compiler version there is an image of")
     args = parser.parse_args()
 
-    found, missing = discover()
-    found = [t for t in found if args.only in t.name]
+    OUT.mkdir(exist_ok=True)
+    found, missing = discover(args.only, args.all_versions)
+    try:
+        return check_all(args, [t for t in found if args.only in t.name], missing)
+    finally:
+        for place in {t.place for t in found if isinstance(t.place, Container)}:
+            place.close()
+
+
+def check_all(args, found, missing):
     for tool in found if args.list else []:
-        print(f"{tool.name}: {tool.target}")
+        print(f"{tool.name}: {tool.target}, {tool.compiler} {tool.version}, C++ {' '.join(map(str, tool.stds))}")
     print("not on this machine: " + (", ".join(missing) or "none"), file=sys.stderr)
     if args.list:
         return 0
-    gens = [args.gen] if args.gen else sorted(ROOT.glob("build*/**/linkrule-gen*"), key=os.path.getmtime)
+    gens = [pathlib.Path(args.gen).resolve()] if args.gen else sorted(ROOT.glob("build*/**/linkrule-gen*"), key=os.path.getmtime)
     gens = [g for g in gens if pathlib.Path(g).suffix in ("", ".exe") and pathlib.Path(g).is_file()]
     if not gens or not found:
         print("no linkrule-gen built" if not gens else "no toolchain matches", file=sys.stderr)
         return 2
-    out = ROOT / "out"
-    out.mkdir(exist_ok=True)
-    jobs = [(c, t, s, None) for c in args.check or CHECKS for t in found for s in t.stds if not args.std or s in args.std]
+    jobs = [(c, t, s, None) for c in args.check or CHECKS for t in found
+            if CHECKS[c].get("object") or not t.object_only for s in t.stds if not args.std or s in args.std]
     if args.self_test:
-        jobs = [(c, t, s, fact) for c, t, s, _ in jobs if s == 17 for fact in CHECKS[c]]
+        jobs = [(c, t, s, fact) for c, t, s, _ in jobs if s == 17
+                for fact, who in CHECKS[c]["facts"].items() if re.search(who, f"{t.target} {t.compiler}")]
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as pool:
-        cases = [pool.submit(run_case, gens[-1], out, c, t, s, args.seed, args.count, b) for c, t, s, b in jobs]
+        cases = [pool.submit(run_case, gens[-1], c, t, s, args.seed, args.count, b) for c, t, s, b in jobs]
         for case in concurrent.futures.as_completed(cases):
             row = case.result()
             failed += row["result"] != "passed"

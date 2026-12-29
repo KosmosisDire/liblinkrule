@@ -25,8 +25,7 @@ bool exists(const AbiFacts& f, const Type* type) {
 
 uint64_t round_up(uint64_t n, uint64_t align) { return (n + align - 1) / align * align; }
 
-// How many extra 4-byte offsets a Microsoft member pointer holds follows from what the class inherits.
-enum class Inheritance { Single, Multiple, Virtual, Unknown };
+} // namespace
 
 bool has_virtual_bases(const Record& r) {
     for (const Base& b : r.bases)
@@ -53,6 +52,7 @@ Inheritance inheritance_of(const Record& r) {
     return Inheritance::Single;
 }
 
+namespace {
 SizeAlign member_pointer(const AbiFacts& f, const Type& type) {
     const bool function = type.element.type->kind == TypeKind::FunctionProto;
     // Itanium C++ ABI 2.3: an offset, or an address and an adjustment.
@@ -133,7 +133,10 @@ Result<SizeAlign> Records::size_of(QualType type) {
     case TypeKind::MemberPointer: return member_pointer(f, *type.type);
     case TypeKind::Void:
     case TypeKind::FunctionProto:
-    case TypeKind::TemplateParam: break;
+    case TypeKind::TemplateParam:
+    case TypeKind::PackExpansion:
+    case TypeKind::Auto:
+    case TypeKind::DecltypeAuto: break;
     }
     return invalid("this type has no size");
 }

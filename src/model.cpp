@@ -37,6 +37,31 @@ Type wrap(TypeKind kind, QualType element, uint64_t count = 0) {
 }
 } // namespace
 
+bool same_type(QualType a, QualType b) {
+    if (a.type == b.type && a.quals == b.quals) return true;
+    if (!a.type || !b.type || a.type->kind != b.type->kind) return false;
+    const Type &s = *a.type, &t = *b.type;
+    if (s.count != t.count || s.unsized != t.unsized || s.member_of != t.member_of || s.record != t.record ||
+        s.enumeration != t.enumeration)
+        return false;
+    if (s.kind == TypeKind::Array) // qualifiers of an array are those of its elements
+        return same_type(QualType(s.element.type, s.element.quals | a.quals),
+                         QualType(t.element.type, t.element.quals | b.quals));
+    if (a.quals != b.quals || !same_type(s.element, t.element)) return false;
+    if (s.function == t.function) return true;
+    if (!s.function || !t.function) return false;
+    const FunctionType &f = *s.function, &g = *t.function;
+    return same_type(f.result, g.result) && same_parameters(f, g) && f.is_noexcept == g.is_noexcept &&
+           f.conv == g.conv && f.this_quals == g.this_quals && f.ref_qual == g.ref_qual;
+}
+
+bool same_parameters(const FunctionType& a, const FunctionType& b) {
+    if (a.variadic != b.variadic || a.params.size() != b.params.size()) return false;
+    for (size_t i = 0; i < a.params.size(); ++i)
+        if (!same_type(QualType(a.params[i].type), QualType(b.params[i].type))) return false;
+    return true;
+}
+
 struct Context::Store {
     std::map<Key, std::unique_ptr<Type>> types;
     std::map<Key, std::unique_ptr<FunctionType>> signatures;
@@ -76,6 +101,7 @@ const Type* Context::vector(QualType of, uint64_t count) { return intern(wrap(Ty
 const Type* Context::template_param(unsigned index) {
     return intern(wrap(TypeKind::TemplateParam, QualType(), index));
 }
+const Type* Context::pack_expansion(QualType of) { return intern(wrap(TypeKind::PackExpansion, of)); }
 
 const Type* Context::unsized_array(QualType of) {
     Type t = wrap(TypeKind::Array, of);
@@ -102,19 +128,16 @@ const Type* Context::enumeration(const Enum* e) {
 }
 
 const Type* Context::function(const FunctionType& f) {
-    FunctionType canonical = f;
-    // const and volatile on a parameter itself are not part of a function's type.
-    for (QualType& p : canonical.params) p.quals = QualNone;
     Key key;
-    add(key, canonical.result);
-    key.push_back(canonical.variadic);
-    key.push_back(canonical.is_noexcept);
-    key.push_back(static_cast<uint64_t>(canonical.conv));
-    key.push_back(canonical.this_quals);
-    key.push_back(static_cast<uint64_t>(canonical.ref_qual));
-    for (const QualType& p : canonical.params) add(key, p);
+    add(key, f.result);
+    key.push_back(f.variadic);
+    key.push_back(f.is_noexcept);
+    key.push_back(static_cast<uint64_t>(f.conv));
+    key.push_back(f.this_quals);
+    key.push_back(static_cast<uint64_t>(f.ref_qual));
+    for (const QualType& p : f.params) add(key, p);
     std::unique_ptr<FunctionType>& slot = store_->signatures[key];
-    if (!slot) slot.reset(new FunctionType(canonical));
+    if (!slot) slot.reset(new FunctionType(f));
     Type t = blank(TypeKind::FunctionProto);
     t.function = slot.get();
     return intern(t);

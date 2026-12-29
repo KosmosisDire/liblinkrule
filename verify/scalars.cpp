@@ -27,6 +27,7 @@ Program check_scalars(const Request& request) {
     for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k) {
         const TypeKind kind = static_cast<TypeKind>(k);
         if (kind == TypeKind::Char8 && abi.target.cxx_std < 20) continue;
+        if ((kind == TypeKind::Int128 || kind == TypeKind::UInt128) && !has_int128(abi.target)) continue;
         // Extensions that not every compiler accepts in C++ on every target; checked with the records that use them.
         if (kind == TypeKind::Float16 || kind == TypeKind::Float128) continue;
         const Type* scalar = context.scalar(kind);

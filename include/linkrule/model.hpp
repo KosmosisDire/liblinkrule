@@ -43,9 +43,13 @@ enum class TypeKind {
     Record,        // record
     Enum,          // enumeration
     TemplateParam, // count is the index; only inside Function::pattern, for mangling
+    PackExpansion, // element: `Box<Ts>...`, as a parameter or a template argument; only inside Function::pattern
+    Auto,          // a deduced result, `auto` or `auto*`; only inside Function::pattern
+    DecltypeAuto,  // the same for `decltype(auto)`
 };
 
-// Interned by Context: two equal types are the same pointer.
+// Interned by Context: a type written the same way twice is the same pointer. Two pointers can still be one type, since
+// function types keep the qualifiers written on their parameters: compare with same_type().
 struct Type {
     TypeKind kind;
     QualType element;
@@ -62,6 +66,8 @@ enum class RefQual { None, LValue, RValue };
 
 struct FunctionType {
     QualType result;
+    // As written: Microsoft names tell `int* const` from `int*`, although it is the same function type. A parameter
+    // written as an array is `T* const` here, one written as a function is a pointer to it.
     std::vector<QualType> params;
     bool variadic = false;
     bool is_noexcept = false;
@@ -70,21 +76,35 @@ struct FunctionType {
     RefQual ref_qual = RefQual::None;
 };
 
+enum class Tag { Struct, Class, Union };
+
 struct TemplateArg {
-    enum Kind { TypeArg, Integral, FunctionAddress, VariableAddress, NullPointer, Template, Pack };
+    enum Kind {
+        TypeArg, Integral, FunctionAddress, VariableAddress, NullPointer, Template, Pack,
+        ParamValue, // the value of the function template's own parameter `value`: N in Array<T, N>; only in a pattern
+    };
     Kind kind = TypeArg;
-    QualType type;      // TypeArg: the type. Integral: the type of the value
-    int64_t value = 0;  // Integral; an unsigned value is stored with the same bits
+    // TypeArg: the type. A value: the type of the template's parameter, so a reference for `template <int& R>`.
+    // Pack: null for a pack of types or templates, else the type of its values (it matters when the pack is empty).
+    QualType type;
+    bool deduced_type = false; // a value whose parameter is `auto` or has a type that depends on other parameters
+    // Integral: a value that `type` can have. One above the highest int64_t is stored with the same bits.
+    // ParamValue: the index.
+    int64_t value = 0;
     const Function* function = nullptr;
     const Variable* variable = nullptr;
     std::string name; // Template: the template's name, in `scope`
     const struct Scope* scope = nullptr;
+    Tag tag = Tag::Struct; // Template: what it was declared as
+    std::vector<std::string> abi_tags; // Template
     std::vector<TemplateArg> pack;
 };
 
 enum class ScopeKind { Namespace, InlineNamespace, Record, Enum, Function };
 
 // Where a name lives. A null scope is the global namespace. An empty namespace name is an anonymous namespace.
+// In a function: declared directly in its outermost block, and the first of its name there. The names of others hold a
+// number that only the compiler knows.
 struct Scope {
     ScopeKind kind = ScopeKind::Namespace;
     const Scope* parent = nullptr;
@@ -92,6 +112,7 @@ struct Scope {
     const Record* record = nullptr;  // ScopeKind::Record
     const Enum* enumeration = nullptr;
     const Function* function = nullptr;
+    std::vector<std::string> abi_tags; // of an inline namespace, such as std::__cxx11
 };
 
 enum class Access { Public, Protected, Private };
@@ -105,6 +126,8 @@ enum class Operator {
 
 enum class FunctionKind { Free, Method, StaticMethod, Constructor, Destructor, Conversion, Literal };
 
+// Names are those of functions and variables with external linkage. One that is `static`, or a constant in a namespace that
+// is not `extern`, has another symbol, which no other file can use.
 struct Function {
     std::string name; // Literal: the suffix. Empty for constructors, destructors, conversions and operators
     const Scope* scope = nullptr;
@@ -119,7 +142,14 @@ struct Function {
     bool is_inline = false;
     bool is_template = false; // a specialization: template_args and pattern are set
     std::vector<TemplateArg> template_args;
-    const FunctionType* pattern = nullptr; // the signature as the template declares it, with TemplateParam types
+    // The signature as the template declares it, with TemplateParam types. Null when the model cannot express it (an
+    // array bound or decltype that depends on a parameter, constraints...): then only link_name gives a symbol, or a
+    // Microsoft target, whose names contain nothing of it but a deduced result.
+    // Not only for templates: with deduced_result it has the result as it is written.
+    const FunctionType* pattern = nullptr;
+    // The result is declared with auto or decltype(auto) and nothing after it says the type. `type` has the real one.
+    bool deduced_result = false;
+    std::vector<std::string> abi_tags; // [[gnu::abi_tag]] on the declaration itself, never the ones its type implies
     std::string link_name; // an asm label, or the exact symbol when a front end already knows it
 };
 
@@ -130,6 +160,7 @@ struct Variable {
     bool extern_c = false;
     Access access = Access::Public;
     bool is_thread_local = false;
+    std::vector<std::string> abi_tags;
     std::string link_name;
 };
 
@@ -157,8 +188,6 @@ enum class Special {
     Deleted,      // = delete
 };
 
-enum class Tag { Struct, Class, Union };
-
 struct Record {
     std::string name; // empty for an unnamed record
     const Scope* scope = nullptr;
@@ -166,6 +195,7 @@ struct Record {
     bool complete = false;
     bool is_template = false;
     std::vector<TemplateArg> template_args;
+    std::vector<std::string> abi_tags;
 
     std::vector<Base> bases;
     std::vector<Field> fields;
@@ -192,7 +222,15 @@ struct Enum {
     const Scope* scope = nullptr;
     bool scoped = false;
     QualType underlying; // always filled in: the front end knows it
+    std::vector<std::string> abi_tags;
 };
+
+// Whether two types are one type in C++. Classes and enumerations are the same only if they are the same object.
+// Conventions and noexcept are compared as written, although some targets and standards give them no meaning.
+bool same_type(QualType a, QualType b);
+// Whether two functions take the same parameters, which is what overloading and overriding look at: qualifiers of a
+// parameter itself do not count, also not in the function types it refers to [dcl.fct].
+bool same_parameters(const FunctionType& a, const FunctionType& b);
 
 // Owns everything a description points to. Not thread safe while being built; read-only afterwards.
 class Context {
@@ -215,6 +253,7 @@ public:
     const Type* record(const Record* r);
     const Type* enumeration(const Enum* e);
     const Type* template_param(unsigned index);
+    const Type* pack_expansion(QualType of);
 
     // Declarations are filled in by the caller after they are made, so that they can refer to each other.
     Record* new_record();

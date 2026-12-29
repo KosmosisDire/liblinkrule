@@ -37,13 +37,18 @@ static const char* const lr_trait_names[] = {
     "move_constructible", "trivially_move_constructible", "copy_assignable", "trivially_copy_assignable",
     "move_assignable", "trivially_move_assignable"};
 // The built-ins behind <type_traits>: thousands of classes through the templates themselves would take most of a minute.
-#if defined(__GNUC__) && !defined(__clang__)
+// Older compilers do not have them all.
+#if defined(__clang__) ? __clang_major__ < 16 : defined(__GNUC__)
 #include <type_traits>
 #define LR_DESTRUCTIBLE(T) std::is_destructible<T>::value
 #define LR_TRIVIALLY_DESTRUCTIBLE(T) std::is_trivially_destructible<T>::value
 #else
 #define LR_DESTRUCTIBLE(T) __is_destructible(T)
 #define LR_TRIVIALLY_DESTRUCTIBLE(T) __is_trivially_destructible(T)
+#endif
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 8
+#define __is_constructible(...) std::is_constructible<__VA_ARGS__>::value
+#define __is_assignable(...) std::is_assignable<__VA_ARGS__>::value
 #endif
 template <class T> constexpr unsigned lr_traits() {
     return __is_empty(T) << 0 | __is_polymorphic(T) << 1 | __is_abstract(T) << 2 | __is_standard_layout(T) << 3 |
@@ -62,6 +67,49 @@ static void lr_same_traits(const char* what, unsigned library, unsigned compiler
         }
 }
 )";
+
+// Pairs of parameter types that are written differently: the same function or not? Asked twice, of the function types and
+// of a pure virtual function that the other one overrides or leaves abstract.
+void check_same_parameters(const Abi& abi, Context& context, Program& program, std::string& definitions, std::string& calls) {
+    const auto pointer_to = [&](std::vector<QualType> params, bool variadic = false) {
+        FunctionType f;
+        f.result = context.scalar(TypeKind::Void);
+        f.params = params;
+        f.variadic = variadic;
+        return QualType(context.pointer(context.function(f)));
+    };
+    const auto with = [](QualType t, unsigned quals) { return QualType(t.type, t.quals | quals); };
+    const QualType integer = context.scalar(TypeKind::Int), constant = with(integer, QualConst);
+    const QualType address = context.pointer(integer), by_value = pointer_to({integer});
+    const std::vector<QualType> types = {
+        integer, constant, with(integer, QualVolatile), address, with(address, QualConst), with(address, QualRestrict),
+        context.pointer(constant), by_value, with(by_value, QualConst), pointer_to({constant}),
+        pointer_to({integer}, true), pointer_to({integer, integer}), pointer_to({address}),
+        pointer_to({with(address, QualConst | QualVolatile)}), pointer_to({context.pointer(constant)}),
+        pointer_to({by_value}), pointer_to({with(pointer_to({constant}), QualConst)}),
+        context.pointer(context.array(integer, 2)), context.pointer(context.array(constant, 2)),
+        context.pointer(with(context.array(integer, 2), QualConst)), context.pointer(context.array(integer, 3)),
+        context.lvalue_ref(by_value), context.lvalue_ref(pointer_to({constant})), context.rvalue_ref(by_value)};
+    definitions += "template <class A, class B> struct LrSame { static const int value = 0; };\n"
+                   "template <class A> struct LrSame<A, A> { static const int value = 1; };\n"
+                   "template <class A> struct LrPure { virtual void f(A) = 0; };\n"
+                   "template <class A, class B> struct LrOverride : LrPure<A> { virtual void f(B) {} };\n";
+    for (QualType a : types)
+        for (QualType b : types) {
+            FunctionType f, g;
+            f.params.push_back(a);
+            g.params.push_back(b);
+            const std::string same = std::to_string(same_parameters(f, g)), pair = spell(a) + ", " + spell(b);
+            calls += "    lr_equal(\"overrides: " + pair + "\", " + same + ", !__is_abstract(LrOverride<" + pair + ">));\n";
+            ++program.cases;
+            // For MSVC a function type with __restrict on a parameter is another template argument, although the
+            // function overrides the one without it.
+            if (abi.target.compiler == Compiler::Msvc && (a.quals ^ b.quals) & QualRestrict) continue;
+            calls += "    lr_equal(\"same parameter: " + pair + "\", " + same + ", LrSame<void(" + spell(a) + "), void(" +
+                     spell(b) + ")>::value);\n";
+            ++program.cases;
+        }
+}
 } // namespace
 
 Program check_records(const Request& request) {
@@ -135,6 +183,7 @@ Program check_records(const Request& request) {
             if (size >= 8 && size <= 64) type(context.vector(context.scalar(k), count));
         }
 
+    check_same_parameters(abi, context, program, definitions, calls);
     program.source = prelude() + kHelpers + definitions + "\nint main() {\n" + calls + "    return lr_failures != 0;\n}\n";
     return program;
 }
