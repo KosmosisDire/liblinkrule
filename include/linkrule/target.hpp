@@ -38,6 +38,9 @@ struct SizeAlign {
     uint64_t align;
 };
 
+// When a union whose members are all const can be default constructed.
+enum class ConstUnion { Always, WithInitializer, Never };
+
 struct AbiFacts {
     CxxAbi cxx_abi;
     unsigned pointer_size;
@@ -49,6 +52,23 @@ struct AbiFacts {
     FloatFormat long_double_format;
     SizeAlign long_double;
     bool has_int128;
+    bool has_complex; // _Complex in C++
+    bool gnu_vectors; // __attribute__((vector_size)); without it only the __m64 to __m512 types exist
+    unsigned max_vector_align; // 0 for no limit
+    unsigned max_register_class; // Microsoft: a class up to this size travels by value even if it has a destructor
+    // Plain data for the purpose of layout (RecordTraits::abi_pod), Itanium only:
+    bool pod_is_cxx11;                    // trivial and standard-layout, instead of the C++03 rule
+    bool pod_allows_defaulted_ctors;      // a constructor that is = default or = delete keeps it
+    bool pod_allows_defaulted_members;    // the same for assignments and the destructor
+    bool pod_allows_user_move_assign;     // a hand-written move assignment keeps it
+    bool pod_allows_field_initializers;
+    // Trivially copyable: whether deleted operations are left out and one must be left (CWG1734). Otherwise a deleted one
+    // counts as what it would have done.
+    bool copyable_ignores_deleted;
+    // A class whose part has a move that needs code is not trivial, even where its own move is deleted or was never
+    // declared; the same for a deleted copy. Decides how it is passed, too.
+    bool unusable_copies_count;
+    ConstUnion const_union;
 };
 
 Result<AbiFacts> facts_for(const Target& target);

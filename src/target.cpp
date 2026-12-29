@@ -100,6 +100,23 @@ Result<AbiFacts> facts_for(const Target& t) {
         f.long_double = SizeAlign{16, 16};
     }
     f.has_int128 = (bits64 || t.arch == Arch::Wasm32) && t.compiler != Compiler::Msvc;
+    f.has_complex = t.compiler != Compiler::Msvc;
+    f.gnu_vectors = t.compiler != Compiler::Msvc;
+    f.max_vector_align = arm ? 16 : 0;
+    f.max_register_class = t.arch == Arch::AArch64 ? 16 : 8;
+
+    const bool gcc = t.compiler == Compiler::Gcc;
+    // Clang follows GCC here since 16, but Apple's targets kept the older rule.
+    const bool clang_like_gcc = t.compiler == Compiler::Clang && t.compiler_major >= 16 && !apple;
+    f.pod_is_cxx11 = (apple && t.arch == Arch::AArch64) || t.arch == Arch::Wasm32;
+    f.pod_allows_defaulted_ctors = (gcc && t.cxx_std < 20) || clang_like_gcc;
+    f.pod_allows_defaulted_members = gcc || clang_like_gcc;
+    f.pod_allows_user_move_assign = gcc || clang_like_gcc;
+    f.pod_allows_field_initializers = gcc && t.compiler_major < 12 && t.cxx_std >= 14; // GCC 12: -fabi-version=17
+    f.copyable_ignores_deleted = t.compiler == Compiler::Msvc;
+    f.unusable_copies_count = gcc;
+    f.const_union = gcc ? ConstUnion::WithInitializer
+                        : t.compiler == Compiler::Msvc ? ConstUnion::Always : ConstUnion::Never;
     return f;
 }
 

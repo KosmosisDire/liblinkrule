@@ -140,7 +140,8 @@ struct Field {
     bool is_bitfield = false;
     unsigned bit_width = 0;
     unsigned align = 0; // alignas, 0 for none
-    bool no_unique_address = false;
+    bool no_unique_address = false; // the attribute the compiler acts on: [[msvc::no_unique_address]] for Microsoft
+    bool has_initializer = false;   // = value or {value} where it is declared
 };
 
 struct Base {
@@ -168,7 +169,8 @@ struct Record {
 
     std::vector<Base> bases;
     std::vector<Field> fields;
-    std::vector<const Function*> methods; // in declaration order: the vtable order comes from it
+    // In declaration order: the vtable order comes from it. A virtual destructor is listed too.
+    std::vector<const Function*> methods;
 
     Special default_ctor = Special::Implicit;
     Special copy_ctor = Special::Implicit;

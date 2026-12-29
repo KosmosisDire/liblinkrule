@@ -41,6 +41,29 @@ struct RecordLayout {
 
 Result<RecordLayout> record_layout(const Abi& abi, const Record& record);
 
+// ---- Class traits -------------------------------------------------------------------------------------------
+
+struct RecordTraits {
+    struct Member {
+        enum State { Absent, Deleted, Usable }; // Absent: not declared, so a move falls back to the copy
+        State state = Absent;
+        bool trivial = false; // needs no code; when it is not Usable: whether it would have needed none
+    };
+    Member default_ctor, copy_ctor, move_ctor, copy_assign, move_assign, dtor;
+    bool empty = false;              // std::is_empty
+    bool polymorphic = false;        // has or inherits a virtual function
+    bool dynamic = false;            // polymorphic, or has virtual bases
+    bool abstract = false;
+    bool standard_layout = false;    // std::is_standard_layout
+    bool trivially_copyable = false; // std::is_trivially_copyable, as this compiler answers it
+    // The older, stricter idea of plain data that the binary interface kept. Itanium: "POD for the purpose of layout",
+    // whose tail padding is never reused. Microsoft: may be returned in a register.
+    bool abi_pod = false;
+    bool trivial_for_calls = false;  // passed like a C struct: in registers or copied by its bytes, never by address
+};
+
+Result<RecordTraits> record_traits(const Abi& abi, const Record& record);
+
 // ---- Calls --------------------------------------------------------------------------------------------------
 
 enum class RegClass { Int, Float }; // Int: general purpose. Float: xmm, v, d...
