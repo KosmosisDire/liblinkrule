@@ -1,6 +1,6 @@
 """Checks the rules against every real compiler this machine can reach.
 
-    python verify/run.py                         every check, every toolchain found, every standard
+    python verify/run.py                         every check, every toolchain found, every standard (Docker: one)
     python verify/run.py --only linux --check scalars --std 17
     python verify/run.py --self-test             breaks one fact at a time: every check must notice
     python verify/run.py --list                  the toolchains found here, and the ones that are missing
@@ -25,17 +25,19 @@ import shutil
 import subprocess
 import sys
 import threading
+import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
 # Linux compilers in Docker images, each pinned by the digest of one processor: a tag, or the digest of a whole tag, gives
 # whichever processor was downloaded last.
 IMAGES = json.loads((ROOT / "verify" / "images.json").read_text())
-# The ones a run uses without --all-versions: the oldest and the newest.
+# The ones a run uses without --all-versions: the oldest and the newest, and GCC for arm64. Clang under emulation takes
+# minutes for one program, and CI has a real arm64 machine.
 FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64"), ("silkeh/clang:22", "amd64"),
-              ("gcc:16", "arm64"), ("silkeh/clang:22", "arm64")}
+              ("gcc:16", "arm64")}
 # Every check: the facts it must notice being wrong (--self-test), each with the targets and compilers it matters to as
-# a pattern for "x86_64-linux-gnu gcc"; whether an object file is enough to judge the check; and the largest part of its
+# a pattern for "x86_64-linux-gnu gcc 12.5"; whether an object file is enough to judge the check; and the largest part of its
 # cases that the library may decline, which is just above what it does, so that it cannot decline more unnoticed.
 ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
 CHECKS = {
@@ -54,10 +56,10 @@ CHECKS = {
                          "anonymous_names_marked"], ITANIUM),
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "windows_entry_points": "",
-        "member_pointers_ask_offsets": "msvc msvc$", # breaking it for Clang only makes the library refuse more
+        "member_pointers_ask_offsets": "msvc msvc ", # breaking it for Clang only makes the library refuse more
         "volatile_constants_marked": " gcc",
         "convs_in_names": "^x86_64-(?!windows-msvc)",
-        "win64_is_default_conv": "^x86_64-(?!windows-msvc).*clang",
+        "win64_is_default_conv": "^x86_64-(?!windows-msvc).*clang (?!7[.])",  # Clang 7 writes no convention
         "default_conv_unclear": "^x86_64-.* gcc",
         "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
     }},
@@ -97,7 +99,8 @@ class Elsewhere(Here):
     """A Linux system with paths of its own. Programs stay inside it: writing a large one to out/ is slow from there."""
 
     def program(self, file):
-        return f"/tmp/linkrule-{pathlib.Path(file).name}"
+        folder = zlib.crc32(str(pathlib.Path(file).resolve().parent).encode())  # other clones run the same case in the same WSL
+        return f"/tmp/linkrule-{folder:08x}-{pathlib.Path(file).name}"
 
     def run(self, exe):
         return self.execute(["sh", "-c", '"$0"; code=$?; rm -f "$0"; exit $code', self.program(exe)])
@@ -182,8 +185,14 @@ class Toolchain:
         return self.place.run(exe)
 
 
-def gnu_compile(driver, *extra):
-    return lambda src, out, std, obj: [*driver, f"-std=gnu++{std}", "-w", *(["-c"] if obj else extra), src, "-o", out]
+def instructions(target):
+    """Named, because distributions build their compilers with other defaults, and AVX changes the code of a call."""
+    return ["-march=x86-64"] if target.startswith("x86_64") else []
+
+
+def gnu_compile(target, driver, *extra):
+    return lambda src, out, std, obj: [*driver, *instructions(target), f"-std=gnu++{std}", "-w",
+                                       *(["-c"] if obj else extra), src, "-o", out]
 
 
 def cl_compile(cl):
@@ -337,13 +346,13 @@ def discover(only="", every=False):
     pool = concurrent.futures.ThreadPoolExecutor(8)
 
     def ask(name, target, compiler, driver, extra=(), place=here, env=None, object_only=False, numbered=True):
+        if compiler == "gcc":  # else GCC also defines the names that older versions gave, as aliases
+            driver = [*driver, "-fabi-compat-version=0"]
         version = gnu_version(driver, place, target.split("-")[0])
         if not version:
             return name
-        if compiler == "gcc":  # else it also defines the names that older versions gave, as aliases
-            driver = [*driver, "-fabi-compat-version=0"]
         return Toolchain(name + (f"-{version.split('.')[0]}" if numbered else ""), target, compiler, version,
-                         standards(compiler, version), gnu_compile(driver, *extra), place, env, object_only)
+                         standards(compiler, version), gnu_compile(target, driver, *extra), place, env, object_only)
 
     def add(*args, **kw):
         asked.append(pool.submit(ask, *args, **kw))
@@ -449,6 +458,14 @@ def main():
             place.close()
 
 
+def chosen_standards(args, tool):
+    if args.std:
+        return [s for s in tool.stds if s in args.std]
+    if isinstance(tool.place, Container) and not args.all_versions:  # one is enough for a run that should not take long
+        return [max(s for s in tool.stds if s <= 17)]
+    return tool.stds
+
+
 def check_all(args, found, missing):
     for tool in found if args.list else []:
         print(f"{tool.name}: {tool.target}, {tool.compiler} {tool.version}, C++ {' '.join(map(str, tool.stds))}")
@@ -461,10 +478,10 @@ def check_all(args, found, missing):
         print("no linkrule-gen built" if not gens else "no toolchain matches", file=sys.stderr)
         return 2
     jobs = [(c, t, s, None) for c in args.check or CHECKS for t in found
-            if CHECKS[c].get("object") or not t.object_only for s in t.stds if not args.std or s in args.std]
+            if CHECKS[c].get("object") or not t.object_only for s in chosen_standards(args, t)]
     if args.self_test:
         jobs = [(c, t, s, fact) for c, t, s, _ in jobs if s == 17
-                for fact, who in CHECKS[c]["facts"].items() if re.search(who, f"{t.target} {t.compiler}")]
+                for fact, who in CHECKS[c]["facts"].items() if re.search(who, f"{t.target} {t.compiler} {t.version}")]
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as pool:
         cases = [pool.submit(run_case, gens[-1], c, t, s, args.seed, args.count, b) for c, t, s, b in jobs]

@@ -100,8 +100,12 @@ void check_same_parameters(const Abi& abi, Context& context, Program& program, s
             f.params.push_back(a);
             g.params.push_back(b);
             const std::string same = std::to_string(same_parameters(f, g)), pair = spell(a) + ", " + spell(b);
-            calls += "    lr_equal(\"overrides: " + pair + "\", " + same + ", !__is_abstract(LrOverride<" + pair + ">));\n";
-            ++program.cases;
+            // GCC before 10 forgets to drop __restrict from a parameter whose type is a template argument, as it is here.
+            // Written out, the function overrides in every version.
+            if (abi.target.compiler != Compiler::Gcc || abi.target.compiler_major >= 10 || !((a.quals ^ b.quals) & QualRestrict)) {
+                calls += "    lr_equal(\"overrides: " + pair + "\", " + same + ", !__is_abstract(LrOverride<" + pair + ">));\n";
+                ++program.cases;
+            }
             // For MSVC a function type with __restrict on a parameter is another template argument, although the
             // function overrides the one without it.
             if (abi.target.compiler == Compiler::Msvc && (a.quals ^ b.quals) & QualRestrict) continue;

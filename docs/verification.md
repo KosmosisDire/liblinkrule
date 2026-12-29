@@ -30,8 +30,9 @@ Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`.
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
 and from Docker images, and all go through one `Toolchain` and the place it runs in, so a check never knows the difference.
 
-- `run.py` uses the oldest and the newest GCC and Clang images that were downloaded before, and never downloads.
-- `run.py --all-versions` uses every image of `verify/images.json`: GCC from 5 and Clang from 7, for x64 and arm64, and
+- `run.py` uses the oldest and the newest GCC and Clang image for x64 and the newest GCC for arm64, each with one
+  standard unless `--std` names others. It never downloads: an image that is not here is listed as missing.
+- `run.py --all-versions` uses every standard of every image of `verify/images.json`: GCC from 5 and Clang from 7, for x64 and arm64, and
   downloads what is not here, about 45 GB in all. Narrow it with `--only docker-linux-x64-gcc`, `--check` and `--std`.
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that

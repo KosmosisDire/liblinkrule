@@ -1,11 +1,13 @@
 cmake_minimum_required(VERSION 3.15)
-project(linkrule LANGUAGES CXX)
-
-if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(top_level ON)
+  # Without optimization, linkrule-gen takes longer than the compilers it checks. Before project(), which picks Debug on Windows.
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel")
 else()
   set(top_level OFF)
 endif()
+project(linkrule LANGUAGES CXX)
+
 option(LINKRULE_BUILD_VERIFY "Build the generator that checks the rules against real compilers" ${top_level})
 
 add_library(linkrule
