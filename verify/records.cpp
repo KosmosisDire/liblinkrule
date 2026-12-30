@@ -493,8 +493,10 @@ Program check_records(const Request& request) {
             equal("offset of " + n + "::" + f.name, layout->field_bit_offsets[i] / 8,
                   "__builtin_offsetof(" + n + ", " + f.name + ")");
         }
-        // cl lets no field follow a class with an array without elements.
-        if (!traits->abstract && !(abi.target.compiler == Compiler::Msvc && holds_empty_array(*r)))
+        // C++ lets no field follow a class that ends in `T x[]`, which GCC 15 insists on; cl allows none after `T x[0]` either.
+        const bool ends = holds_empty_array(*r, abi.target.compiler != Compiler::Msvc);
+        if (!traits->abstract && ends) ++program.unasked;
+        else if (!traits->abstract)
             equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
         if (!r->bases.empty()) { // Microsoft's depends on the bases
             if (const Result<SizeAlign> pointer = layout_of(abi, context.member_pointer(r, context.function(method))))

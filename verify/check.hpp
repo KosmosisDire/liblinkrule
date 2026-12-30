@@ -41,6 +41,7 @@ struct Program {
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
     std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
+    unsigned unasked = 0;     // questions left out because C++ has no way to ask them about that class
     unsigned miscompiled = 0; // things not asked because this compiler is known to emit broken code for the question
     // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
     // which it has to accept.
@@ -101,6 +102,11 @@ std::string declaration_prelude();
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
+// Whether the compiler allows a class below this one. None does below one with `T x[]` (of GCC 15 nobody has seen it), nor cl below one
+// with `T x[0]`. An abstract class can only be made as part of another, so a check leaves such a one out and counts it as `unasked`.
+bool can_be_base(const linkrule::Abi& abi, const linkrule::Record& record);
+// C++ that needs all tables of the class: a function that makes one, or for an abstract class a class below it.
+std::string making(const linkrule::Record& record, bool abstract);
 // Clang for Windows makes broken virtual tables for a class with a deleted function, or a base with one.
 bool has_broken_tables(const linkrule::Abi& abi, const linkrule::Record& record);
 

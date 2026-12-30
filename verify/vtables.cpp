@@ -26,6 +26,14 @@ bool can_be_built(const Abi& abi, const Record& r) {
     return t && t->dynamic && t->default_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
 }
 
+bool can_be_base(const Abi& abi, const Record& r) { return !holds_empty_array(r, abi.target.compiler != Compiler::Msvc); }
+
+std::string making(const Record& r, bool abstract) {
+    const std::string use = "LrUse" + r.name;
+    if (abstract) return "struct " + use + " final : " + r.name + " { " + use + "(); };\n" + use + "::" + use + "() {}\n";
+    return "void lr_make_" + r.name + "(void* p) { new (LrPlace{p}) " + r.name + "; }\n";
+}
+
 bool has_broken_tables(const Abi& abi, const Record& r) {
     if (abi.facts.cxx_abi != CxxAbi::Microsoft || abi.target.compiler != Compiler::Clang) return false;
     for (const Function* f : r.methods)
@@ -163,13 +171,12 @@ Program check_tables(const Request& request) {
         if (!traits || !traits->dynamic) continue;
         const bool kept = r->bases.empty() && r->dtor == Special::Deleted && has_virtual_dtor(*r);
         const bool abstract = traits->abstract;
-        // An abstract class is asked for by one that derives from it, and cl lets no class with an array without elements be a base.
-        const bool derives = !abstract || request.real.target.compiler != Compiler::Msvc || !holds_empty_array(*r);
-        const bool asked = (kept || can_be_built(request.real, *r)) && request.asks(question++) && derives;
+        const bool built = kept || can_be_built(request.real, *r), made = built && (!abstract || can_be_base(request.real, *r));
+        program.unasked += built && !made;
+        const bool asked = made && request.asks(question++);
         tables.add(*r, abstract, asked);
         if (!asked) continue; // a destructor of another class may still need its tables
-        if (abstract) uses += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
-        else uses += "void lr_make_" + r->name + "(void* p) { new (LrPlace{p}) " + r->name + "; }\n";
+        uses += making(*r, abstract);
     }
     program.source += uses;
     return program;

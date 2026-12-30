@@ -818,8 +818,9 @@ struct A { int n; int x[]; };     // Clang for Windows passes its address, cl th
 struct B { float n; int x[0]; };  // on x86-64 Linux GCC passes it in edi, Clang in xmm0
 ```
 
-The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. cl lets no
-field follow such a class, so there its data size cannot be asked.
+The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. C++ lets no
+field follow a class with `T x[]` (GCC 15 insists on it), and cl none after one with `T x[0]` either, so there its data size is not
+asked; `unasked` in a row counts them.
 
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so
 writing one destroys the other. The library declines these classes. With every version: an ordinary field after such an empty

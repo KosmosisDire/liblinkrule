@@ -246,8 +246,8 @@ int main(int argc, char** argv) {
     std::string declined;
     for (const auto& reason : program.declined)
         declined += (declined.empty() ? "\"" : ",\"") + reason.first + "\":" + std::to_string(reason.second);
-    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"declined\":{%s}%s", program.cases,
-                program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled, declined.c_str(),
+    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"unasked\":%u,\"declined\":{%s}%s", program.cases,
+                program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled, program.unasked, declined.c_str(),
                 same ? ",\"same\":true" : "");
     if (program.planned)
         std::printf(",\"planned\":%llu,\"uncompared\":%llu", static_cast<unsigned long long>(program.planned),
