@@ -169,7 +169,7 @@ struct LrCall {
     void* (*said)(void* function, void* self); // LrValue: takes and returns a class by value
 };
 struct LrClass { int first, count; }; // in lr_calls
-struct LrBase { int of; void* (*to)(void*); }; // in lr_classes
+struct LrBase { int of; void* (*to)(void*); int last, lasts; }; // in lr_classes; in lr_finals
 struct LrWord { int kind; long long value; int way, result_way; }; // 0 a number, 1 type info, 2 a function or destructor, 3 nobody's
 struct LrTable { long long vptr; int first, count, point; bool numbers32; }; // in lr_words; the last for a vbtable
 #if !defined(_WIN32) || defined(__GNUC__)
@@ -200,6 +200,8 @@ extern const int lr_insides[]; // the owners of functions that are in an object
 extern const LrCall lr_calls[];
 extern const LrClass lr_classes[];
 extern const LrBase lr_bases[];
+extern const LrFinal lr_finals[];
+extern const int lr_lost_slot; // Request::mistake: how far the library's slot is off where cl's own is lost
 extern const LrWord lr_words[];
 extern const LrTable lr_tables[];
 extern const long long lr_vtordisps[];
@@ -432,8 +434,13 @@ static void lr_check(const LrObject& o) {
                 lr_step_now = "as the library says";
                 lr_make(o);
                 lr_log.count = 0;
-                void* const got = lr_call_as_said(call, q);
-                if (lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
+                LrCall said = call;
+                said.slot += lr_lost_slot;
+                void* const got = lr_call_as_said(said, q);
+                bool right = false; // C++'s call says nothing here
+                for (int i = base.last; i < base.last + base.lasts; ++i)
+                    right |= lr_finals[i].asked == call.function && lr_is_final(lr_finals[i], lr_log, lr_place);
+                if (right && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
                 else ++lr_failures, printf("MISMATCH %s, %s: crashed or ran another function as C++ calls it\n", o.name, call.what);
                 continue;
             }
@@ -486,7 +493,7 @@ int64_t point_of(const Vtable& t, int64_t pointer) { return -t.entries.front().o
 // Writes the program's data: what the library says about each class, once, and the objects to try it on.
 class Calls {
 public:
-    Calls(const Abi& abi, const Abi& real, Program& program) : abi_(abi), real_(real), program_(program) { way(PointerWay()); }
+    Calls(const Request& request, Program& program) : abi_(request.abi), real_(request.real), mistake_(request.mistake), program_(program) { way(PointerWay()); }
 
     std::string body(const Function& f) {
         const int id = static_cast<int>(ids_.size());
@@ -548,7 +555,16 @@ public:
             if (c < 0) continue;
             ++found;
             program_.cases += 2 * counts_[c];
-            bases += "    {" + std::to_string(c) + ", " + conversion(r, base) + "},\n";
+            const int last = finals_;
+            const size_t at = static_cast<size_t>(&node - all.nodes.data());
+            for (size_t n = 0; n < all.nodes.size(); ++n)
+                for (const Function* f : all.nodes[n].record->methods)
+                    if ((n == at || all.contains(at, n)) && f->is_virtual && !f->is_deleted && f->type->result.type->kind == TypeKind::Pointer) {
+                        finals_text_ += "    " + final_of(all, n, *f, real_.facts.overriders_compare_classes, [this](const Function& g) { return ids_.at(&g); },
+                                                          [&](const Record& to) { return conversion(r, to); }) + ",\n";
+                        ++finals_;
+                    }
+            bases += "    {" + std::to_string(c) + ", " + conversion(r, base) + ", " + std::to_string(last) + ", " + std::to_string(finals_ - last) + "},\n";
         }
         if (!found) return;
         for (const VtorDisp& v : tables->vtordisps) vtordisps += std::to_string(v.offset) + ", ";
@@ -613,6 +629,7 @@ public:
                "void* const lr_value_stubs[16] = {" + (value_.empty() ? "" : "LR_VALUES_4(" + value_ + ", 0), LR_VALUES_4(" + value_ + ", 4), LR_VALUES_4(" + value_ + ", 8), LR_VALUES_4(" + value_ + ", 12)") + "};\n" +
                ways_.table() + table("LrCall", "lr_calls", calls_text_, "{}") +
                table("LrClass", "lr_classes", classes_text_, "{}") + table("LrBase", "lr_bases", bases_text_, "{}") +
+               table("LrFinal", "lr_finals", finals_text_, "{}") + "const int lr_lost_slot = " + (mistake_ == "lost_slot" ? "-8" : "0") + ";\n" +
                table("LrWord", "lr_words", words_text_, "{}") + table("LrTable", "lr_tables", tables_text_, "{}") +
                table("long long", "lr_vtordisps", vtordisps_text_, "0") + table("LrFunction", "lr_functions", functions_, "{}") +
                table("int", "lr_insides", insides_text_, "0") +
@@ -625,6 +642,7 @@ public:
 private:
     static const int kSlots = 512, kWords = 4096, kSize = 65536, kBuilts = 1024;
     const Abi &abi_, &real_;
+    const std::string mistake_;
     Program& program_;
     std::map<const Function*, int> ids_;
     std::map<const Record*, int> constructors_;
@@ -634,8 +652,8 @@ private:
     std::map<const Record*, int> known_; // in lr_classes; -1 for one with nothing to call
     std::vector<unsigned> counts_;
     Ways ways_;
-    int calls_ = 0, bases_ = 0, words_ = 0, tables_ = 0, vtordisps_ = 0, objects_count_ = 0, parts_ = 0, builts_ = 0, insides_ = 0;
-    std::string value_, code_, functions_, calls_text_, classes_text_, bases_text_, words_text_, tables_text_, vtordisps_text_, objects_, parts_text_, builts_text_, insides_text_;
+    int calls_ = 0, bases_ = 0, words_ = 0, tables_ = 0, vtordisps_ = 0, objects_count_ = 0, parts_ = 0, builts_ = 0, insides_ = 0, finals_ = 0;
+    std::string value_, code_, functions_, calls_text_, classes_text_, bases_text_, words_text_, tables_text_, vtordisps_text_, objects_, parts_text_, builts_text_, insides_text_, finals_text_;
 
     std::string conversion(const Record& r, const Record& base) {
         const std::string name = "lr_to_" + r.name + "_" + base.name;
@@ -756,7 +774,7 @@ Program check_vtables(const Request& request) {
     if (request.part == 0) program.unsupported = generator.unsupported();
     std::string classes;
     for (const Enum* e : generator.enums()) classes += define(*e);
-    Calls calls(request.abi, request.real, program);
+    Calls calls(request, program);
     size_t question = 0;
     for (const Record* r : generator.records()) {
         classes += calls.define(*r);

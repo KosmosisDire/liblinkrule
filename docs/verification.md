@@ -756,8 +756,9 @@ void set(D* d) { d->f = -1; }  // clang++-18 --target=x86_64-w64-mingw32 -O1 -S 
 table of `A`, the table is that of `M`. So they take an `R*` for a `D*`. The tables are right, and the library names the right slot.
 Clang calls that one, too. The wrong slot can also be behind the end of the table: with `struct A { virtual R* w(); }`,
 `struct B : A { virtual void b(); D* w(); }` and `struct X : B, A { D* w(); }` the call crashes, or runs whatever is in the table behind it. The slot can hold
-a destructor, too, which then runs. The check only believes this if the library's call gives what C++ itself makes of the result of the function
-that ran, as a pointer to the class that was asked for, and cl's call does not.
+a destructor, too, which then runs. The checks only believe this if the library's call gives what C++ itself makes of the result of the function
+that ran, as a pointer to the class that was asked for, and cl's call does not. If cl ran something else or crashed, the library's call also has to run
+the last function that overrides, with its own class's place in the object as C++ converts to it.
 
 ```cpp
 struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};

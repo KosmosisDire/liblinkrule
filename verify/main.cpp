@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
     const Abi real = *abi;
     static const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size",
                                                    "hidden_as_this", "returned_this_left_out", "last_result_piece", "later_result_pieces", "eight_byte_integers",
-                                                   "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable"};
+                                                   "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot"};
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");

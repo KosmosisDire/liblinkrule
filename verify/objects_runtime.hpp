@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "src/overriders.hpp"
 #include "verify/check.hpp"
 
 namespace verify {
@@ -48,6 +49,12 @@ extern const int lr_result_classes;
 inline void* lr_right(int asked, int ran) {
     if (asked < 0 || ran < 0 || lr_result_of[asked] < 0 || lr_result_of[ran] < 0) return nullptr;
     return lr_converted[lr_result_of[ran] * lr_result_classes + lr_result_of[asked]]();
+}
+// Which function of an object a call of `asked` has to run, and where its class is, as C++ converts to it; null if it is there twice.
+struct LrFinal { int asked, who; void* (*to)(void*); };
+// Whether the log has that one, with the `this` it has to get, and nothing else.
+inline bool lr_is_final(const LrFinal& f, const LrLog& log, void* object) {
+    return log.count == 1 && log.events[0].who == f.who && f.to && log.events[0].self == f.to(object);
 }
 // A class by value, all of whose bytes must arrive and come back, each one higher.
 template <class V> V lr_value() {
@@ -140,6 +147,14 @@ private:
     std::vector<int> of_;
     std::vector<std::string> classes_;
 };
+
+// An LrFinal: for a call of `f` of the class at `node`. `id` numbers the functions, `to` names the conversion to a class.
+template <class Id, class To>
+std::string final_of(const linkrule::Subobjects& all, size_t node, const linkrule::Function& f, bool compare_classes, Id id, To to) {
+    const linkrule::Overrider last = linkrule::final_overriders(all, node, f, compare_classes)[0];
+    const linkrule::Record* const owner = all.nodes[last.node].record;
+    return "{" + std::to_string(id(f)) + ", " + std::to_string(id(*last.function)) + ", " + (all.copies().at(owner) == 1 ? to(*owner) : "nullptr") + "}";
+}
 
 // The ways of a program, each written once.
 class Ways {

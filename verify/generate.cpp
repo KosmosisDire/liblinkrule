@@ -2429,6 +2429,10 @@ void Generator::every_small_table() {
         add_base(*y, x, true);
         add_converting(*y, results[4]);
         finish(y);
+        Record* z = start(Tag::Struct); // as y, for pointers to members, which do not go through a virtual base
+        add_base(*z, x, false);
+        add_converting(*z, results[4]);
+        finish(z);
     }
     // The vbtable of a base that the class shares has its virtual bases first, whatever the class lists before.
     Record *shares = start(Tag::Struct), *shared = start(Tag::Struct);
