@@ -298,7 +298,7 @@ private:
         const Shift result = c_.result_shift(*o.function, f);
         if (!result.empty()) {
             if (result.virtual_base) {
-                append_virtual_base(c_, *o.function->type->result.type->element.type->record, result.virtual_base, e.result_way);
+                append_virtual_base(c_, *covariant_class(o.function->type->result), result.virtual_base, e.result_way);
                 e.symbol.result_vbase_offset = e.result_way.back().offset;
             }
             e.symbol.result_offset = result.offset;

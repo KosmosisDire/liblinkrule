@@ -1673,7 +1673,60 @@ private:
         type.params = {instance(holder, {a})};
         return symbols(*new_function(nullptr, FunctionKind::Free, "f", type))[0];
     }
+    // Template parameters where no template has them.
+    void stray_template_params() {
+        const QualType i = scalar(TypeKind::Int), t0 = c_.template_param(0);
+        const auto signature = [&](QualType result, std::vector<QualType> params) {
+            FunctionType type;
+            type.result = result;
+            type.params = params;
+            return type;
+        };
+        const auto function = [&](const FunctionType& type) { return new_function(nullptr, FunctionKind::Free, "f", type); };
+        TemplateArg value;
+        value.kind = TemplateArg::ParamValue;
+        const std::vector<std::pair<std::string, QualType>> all = {
+            {"a template parameter", t0},
+            {"a pack expansion", c_.pack_expansion(i)},
+            {"a pointer to a template parameter", c_.pointer(t0)},
+            {"a function type with a template parameter", c_.pointer(c_.function(signature(i, {t0})))},
+            {"a function type that returns a template parameter", c_.pointer(c_.function(signature(t0, {})))},
+            {"a class with a template parameter", instance({"Holder", nullptr, Tag::Struct, {}, nullptr}, {type_arg(t0)})},
+            {"a class with the value of a template parameter", instance({"Holder", nullptr, Tag::Struct, {}, nullptr}, {value})}};
+        for (const auto& one : all) {
+            const QualType t = one.second;
+            program_.reject(one.first + " as a parameter", symbols(*function(signature(i, {t})))[0]);
+            program_.reject(one.first + " as a result", symbols(*function(signature(t, {})))[0]);
+            Variable* v = c_.new_variable();
+            v->name = "v";
+            v->type = t;
+            program_.reject(one.first + " as the type of a variable", symbol_name(abi_, *v));
+            SpecialSymbol info;
+            info.type = t;
+            for (SpecialKind kind : {SpecialKind::TypeInfo, SpecialKind::TypeInfoName}) {
+                if (kind == SpecialKind::TypeInfoName && !itanium_) continue; // it has no symbol there
+                info.kind = kind;
+                program_.reject(one.first + " with type info", symbol_name(abi_, info));
+            }
+            // Around it is a template, but that one's arguments are no part of its signature.
+            Function* f = function(signature(i, {i}));
+            f->is_template = true;
+            f->template_args = {type_arg(t)};
+            f->pattern = c_.function(signature(i, {t0}))->function;
+            program_.reject(one.first + " as an argument of a template", symbols(*f)[0]);
+        }
+        if (!itanium_) return; // Microsoft's names have nothing of the pattern in them
+        Function* f = function(signature(i, {i}));
+        f->is_template = true;
+        f->template_args = {type_arg(i)};
+        value.value = 1;
+        for (QualType t : {QualType(c_.template_param(1)), QualType(instance({"Holder", nullptr, Tag::Struct, {}, nullptr}, {value}))}) {
+            f->pattern = c_.function(signature(i, {t}))->function;
+            program_.reject("the second parameter of a template that has one", symbols(*f)[0]);
+        }
+    }
     void refusals() {
+        stray_template_params();
         const QualType i = scalar(TypeKind::Int);
         program_.refuse("an unsigned int of -1", taking(number(scalar(TypeKind::UInt), -1)));
         program_.refuse("a bool of 2", taking(number(scalar(TypeKind::Bool), 2)));

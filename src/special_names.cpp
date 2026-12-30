@@ -315,7 +315,7 @@ Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol) {
         if (!s.type.type) return invalid("a type is missing");
         if (s.type.type->kind == TypeKind::LValueRef || s.type.type->kind == TypeKind::RValueRef)
             return invalid("references have no type info: ask for the type that is referred to");
-        if (s.type.type->kind >= TypeKind::TemplateParam) return invalid("only a real type has type info, not a part of a pattern");
+        if (s.type.type->kind >= TypeKind::Auto) return invalid("only a real type has type info, not a deduced one");
         s.type = typeid_type(abi, s.type, made);
         break;
     case SpecialKind::Guard:

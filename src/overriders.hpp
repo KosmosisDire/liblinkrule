@@ -24,6 +24,7 @@ struct Subobjects {
 
     explicit Subobjects(const Record& r) { add(r, false, 0, 0); }
 
+    std::map<const Record*, unsigned> copies() const;      // how often each class is there, itself included
     bool contains(size_t outer, size_t inner) const;       // not itself
     bool contains_class(size_t outer, size_t inner) const; // the same, with any copy of the class of `inner`
     bool overrides(size_t node, const Function& f) const;  // whether a base inside `node` has this virtual function, too

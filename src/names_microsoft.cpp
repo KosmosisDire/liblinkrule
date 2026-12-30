@@ -2,8 +2,8 @@
 // clang's MicrosoftMangle.cpp describes the same grammar.
 #include <algorithm>
 
-#include "src/names.hpp"
-#include "src/records.hpp"
+#include "names.hpp"
+#include "records.hpp"
 
 namespace linkrule {
 
@@ -121,7 +121,7 @@ public:
             return signature(*base.function, member);
         }
         const bool pointer = base.kind == TypeKind::Pointer || base.kind == TypeKind::MemberPointer;
-        const bool reference = base.kind == TypeKind::LValueRef || base.kind == TypeKind::RValueRef;
+        const bool reference = is_reference(t);
         const bool tagged = base.kind == TypeKind::Record || base.kind == TypeKind::Enum ||
                             base.kind == TypeKind::Vector || base.kind == TypeKind::Auto ||
                             base.kind == TypeKind::DecltypeAuto;
@@ -152,7 +152,7 @@ public:
         case TypeKind::Auto: out_ += "_P"; return;
         case TypeKind::DecltypeAuto: out_ += "_T"; return;
         case TypeKind::TemplateParam:
-        case TypeKind::PackExpansion: return fail(invalid("a template parameter outside of a template's signature"));
+        case TypeKind::PackExpansion: has_param(base.count); return; // never: names have the real types, not the pattern's
         default: return fail(unsupported("Microsoft names of this kind of type"));
         }
     }
@@ -239,7 +239,7 @@ public:
         type(v.type, Drop);
         // A pointer ends with the qualifiers of what it points to, anything else with its own.
         const bool member = t.kind == TypeKind::MemberPointer;
-        if (member || t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef) {
+        if (member || t.kind == TypeKind::Pointer || is_reference(v.type)) {
             out_ += v.type.quals & QualRestrict ? "EI" : "E";
             const char* const letters = member ? "QRST" : "ABCD";
             out_ += letters[cv(abi_.facts.array_quals_in_variables ? all_quals(t.element) : t.element.quals)];
@@ -574,7 +574,7 @@ private:
             if (a.pack.empty()) out_ += a.type.type ? "$S" : "$$V";
             for (const TemplateArg& p : a.pack) template_arg(p, of_function);
             return;
-        case TemplateArg::ParamValue: return fail(invalid("a template parameter outside of a template's signature"));
+        case TemplateArg::ParamValue: has_param(static_cast<uint64_t>(a.value)); return;
         }
     }
 };
