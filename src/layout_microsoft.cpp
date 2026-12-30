@@ -1,33 +1,13 @@
 // Class layout as Microsoft's compiler does it. There is no specification: every rule here is observed behaviour, checked
 // by verify/records.cpp. Clang's reimplementation (RecordLayoutBuilder.cpp) describes the same rules.
 #include "empties.hpp"
+#include "overriders.hpp"
 
 namespace linkrule {
 
 namespace {
 
 const uint64_t kVtordispSize = 4;
-
-// The virtual functions of the nearest bases that a function overrides, with their classes.
-void find_overridden(const Record& r, const Function& f, std::vector<std::pair<const Record*, const Function*>>& out) {
-    for (const Base& b : r.bases) {
-        bool found = false;
-        for (const Function* m : b.record->methods)
-            if (m->is_virtual && same_function(*m, f)) {
-                out.push_back(std::make_pair(b.record, m));
-                found = true;
-            }
-        if (!found) find_overridden(*b.record, f, out);
-    }
-}
-
-// The classes that first declared what a function overrides; its own class if it overrides nothing.
-void find_origins(const Record& r, const Function& f, std::set<const Record*>& out) {
-    std::vector<std::pair<const Record*, const Function*>> overridden;
-    find_overridden(r, f, overridden);
-    if (overridden.empty()) out.insert(&r);
-    for (const auto& o : overridden) find_origins(*o.first, *o.second, out);
-}
 
 class Builder {
 public:
@@ -103,7 +83,8 @@ private:
         // Two empty classes may not touch.
         if (previous && previous->ends_with_empty && base.leads_with_empty && !r_.empty_bases) ++size_;
         const uint64_t align = adopt(base);
-        if (r_.empty_bases && base.no_data && !base.nv_size) {
+        const bool at_start = !base.nv_size || (facts_.declared_empty_bases_start_at_zero && all_.traits(*r_.bases[index].record)->empty);
+        if (r_.empty_bases && base.no_data && at_start) {
             out_.base_offsets[index] = 0;
         } else {
             size_ = round_up(size_, align);
@@ -328,7 +309,7 @@ private:
         while (element.type->kind == TypeKind::Array) element = element.type->element;
         // __m128 and its siblings are declared with __declspec(align).
         if (element.type->kind == TypeKind::Vector) {
-            required = std::max(required, type.align);
+            if (element.type == f.type.type || !facts_.vector_arrays_lose_alignment) required = std::max(required, type.align);
             if (!facts_.gnu_vectors) out_.ends_with_empty = false; // there they are unions, so this is as for a class
         }
         if (record) {
@@ -591,6 +572,10 @@ Result<ClassLayout> microsoft_layout(Records& all, const Record& record) {
         (all.traits(record)->dynamic || is_packed(record)) && has_overlapping_empty(all, record))
         return unsupported("an empty class with [[msvc::no_unique_address]] fields or int : 0, in one with virtual functions, "
                            "virtual bases or #pragma pack, by cl from 19.50 on");
+    if (facts.vector_alignment_is_unknown)
+        for (const Field& f : record.fields)
+            if (f.type.type->kind == TypeKind::Vector)
+                return unsupported("a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written");
     Builder builder(all, record);
     ClassLayout layout = builder.build();
     // Its compiler then puts later fields on top of others, loses the alignment of the class or leaves gaps.

@@ -1,0 +1,89 @@
+// Internal: what the virtual tables of both ABIs are made from. Which function overrides which is in overriders.hpp.
+#pragma once
+#include <deque>
+#include <map>
+#include <memory>
+
+#include "overriders.hpp"
+
+namespace linkrule {
+
+// How far a base is from a class around it: `offset` bytes from the class, or from the start of the virtual base where the
+// way leads through one (the last one counts), since only the object knows where that is.
+struct Shift {
+    const Record* virtual_base = nullptr;
+    int64_t offset = 0;
+    bool empty() const { return !virtual_base && !offset; }
+};
+
+// Everything one question about virtual tables works with. A class whose layout or traits are not known, and what no rule is
+// known for, is remembered in `error`; the first one wins, and what comes out after it does not matter.
+class TableContext {
+public:
+    explicit TableContext(const Abi& abi) : records(abi), abi(abi), owned(new Owned()) {}
+
+    Records records;
+    const Abi& abi;
+    bool failed = false;
+    Error error = Error();
+
+    const AbiFacts& facts() const { return abi.facts; }
+    int64_t pointer() const { return abi.facts.pointer_size; }
+    void fail(const Error& e) {
+        if (!failed) error = e;
+        failed = true;
+    }
+    const ClassLayout& layout(const Record& r);
+
+    // The virtual functions of a class in declaration order. If its destructor is virtual and nobody wrote it, it is the
+    // last: it is made here.
+    const std::vector<const Function*>& functions(const Record& r);
+    std::shared_ptr<const void> made() const { return owned; }
+    QualType type_of(const Record& r); // the same
+
+    // The one function of `r` that has this signature, or null.
+    const Function* same_in(const Record& r, const Function& f);
+    bool is_deleted(const Record& r, const Function& f);
+
+    // Between the classes that two functions return pointers or references to; empty if the pointer stays as it is.
+    Shift result_shift(const Function& from, const Function& to);
+
+private:
+    struct Owned {
+        std::deque<Function> functions;
+        std::deque<FunctionType> types;
+        std::deque<Scope> scopes;
+        std::deque<Type> records;
+    };
+    std::shared_ptr<Owned> owned;
+    ClassLayout nothing_;
+    std::map<const Record*, std::vector<const Function*>> functions_;
+};
+
+// The subobjects of a class with their places, in an object of that class or of one derived from it (`whole`), which
+// decides where the virtual bases are.
+struct PlacedSubobjects : Subobjects {
+    PlacedSubobjects(TableContext& context, const Record& r, int64_t offset, const Record& whole);
+
+    std::vector<int64_t> offsets;
+
+    const Record& record(size_t node) const { return *nodes[node].record; }
+    size_t virtual_around(size_t node) const; // the nearest virtual base it is in, itself or another; 0 for none
+    // From a node to a base in it, whichever way.
+    Shift shift(size_t from, size_t to) const;
+    // Of a function of the class at `node`. For a destructor it is that of the whole class.
+    Overrider overrider(TableContext& context, size_t node, const Function& f) const;
+};
+
+PointerStep add(int64_t offset);
+PointerStep add_loaded(int64_t offset, unsigned size);
+void append(PointerWay& way, int64_t offset); // an Add, if there is something to add
+
+// One per ABI. `record` has virtual functions or bases, and its layout is known.
+VirtualTables itanium_tables(TableContext& context, const Record& record);
+VirtualTables microsoft_tables(TableContext& context, const Record& record);
+// `node` of `all` is the class that `function` belongs to.
+VirtualCall itanium_call(TableContext& context, const PlacedSubobjects& all, size_t node, const Function& function, StructorVariant variant);
+VirtualCall microsoft_call(TableContext& context, const PlacedSubobjects& all, size_t node, const Function& function, StructorVariant variant);
+
+} // namespace linkrule

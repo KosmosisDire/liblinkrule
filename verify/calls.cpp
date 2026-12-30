@@ -171,7 +171,9 @@ public:
         std::string late;
         for (const Record* r : generator_.records()) {
             if (!needed_.count(r)) continue;
-            program_.source += define(*r, " lr_destroyed(this, \"" + r->name + "\"); ");
+            program_.source += define(*r, [&](const Function& f) {
+                return f.kind == FunctionKind::Destructor ? "{ lr_destroyed(this, \"" + r->name + "\"); }" : std::string();
+            });
             if (!r->complete) continue;
             (r->copies_defined_early ? program_.source : late) += writable(*r) ? copies(*r) : "";
         }

@@ -138,6 +138,7 @@ struct Function {
     Access access = Access::Public;
     bool is_virtual = false; // also set when it only overrides a virtual function
     bool is_pure = false;
+    bool is_deleted = false; // for a destructor Record::dtor says it, too
     bool is_final = false;
     bool is_inline = false;
     bool is_template = false; // a specialization: template_args and pattern are set
@@ -199,7 +200,9 @@ struct Record {
 
     std::vector<Base> bases;
     std::vector<Field> fields;
-    // In declaration order: the vtable order comes from it. A virtual destructor is listed too.
+    // In declaration order: the vtable order comes from it. A virtual destructor is listed too, unless nobody wrote it.
+    // Microsoft's order also depends on where a name is declared first, so a function that is not virtual belongs here if a
+    // later virtual one has its name.
     std::vector<const Function*> methods;
 
     Special default_ctor = Special::Implicit;

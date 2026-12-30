@@ -47,13 +47,14 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(unusable_copies_count), FLAG(zero_bitfields_are_fields),
         FLAG(unnamed_bitfields_are_nothing), FLAG(unnamed_bitfields_leave_empty), FLAG(overlapping_fields_end_at_bits),
         FLAG(repeated_bases_are_standard), FLAG(bitfields_align_empty_bases), FLAG(nearly_empty_by_parts),
-        FLAG(empty_base_stays_inside), FLAG(declared_empty_bases_hide_edges), FLAG(declared_empty_bases_move_vbptr), FLAG(own_unnamed_bitfields_are_fields),
+        FLAG(empty_base_stays_inside), FLAG(declared_empty_bases_hide_edges), FLAG(declared_empty_bases_start_at_zero), FLAG(declared_empty_bases_move_vbptr), FLAG(own_unnamed_bitfields_are_fields),
         FLAG(alignas_ends_empty), FLAG(bitfield_padding_aligns), FLAG(has_int128), FLAG(gnu_vectors),
         FLAG(overlapping_fields_are_unknown),
         FLAG(vtordisp_ignores_defaulted), FLAG(unnamed_bitfields_have_access), FLAG(pod_asks_access_of_unnamed_bitfields),
         FLAG(packs_wide_bitfields), FLAG(overlapping_fields_keep_padding), FLAG(empty_fields_stand_aside),
         FLAG(unpackable_field_ends_packed),
-        FLAG(overriders_compare_classes),
+        FLAG(overriders_compare_classes), FLAG(unusable_destructors_are_zero), FLAG(vtordisp_thunks_are_partial), FLAG(constructions_keep_own_slots), FLAG(converting_slots_follow_their_class), FLAG(constructions_have_vcall_offsets), FLAG(covariant_slots_repeat), FLAG(tables_have_scalar_destructors),
+        FLAG(vector_arrays_lose_alignment), FLAG(vector_alignment_is_unknown),
         FLAG(has_overlapping_fields), FLAG(overlapping_class_fields_have_size),
         FLAG(overlapping_arrays_are_nothing),
         FLAG(member_pointers_ask_offsets), FLAG(msvc_overlapping_fields),
@@ -165,6 +166,8 @@ int main(int argc, char** argv) {
         {"names", verify::check_names},
         {"records", verify::check_records},
         {"special", verify::check_special},
+        {"vtables", verify::check_vtables},
+        {"tables", verify::check_tables},
     };
     if (argc < 2 || !checks.count(argv[1])) return fail("the first argument must name a check");
 
@@ -221,6 +224,8 @@ int main(int argc, char** argv) {
     if (!program.symbols.empty())
         std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json_list(program.symbols).c_str(),
                     json_list(program.other_symbols).c_str(), json_list(program.allowed).c_str());
+    if (!program.tables.empty())
+        std::printf(",\"tables\":%s,\"unused_tables\":%s", json_list(program.tables).c_str(), json_list(program.unused_tables).c_str());
     std::printf("}\n");
     return 0;
 }

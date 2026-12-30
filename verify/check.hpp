@@ -3,6 +3,7 @@
 // is self-contained, so it also runs under an emulator or on another machine.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -43,6 +44,10 @@ struct Program {
     std::vector<std::string> other_symbols;
     std::vector<std::string> allowed; // the library's names of what some compilers define here and others do not
 
+    // A check of tables in the assembly: "symbol offset value" for each entry, where the value is a number or another
+    // symbol with or without "+offset". Those of `unused_tables` may be missing: this compiler sees that nothing needs them.
+    std::vector<std::string> tables, unused_tables;
+
     // What the library must not answer, because its answer would be wrong.
     void refuse(const std::string& what, const linkrule::Result<std::string>& name) {
         if (name) symbols.push_back("<answered for " + what + ": " + *name + ">");
@@ -72,8 +77,10 @@ std::string attributes(const std::vector<std::string>& abi_tags);
 std::string in_namespaces(const linkrule::Scope* scope, const std::string& text);
 // The definition of a class or enum, as C++ text. Everything it uses must be defined before it. Constructors and
 // destructors written by the user get an empty body, copies and moves are only declared, and an inline function gets a body
-// that never returns. Any class lets LrProbe<N> look at its private members. `in_dtor` goes into a written destructor.
-std::string define(const linkrule::Record& record, const std::string& in_dtor = "");
+// that never returns, or what `body` says for it and for a destructor. Any class lets LrProbe<N> look at its private members.
+// `body` answers with the braces, or with nothing for the usual one. A destructor that is not among the methods has no scope.
+typedef std::function<std::string(const linkrule::Function&)> BodyOf;
+std::string define(const linkrule::Record& record, const BodyOf& body = BodyOf());
 std::string define(const linkrule::Enum& enumeration);
 // What every generated program starts with: Id and the reporting helpers. A program that is only compiled uses the
 // second, which needs no headers, so that it compiles for systems whose headers are not here.
@@ -87,6 +94,8 @@ Program check_scalars(const Request& request);
 Program check_calls(const Request& request);
 Program check_names(const Request& request);
 Program check_records(const Request& request);
+Program check_tables(const Request& request);  // what is in the virtual tables, read from the assembly
+Program check_vtables(const Request& request); // what a program does with them
 Program check_special(const Request& request);
 
 } // namespace verify

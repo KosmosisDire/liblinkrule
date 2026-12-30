@@ -103,9 +103,12 @@ std::string scope_text(const Scope* scope) {
 }
 
 // Everything after a function's name.
-std::string signature_text(const FunctionType& f) {
+std::string signature_text(const FunctionType& f, bool in_class = false) { // there a class by value gets a name for the body
     std::string s = "(";
-    for (size_t i = 0; i < f.params.size(); ++i) s += (i ? ", " : "") + spell(f.params[i]);
+    for (size_t i = 0; i < f.params.size(); ++i) {
+        s += (i ? ", " : "") + spell(f.params[i]);
+        if (in_class && f.params[i].type->kind == TypeKind::Record) s += " p" + std::to_string(i);
+    }
     if (f.variadic) s += f.params.empty() ? "..." : ", ...";
     s += ")";
     if (f.this_quals & QualConst) s += " const";
@@ -234,7 +237,7 @@ std::string declare(const Function& f, Spelling how) {
         }
     }
     s += !deduced && f.kind != FunctionKind::Destructor ? result_text(type) : conv_text(type.conv);
-    return s + name + signature_text(type);
+    return s + name + signature_text(type, how == Spelling::InClass);
 }
 
 namespace {
@@ -252,10 +255,16 @@ std::string special_text(Special s, const std::string& declaration, const std::s
     return "";
 }
 
-std::string method_text(const Function& f) {
+std::string body_text(const Function& f, const BodyOf& body, const char* usual) {
+    const std::string text = body ? body(f) : "";
+    return text.empty() ? usual : text;
+}
+
+std::string method_text(const Function& f, const BodyOf& body) {
     const std::string s = "    " + declare(f, Spelling::InClass) + (f.is_final ? " final" : "");
-    if (f.is_pure) return s + " = 0;\n";
-    return s + (f.is_inline ? " { for (;;) {} }\n" : ";\n");
+    if (f.is_pure || f.is_deleted) return s + (f.is_pure ? " = 0;\n" : " = delete;\n");
+    const std::string text = body_text(f, body, f.is_inline ? "{ for (;;) {} }" : "");
+    return s + (text.empty() ? ";" : " " + text) + "\n";
 }
 
 std::string field_text(const Field& f) {
@@ -278,9 +287,8 @@ std::string define(const Enum& e) {
     return std::string(e.scoped ? "enum class " : "enum ") + attributes(e.abi_tags) + e.name + " : " + spell(e.underlying) + " {};\n";
 }
 
-std::string define(const Record& r, const std::string& in_dtor) {
+std::string define(const Record& r, const BodyOf& body) {
     if (!r.complete) return "struct " + r.name + ";\n";
-    const std::string destroy = " {" + in_dtor + "}";
     std::string s;
     if (r.pack) s += "#pragma pack(push, " + std::to_string(r.pack) + ")\n";
     s += r.tag == Tag::Struct ? "struct " : r.tag == Tag::Class ? "class " : "union ";
@@ -306,12 +314,16 @@ std::string define(const Record& r, const std::string& in_dtor) {
         if (m->kind == FunctionKind::Destructor) {
             dtor_listed = true;
             s += special_text(r.dtor, std::string(m->is_virtual ? "virtual ~" : "~") + n + "()" + (m->is_pure ? " = 0" : ""),
-                              m->is_pure ? ";" : destroy);
+                              m->is_pure ? ";" : " " + body_text(*m, body, "{}"));
         } else {
-            s += method_text(*m);
+            s += method_text(*m, body);
         }
     }
-    if (!dtor_listed) s += special_text(r.dtor, "~" + n + "()", destroy);
+    if (!dtor_listed) {
+        Function dtor;
+        dtor.kind = FunctionKind::Destructor;
+        s += special_text(r.dtor, "~" + n + "()", " " + body_text(dtor, body, "{}"));
+    }
     Access access = Access::Public;
     for (const Field& f : r.fields) {
         if (f.access != access) s += std::string(access_text(f.access)) + ":\n";
@@ -320,7 +332,8 @@ std::string define(const Record& r, const std::string& in_dtor) {
     }
     s += "};\n";
     for (const Function* m : r.methods) // a derived class still calls a pure destructor
-        if (m->kind == FunctionKind::Destructor && m->is_pure) s += "inline " + n + "::~" + n + "()" + destroy + "\n";
+        if (m->kind == FunctionKind::Destructor && m->is_pure)
+            s += "inline " + n + "::~" + n + "() " + body_text(*m, body, "{}") + "\n";
     if (r.pack) s += "#pragma pack(pop)\n";
     return s;
 }
@@ -340,18 +353,24 @@ namespace { template <int> struct LrProbe; } // a friend of every generated clas
 template <class T> struct Show; // an incomplete type: naming Show<X> in an error prints X
 
 #ifdef LR_STATIC
-// For a target whose programs cannot run here: Clang's optimizer works out every comparison, and one that does not hold is
-// a warning on its line. What it cannot work out calls lr_unknown, and run.py counts those.
-__attribute__((warning("MISMATCH"))) void lr_differs();
-void lr_unknown(unsigned long long);
+// For a target whose programs cannot run here: Clang's optimizer works out every comparison, and each writes a comment with
+// its line and its answer into the assembly, which is all that is made. An answer is the number 0 or 1, for a pointer 0 or the
+// name of what it points to, or the register that would hold it if the optimizer cannot work it out. See judge_comparisons() in run.py.
+#define lr_answers(line, answer) __asm__ volatile("# LR_ANSWER %0 %1 ." : : "ri"(line), "ri"(answer))
 static const int lr_failures = 0;
 #define printf(...) (void)0
-#define lr_equal(what, library, ...) /* the compiler's answer may have commas */                        \
-    do {                                                                                                \
-        const unsigned long long lr_found = (__VA_ARGS__);                                              \
-        if (!__builtin_constant_p(lr_found)) lr_unknown(lr_found);                                      \
-        else if (lr_found != (library)) lr_differs();                                                   \
-    } while (0)
+// It writes at the end of the block: for all the optimizer knows an assembly statement changes memory, and then it could not
+// work out what the next comparison finds there.
+template <class T> struct LrAnswer {
+    const int line;
+    const T answer;
+    __attribute__((always_inline)) LrAnswer(int at, T is) : line(at), answer(is) {}
+    __attribute__((always_inline)) ~LrAnswer() { lr_answers(line, answer); }
+};
+#define LR_JOIN(a, b) a##b
+#define LR_JOINED(a, b) LR_JOIN(a, b)
+#define lr_equal(what, library, ...) /* the compiler's answer may have commas */ \
+    const LrAnswer<int> LR_JOINED(lr_answer_, __LINE__)(__LINE__, static_cast<unsigned long long>(__VA_ARGS__) == (library))
 #else
 static int lr_failures = 0;
 static void lr_equal(const char* what, unsigned long long library, unsigned long long compiler) {

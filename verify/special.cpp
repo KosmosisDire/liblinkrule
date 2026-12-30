@@ -154,6 +154,9 @@ private:
     Class define(Record* r, const std::vector<Base>& bases, const std::vector<Function*>& methods) {
         static const char* const kAccess[] = {"public: ", "protected: ", "private: "};
         r->bases = bases;
+        r->default_ctor = Special::UserProvided;
+        if (methods.back()->kind == FunctionKind::Destructor) r->dtor = Special::UserProvided;
+        value(r, scalar(TypeKind::Int));
         FunctionType nothing;
         nothing.result = scalar(TypeKind::Void);
         const Function* ctor = new_function(c_.scope_of(r), FunctionKind::Constructor, "", nothing);
@@ -170,6 +173,12 @@ private:
         }
         text_ += in_namespaces(r->scope, s + "public: int value; };") + after;
         return Class{r, methods};
+    }
+    static void value(Record* r, QualType type) {
+        Field f;
+        f.name = "value";
+        f.type = type;
+        r->fields.push_back(f);
     }
     // A virtual function, which the class then has.
     Function* method(Record* r, const std::string& name, Access access, QualType result, const std::vector<QualType>& params) {
@@ -189,48 +198,45 @@ private:
         return b;
     }
 
-    // A thunk for each of the functions, or only for the destructor. Itanium: the first function's vcall offset is at
-    // `vcall`, and each next one is 8 lower.
-    void thunks(const Class& c, int64_t offset, int64_t vcall, int64_t vtordisp = 0, int64_t vbptr = -1, int64_t vbtable = 0) {
-        for (size_t i = 0; i < c.methods.size(); ++i) {
-            SpecialSymbol s;
-            s.kind = SpecialKind::Thunk;
-            s.function = c.methods[i];
-            s.offset = offset;
-            if (vcall) s.vcall_offset = vcall - 8 * static_cast<int64_t>(i);
-            s.vtordisp_offset = vtordisp;
-            s.vbptr_offset = vbptr;
-            s.vbtable_offset = vbtable;
-            const bool dtor = s.function->kind == FunctionKind::Destructor;
-            if (dtor && vbptr >= 0) continue; // the class that inherits has a destructor of its own
-            s.variant = dtor && !itanium_ ? StructorVariant::VectorDeleting : StructorVariant::Complete;
-            must(name(s));
-            if (dtor && itanium_) {
-                s.variant = StructorVariant::Deleting;
-                must(name(s));
-            }
-        }
-    }
-    void tables(const Record* r, bool internal, const std::vector<std::vector<const Record*>>& vtables = {{}},
-                const std::vector<std::vector<const Record*>>& vbtables = {}) {
-        if (itanium_) {
-            must(name(of(SpecialKind::Vtable, r)));
-            must(name(of(SpecialKind::TypeInfo, c_.record(r))));
-            must(name(of(SpecialKind::TypeInfoName, c_.record(r))));
-            const Result<std::string> vtt = name(of(SpecialKind::Vtt, r));
-            if (internal) may(vtt); // GCC leaves out those that nothing uses
-            else if (!vbtables.empty()) must(vtt);
-            return;
-        }
-        for (const std::vector<const Record*>& path : vtables) {
-            must(name(of(SpecialKind::Vtable, r, path)));
-            must(name(of(SpecialKind::ObjectLocator, r, path)));
-        }
-        for (const std::vector<const Record*>& path : vbtables) must(name(of(SpecialKind::VirtualBaseTable, r, path)));
+    // What the library says belongs to the tables of a class: their own names, and those of the thunks in them.
+    void tables(const Record* r, bool internal) {
         must(name(of(SpecialKind::TypeInfo, c_.record(r))));
-        must(name(of(SpecialKind::BaseArray, r)));
-        must(name(of(SpecialKind::ClassHierarchy, r)));
-        descriptor(r, 0);
+        if (itanium_) {
+            must(name(of(SpecialKind::TypeInfoName, c_.record(r))));
+        } else {
+            must(name(of(SpecialKind::BaseArray, r)));
+            must(name(of(SpecialKind::ClassHierarchy, r)));
+            descriptor(r, 0);
+        }
+        const Result<VirtualTables> tables = virtual_tables(abi_, *r);
+        if (!tables) return must(tables.error());
+        for (const Vtable& t : tables->vtables) table(t);
+        for (const VbTable& t : tables->vbtables) must(name(t.symbol));
+        for (const ConstructionVtables& c : tables->constructions)
+            for (const Vtable& t : c.tables) table(t);
+        const Result<std::string> vtt = name(of(SpecialKind::Vtt, r));
+        if (tables->vtt.empty()) return;
+        if (internal) may(vtt); // GCC leaves out those that nothing uses
+        else must(vtt);
+    }
+    void table(const Vtable& t) {
+        must(name(t.symbol));
+        for (const VtableEntry& e : t.entries) {
+            if (e.kind == VtableEntry::TypeInfo) must(symbol_name(abi_, e));
+            if (e.kind != VtableEntry::Function || !e.symbol.function) continue;
+            must(symbol_name(abi_, e));
+            if (e.result_way.empty()) continue;
+            // Compilers do not agree on which others they make: one that adjusts only the result, or only `this`.
+            SpecialSymbol s = e.symbol;
+            if (!itanium_ && (s.offset || s.vtordisp_offset)) {
+                s.adjusted_result = QualType();
+                may(name(s));
+                s = e.symbol;
+            }
+            s.offset = s.vcall_offset = s.vtordisp_offset = 0;
+            s.vbptr_offset = -1;
+            may(name(s));
+        }
     }
     void descriptor(const Record* r, int64_t offset, int64_t vbptr = -1, int64_t vbtable = 0) {
         SpecialSymbol s = of(SpecialKind::BaseDescriptor, r, {}, offset);
@@ -239,33 +245,6 @@ private:
         s.attributes = vbptr < 0 ? 64 : 80;
         must(name(s));
     }
-    void construction(const Record* r, const Record* base, int64_t offset) {
-        if (itanium_) must(name(of(SpecialKind::ConstructionVtable, r, {base}, offset)));
-    }
-    // From a function that returns a pointer to another class than the one it overrides does.
-    void covariant(const Class& c, const Record* overridden, int64_t result, int64_t vbase, int64_t offset = 0, int64_t vcall = 0) {
-        SpecialSymbol s;
-        s.kind = SpecialKind::Thunk;
-        s.function = c.methods[0];
-        s.result_offset = result;
-        s.result_vbase_offset = vbase;
-        s.offset = offset;
-        s.vcall_offset = vcall;
-        if (!itanium_ && vcall) s.vtordisp_offset = -4;
-        if (itanium_) {
-            must(name(s));
-            s.offset = s.vcall_offset = 0; // GCC makes this one too
-            may(name(s));
-            return;
-        }
-        // Some compilers also have the one that leaves the result alone, or the one that adjusts nothing else.
-        if (s.offset || s.vtordisp_offset) may(name(s));
-        s.adjusted_result = c_.pointer(c_.record(overridden));
-        must(name(s));
-        s.offset = s.vtordisp_offset = 0;
-        may(name(s));
-    }
-
     void family(const Place& p) {
         const std::string n = p.scope && p.scope->kind == ScopeKind::Record ? "" : std::to_string(next_++);
         const auto first = [&](const char* name, bool tagged) {
@@ -287,38 +266,18 @@ private:
         define(b, {}, functions(b));
         const Class of_d = define(d, {base(a), base(b)}, functions(d)), of_v = define(v, {base(a, true)}, functions(v)),
                     of_w = define(w, {base(a, true)}, functions(w)), of_x = define(x, {base(v), base(w)}, functions(x));
-        tables(a, p.internal);
-        tables(b, p.internal);
-        tables(d, p.internal, {{a}, {b}});
+        for (const Record* one : {a, b, d, v, w, x}) tables(one, p.internal);
         descriptor_of_base(b, 16);
-        thunks(of_d, -16, 0);
-        for (const Class* one : {&of_v, &of_w}) {
-            tables(one->record, p.internal, {{}}, {{}});
-            virtual_thunks(*one);
-        }
         if (!itanium_) descriptor(a, 0, 0, 4);
-        tables(x, p.internal, {{}}, {{v}, {w}});
         descriptor_of_base(w, 16);
-        virtual_thunks(of_x);
-        if (itanium_) thunks(of_x, -16, 0);
-        construction(x, v, 0);
-        construction(x, w, 16);
 
         // A class with its base in its own name, which the construction vtable then names twice.
         const bool base_in_name = compiler_ != Compiler::AppleClang || major_ == 17;
         Record* r = start(p, "R" + n, {}, base_in_name ? std::vector<TemplateArg>{type_arg(c_.record(v))} : p.args);
         const Class of_r = define(r, {base(v, true)}, {method(r, "", Access::Public, nothing, {})});
-        tables(r, p.internal, {{}}, {{r}, {v}});
-        construction(r, v, 16);
+        tables(r, p.internal);
         if (!base_in_name) program_.refuse("a base that is in the name of the class", name(of(SpecialKind::ConstructionVtable, in_name(p, v), {v}, 16)));
-        if (itanium_) {
-            thunks(of_r, 0, -48);
-            thunks(of_r, 0, -56);
-        } else {
-            thunks(of_r, 0, 0, -4);
-            thunks(of_v, 24, 0, -4, 24, 8);
-            descriptor(v, 0, 0, 8);
-        }
+        if (!itanium_) descriptor(v, 0, 0, 8);
 
         // The one that destroys virtual bases as well.
         if (!itanium_)
@@ -351,7 +310,7 @@ private:
     }
     std::string overrides_with_other_results(const Place& p, const std::string& n, const Record* a, const Record* b, const Record* d, const Record* v) {
         const auto first = [&](const char* name) { return start(p, name + n, {}, p.args); };
-        Record *m0 = first("M"), *m1 = first("N"), *m2 = first("O"), *c = first("C"), *g = first("G"), *h = first("H"), *z = first("Z");
+        Record *m0 = first("M"), *m1 = first("N"), *m2 = first("O"), *c = first("C"), *g = first("G"), *h = first("H"), *z = first("Z"), *q = first("Q"), *y = first("Y");
         // Functions that return pointers to other classes. All but the first are private, which their thunks are not.
         const auto returns = [&](Record* of, const Record* to, Access access) {
             return std::vector<Function*>{method(of, "m", access, c_.pointer(c_.record(to)), {})};
@@ -359,25 +318,19 @@ private:
         define(m0, {}, returns(m0, b, Access::Public));
         define(m1, {}, returns(m1, a, Access::Public));
         define(m2, {}, returns(m2, a, Access::Public));
-        const Class of_c = define(c, {base(m0)}, returns(c, d, Access::Protected)), of_g = define(g, {base(m1)}, returns(g, v, Access::Private)),
-                    of_h = define(h, {base(m1, true)}, returns(h, v, Access::Private)),
-                    of_z = define(z, {base(m1), base(m2)}, returns(z, v, Access::Private));
-        for (const Record* one : {m0, m1, m2, c, g}) tables(one, p.internal);
-        tables(h, p.internal, {{}}, {{}});
-        tables(z, p.internal, {{m1}, {m2}});
+        define(c, {base(m0)}, returns(c, d, Access::Protected));
+        define(g, {base(m1)}, returns(g, v, Access::Private));
+        define(h, {base(m1, true)}, returns(h, v, Access::Private));
+        define(z, {base(m1), base(m2)}, returns(z, v, Access::Private));
+        // The class that `c` returns is at the start of this one, so that only a conversion from it to `b` moves the pointer.
+        std::vector<Function*> of_q = returns(q, b, Access::Public);
+        of_q.push_back(method(q, "", Access::Public, scalar(TypeKind::Void), {}));
+        define(q, {base(d)}, of_q);
+        define(y, {base(c)}, returns(y, q, Access::Private));
+        for (const Record* one : {m0, m1, m2, c, g, h, z, q, y}) tables(one, p.internal);
         descriptor_of_base(m2, 16);
         if (!itanium_) descriptor(m1, 0, 0, 4);
-        covariant(of_c, b, 16, 0);
-        covariant(of_g, a, 0, -24);
-        covariant(of_h, a, 0, -24, 0, -24);
-        covariant(of_z, a, 0, -24);
-        covariant(of_z, a, 0, -24, -16);
-
-        return use_of({m0, m1, m2, c, g, h, z});
-    }
-    void virtual_thunks(const Class& c) {
-        if (itanium_) thunks(c, 0, -24);
-        else thunks(c, 0, 0, -4);
+        return use_of({m0, m1, m2, c, g, h, z, q, y});
     }
     void descriptor_of_base(const Record* r, int64_t offset) {
         if (!itanium_) descriptor(r, offset);
@@ -661,7 +614,7 @@ private:
         Place nested; // in a class
         Record* outer = new_record(alpha, Tag::Struct, "Outer", {});
         text_ += in_namespaces(alpha, "struct Outer { struct A; struct B; struct D; struct V; struct W; struct X; struct M; struct N; struct O;"
-                                      " struct C; struct G; struct H; struct Z; template <class T0> struct R; };");
+                                      " struct C; struct G; struct H; struct Z; struct Q; struct Y; template <class T0> struct R; };");
         nested.scope = c_.scope_of(outer);
         if (compiler_ != Compiler::AppleClang || major_ == 17) in_place(nested);
 
@@ -723,6 +676,7 @@ private:
         may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", type));
         const Function* v = method(r, "v", Access::Public, type.result, {});
         may(*v);
+        value(r, type.result = scalar(TypeKind::Int));
         tables(r, false);
         text_ += declare(*f, Spelling::Definition) + " { struct Local { virtual void v() {} int value; }; Local one; lr_touch(&one); }\n";
     }
@@ -1206,7 +1160,7 @@ private:
         s.adjusted_result = i;
         if (!itanium_) program_.reject("a thunk that gives back no class", name(s));
         s.adjusted_result = pointer;
-        if (!itanium_) program_.reject("a thunk that adjusts nothing", name(s));
+        if (!itanium_ && compiler_ == Compiler::Msvc) program_.reject("a thunk that adjusts nothing", name(s));
         s.adjusted_result = QualType();
         s.result_offset = 0;
         s.offset = -8;
@@ -1236,12 +1190,14 @@ private:
     // ---- Microsoft ----
 
     // A class that has only what one question needs. Without a constructor no thunk has a vtordisp.
-    Record* simple(const std::string& name, const std::vector<Base>& bases, const std::string& body, bool with_constructor) {
+    Record* simple(const std::string& name, const std::vector<Base>& bases, const std::string& functions, QualType member, bool with_constructor) {
         Record* r = new_record(nullptr, Tag::Struct, name, {});
         r->bases = bases;
+        if (member.type) value(r, member);
+        if (with_constructor) r->default_ctor = Special::UserProvided;
         std::string s = "struct " + name;
         for (size_t i = 0; i < bases.size(); ++i) s += (i ? ", " : " : ") + std::string(bases[i].access == Access::Private ? "private " : "") + (bases[i].is_virtual ? "virtual " : "") + bases[i].record->name;
-        text_ += s + " { " + (with_constructor ? name + "(); " : "") + body + " };\n" + (with_constructor ? name + "::" + name + "() {}\n" : "");
+        text_ += s + " { " + (with_constructor ? name + "(); " : "") + functions + (member.type ? " public: " + spell(member) + " value;" : "") + " };\n" + (with_constructor ? name + "::" + name + "() {}\n" : "");
         may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", plain_type()));
         return r;
     }
@@ -1253,23 +1209,23 @@ private:
     void tables_and_paths() {
         const std::string n = fresh("");
         const auto with = [&](const char* name, const char* f, const std::vector<Base>& bases) {
-            Record* r = simple(name + n, bases, "virtual void " + std::string(f) + "(); int value;", true);
+            Record* r = simple(name + n, bases, "virtual void " + std::string(f) + "();", scalar(TypeKind::Int), true);
             virtual_function(r, f);
             return r;
         };
         Record *in = with("In", "i", {}), *to = with("Tg", "t", {}), *c = with("Ca", "c", {});
-        Record *v = simple("VCov" + n, {base(in, true)}, "int value;", true), *last = simple("Last" + n, {base(v), base(to, true)}, "", true),
-               *more = simple("More" + n, {base(last), base(c)}, "", true), *own = with("Own", "o", {base(v)}),
-               *two = simple("Two" + n, {base(own), base(c)}, "", true);
+        Record *v = simple("VCov" + n, {base(in, true)}, "", scalar(TypeKind::Int), true), *last = simple("Last" + n, {base(v), base(to, true)}, "", QualType(), true),
+               *more = simple("More" + n, {base(last), base(c)}, "", QualType(), true), *own = with("Own", "o", {base(v)}),
+               *two = simple("Two" + n, {base(own), base(c)}, "", QualType(), true);
         for (const Record* one : {in, to, c}) tables(one, false);
-        tables(v, false, {{}}, {{}});
-        tables(last, false, {{v}, {to}}, {{}});
-        tables(more, false, {{v}, {to}, {}}, {{}});
-        tables(own, false, {{own}, {v}}, {{}});
-        tables(two, false, {{own}, {v}, {}}, {{}});
-        Record *both = simple("Td" + n, {base(to), base(c)}, "", true), *around = simple("Vm" + n, {base(both, true)}, "int value;", true);
-        tables(both, false, {{to}, {c}});
-        tables(around, false, {{to}, {c}}, {{}});
+        tables(v, false);
+        tables(last, false);
+        tables(more, false);
+        tables(own, false);
+        tables(two, false);
+        Record *both = simple("Td" + n, {base(to), base(c)}, "", QualType(), true), *around = simple("Vm" + n, {base(both, true)}, "", scalar(TypeKind::Int), true);
+        tables(both, false);
+        tables(around, false);
         descriptor(c, 16);
         descriptor(both, 0, 0, 4);
         SpecialSymbol inner = of(SpecialKind::BaseDescriptor, c, {}, 16);
@@ -1283,8 +1239,8 @@ private:
         // A private base, and a virtual one behind it, which the compilers do not agree on.
         Base hidden = base(v);
         hidden.access = Access::Private;
-        Record* hides = simple("Hides" + n, {hidden}, "", true);
-        tables(hides, false, {{}}, {{}});
+        Record* hides = simple("Hides" + n, {hidden}, "", QualType(), true);
+        tables(hides, false);
         inner = of(SpecialKind::BaseDescriptor, v);
         inner.attributes = 64 + 4 + 9;
         must(name(inner));
@@ -1307,26 +1263,19 @@ private:
         const QualType same = c_.pointer(c_.record(made_)), overridden = c_.pointer(QualType(c_.record(made_), QualConst));
         const auto with = [&](const char* name, const std::vector<Base>& bases, QualType result, Access access) {
             const std::string text = spell(result) + " ";
-            Record* r = simple(name + n, bases, std::string(access == Access::Private ? "private: " : "") + "virtual " + text + "f(); int value;", true);
+            Record* r = simple(name + n, bases, std::string(access == Access::Private ? "private: " : "") + "virtual " + text + "f();", scalar(TypeKind::Int), true);
             may(*method(r, "f", access, result, {}));
             text_ += text + r->name + "::f() { return nullptr; }\n";
             return r;
         };
-        Record* zero = simple("Gz" + n, {base(made_)}, "", false);
+        Record* zero = simple("Gz" + n, {base(made_)}, "", QualType(), false);
         Record *a = with("Ga", {}, overridden, Access::Public), *b = with("Gb", {}, overridden, Access::Public),
                *d = with("Gd", {base(a), base(b)}, same, Access::Private),
                *e = with("Ge", {base(a), base(b)}, c_.pointer(c_.record(zero)), Access::Private);
         tables(a, false);
         tables(b, false);
-        for (const Record* r : {d, e}) tables(r, false, {{a}, {b}});
+        for (const Record* r : {d, e}) tables(r, false);
         descriptor(b, 16);
-        SpecialSymbol s;
-        s.kind = SpecialKind::Thunk;
-        s.offset = -16;
-        for (const Record* r : {d, e}) {
-            s.function = r->methods[0];
-            must(name(s));
-        }
         use_all("{ " + use_of({a, b, d, e}) + "}");
     }
     // The class that the overridden function returns is at offset 0 of the returned one, so the result is not moved either.
@@ -1335,23 +1284,18 @@ private:
         const auto with = [&](const char* name, const std::vector<Base>& bases, const Record* result, Access access) {
             const std::string text = (result ? result->name : name + n) + "* ",
                               section = access == Access::Private ? "private: " : access == Access::Protected ? "protected: " : "";
-            Record* r = simple(name + n, bases, section + "virtual " + text + "f(); int value;", true);
+            Record* r = simple(name + n, bases, section + "virtual " + text + "f();", scalar(TypeKind::Int), true);
             may(*method(r, "f", access, c_.pointer(c_.record(result ? result : r)), {}));
             text_ += text + r->name + "::f() { return nullptr; }\n";
-            tables(r, false, bases.size() == 2 ? std::vector<std::vector<const Record*>>{{bases[0].record}, {bases[1].record}} : std::vector<std::vector<const Record*>>{{}});
+            tables(r, false);
             return r;
         };
         Record *shape = with("Shape", {}, nullptr, Access::Public), *circle = with("Circle", {base(shape)}, nullptr, Access::Public),
                *named = with("Named", {}, shape, Access::Public);
         descriptor(shape, 16);
         std::vector<const Record*> all{shape, circle, named};
-        SpecialSymbol s;
-        s.kind = SpecialKind::Thunk;
-        s.offset = -16;
         for (Access access : {Access::Public, Access::Protected, Access::Private}) {
             const Record* badge = with(access == Access::Public ? "Badge" : access == Access::Protected ? "Bprot" : "Bpriv", {base(named), base(shape)}, circle, access);
-            s.function = badge->methods[0];
-            must(name(s));
             all.push_back(badge);
         }
         use_all("{ " + use_of(all) + "}");
@@ -1359,28 +1303,18 @@ private:
     // A virtual base that is further away in one class, and nearer in another, than in the base that overrides its function.
     void moved_bases(bool with_vtordisp) {
         const std::string n = fresh("");
-        Record *pad = simple("Pad" + n, {}, "long long value[5];", with_vtordisp), *i = simple("Far" + n, {}, "virtual void f(); int value;", with_vtordisp);
+        const QualType large = c_.array(scalar(TypeKind::LongLong), 5);
+        Record *pad = simple("Pad" + n, {}, "", large, with_vtordisp), *i = simple("Far" + n, {}, "virtual void f();", scalar(TypeKind::Int), with_vtordisp);
         virtual_function(i, "f");
-        Record* p = simple("Moves" + n, {base(pad, true), base(i, true)}, "void f(); int value;", with_vtordisp);
+        Record* p = simple("Moves" + n, {base(pad, true), base(i, true)}, "void f();", scalar(TypeKind::Int), with_vtordisp);
         virtual_function(p, "f");
-        Record *nearer = simple("Nearer" + n, {base(i, true), base(p)}, "int value;", with_vtordisp),
-               *further = simple("Further" + n, {base(p)}, "long long value[5];", with_vtordisp);
+        Record *nearer = simple("Nearer" + n, {base(i, true), base(p)}, "", scalar(TypeKind::Int), with_vtordisp),
+               *further = simple("Further" + n, {base(p)}, "", large, with_vtordisp);
         tables(i, false);
-        tables(pad, false, {}); // named by the base descriptors
+        tables(pad, false); // named by the base descriptors
         descriptor(pad, 0, 0, 4);
         descriptor(i, 0, 0, 8);
-        for (const Record* one : {p, nearer, further}) tables(one, false, {{}}, {{}});
-        SpecialSymbol s;
-        s.kind = SpecialKind::Thunk;
-        s.function = method(p, "f", Access::Public, scalar(TypeKind::Void), {});
-        if (with_vtordisp) {
-            s.vtordisp_offset = -4;
-            must(name(s));
-        }
-        for (int64_t offset : {-40, 32}) { // of different size, or a wrong sign would not show
-            s.offset = offset;
-            must(name(s));
-        }
+        for (const Record* one : {p, nearer, further}) tables(one, false);
         use_all("{ " + use_of({p, nearer, further}) + "}");
     }
     // Microsoft: the destructor that also destroys virtual bases, with every access.
@@ -1391,12 +1325,13 @@ private:
         for (Access access : {Access::Public, Access::Protected, Access::Private}) {
             Record* r = new_record(nullptr, Tag::Struct, fresh("E"), {});
             r->bases = {base(first, true)};
+            r->default_ctor = r->dtor = Special::UserProvided;
             Function *dtor = method(r, "", access, nothing.result, {}), *gone = new_function(c_.scope_of(r), FunctionKind::StaticMethod, "gone", nothing);
             may(*dtor);
             may(*gone);
             may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", nothing));
             must(symbol_name(abi_, *dtor, StructorVariant::Complete));
-            tables(r, false, {{}}, {{}});
+            tables(r, false);
             static const char* const kAccess[] = {"public: ", "protected: ", "private: "};
             text_ += "struct " + r->name + " : virtual " + spell(c_.record(first)) + " { static void gone(); " + kAccess[static_cast<int>(access)] +
                      "~" + r->name + "(); public: " + r->name + "(); }; " + r->name + "::" + r->name + "() {} void " + r->name + "::gone() { ((" + r->name + "*)nullptr)->" + r->name +

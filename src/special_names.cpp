@@ -18,12 +18,6 @@ bool in_vtable(const Abi& abi, StructorVariant v) {
     return v == StructorVariant::Complete || v == StructorVariant::Deleting;
 }
 
-// Whether a function that returns this can override one that returns something else: only for pointers and references to classes.
-bool is_covariant(QualType t) {
-    if (!t.type || (t.type->kind != TypeKind::Pointer && t.type->kind != TypeKind::LValueRef && t.type->kind != TypeKind::RValueRef)) return false;
-    return t.type->element.type && t.type->element.type->kind == TypeKind::Record;
-}
-
 // Why no compiler makes this table of a class that is known in full; nothing if it may.
 const char* no_such_table(const Abi& abi, const SpecialSymbol& s) {
     if (!s.record->complete) return nullptr;
@@ -112,7 +106,7 @@ Result<Pieces> itanium_pieces(const Abi& abi, const SpecialSymbol& s) {
     case SpecialKind::ThreadInit: return Pieces{"TH", NamePiece(NamePiece::VariableName, *s.variable)};
     case SpecialKind::Thunk: {
         const bool covariant = s.result_offset || s.result_vbase_offset;
-        if (covariant && !is_covariant(s.function->type->result)) return invalid("only a pointer or reference to a class can be adjusted as a result");
+        if (covariant && !covariant_class(s.function->type->result)) return invalid("only a pointer or reference to a class can be adjusted as a result");
         if (!covariant && !s.offset && !s.vcall_offset) return invalid("a thunk that adjusts nothing");
         const std::string this_offset = call_offset(s.offset, s.vcall_offset);
         return Pieces{covariant ? "Tc" + this_offset + call_offset(s.result_offset, s.result_vbase_offset) : "T" + this_offset,
@@ -122,7 +116,9 @@ Result<Pieces> itanium_pieces(const Abi& abi, const SpecialSymbol& s) {
     case SpecialKind::BaseDescriptor:
     case SpecialKind::BaseArray:
     case SpecialKind::ClassHierarchy:
-    case SpecialKind::ObjectLocator: break;
+    case SpecialKind::ObjectLocator:
+    case SpecialKind::PureVirtual:
+    case SpecialKind::DeletedVirtual: break;
     }
     return only_in("Microsoft");
 }
@@ -227,12 +223,15 @@ Result<Pieces> microsoft_guard(const Abi& abi, const Variable& v, unsigned index
 Result<Pieces> microsoft_thunk(const Abi& abi, const SpecialSymbol& s, Function& f, FunctionType& type) {
     f = *s.function;
     type = *f.type;
-    const bool covariant = s.adjusted_result.type && !same_type(s.adjusted_result, type.result);
-    if (covariant && (!is_covariant(type.result) || !is_covariant(s.adjusted_result)))
+    // Clang names a thunk like that also where the results are the same.
+    const bool covariant = s.adjusted_result.type && (abi.facts.covariant_slots_repeat || !same_type(s.adjusted_result, type.result));
+    if (covariant && (!covariant_class(type.result) || !covariant_class(s.adjusted_result)))
         return invalid("only a pointer or reference to a class can be adjusted as a result");
     if (covariant) type.result = s.adjusted_result;
     f.type = &type;
-    if (covariant && abi.facts.covariant_thunks_are_public) f.access = Access::Public;
+    // For Clang only where the pointer changes.
+    const bool converts = covariant && (!abi.facts.covariant_slots_repeat || s.result_offset || s.result_vbase_offset);
+    if (converts && abi.facts.covariant_thunks_are_public) f.access = Access::Public;
     const unsigned access = f.access == Access::Public ? 0 : f.access == Access::Protected ? 1 : 2;
     std::string adjusts;
     if (s.vtordisp_offset && s.vbptr_offset >= 0) // from the vbptr, so the last number is added
@@ -279,7 +278,9 @@ Result<std::string> microsoft_special(const Abi& abi, const SpecialSymbol& s) {
     case SpecialKind::TypeInfoName:
     case SpecialKind::ReferenceTemporaryGuard:
     case SpecialKind::ThreadWrapper:
-    case SpecialKind::ThreadInit: break;
+    case SpecialKind::ThreadInit:
+    case SpecialKind::PureVirtual:
+    case SpecialKind::DeletedVirtual: break;
     }
     return pieces ? symbol_of(abi, *pieces) : Result<std::string>(pieces.error());
 }
@@ -339,6 +340,18 @@ Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol) {
             return invalid(abi.facts.cxx_abi == CxxAbi::Itanium ? "only the complete and the deleting destructor have thunks"
                                                                 : "only the vector deleting destructor has thunks");
         break;
+    case SpecialKind::PureVirtual:
+    case SpecialKind::DeletedVirtual: {
+        Function f;
+        f.name = abi.facts.cxx_abi == CxxAbi::Microsoft ? "_purecall" : s.kind == SpecialKind::PureVirtual ? "__cxa_pure_virtual" : "__cxa_deleted_virtual";
+        f.extern_c = true;
+        FunctionType type;
+        Type nothing = Type();
+        nothing.kind = TypeKind::Void;
+        type.result = QualType(&nothing);
+        f.type = &type;
+        return symbol_name(abi, f, StructorVariant::Complete);
+    }
     }
     if (s.kind == SpecialKind::Guard || s.kind == SpecialKind::ReferenceTemporary || s.kind == SpecialKind::ReferenceTemporaryGuard) {
         const Result<bool> known = check_thread_local(abi, *s.variable);

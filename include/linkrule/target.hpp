@@ -237,6 +237,23 @@ struct AbiFacts {
     bool unnamed_bitfields_are_nothing; // and for standard layout it has no fields
     bool own_unnamed_bitfields_are_fields; // of the class itself, for its standard layout: they make it one with fields
     bool alignas_ends_empty;            // a class that asks for an alignment above 1 is not empty
+    // Virtual tables. GCC writes 0 for the destructors of an abstract class and of a class under construction.
+    bool unusable_destructors_are_zero = false;
+    bool constructions_have_vcall_offsets = false; // Clang, for a virtual base, although nothing uses them there
+    // GCC: which slots nobody calls through is seen in the class by itself, also while it is under construction in another.
+    bool constructions_keep_own_slots = false;
+    bool converting_slots_follow_their_class = false; // GCC: and in a slot whose result is converted, by the class it is from
+    // cl leaves out what a thunk needs while an object is being constructed: all of it in a slot that the class adds for
+    // its own converted result, and the way over the vbtable unless both classes that count are virtual bases.
+    bool vtordisp_thunks_are_partial = false;
+    // Microsoft: once an override has got a slot of its own because its result needs converting, each one below gets another.
+    // Without this only one whose result is another type.
+    bool covariant_slots_repeat = false;
+    // Clang for Windows: the types of vectors have their alignment from an attribute, as __m128 does, and #pragma pack does not
+    // lower that. An array of them loses it before 11. Before 8 a single one can, too, depending on how the type is written.
+    bool vector_arrays_lose_alignment = false;
+    bool vector_alignment_is_unknown = false;
+    bool tables_have_scalar_destructors = false; // ??_G, where nothing is adjusted; the others have ??_E
     bool vtordisp_ignores_defaulted;    // = default is not a reason for a vtordisp, though a deleted function is
     bool repeated_bases_are_standard;   // a class may be there twice as a base and still have standard layout
     bool bitfields_align_empty_bases;   // an empty class aligned by its `int : 0` keeps that as a base; see
@@ -264,6 +281,9 @@ struct AbiFacts {
     bool unpackable_field_ends_packed;  // GCC: a class with a field that packed does not reach is not packed itself
     bool declared_empty_bases_move_vbptr; // Microsoft since 19.51: its vbtable pointer follows the last base in memory, not
                                           // the last one declared
+    // Clang for Windows before 18: every empty base of such a class is at 0, also one that still takes room behind the others
+    // because it has several empty ones itself. Since then, and with Microsoft's, that one is where it takes the room.
+    bool declared_empty_bases_start_at_zero;
     bool declared_empty_bases_hide_edges; // a class with __declspec(empty_bases) never starts or ends with something empty
     bool member_pointers_ask_offsets;   // Microsoft ABI: several bases that all sit at offset zero count as one
     // [[msvc::no_unique_address]] as Microsoft's compiler itself does it, which Clang only approximates.

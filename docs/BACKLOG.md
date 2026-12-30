@@ -40,6 +40,13 @@
   pointers to virtual members (`??_9`), constructor closures (`??_F`, `??_O`), string literals (`??_C`), what initializes
   and destroys a variable (`??__E`, `??__F`), throw info (`_TI`, `_CT`)
 
+- Virtual tables, declined: with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
+  of them converts its result, and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md); an assignment operator that
+  nobody wrote and that overrides a virtual one
+- Virtual tables, not answered: which file has an Itanium table (the key function). `Function::is_inline` does not say whether
+  a function became inline in the class or only at its definition, and compilers and systems treat the second differently
+- Record layout, declined: with Clang 7 for Windows every class that holds a vector outside an array (docs/verification.md)
+
 ## Later
 - Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or

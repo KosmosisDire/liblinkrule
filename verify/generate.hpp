@@ -35,6 +35,7 @@ struct Features {
     bool bitfields = false;
     bool alignment = false; // alignas, #pragma pack and packed
     bool no_unique_address = false;
+    bool overriding = false; // with `bases`: overloads and results that differ from the overridden function's
 };
 
 // Classes in an order in which each only uses earlier ones, with names that are unique in one Generator.
@@ -107,6 +108,10 @@ public:
     // Every field from a short list with an alignas, after an empty [[no_unique_address]] one and before others.
     void every_aligned_field_after_empty();
     void every_large_alignment();
+    // Virtual tables: the order of overloads, results that have to be converted on the way back, through one or more bases,
+    // and functions that are pure, deleted or that nobody wrote.
+    void every_small_table();
+    void every_vector(); // with an alignment of its own, for Microsoft's ABI
     void random_records(unsigned count, const Features& features);
 
     const std::vector<const linkrule::Enum*>& enums() const { return enums_; }
@@ -133,15 +138,20 @@ private:
     linkrule::QualType random_type(unsigned depth);
     void random_record(const Features& features);
     linkrule::Function* add_virtual(linkrule::Record& r, unsigned name);
+    linkrule::Function* add_converting(linkrule::Record& r, const linkrule::Record* result);
+    void override_rest(linkrule::Record& r, const linkrule::Record& from);
+    std::vector<const linkrule::Record*> results_for(const linkrule::Record& r);
     void add_base(linkrule::Record& r, const linkrule::Record* base, bool is_virtual);
 
     linkrule::Context& context_;
     const linkrule::Abi& abi_;
     Random random_;
+    bool with_tables_ = false; // from every_small_table() on: only classes whose virtual tables the library knows
     std::vector<linkrule::QualType> scalars_;
     std::vector<linkrule::QualType> integers_; // what a bit-field can be declared with
     std::vector<const linkrule::Enum*> enums_;
     std::vector<const linkrule::Record*> records_;
+    std::vector<const linkrule::Record*> results_; // each can be returned where the first one was
     unsigned names_ = 0;
     unsigned unsupported_ = 0;
     std::vector<const linkrule::Record*> forbidden_;

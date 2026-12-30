@@ -240,6 +240,14 @@ Result<AbiFacts> facts_for(const Target& t) {
                       : t.compiler == Compiler::Msvc ? BaseInField::Anywhere
                                                      : BaseInField::AtStart;
     f.overriders_compare_classes = t.compiler == Compiler::Msvc;
+    f.constructions_keep_own_slots = f.converting_slots_follow_their_class = f.unusable_destructors_are_zero = gcc;
+    f.constructions_have_vcall_offsets = !gcc;
+    f.vtordisp_thunks_are_partial = msvc != 0;
+    f.covariant_slots_repeat = f.cxx_abi == CxxAbi::Microsoft && !msvc;
+    f.tables_have_scalar_destructors = f.covariant_slots_repeat && t.compiler_major < 22; // seen in 20, 21 and 22
+    const bool clang_for_microsoft = t.compiler == Compiler::Clang && f.cxx_abi == CxxAbi::Microsoft;
+    f.vector_arrays_lose_alignment = clang_for_microsoft && t.compiler_major < 11; // seen in 7 to 12 and 16
+    f.vector_alignment_is_unknown = clang_for_microsoft && t.compiler_major < 8;
     f.vtordisp_ignores_defaulted = t.compiler == Compiler::Msvc;
     f.unnamed_bitfields_have_access = gcc || (t.compiler == Compiler::Msvc && t.cxx_std >= 20);
     f.pod_asks_access_of_unnamed_bitfields = gcc || t.compiler == Compiler::Msvc;
@@ -266,6 +274,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.overlapping_fields_keep_padding = !gcc;
     f.unpackable_field_ends_packed = gcc;
     f.declared_empty_bases_move_vbptr = msvc > 1950;
+    f.declared_empty_bases_start_at_zero = clang_for_microsoft && t.compiler_major < 18; // seen in 7, 17, 18 and 22
     f.declared_empty_bases_hide_edges = t.compiler == Compiler::Msvc;
     f.member_pointers_ask_offsets = t.compiler == Compiler::Msvc;
     f.msvc_overlapping_fields = t.compiler == Compiler::Msvc;

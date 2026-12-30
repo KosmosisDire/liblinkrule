@@ -1,6 +1,7 @@
 // The questions the library answers. All of them take an Abi: a target with its facts worked out once.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -163,6 +164,9 @@ enum class SpecialKind {
     ThreadInit,              // Itanium: the function that initializes it
     // Of the virtual function `function`. A destructor needs `variant`: Complete or Deleting, VectorDeleting for Microsoft
     Thunk,
+    // Of the C++ runtime, what a table has in the slot of a function that is pure or deleted. Both end the program.
+    PureVirtual,
+    DeletedVirtual,
 };
 
 // Offsets in bytes. They are part of the names and come from the layout of the classes; nothing here works them out.
@@ -190,14 +194,17 @@ struct SpecialSymbol {
     // In Td, Tb has offset 16. In Vm, with vbptr_offset 0 and vbtable_offset 4, Td has offset 0 and attributes 80, and Tb
     // offset 16 and attributes 64, wherever Td is in Vm. Thunk: what is added to `this`, so mostly negative.
     int64_t offset = 0;
-    // Thunk, Itanium: where the vtable has what is added to `this` as well, and the same for the result
+    // Thunk, Itanium: where the vtable has what is added to `this` as well
     int64_t vcall_offset = 0;
+    // Thunk: what is added to the result, and where the result's vtable (Itanium) or vbtable has what is added as well.
+    // Clang for Windows only has to know whether there is any; cl has no use for them.
     int64_t result_offset = 0;
     int64_t result_vbase_offset = 0;
     // Thunk, Microsoft
     // The result type that the thunk converts to. Only where the pointer changes on the way: the overridden function's class
     // is a virtual base of the returned one, or not at its offset 0. Empty otherwise, also where the types differ, as for
     // `Circle* clone()` over `Shape* clone()` in `struct Circle : Shape`, or `X*` over `const X*`.
+    // Clang has it for every slot that a class got because of its result, also where this is the type of `function` itself.
     QualType adjusted_result;
     int64_t vtordisp_offset = 0; // from `this`: -4, or 0 for a thunk without vtordisp
     // Thunk with vtordisp, BaseDescriptor
@@ -212,5 +219,114 @@ struct SpecialSymbol {
     unsigned attributes = 0;
 };
 Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol);
+
+// ---- Virtual tables -----------------------------------------------------------------------------------------
+//
+// Of the usual form: whole addresses in every entry. Clang's relative tables (-fexperimental-relative-c++-abi-vtables,
+// Fuchsia) and the signed pointers of arm64e are another ABI, which Target cannot name: never use these answers there.
+
+// One step from an address `p` to another in the same object. A way is a list of them, done in order; all ABIs need no
+// more than these three.
+struct PointerStep {
+    enum Kind {
+        Add,       // p += offset
+        AddLoaded, // p += *(int*)(*(char**)p + offset): p points to a pointer to a table, which has the number at `offset`
+        SubStored, // p -= *(int*)(p + offset): Microsoft's vtordisp
+    };
+    Kind kind;
+    int64_t offset;
+    unsigned size; // of the signed number that is read: AddLoaded, SubStored
+};
+typedef std::vector<PointerStep> PointerWay; // empty: the same address
+
+// How to call a virtual function of an object, from the address of its `record` part.
+struct VirtualCall {
+    PointerWay to_vptr; // to where the vtable pointer is
+    int64_t slot = 0;   // where the table has the function: bytes from where the vtable pointer points
+    PointerWay to_this; // to what the function gets as `this`
+    int flags = -1;     // Microsoft destructors take an int behind `this`: 0 destroys, 1 also frees, 3 the same for new[]
+                        // (cl, and Clang from 22 on). For delete[] of an array without objects nothing is called: there
+                        // is no object to take the table from, the caller only frees the memory
+    // Where that `this` is in an object of the function's own class, when nothing is derived from it. The body of an
+    // override gets such a pointer and takes this off to find its object. Always 0 in the Itanium ABI.
+    int64_t this_in_class = 0;
+};
+// `function` is from `record` or a base of it. A destructor needs `variant`: Complete or Deleting, and VectorDeleting
+// where delete[] goes through the table: cl, and Clang for Windows from 22 on. Microsoft has one slot for all. A destructor that is not written: null, with `record` its class.
+Result<VirtualCall> virtual_call(const Abi& abi, const Record& record, const Function* function,
+                                 StructorVariant variant = StructorVariant::Complete);
+
+struct VtableEntry {
+    enum Kind { VcallOffset, VbaseOffset, OffsetToTop, // numbers as large as a pointer: `value`
+                TypeInfo,                              // Microsoft: the complete object locator, not there with /GR-
+                Function, Pure, Deleted,               // Pure, Deleted: a function of the C++ runtime that ends the program
+                Zero };                                // a slot that nobody may call
+    Kind kind;
+    int64_t offset = 0; // bytes from where the vtable pointer points; negative in front of the functions
+    int64_t value = 0;
+    const Record* base = nullptr;          // VbaseOffset: whose
+    const linkrule::Function* function = nullptr; // the final overrider, also for Pure, Deleted and Zero. One that is not
+                                           // written (a destructor) belongs to the answer and lives as long
+    StructorVariant variant = StructorVariant::Complete;
+    // Function: from the `this` of a call through this slot to the one that `function` wants, and from its result to the
+    // one that the caller wants (a null pointer stays null). If either has a step, the entry is a thunk that does it.
+    PointerWay this_way, result_way;
+    SpecialSymbol symbol; // of the thunk, type info, Pure or Deleted
+};
+// What the entry holds the address of. InvalidInput for a number and for Zero.
+Result<std::string> symbol_name(const Abi& abi, const VtableEntry& entry);
+
+struct Vtable {
+    uint64_t vptr_offset = 0;   // in the object
+    SpecialSymbol symbol;       // Itanium: one for all tables of a group
+    uint64_t address_point = 0; // from the symbol to where the vtable pointer points
+    std::vector<VtableEntry> entries;
+};
+struct VbTable { // Microsoft
+    uint64_t vbptr_offset = 0;
+    SpecialSymbol symbol;
+    std::vector<const Record*> bases; // null for the first entry, which leads back to the class with this vbptr
+    std::vector<int32_t> entries;     // from the vbptr
+};
+struct ConstructionVtables { // Itanium: what the vtable pointers of `base` are while its constructor or destructor runs
+    const Record* base;
+    uint64_t offset; // in the object
+    SpecialSymbol symbol;
+    std::vector<Vtable> tables; // their vptr_offset is in the whole object, too
+};
+struct VttEntry { // Itanium: the address where a vtable pointer points
+    int construction; // index in `constructions`, -1 for the class's own tables
+    unsigned table;
+};
+struct SubVtt { // Itanium: the part of the VTT that the constructor of this base gets
+    const Record* base;
+    uint64_t offset; // of the base
+    unsigned first;  // index in `vtt`
+};
+struct VtorDisp { // Microsoft: four bytes in front of a virtual base, 0 in a finished object (see below)
+    const Record* base;
+    uint64_t offset;
+};
+// What the constructor and the destructor of a class do with these, for an object of just this class:
+//   Itanium: 1. construct the virtual bases, then the others. A base that has virtual bases itself gets, behind `this`, the
+//               address of its part of the VTT (`sub_vtts`), whose pointers it uses instead of its own tables.
+//            2. store all pointers of `vtables`. The bases have left theirs in the same places.
+//   Microsoft: 1. store all pointers of `vbtables`: the bases already need them, and do not store them for a class above.
+//              2. construct the virtual bases, then the others, telling each that it is not the whole object.
+//              3. store all pointers of `vtables`, and 0 in every one of `vtordisps`: a base leaves the distance there between
+//                 where its virtual base is and where it would be without a class above.
+//   Then come the fields and the body. A destructor starts by storing the pointers of `vtables` and the zeros again, since a
+//   class above has left its own; then body, fields, and the bases in the opposite order, with the same part of the VTT.
+struct VirtualTables {
+    std::vector<Vtable> vtables; // in the order of the ABI
+    std::vector<VbTable> vbtables;
+    std::vector<VtorDisp> vtordisps;
+    std::vector<ConstructionVtables> constructions;
+    std::vector<VttEntry> vtt; // empty without virtual bases; its symbol is SpecialKind::Vtt
+    std::vector<SubVtt> sub_vtts;
+    std::shared_ptr<const void> owned; // the functions that nobody wrote
+};
+// Also for a class that is not C++: describe it as a C++ compiler would see it, and fill its tables from the answer.
+Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record);
 
 } // namespace linkrule

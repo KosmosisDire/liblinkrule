@@ -130,8 +130,14 @@ static const char* const lr_trait_names[] = {
     "move_constructible", "trivially_move_constructible", "copy_assignable", "trivially_copy_assignable",
     "move_assignable", "trivially_move_assignable"};
 // The built-ins behind <type_traits>: thousands of classes through the templates themselves would take most of a minute.
-// Older compilers do not have them all.
-#if defined(__clang__) ? __clang_major__ < 16 : defined(__GNUC__)
+// Older compilers do not have them all, and Clang for a system that is not here has no headers.
+#if defined(__clang__) && __clang_major__ < 16
+template <class T> T& lr_object();
+template <class T, class = decltype(lr_object<T>().~T())> constexpr bool lr_destructible(int) { return true; }
+template <class T> constexpr bool lr_destructible(...) { return false; }
+#define LR_DESTRUCTIBLE(T) lr_destructible<T>(0)
+#define LR_TRIVIALLY_DESTRUCTIBLE(T) (lr_destructible<T>(0) && __has_trivial_destructor(T))
+#elif defined(__GNUC__) && !defined(__clang__)
 #include <type_traits>
 #define LR_DESTRUCTIBLE(T) std::is_destructible<T>::value
 #define LR_TRIVIALLY_DESTRUCTIBLE(T) std::is_trivially_destructible<T>::value
@@ -189,7 +195,14 @@ template <class T> LR_INLINE T* lr_clean() {
     return reinterpret_cast<T*>(lr_room);
 }
 template <class T> struct LrNext { LR_NO_UNIQUE_ADDRESS T first; char next; };
-static int lr_skipped = 0; // where a virtual base is can only be seen in an object, and not every class can have one
+// Where a virtual base is can only be seen in an object, and not every class can have one.
+#ifdef LR_STATIC
+#define LR_SKIP() lr_answers(__LINE__, 2)
+static const int lr_skipped = 0;
+#else
+#define LR_SKIP() ++lr_skipped
+static int lr_skipped = 0;
+#endif
 template <class T, bool = __is_constructible(T)> struct LrBuild {
     static T* object() { return new (LrPlace{lr_clean<T>()}) T; }
 };
@@ -201,27 +214,30 @@ template <class To, class From> LR_INLINE unsigned long long lr_distance(From* o
     return reinterpret_cast<char*>((To*)object) - reinterpret_cast<char*>(object);
 }
 #ifdef LR_STATIC
-struct LrBits { unsigned long long first, count; };
-LR_INLINE LrBits lr_find_bits(const unsigned char* room, size_t words) {
-    LrBits found = {~0ull, 0};
-    for (size_t i = 0; i < words; ++i) {
-        unsigned long long word;
-        __builtin_memcpy(&word, room + i * 8, 8);
-        if (found.first == ~0ull && word) found.first = i * 64 + __builtin_ctzll(word);
-        found.count += __builtin_popcountll(word);
+// Whether exactly these bits are set in `size` bytes. One by one, as the optimizer cannot always tell what is in a word of
+// which only a part was written, and without a loop, as it may leave that one be.
+template <size_t from, size_t size> struct LrBits {
+    static LR_INLINE bool are(const unsigned char* room, unsigned long long first, unsigned long long count) {
+        return LrBits<from, size / 2>::are(room, first, count) & LrBits<from + size / 2, size - size / 2>::are(room, first, count);
     }
-    return found;
-}
-#define LR_BITS(what, T, field, ones, first_bit, bit_count)                                  \
+};
+template <size_t at> struct LrBits<at, 1> {
+    static LR_INLINE bool are(const unsigned char* room, unsigned long long first, unsigned long long count) {
+        const unsigned long long end = first + count, low = at * 8;
+        const unsigned below_end = end <= low ? 0 : end >= low + 8 ? 255 : (1u << (end - low)) - 1;
+        const unsigned below_first = first <= low ? 0 : first >= low + 8 ? 255 : (1u << (first - low)) - 1;
+        return room[at] == (below_end & ~below_first);
+    }
+};
+#define LR_BITS(what, T, field, ones, first, count)                                          \
     do {                                                                                     \
-        alignas(4096) unsigned char room[(sizeof(T) + 7) / 8 * 8];                           \
+        alignas(4096) unsigned char room[sizeof(T)];                                         \
         __builtin_memset(room, 0, sizeof room);                                              \
         reinterpret_cast<T*>(room)->field = ones;                                            \
-        const LrBits found = lr_find_bits(room, sizeof room / 8);                            \
-        lr_equal(what, first_bit, found.first);                                              \
-        lr_equal(what, bit_count, found.count);                                              \
+        lr_equal(what, 1, LrBits<0, sizeof(T)>::are(room, first, count));                    \
     } while (0)
-#define lr_pointer_at(what, offset) lr_equal(what, 1, *reinterpret_cast<void**>(lr_room + offset) != nullptr)
+#define lr_pointer_at(what, offset) /* the name must be that of a table; to Clang before 12 it may be null */ \
+    const LrAnswer<void*> LR_JOINED(lr_answer_, __LINE__)(__LINE__, *reinterpret_cast<void**>(lr_room + offset))
 #define lr_same_traits(what, library, compiler) lr_equal(what, library, compiler)
 #define LR_BY_ADDRESS(what, library, T) (void)0 // needs a call that really happens
 #else
@@ -329,6 +345,16 @@ void check_same_parameters(const Abi& abi, Context& context, Program& program, s
 }
 } // namespace
 
+static bool holds_vector(const Record& r) {
+    for (const Base& b : r.bases)
+        if (holds_vector(*b.record)) return true;
+    for (const Field& f : r.fields) {
+        if (f.type.type->kind == TypeKind::Vector) return true;
+        if (record_of(f.type) && holds_vector(*record_of(f.type))) return true;
+    }
+    return false;
+}
+
 Program check_records(const Request& request) {
     const Abi& abi = request.abi;
     Context context;
@@ -339,6 +365,7 @@ Program check_records(const Request& request) {
     generator.every_small_packing();
     generator.every_small_hierarchy();
     generator.every_small_overlap();
+    generator.every_vector();
     generator.every_pair_of_empties();
     generator.every_base_in_field();
     generator.every_declared_empty_base();
@@ -395,6 +422,13 @@ Program check_records(const Request& request) {
             program.wrong = e.first->name + (e.second ? ", which it declines" : ", which it answers");
         if (!e.second) declined.insert(e.first);
     }
+    // Clang 7 for Windows: every class with a vector in it, however deep, and no other.
+    if (request.real.target.compiler == Compiler::Clang && request.real.target.env == Env::Msvc && request.real.target.compiler_major < 8)
+        for (const Record* r : generator.records())
+            if (holds_vector(*r)) {
+                if (record_layout(request.real, *r)) program.wrong = r->name + ", which it answers";
+                declined.insert(r);
+            }
     // For GCC and Clang nothing always-made is declined except what is expected above.
     if (request.real.target.compiler == Compiler::Gcc || request.real.target.compiler == Compiler::Clang)
         for (size_t i = 0; i < always_made; ++i) {
@@ -473,7 +507,7 @@ Program check_records(const Request& request) {
                 if (is_unique(*r, v.record))
                     equal("offset of " + n + "'s virtual base " + base, v.offset, "lr_distance<" + base + ">(p)");
             }
-            body += "    } else ++lr_skipped;\n";
+            body += "    } else LR_SKIP();\n";
         }
         const bool broken = asking_is_an_error(request, *r);
         ++(broken ? program.miscompiled : program.cases);

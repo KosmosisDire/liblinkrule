@@ -106,13 +106,81 @@ Function* Generator::add_virtual(Record& r, unsigned name) {
     Function* f = context_.new_function();
     FunctionType type;
     type.result = context_.scalar(TypeKind::Void);
+    if (name == 4) type.params.push_back(context_.scalar(TypeKind::Int));
     f->type = context_.function(type)->function;
+    f->scope = context_.scope_of(&r);
     f->is_virtual = f->is_inline = true;
+    if (name == 4) name = 0; // an overload
     if (name == 3) f->kind = FunctionKind::Destructor;
     else f->kind = FunctionKind::Method, f->name = "v" + std::to_string(name);
     r.methods.push_back(f);
     if (name == 3 && r.dtor == Special::Implicit) r.dtor = Special::UserProvided;
     return f;
+}
+
+// `result* w()`, which may override one that returns a pointer to a base.
+Function* Generator::add_converting(Record& r, const Record* result) {
+    Function* f = add_virtual(r, 0);
+    f->name = "w";
+    FunctionType type = *f->type;
+    type.result = context_.pointer(context_.record(result));
+    f->type = context_.function(type)->function;
+    return f;
+}
+
+// What w() may return in a class with these bases.
+std::vector<const Record*> Generator::results_for(const Record& r) {
+    if (results_.empty()) {
+        Record* made[5];
+        for (Record*& one : made) one = start(Tag::Struct);
+        Record* before = start(Tag::Struct);
+        add_base(*made[1], before, false); // at an offset
+        add_base(*made[1], made[0], false);
+        add_base(*made[2], made[0], true); // in a virtual base
+        add_base(*made[3], made[1], false); // nothing new
+        add_base(*made[4], before, false);
+        add_base(*made[4], made[2], false);
+        add_field(*before, context_.scalar(TypeKind::Int));
+        finish(before);
+        for (Record* one : made) {
+            add_field(*one, context_.scalar(TypeKind::Int));
+            finish(one);
+            results_.push_back(one);
+        }
+    }
+    std::vector<const Record*> all;
+    for (const Record* result : results_) {
+        std::set<const Record*> bases;
+        collect_bases(*result, bases);
+        bool fits = true;
+        std::set<const Record*> classes;
+        collect_bases(r, classes);
+        for (const Record* c : classes)
+            for (const Function* f : c->methods)
+                if (f->name == "w") fits &= bases.count(f->type->result.type->element.type->record) != 0;
+        if (fits) all.push_back(result);
+    }
+    return all;
+}
+
+// Everything that a class inherits from `from` and does not override yet.
+void Generator::override_rest(Record& r, const Record& from) {
+    for (const Base& b : from.bases) {
+        for (const Function* f : b.record->methods) {
+            bool there = !f->is_virtual || f->kind == FunctionKind::Destructor;
+            for (const Function* m : r.methods) there |= same_function(*m, *f);
+            if (there) continue;
+            if (f->name == "w") {
+                add_converting(r, results_for(r)[0]);
+                continue;
+            }
+            Function* own = add_virtual(r, 0);
+            own->name = f->name;
+            own->type = f->type;
+            own->is_deleted = f->is_deleted;
+        }
+        override_rest(r, *b.record);
+    }
 }
 
 void Generator::finish(Record* r, bool answered) {
@@ -125,7 +193,7 @@ bool Generator::finish(Record* r) {
     bool listed = false;
     for (const Function* m : r->methods) listed |= m->kind == FunctionKind::Destructor;
     const bool virtual_dtor = has_virtual_dtor(*r);
-    if (virtual_dtor && r->dtor == Special::Deleted) r->dtor = Special::Implicit;
+    if (virtual_dtor && r->dtor == Special::Deleted && !listed) r->dtor = Special::Implicit;
     if (virtual_dtor && r->dtor != Special::Implicit && !listed) add_virtual(*r, 3);
     if (r->align) { // C++ forbids an alignas that asks for less than the class has without it
         Record without = *r;
@@ -140,9 +208,10 @@ bool Generator::finish(Record* r) {
         for (unsigned name = 0; name < 3; ++name) {
             const std::string text = "v" + std::to_string(name);
             bool there = false;
-            for (const Function* m : r->methods) there |= m->name == text;
+            for (const Function* m : r->methods) there |= m->name == text && m->type->params.empty();
             if (!there && inherits_function(*r, text)) add_virtual(*r, name);
         }
+        if (!results_.empty()) override_rest(*r, *r);
         traits = record_traits(abi_, *r);
     }
     if (!traits) return decline(traits.error());
@@ -183,6 +252,18 @@ bool Generator::finish(Record* r) {
         r->default_ctor = Special::Implicit;
     const Result<RecordLayout> layout = record_layout(abi_, *r);
     if (!layout && layout.error().code != Errc::Unsupported) return decline(layout.error());
+    if (with_tables_ && traits->dynamic) { // some compilers refuse a class whose tables no rule is known for
+        // From 11 on Clang for Windows makes the complete destructor of an abstract class, too, wherever it makes its tables.
+        const bool needs_whole = abi_.facts.cxx_abi == CxxAbi::Microsoft && abi_.target.compiler == Compiler::Clang && abi_.target.compiler_major >= 11;
+        if (needs_whole && traits->abstract && has_virtual_dtor(*r)) {
+            std::set<const Record*> bases;
+            collect_bases(*r, bases);
+            for (const Record* b : bases)
+                if (record_traits(abi_, *b)->dtor.state != RecordTraits::Member::Usable) return false;
+        }
+        const Result<VirtualTables> tables = virtual_tables(abi_, *r);
+        if (!tables) return decline(tables.error());
+    }
     records_.push_back(r);
     return true;
 }
@@ -1835,6 +1916,32 @@ void Generator::every_declared_empty_base() {
                 if (own) add_field(*r, own == 1 ? context_.scalar(TypeKind::Char) : context_.record(field));
                 if (finish(r)) declared.push_back(r);
             }
+    // One that is made of several empty ones: first, in the middle and last, with a vtable pointer, below others.
+    Record* three = start(Tag::Struct);
+    for (int i = 0; i < 3; ++i) add_base(*three, simple(0), false);
+    finish(three);
+    Record* again = start(Tag::Struct);
+    add_base(*again, two, false);
+    finish(again);
+    Record* table = start(Tag::Struct);
+    add_virtual(*table, 0);
+    finish(table);
+    for (const Record* several : {two, three, again})
+        for (const Record* side : {others[1], const_cast<const Record*>(table), one})
+            for (int place = 0; place < 3; ++place)
+                for (int own = 0; own < 3; ++own) {
+                    Record* r = start(Tag::Struct);
+                    r->empty_bases = true;
+                    const Record* const sides[] = {side, others[0]};
+                    for (int i = 0; i < 3; ++i) add_base(*r, i == place ? several : sides[i - (i > place)], false);
+                    if (own == 1) add_field(*r, context_.scalar(TypeKind::Char));
+                    if (own == 2) add_virtual(*r, 1);
+                    if (!finish(r)) continue;
+                    Record* below = start(Tag::Struct);
+                    add_base(*below, r, false);
+                    add_field(*below, context_.scalar(TypeKind::Char));
+                    finish(below);
+                }
     const Record* last = simple(0);
     const Record* data = simple(1);
     for (const Record* d : declared) {
@@ -1982,6 +2089,279 @@ void Generator::every_aligned_field_after_empty() {
             }
 }
 
+void Generator::every_small_table() {
+    with_tables_ = true;
+    // The order in one class, with a name that a function that is not virtual had first, and below it.
+    const unsigned rows[][5] = {{0, 1, 4, 2, 3}, {4, 3, 0, 1, 2}, {1, 0, 2, 4, 3}, {3, 2, 1, 4, 0}};
+    std::vector<const Record*> plain;
+    for (const auto& row : rows)
+        for (unsigned first = 0; first < 3; ++first) {
+            Record* r = start(Tag::Struct);
+            if (first) { // v2(int*), virtual or not
+                Function* f = add_virtual(*r, 2);
+                FunctionType type = *f->type;
+                type.params.push_back(context_.pointer(context_.scalar(TypeKind::Int)));
+                f->type = context_.function(type)->function;
+                f->is_virtual = first == 2;
+            }
+            for (unsigned name : row) add_virtual(*r, name)->is_pure = name == 1 && first == 2;
+            add_field(*r, context_.scalar(TypeKind::Int));
+            finish(r);
+            Record* below = start(Tag::Struct);
+            add_base(*below, r, false);
+            add_virtual(*below, 1);
+            add_converting(*below, results_for(*below)[0]);
+            add_virtual(*below, 0);
+            finish(below);
+            if (&row == &rows[0]) plain.push_back(r);
+        }
+    // Destructors that nobody wrote: where they come from the first base, from the second, from a virtual one.
+    Record *without = start(Tag::Struct), *with = start(Tag::Struct);
+    add_virtual(*without, 1);
+    add_virtual(*with, 3);
+    add_virtual(*with, 2);
+    for (Record* r : {without, with}) {
+        add_field(*r, context_.scalar(TypeKind::Int));
+        finish(r);
+    }
+    for (unsigned shape = 0; shape < 32; ++shape) {
+        Record* r = start(Tag::Struct);
+        add_base(*r, shape & 1 ? with : without, (shape & 2) != 0);
+        add_base(*r, shape & 1 ? without : with, (shape & 4) != 0);
+        add_virtual(*r, 0)->is_pure = (shape & 8) != 0;
+        if (shape & 16) {
+            add_virtual(*r, 3)->is_pure = (shape & 8) != 0;
+            add_virtual(*r, 1);
+        }
+        finish(r);
+        Record* below = start(Tag::Struct);
+        add_base(*below, r, false);
+        add_virtual(*below, 0);
+        finish(below);
+    }
+    // Deleted functions, which only deleted ones override.
+    for (bool is_virtual : {false, true}) {
+        Record* above = nullptr;
+        for (unsigned i = 0; i < 3; ++i) {
+            Record* r = start(Tag::Struct);
+            if (above) add_base(*r, above, is_virtual);
+            add_virtual(*r, 1);
+            if (i != 1) {
+                Function* f = add_virtual(*r, 2);
+                f->name = "deleted";
+                f->is_deleted = true;
+            }
+            finish(r);
+            above = r;
+        }
+    }
+    Record* kept = start(Tag::Struct); // nobody can destroy it
+    add_virtual(*kept, 0);
+    add_virtual(*kept, 3)->is_deleted = true;
+    kept->dtor = Special::Deleted;
+    finish(kept);
+    // Results: every one over every other, in one or two bases, virtual or not, behind another vtable pointer or not.
+    std::vector<const Record*> firsts;
+    const std::vector<const Record*> results = results_for(*start(Tag::Struct));
+    for (const Record* result : results) {
+        Record* r = start(Tag::Struct);
+        add_converting(*r, result);
+        add_virtual(*r, 1);
+        if (finish(r)) firsts.push_back(r);
+    }
+    for (const Record* first : firsts)
+        for (unsigned shape = 0; shape < 4; ++shape)
+            for (const Record* result : results) {
+                const auto derive = [&](const Record* base, bool is_virtual, bool behind, const Record* second) -> Record* {
+                    Record* r = start(Tag::Struct);
+                    if (behind) add_base(*r, plain[0], false);
+                    add_base(*r, base, is_virtual);
+                    if (second) add_base(*r, second, false);
+                    const std::vector<const Record*> possible = results_for(*r);
+                    if (std::find(possible.begin(), possible.end(), result) == possible.end()) return nullptr;
+                    add_converting(*r, result);
+                    add_virtual(*r, 2);
+                    return finish(r) ? r : nullptr;
+                };
+                const Record* middle = derive(first, shape & 1, shape & 2, nullptr);
+                derive(first, shape & 1, shape & 2, first == firsts[0] ? firsts[1] : firsts[0]);
+                if (!middle) continue;
+                for (unsigned last = 0; last < 4; ++last) {
+                    Record* r = start(Tag::Struct);
+                    if (last & 2) add_base(*r, without, false);
+                    add_base(*r, middle, last & 1);
+                    finish(r);
+                }
+                derive(middle, false, false, nullptr);
+                derive(middle, true, false, nullptr);
+            }
+    // Two classes with one virtual base: only one of them can share its vtable pointer.
+    for (const Record* first : {firsts[0], firsts[1]})
+        for (const Record* result : results) {
+            const Record* sides[2];
+            for (const Record*& side : sides) {
+                Record* r = start(Tag::Struct);
+                add_base(*r, first, true);
+                const std::vector<const Record*> possible = results_for(*r);
+                add_converting(*r, std::find(possible.begin(), possible.end(), result) == possible.end() ? possible[0] : result);
+                side = finish(r) ? r : nullptr;
+            }
+            for (const Record* last : results) {
+                Record* r = start(Tag::Struct);
+                for (const Record* side : sides)
+                    if (side) add_base(*r, side, false);
+                const std::vector<const Record*> possible = results_for(*r);
+                if (r->bases.size() < 2 || std::find(possible.begin(), possible.end(), last) == possible.end()) continue;
+                add_converting(*r, last);
+                finish(r);
+            }
+        }
+    // Microsoft's vtordisps: an override with a constructor, in a virtual base, for functions of bases of each kind.
+    Record *one = start(Tag::Struct), *other = start(Tag::Struct), *through = start(Tag::Struct);
+    for (Record* r : {one, other}) {
+        add_virtual(*r, 0);
+        add_converting(*r, results[0]);
+        add_field(*r, context_.scalar(TypeKind::Int));
+        finish(r);
+    }
+    add_base(*through, one, true);
+    finish(through);
+    for (const Record* first : {one, through})
+        for (unsigned shape = 0; shape < 16; ++shape) {
+            Record* r = start(Tag::Struct);
+            add_base(*r, first, (shape & 1) != 0);
+            add_base(*r, other, (shape & 2) != 0);
+            r->default_ctor = Special::UserProvided;
+            add_virtual(*r, 0);
+            add_converting(*r, results[shape & 4 ? 1 : 0]);
+            if (!finish(r)) continue;
+            Record* below = start(Tag::Struct);
+            add_base(*below, r, true);
+            if (shape & 8) add_base(*below, one, true);
+            below->default_ctor = Special::UserProvided;
+            add_virtual(*below, 3);
+            finish(below);
+        }
+    // A diamond in which only the last class converts the result, and one below it.
+    for (bool sides_override : {false, true}) {
+        const Record* sides[2];
+        for (const Record*& side : sides) {
+            Record* r = start(Tag::Struct);
+            add_base(*r, one, true);
+            if (sides_override) add_converting(*r, results[0]);
+            add_field(*r, context_.scalar(TypeKind::Int));
+            finish(r);
+            side = r;
+        }
+        Record *last = start(Tag::Struct), *below = start(Tag::Struct);
+        for (const Record* side : sides) add_base(*last, side, false);
+        add_virtual(*last, 0);
+        add_virtual(*last, 3);
+        add_converting(*last, results[1]);
+        finish(last);
+        add_base(*below, last, false);
+        add_converting(*below, results[3]);
+        finish(below);
+    }
+    // cl calls the wrong slot here (docs/verification.md).
+    Record *a = start(Tag::Struct), *b = start(Tag::Struct), *m = start(Tag::Struct), *x = start(Tag::Struct);
+    add_converting(*a, results[2]);
+    add_virtual(*a, 1);
+    finish(a);
+    add_converting(*b, results[0]);
+    add_virtual(*b, 2);
+    finish(b);
+    add_base(*m, a, true);
+    add_base(*m, b, false);
+    add_converting(*m, results[2]);
+    finish(m);
+    add_base(*x, m, true);
+    add_converting(*x, results[4]);
+    finish(x);
+    // The vbtable of a base that the class shares has its virtual bases first, whatever the class lists before.
+    Record *shares = start(Tag::Struct), *shared = start(Tag::Struct);
+    add_base(*shared, one, true);
+    finish(shared);
+    add_base(*shares, other, true);
+    add_base(*shares, shared, false);
+    add_virtual(*shares, 0);
+    add_converting(*shares, results[0]);
+    finish(shares);
+    // The virtual destructor is in the second base of a virtual base.
+    Record *destroyed = start(Tag::Struct), *inside = start(Tag::Struct), *outside = start(Tag::Struct);
+    add_virtual(*destroyed, 3);
+    finish(destroyed);
+    add_base(*inside, one, false);
+    add_base(*inside, destroyed, false);
+    finish(inside);
+    add_base(*outside, inside, true);
+    add_virtual(*outside, 3);
+    finish(outside);
+    // A class by value goes through a thunk untouched: behind another base, in a virtual base, with a vtordisp.
+    Record* value = start(Tag::Struct);
+    for (int i = 0; i < 9; ++i) add_field(*value, context_.scalar(TypeKind::Int));
+    finish(value);
+    const auto add_by_value = [&](Record& r) {
+        Function* f = add_virtual(r, 0);
+        f->name = "value";
+        FunctionType type = *f->type;
+        type.result = context_.record(value);
+        type.params.push_back(type.result);
+        f->type = context_.function(type)->function;
+    };
+    Record* by_value = start(Tag::Struct);
+    add_by_value(*by_value);
+    add_field(*by_value, context_.scalar(TypeKind::Int));
+    finish(by_value);
+    for (unsigned shape = 0; shape < 4; ++shape) {
+        Record *r = start(Tag::Struct), *below = start(Tag::Struct);
+        add_base(*r, one, false);
+        add_base(*r, by_value, shape & 1);
+        if (shape & 2) r->default_ctor = Special::UserProvided;
+        add_by_value(*r);
+        finish(r);
+        add_base(*below, other, false);
+        add_base(*below, r, true);
+        finish(below);
+    }
+    every_vector();
+}
+
+// For Microsoft's ABI: what a vector's own alignment does to #pragma pack and to the gap of a vtordisp, alone, in arrays and
+// in a class. The second virtual base moves with that gap, so a table shows it, too.
+void Generator::every_vector() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    const QualType vector = context_.vector(context_.scalar(TypeKind::Float), 4);
+    const Record* sides[2];
+    for (const Record*& side : sides) {
+        Record* r = start(Tag::Struct);
+        add_virtual(*r, 0);
+        add_field(*r, context_.scalar(TypeKind::Int));
+        finish(r);
+        side = r;
+    }
+    std::vector<QualType> types = {vector, context_.array(vector, 2), context_.array(context_.array(vector, 1), 2)};
+    for (size_t i = 0; i < 2; ++i) {
+        Record* holder = start(Tag::Struct);
+        add_field(*holder, types[i]);
+        if (finish(holder)) types.push_back(context_.record(holder));
+    }
+    for (QualType type : types)
+        for (unsigned pack : {0u, 1u, 8u})
+            for (unsigned bases = 0; bases < 2; ++bases) {
+                Record* r = start(Tag::Struct);
+                r->pack = pack;
+                for (const Record* side : sides)
+                    if (bases) add_base(*r, side, true);
+                if (bases) r->default_ctor = Special::UserProvided;
+                if (bases) add_virtual(*r, 0);
+                add_field(*r, context_.scalar(TypeKind::Char));
+                add_field(*r, type);
+                add_field(*r, context_.scalar(TypeKind::Char));
+                finish(r);
+            }
+}
+
 QualType Generator::random_type(unsigned depth) {
     if (depth < 2 && random_.chance(15)) {
         // Two draws in one call would come in the order the host's compiler likes, and one seed mean two programs.
@@ -2025,6 +2405,7 @@ void Generator::random_record(const Features& features) {
                                      : random_.chance(50) ? Access::Protected
                                                           : Access::Private;
             if (abi_.target.compiler == Compiler::Msvc && mixes_virtual(*r)) r->bases.pop_back();
+            else if (features.overriding && results_for(*r).empty()) r->bases.pop_back();
         }
     }
     if (features.bases && !is_union && abi_.facts.cxx_abi == CxxAbi::Microsoft) r->empty_bases = random_.chance(10);
@@ -2067,6 +2448,13 @@ void Generator::random_record(const Features& features) {
                 Function* f = add_virtual(*r, name);
                 f->is_pure = random_.chance(10);
             }
+    if (features.overriding && !is_union) {
+        if (random_.chance(15)) add_virtual(*r, 4);
+        if (random_.chance(25)) {
+            const std::vector<const Record*> results = results_for(*r);
+            add_converting(*r, random_.pick(results))->is_pure = random_.chance(5);
+        }
+    }
     if (features.specials) {
         for (Special Record::*s : kSpecials)
             if (random_.chance(10)) r->*s = kWritten[random_.below(s == &Record::dtor ? 2 : 3)];

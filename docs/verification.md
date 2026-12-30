@@ -19,7 +19,7 @@ What can be done is to compare with the compilers themselves, widely, and to ref
 4. **The checks are checked.** `run.py --self-test` makes one fact wrong at a time. A check that does not notice fails. It must
    notice by the cases that are always made: `--count 0` leaves out what the seed draws, and has to find the same facts.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here.
-   The calls programs are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
+   The programs of the calls and vtables checks are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
    Declining is held to account as well: `DECLINED` in `run.py` lists what each check may decline, for which compiler
    and versions, and how often. One reason more, or one too often, and the check fails.
 5. **Real libraries.** Used end to end from the library's answers alone.
@@ -185,8 +185,9 @@ What the calls check cannot show: anything a compiler flag such as `-mavx` chang
 and what an unwinder needs.
 
 **Targets that cannot run here** (`object-...` toolchains, `compiled` in the rows) are checked with Clang alone. It needs no headers or
-linker: its optimizer works out each comparison, and a wrong one is a warning. What it cannot work out is counted as
-`undecided`, never as passed silently. This confirms Clang's layout for the target, not that of another compiler there.
+linker: its optimizer works out each comparison, and each leaves its line and its answer in the assembly: 1, 0, the name of
+the table a pointer holds, or a register if the optimizer could not work it out (`undecided`). Not one may be undecided or
+without an answer, or the row fails, and the self-test puts one of each into the program (`every_answer`). This confirms Clang's layout for the target, not that of another compiler there.
 
 **Apple's Clang** has its own version numbers and keeps to rules of Clang 4. The library answers for it on Apple's systems
 only: nobody builds for others with it (LLVM's own Clang does that, also in the Android NDK). A Clang of the same LLVM
@@ -207,10 +208,59 @@ What some compilers define and others leave out is listed as `allowed`, also by 
 Functions that only start up or clean up their own file (`_GLOBAL__`, `__cxx_global_`, `??__F`, GCC's `__tcf` on Windows) are left
 out by the start of their name (`other_symbols`): no other file can use them, so the library has no kind for them.
 The `special` check does this for what compilers make by themselves. It puts one family of classes, with every kind of
-base, into many namespaces, templates and classes. The offsets in those names are inputs: they are written in
-`verify/special.cpp`, for 64-bit systems.
+base, into many namespaces, templates and classes. The tables of each class, their paths and the offsets of
+their thunks come from `virtual_tables`; only the base descriptors of type info have theirs written in `verify/special.cpp`, for 64-bit systems.
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`.
+
+## Virtual tables
+Two checks share the classes of `every_small_table()`, all small hierarchies and random classes with several, virtual and
+repeated bases, results that need converting, pure and deleted functions.
+
+- **`tables`** compiles to assembly and compares every entry of every table with what the compiler wrote: vtables,
+  construction vtables, VTTs and vbtables, with the name of each thunk. It runs nothing, so it also covers systems that are not
+  here, and Clang for Windows from version 7 on in Docker (`...-for-windows`). A table that only the compiler has fails, too.
+- **`vtables`** is a program, run unoptimized and optimized. Every function writes down who it is and its `this`. Each is called
+  through every base as C++ does it and as `virtual_call` says, and both must write the same. Then the object gets tables filled
+  from `virtual_tables`, whose functions write down the same, and C++ calls those: the call must go through them, and arrive with
+  the right `this` and result. It also compares where the tables say each base is, the vtordisps, and which entries of
+  the VTT each constructor finds in the object (unoptimized only: an optimizer does without the VTT).
+
+What only tells how a compiler fills slots that nobody calls, or how it names a thunk, no program can see: those facts are in
+the self-test of `tables` alone.
+
+**One more slot in Clang than in cl.** Once an override has a slot of its own because its result needs converting, Clang gives each
+override below it another one; cl only if the result is another type again. So what follows has another slot in each, and a class
+like this cannot be shared between them. Each compiler is answered as it is (`covariant_slots_repeat`):
+
+```cpp
+struct P { int p; }; struct R0 { int a; }; struct R1 : P, R0 {};
+struct A { virtual R0* w(); };
+struct B : A { R1* w(); };                       // two slots in both
+struct C : B { R1* w(); virtual void last(); };  // `last` is the third function with cl, the fourth with Clang
+```
+
+**Bugs of Clang for Windows, not rules.** Behind a pure or deleted function that would need a thunk, Clang (20) leaves out the
+thunks of the functions after it as well. That table is only in use while the class is being constructed. The library gives the
+entries that would be right, as cl has them; `tables` does not compare them for Clang, and `vtables` leaves out classes with deleted functions:
+
+```cpp
+struct A { virtual void p(); virtual void q(); int i; }; struct B { virtual void p(); virtual void q(); int j; };
+struct C : A, B { C(); void p() = 0; void q(); };  // called through B in the constructor, C::q gets a wrong `this`
+```
+
+A function in a base (not at offset 0) of a virtual base, that overrides one of a virtual base with a vtordisp, gets a wrong `this`
+from Clang's thunk. The library declines the tables of such a class for Clang:
+
+```cpp
+struct I { virtual void f(); int i; }; struct Pad { virtual void g(); int p[4]; };
+struct O : virtual I { O(); void f(); int o; }; struct V : Pad, O { int v; };
+struct D : virtual V { D(); virtual ~D(); int d; };  // ((I*)&d)->f(): right with cl 19.43 and 19.50
+```
+
+**Declined as well:** with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some of them
+converts its result (one on all of them, such as the last of a diamond, is answered; Clang refuses some of these
+classes itself), and everywhere an assignment operator nobody wrote that overrides a virtual one.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
@@ -220,6 +270,17 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   standard unless `--std` names others. It never downloads: an image that is not here is listed as missing.
 - `run.py --all-versions` uses every standard of every image of `verify/images.json`: GCC from 5 and Clang from 7, for x64 and arm64, and
   downloads what is not here, about 45 GB in all. Narrow it with `--only docker-linux-x64-gcc`, `--check` and `--std`.
+- Each Clang image for x64 is asked about Windows, too (`docker-linux-x64-clang-N-for-windows`), in every check that needs no running
+  program. What was seen there, by version of Clang for Windows:
+
+  | What | Versions compared |
+  |---|---|
+  | Everything, with `vtables` running its programs | 20 here; 22, compiled in its container, `vtables` alone |
+  | `tables`, `records`, `names`, `special` | 7 to 22 with `--all-versions`, 7 and 22 in every run |
+  | An array of vectors loses its alignment | up to 10; not from 11 on |
+  | A single vector may lose it: declined | 7; not from 8 on |
+  | Every empty base at 0 under `empty_bases` | up to 17; not from 18 on |
+  | Destructors for arrays in tables, and `delete[]` through them | from 22 on; not in 20 and 21 |
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that
   `docker buildx imagetools inspect --raw gcc:17` lists for `amd64` and `arm64`.
@@ -233,12 +294,13 @@ the last version before it and the first one after it, and name the version in `
 
 A toolchain that is missing is listed as missing, never counted as passed. A case the library declines is counted as
 `unsupported` in the output, and a row fails when there are more than `CHECKS` in `run.py` allows: none for scalars, and for
-the others just above what the library declines today (25% for names with GCC 5 and 6, whose ABI tags have no known rule).
+the others just above what the library declines today (1% for virtual tables, 25% for names with GCC 5 and 6, whose ABI tags have no known rule).
 So a check makes no case of what the compiler itself lacks, such as `__int128` with cl, and tells that from the
 target, not from the library's facts. What the library must decline because any answer would be wrong is in `refusals()` in `verify/names.cpp`.
 
 A question that a compiler is known to answer with broken code is not asked of that version and counted as `miscompiled`.
-There are two: the bug of Clang below, and class traits with GCC 5 and 6.
+There are two: the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
+the program itself proves that cl is wrong each time, and one class that shows it is always made.
 
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
@@ -254,6 +316,40 @@ struct A { char c; };
 struct D : virtual A { char p; int f : 6; int : 0; };  // A at 12, the unit of f from 9 to 13
 #pragma pack(pop)
 void set(D* d) { d->f = -1; }  // clang++-18 --target=x86_64-w64-mingw32 -O1 -S -emit-llvm: store i0 0
+```
+
+**The wrong slot of cl, not a rule.** cl 19.43 and 19.50 call the wrong function of `X` here: the number of the slot is from the
+table of `A`, the table is that of `M`. So they take an `R*` for a `D*`. The tables are right, and the library names the right slot.
+Clang calls that one, too. The check only believes this if the function called is the one that was asked for, its own result
+arrives with the library's call and not with cl's.
+
+```cpp
+struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};
+struct A { virtual R* w(); virtual void a(); }; struct B { virtual V* w(); virtual void b(); };
+struct M : virtual A, B { R* w(); };
+struct X : virtual M { D* w(); };
+D* call(X* x) { return x->w(); }  // gets the R in the D
+```
+
+**Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
+the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a
+single one loses it, too, if its type comes from a template, and keeps it if it is written like `__m128`. The library is not told
+how, so it declines these classes for that version (`vector_alignment_is_unknown`).
+
+```cpp
+typedef float M __attribute__((vector_size(16), aligned(16)));
+#pragma pack(push, 1)
+struct A { char c; M m[2]; };  // m at 1 up to Clang 10, at 16 from 11 on
+#pragma pack(pop)
+```
+
+**`__declspec(empty_bases)` with Clang for Windows.** Up to version 17 every empty base of such a class is at 0, also one that takes
+room behind the others because it has several empty classes itself. From 18 on, and with cl, that one is where it takes the room
+(`declared_empty_bases_start_at_zero`; 43 shapes agree in 7 and 17, and in 18 and 22).
+
+```cpp
+struct E1 {}; struct E2 {}; struct EE : E1, E2 {}; struct I { int a; };
+struct __declspec(empty_bases) A : I, EE {};  // 8 bytes; EE at 0 up to Clang 17, at 4 from 18 on
 ```
 
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so

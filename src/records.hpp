@@ -115,4 +115,10 @@ Result<Inheritance> member_pointer_form(Records& all, const Record& of);
 
 inline uint64_t round_up(uint64_t n, uint64_t align) { return (n + align - 1) / align * align; }
 
+// The class that a function returns a pointer or reference to: only then can one override another with a different result.
+inline const Record* covariant_class(QualType t) {
+    if (!t.type || (t.type->kind != TypeKind::Pointer && !is_reference(t))) return nullptr;
+    return t.type->element.type && t.type->element.type->kind == TypeKind::Record ? t.type->element.type->record : nullptr;
+}
+
 } // namespace linkrule

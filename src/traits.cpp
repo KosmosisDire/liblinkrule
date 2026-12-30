@@ -1,5 +1,5 @@
 // Class traits, worked out from the declared special members, the bases and the fields.
-#include "records.hpp"
+#include "overriders.hpp"
 
 #include <set>
 
@@ -32,60 +32,10 @@ bool is_const(QualType type) {
 // Unnamed bit-fields are not members: they are never initialized or copied.
 bool is_member(const Field& f) { return !(f.is_bitfield && f.name.empty()); }
 
-// The base subobjects of a class: a virtual base appears once, any other base once per path.
-struct Subobjects {
-    struct Node {
-        const Record* record;
-        std::vector<size_t> bases;
-    };
-    std::vector<Node> nodes;
-    std::map<const Record*, size_t> virtuals;
-
-    size_t add(const Record& r) {
-        const size_t index = nodes.size();
-        nodes.push_back(Node{&r, std::vector<size_t>()});
-        for (const Base& b : r.bases) {
-            size_t child;
-            if (!b.is_virtual) child = add(*b.record);
-            else if (virtuals.count(b.record)) child = virtuals[b.record];
-            else {
-                child = add(*b.record);
-                virtuals[b.record] = child;
-            }
-            nodes[index].bases.push_back(child);
-        }
-        return index;
-    }
-
-    bool contains(size_t outer, size_t inner) const {
-        for (size_t b : nodes[outer].bases)
-            if (b == inner || contains(b, inner)) return true;
-        return false;
-    }
-
-    // Like contains(), with any copy of the class of `inner`.
-    bool contains_class(size_t outer, size_t inner) const {
-        for (size_t n = 0; n < nodes.size(); ++n)
-            if (nodes[n].record == nodes[inner].record && contains(outer, n)) return true;
-        return false;
-    }
-
-    bool overrides(size_t node, const Function& f) const {
-        for (size_t b : nodes[node].bases) {
-            for (const Function* m : nodes[b].record->methods)
-                if (m->is_virtual && same_function(*m, f)) return true;
-            if (overrides(b, f)) return true;
-        }
-        return false;
-    }
-};
-
-// [class.virtual]: the last class to override a virtual function decides, and there must be one such class for every
-// subobject that has the function. Returns false if there is not; `abstract` is set when one of them is pure.
-// MSVC compares classes instead of subobjects: with two copies of a class, what overrides one overrides the other.
+// Every virtual function of every subobject must have one final overrider. Returns false if one has not; `abstract` is set
+// when one of them is pure.
 bool find_final_overriders(const Record& r, bool compare_classes, bool& abstract) {
-    Subobjects all;
-    all.add(r);
+    const Subobjects all(r);
     for (size_t s = 0; s < all.nodes.size(); ++s)
         for (const Function* f : all.nodes[s].record->methods) {
             if (!f->is_virtual) continue;
@@ -94,19 +44,8 @@ bool find_final_overriders(const Record& r, bool compare_classes, bool& abstract
                 continue;
             }
             if (all.overrides(s, *f)) continue; // decided where the function comes from
-            std::vector<std::pair<size_t, const Function*>> overriders(1, std::make_pair(s, f));
-            for (size_t t = 0; t < all.nodes.size(); ++t)
-                for (const Function* m : all.nodes[t].record->methods)
-                    if (t != s && same_function(*m, *f) && all.contains(t, s)) overriders.push_back(std::make_pair(t, m));
-            std::vector<const Function*> last;
-            for (const auto& o : overriders) {
-                bool overridden = false;
-                for (const auto& other : overriders)
-                    overridden |= compare_classes ? all.contains_class(other.first, o.first) : all.contains(other.first, o.first);
-                if (overridden) continue;
-                if (!compare_classes || last.empty() || last[0] != o.second) last.push_back(o.second);
-                abstract |= o.second->is_pure;
-            }
+            const std::vector<Overrider> last = final_overriders(all, s, *f, compare_classes);
+            for (const Overrider& o : last) abstract |= o.function->is_pure;
             if (last.size() != 1) return false;
         }
     return true;
