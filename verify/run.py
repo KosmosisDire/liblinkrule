@@ -480,6 +480,7 @@ MEMORY = max(5, JOBS * 3 // 2)
 PARTS = 8
 IN_PARTS = ("records", "vtables", "casts", "llvm", "member_pointers")
 TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
+FIRST = 30  # for the first question to a place, so that a WSL that hangs costs a run no more than that
 GRACE = 30  # seconds more until a container that does not say so itself is given up
 
 
@@ -754,8 +755,10 @@ def msvc_toolchains():
 
 def gnu_version(driver, place, processor=None):
     """What the compiler says about itself: `clang -dumpversion` was 4.2.1 for years. None when it does not start, or
-    compiles for another processor than expected."""
-    code, text = place.execute([*driver, "-dM", "-E", "-x", "c++", "-"])
+    compiles for another processor than expected. A container has more time: Docker has answered by then, and it can be emulated."""
+    code, text = place.execute([*driver, "-dM", "-E", "-x", "c++", "-"], timeout=FIRST)
+    if code == -1 and "timed out" in text:
+        raise Unreachable(f"no answer in {FIRST} s")
     macros = dict(re.findall(r"^#define (\w+) (\w+)", text, re.M))
     if code != 0 or (processor and f"__{processor}__" not in macros):
         return None
