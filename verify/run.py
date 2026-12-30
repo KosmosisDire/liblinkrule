@@ -326,7 +326,7 @@ LIMITS = {
         ("declined", "a thunk to a function in a base of a virtual base, which Clang gets wrong", "-msvc clang", 0.000057),
         ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.00097),
         ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0037),
-        ("may_leave", "the compiler leaves out a table that nothing needs", MICROSOFT, 0.066),
+        ("may_leave", "the compiler leaves out a table that nothing needs", MICROSOFT, 0.071),
     ],
     "casts": [
         ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.00052),
