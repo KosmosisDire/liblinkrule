@@ -3,12 +3,14 @@
 ## Working now
 - Constructors, destructors and arrays: hidden parameters, who destroys what, array cookies, which `operator new` and `delete`
 - Member pointers: how one is stored, made, compared, converted and called through
-
-## Next
 - Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
-  whichever compiler built the generator. Starts when Evidence is in, which changes the same places
+  whichever compiler built the generator
+- A wrong thunk name with Microsoft's compiler: a function that returns another class, in a class with several virtual bases, got a
+  name that cl does not write. Found with seed 2, so the other checks now run with more seeds, too
+
+## Next
 - Headers module: see PLAN.md, step 5; starts when all of the above are in
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
 - Last full run of everything on one commit of main: empty `verify/covered.txt` first and `--record` all of it, so that no answer is
@@ -19,6 +21,8 @@
   It also replaces what is too old: all 354 rows of `verify/covered.txt` with `scalars`, `records`, `vtables`, `tables`, `typeinfo`,
   `casts`, `names` or `special` are of commits before these checks counted what they compare. Until then they stay, unless
   counting shows that a check passed over something a row claims; so far it has not.
+- Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed the thunk
+  name above
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
