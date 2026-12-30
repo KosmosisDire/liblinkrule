@@ -646,7 +646,7 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   is cl, only this part says something about cl.
 - **Nothing goes missing:** `check.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
   reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
-  fails, and so do a difference and a row that compared nothing.
+  fails, and so do a difference, a row that compared nothing, and a real compiler that refuses more than a fifth of the questions.
 - **Known to differ**, until the core is repaired. These are counted apart, and the compiler has to disagree about each:
   - A class around one with a deleted copy that is not written `const X&` (Microsoft's `std::pair` has
     `operator=(const volatile pair&) = delete`). `Record` can only say Deleted, so the core calls it trivially copyable, as GCC does. Clang

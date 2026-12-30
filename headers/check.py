@@ -314,6 +314,10 @@ def wrong_with(answer, said):
                      if not any(reason.startswith(("'...' ", "")) and known in reason for known in DECLINED)]
     if "sample" in answer:
         problems += ["the real compiler: " + d for d in answer["sample"]["differences"]]
+        for kind in ("classes", "functions"):  # intrinsics, and members that cannot be instantiated: a tenth at most so far
+            c = answer["sample"][kind]
+            if c["refused"] * 5 > c["asked"]:
+                problems.append(f"the real compiler does not take {c['refused']} {kind}, and takes only {c['asked']}, as {'; '.join(c['why'])[:200]}")
         if not answer["sample"]["classes"]["numbers"]:
             problems.append("the real compiler was asked nothing")
     if not answer["functions"]["compared"]:
