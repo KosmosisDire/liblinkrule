@@ -200,12 +200,15 @@ private:
     }
 
     // A vtordisp goes before a virtual base whose virtual functions this class overrides, once a constructor or destructor
-    // could let the object escape while it is being built.
+    // could let the object escape while it is being built. #pragma vtordisp changes that for the class itself, not for what a base has.
     std::set<const Record*> find_vtordisps(const std::vector<const Record*>& virtual_bases) const {
         std::set<const Record*> result;
         for (const Base& b : r_.bases)
             result.insert(layout(*b.record).vtordisps.begin(), layout(*b.record).vtordisps.end());
-        if (!has_written_structor()) return result;
+        if (r_.vtordisps == Vtordisps::All)
+            for (const Record* v : virtual_bases)
+                if (has_vfptr(layout(*v))) result.insert(v);
+        if (r_.vtordisps == Vtordisps::None || !has_written_structor()) return result;
 
         std::set<const Record*> overridden;
         for (const Function* m : r_.methods)

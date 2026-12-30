@@ -72,7 +72,7 @@ MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversio
             "lost_slot",  # only where cl calls a wrong slot itself
             "own_empty_arrays_declined",  # those of which only the address is passed
             "moved_table_answered",  # tables that Clang for Windows can crash at
-            "part_copies_unsaid", "volatile_unsaid", "earlier_names_unsaid"]
+            "part_copies_unsaid", "volatile_unsaid", "vtordisp_pragma_unsaid", "earlier_names_unsaid"]
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -101,7 +101,7 @@ CHECKS = {
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
-        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid"], ""), **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
+        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid"], ""), "vtordisp_pragma_unsaid": MICROSOFT, **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
         "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",

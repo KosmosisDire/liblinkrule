@@ -345,6 +345,7 @@ std::string define(const Record& r, const BodyOf& body) {
     for (const Field& f : r.fields) // the class can come later
         if (f.type.type->kind == TypeKind::MemberPointer && f.type.type->member_of != &r && !r.scope && !f.type.type->member_of->scope) s += "struct " + f.type.type->member_of->name + ";\n";
     if (r.pack) s += "#pragma pack(push, " + std::to_string(r.pack) + ")\n";
+    if (r.vtordisps != Vtordisps::Default) s += "#pragma vtordisp(push, " + std::to_string(static_cast<int>(r.vtordisps) - 1) + ")\n";
     s += keyword;
     if (r.empty_bases) s += "__declspec(empty_bases) ";
     if (r.trivial_abi) s += "[[clang::trivial_abi]] ";
@@ -420,6 +421,7 @@ std::string define(const Record& r, const BodyOf& body) {
     for (const Function* m : r.methods) // a derived class still calls a pure destructor
         if (m->kind == FunctionKind::Destructor && m->is_pure)
             s += "inline " + n + "::~" + n + "() " + body_text(*m, body, "{}") + "\n";
+    if (r.vtordisps != Vtordisps::Default) s += "#pragma vtordisp(pop)\n";
     if (r.pack) s += "#pragma pack(pop)\n";
     return s;
 }

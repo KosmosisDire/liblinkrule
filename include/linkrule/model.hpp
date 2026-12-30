@@ -219,6 +219,14 @@ enum class MemberPointersNeeded {
     BeforeClass, // below `struct C;`, as in a field of another class, or /vmg
 };
 
+// #pragma vtordisp(n) in force at the class: in front of which virtual bases it has four bytes that adjust `this` during construction.
+enum class Vtordisps {
+    Default, // no pragma: as Needed
+    None,    // 0: only those that a base has already
+    Needed,  // 1: where the class overrides a function of the base and has a constructor or destructor
+    All,     // 2: every one that has a table for virtual functions
+};
+
 // Something in a class that is no function of it, and has the name of a virtual function that is declared later: a function
 // template, a `using`, a nested class or enumeration, also one that is only declared. For Microsoft's ABI the function then stands
 // where that name is. Friends, templates of conversions and what is in an anonymous union do not count.
@@ -288,6 +296,7 @@ struct Record {
     unsigned pack = 0;      // #pragma pack(n) in force, 0 for none
     unsigned align = 0;     // alignas, 0 for none
     bool empty_bases = false; // __declspec(empty_bases)
+    Vtordisps vtordisps = Vtordisps::Default; // only Microsoft's ABI asks
     // For Windows with Microsoft's ABI: where the source first needed the size of a pointer to a member of this class, which decides
     // how many bytes all of them have. A wrong value here gives wrong pointers without an error. A field that is one, or a field or
     // base that holds one, is seen here and need not be said, unless the holder is an explicit specialization in front of the class
