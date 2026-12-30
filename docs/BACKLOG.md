@@ -7,12 +7,16 @@
   whichever compiler built the generator
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
-- Gaps in the core that real headers have shown: a crash on `[[no_unique_address]]` before a field that is no class (first, all Itanium
-  targets); the order of cl's virtual tables where a function template, a `using` or a nested type has the name of a virtual function
-  before it, which is answered wrongly today; wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
-  `/permissive-`, which new Visual Studio projects set;
-  `trivially_copyable` is wrong for a class that holds one with several assignments, such as
-  Microsoft's `std::pair`; the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
+- Gaps in the core that real headers have shown: the order of cl's virtual tables where a function template, a `using` or a nested
+  type has the name of a virtual function before it, which is answered wrongly today; `trivially_copyable`, which is wrong for a class
+  that holds one with several assignments, such as Microsoft's `std::pair`; `#pragma vtordisp`; volatile fields; `__restrict` behind
+  member functions; a packed class with the same empty class twice (GCC); copies other than `const T&` before Clang 15 and with
+  Apple's. Then: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with `/permissive-`, which new Visual Studio
+  projects set; the destructor's name of a class that is only declared; `_Atomic`
+- cl's pointer to a virtual function of a class that has the same base twice, once directly: `==` with C++'s own is wrong on main.
+  Repaired on `t/direct-base`, being tested
+- Random classes with other seeds, on GitHub's machines for what is not on this computer (cl 19.29, MinGW, Linux, Mac). Seed 1 alone
+  had missed a wrong thunk name of cl
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
@@ -22,8 +26,6 @@
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
   refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
   commit: those have to be recorded again
-- Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed a wrong
-  thunk name of cl
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is

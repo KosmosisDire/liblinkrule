@@ -132,6 +132,18 @@ static bool lr_in_temporary(const void* at) {
     return false;
 }
 
+// How many arguments share the temporary of this one: objects of size 0 may all be at one address, and their ends look the same.
+static unsigned lr_sharing_temporary(unsigned arg) {
+    const LrValue& v = lr_case->values[arg];
+    if (v.size) return 1;
+    unsigned n = 0;
+    for (unsigned i = 0; i < lr_case->arg_count; ++i) {
+        const LrValue& other = lr_case->values[i];
+        n += other.mode == LR_POINTER && other.destroys && !strcmp(other.destroys, v.destroys) && lr_temporaries[i] == lr_temporaries[arg];
+    }
+    return n;
+}
+
 static void lr_check_destroyed(bool callee) {
     for (unsigned i = 0; i < lr_case->arg_count; ++i) {
         const LrValue& v = lr_case->values[i];
@@ -142,7 +154,7 @@ static void lr_check_destroyed(bool callee) {
             if (!strcmp(lr_ends[e].type, v.destroys) &&
                 (by_address ? lr_ends[e].at == lr_temporaries[i]
                             : lr_ends[e].at != lr_result_slot && !lr_in_temporary(lr_ends[e].at))) ++times;
-        const unsigned expected = callee == (v.callee_destroys != 0);
+        const unsigned expected = callee == (v.callee_destroys != 0) ? by_address ? lr_sharing_temporary(i) : 1 : 0;
         if (by_address || !expected ? times != expected : times == 0) lr_fail(i, "times destroyed", expected, times);
     }
 }

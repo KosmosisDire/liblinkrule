@@ -97,14 +97,15 @@ std::string contradiction(const Record& r, const RecordLayout& layout, const Rec
     return "";
 }
 
-// The definition of a class after those of everything it uses.
+// The definition of a class after those of everything it uses. One in another class is written there and nowhere else.
 void define_all(const Record& r, std::set<const Record*>& done, std::string& out) {
+    const Record* const around = r.scope && r.scope->kind == ScopeKind::Record ? r.scope->record : nullptr;
+    if (around && !done.count(around)) return define_all(*around, done, out);
     if (!done.insert(&r).second) return;
     for (const Base& b : r.bases) define_all(*b.record, done, out);
     for (const Field& f : r.fields)
         if (const Record* record = record_of(f.type)) define_all(*record, done, out);
-    // LrHold is in the prelude, and a class inside another is defined with that one.
-    if (!r.is_template && !(r.scope && r.scope->kind == ScopeKind::Record)) out += define(r);
+    if (!around && !r.is_template) out += define(r); // LrHold is in the prelude
 }
 
 // What an abstract class's own default constructor is only shows in a class below that builds the virtual base itself, with
@@ -387,6 +388,7 @@ Program check_records(const Request& request) {
     generator.every_small_packing();
     generator.every_small_hierarchy();
     generator.every_small_overlap();
+    generator.every_overlapping_type(false);
     generator.every_vector();
     generator.every_own_pointer(true);
     generator.every_pair_of_empties();
@@ -418,7 +420,7 @@ Program check_records(const Request& request) {
         if (request.part != 0) break;
         std::string parts = prelude();
         for (const Enum* e : generator.enums()) parts += define(*e);
-        std::set<const Record*> done;
+        std::set<const Record*> done{r};
         for (const Base& b : r->bases) define_all(*b.record, done, parts);
         for (const Field& f : r->fields)
             if (const Record* record = record_of(f.type)) define_all(*record, done, parts);
@@ -503,6 +505,10 @@ Program check_records(const Request& request) {
                 body += "    LR_BITS(\"bits of " + n + "::" + f.name + "\", " + n + ", " + f.name + ", (" + spell(f.type) + ")-1, " +
                         std::to_string(layout->field_bit_offsets[i]) + ", " +
                         std::to_string(std::min<uint64_t>(f.bit_width, bits)) + ");\n";
+                continue;
+            }
+            if (is_reference(f.type) && request.real.target.compiler == Compiler::Msvc) { // its offsetof says 0 for every reference
+                ++program.unasked;
                 continue;
             }
             equal("offset of " + n + "::" + f.name, layout->field_bit_offsets[i] / 8,
