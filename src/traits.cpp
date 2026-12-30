@@ -2,6 +2,7 @@
 #include "evidence.hpp"
 #include "overriders.hpp"
 
+#include <algorithm>
 #include <set>
 
 namespace linkrule {
@@ -594,10 +595,10 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
     copies.assigns = functions(true);
     for (CopySource from : {CopySource::Const, CopySource::Object, CopySource::MovedConst, CopySource::Moved, CopySource::ConstVolatile,
                             CopySource::Volatile, CopySource::MovedConstVolatile, CopySource::MovedVolatile}) {
-        const Member made = copies.ctors.used(from);
+        const Member ctor = copies.ctors.used(from);
         CopyFunctions::Argument& argument = copies.assigns.arguments[static_cast<int>(from)];
-        argument.taken = made.state != Member::Absent || !facts_.assigned_values_ask_ctors;
-        argument.made = usable(made) && copies.ctors.access(from) == Access::Public;
+        argument.taken = ctor.state != Member::Absent || !facts_.assigned_values_ask_ctors;
+        argument.made = usable(ctor) && copies.ctors.access(from) == Access::Public;
         if (facts_.assigned_values_are_destroyed) argument.made &= usable(settle(r.dtor, destroy, false)) && r.dtor_access == Access::Public;
     }
     if (nested_too_deep)

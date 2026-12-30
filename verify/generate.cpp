@@ -202,7 +202,7 @@ void Generator::override_rest(Record& r, const Record& from) {
                 continue;
             }
             Function* own = add_virtual(r, 0);
-            own->name = f->name;
+            own->name = f->name, own->op = f->op;
             own->type = f->type;
             own->is_deleted = f->is_deleted;
         }
