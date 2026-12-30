@@ -33,6 +33,7 @@ void generate(Generator& generator, const Request& request) {
     features.bases = features.overriding = true;
     generator.random_records(request.count * 3, features);
     generator.every_moved_base();
+    generator.random_vtordisps(request.count);
 }
 
 class Tables {

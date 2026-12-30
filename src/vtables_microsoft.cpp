@@ -164,6 +164,26 @@ struct Wanted {
     int64_t offset;
     const Record* record; // that class
 };
+// The class that cl takes for that one when it decides whether the way to `this` starts in a virtual base. It goes there one override
+// at a time: in each class to those functions in its bases that no other one there overrides, and on from the lowest `this`.
+const Record* origin_by_steps(TableContext& context, const Record& r, const Function& f) {
+    const PlacedSubobjects own(context, r, 0, r);
+    std::vector<size_t> overridden;
+    for (size_t n = 1; n < own.nodes.size(); ++n)
+        if (context.same_in(own.record(n), f)) overridden.push_back(n);
+    const Record* best = &r;
+    int64_t at = 0;
+    for (size_t o : overridden) {
+        if (std::any_of(overridden.begin(), overridden.end(), [&](size_t other) { return own.contains(other, o); })) continue;
+        const Record* origin = origin_by_steps(context, own.record(o), f);
+        for (size_t n = 1; n < own.nodes.size(); ++n)
+            if (&own.record(n) == origin && (n == o || own.contains(o, n)) && (best == &r || own.offsets[n] < at)) {
+                best = origin;
+                at = own.offsets[n];
+            }
+    }
+    return best;
+}
 Wanted wanted_this(TableContext& context, const Record& r, int64_t offset, const Function& f) {
     std::set<const Record*> origins;
     find_origins(r, f, origins);
@@ -235,10 +255,11 @@ private:
         };
         for (const std::vector<size_t>& w : ways)
             for (size_t n : w)
-                for (const Function* f : c_.functions(all_.record(node)))
-                    if (const Function* o = on_all(n) ? nullptr : c_.same_in(all_.record(n), *f))
-                        if (!c_.result_shift(*o, *f).empty())
-                            c_.fail(unsupported("a covariant function in a virtual base that is reached in several ways"));
+                for (size_t above : way_)
+                    for (const Function* f : c_.functions(all_.record(above)))
+                        if (const Function* o = on_all(n) || !all_.contains(n, above) ? nullptr : c_.same_in(all_.record(n), *f))
+                            if (!c_.result_shift(*o, *f).empty())
+                                c_.fail(unsupported("a covariant function in a virtual base that is reached in several ways"));
     }
 
     void add_functions(size_t node, size_t left, std::vector<const Record*>& visited) {
@@ -294,7 +315,7 @@ private:
         if (o.function->kind == FunctionKind::Destructor)
             e.variant = c_.facts().tables_have_scalar_destructors ? StructorVariant::Deleting : StructorVariant::VectorDeleting;
         e.symbol.kind = SpecialKind::Thunk;
-        adjust_this(e, o, wanted, extra && &f == o.function);
+        adjust_this(e, node, f, o, wanted, extra && &f == o.function);
         const Shift result = c_.result_shift(*o.function, f);
         if (!result.empty()) {
             if (result.virtual_base) {
@@ -316,25 +337,54 @@ private:
         entries.push_back(e);
     }
 
-    void adjust_this(VtableEntry& e, const Overrider& o, const Wanted& wanted, bool extra) {
+    // cl fills the table from the first base that has it. An entry that is still the virtual base's own function there, and that
+    // another base overrides, comes from that one. If that one has no vtordisp, the thunk does without it as well, although the class
+    // has one now: `this` moves as if there were none.
+    bool forgets_vtordisp(size_t node, const Function& f, const Overrider& o) const {
+        const Record* const in = &all_.record(around_);
+        bool first = true;
+        for (const Base& b : all_.record(0).bases) {
+            const PlacedSubobjects inside(c_, *b.record, 0, *b.record);
+            const auto virtual_base = inside.virtuals.find(in);
+            if (virtual_base == inside.virtuals.end() && !(b.is_virtual && b.record == in)) continue;
+            const size_t around = virtual_base == inside.virtuals.end() ? 0 : virtual_base->second;
+            size_t n = around;
+            while (n < inside.nodes.size() && (&inside.record(n) != &all_.record(node) || inside.virtual_around(n) != around)) ++n;
+            if (n == inside.nodes.size()) continue; // the function is new in a class on the way
+            const Overrider there = inside.overrider(c_, n, f);
+            if (there.function == o.function) return !first && !c_.layout(*b.record).vtordisps.count(in);
+            if (first && inside.virtual_around(there.node) != around) return false;
+            first = false;
+        }
+        return false;
+    }
+
+    void adjust_this(VtableEntry& e, size_t node, const Function& f, const Overrider& o, const Wanted& wanted, bool extra) {
         const ClassLayout& layout = c_.layout(all_.record(0));
         int64_t offset = wanted.offset - at_;
         const size_t base = all_.virtual_around(o.node);
         // Within one virtual base nothing moves.
         const bool careful = !c_.facts().vtordisp_thunks_are_partial;
-        if (around_ && base != around_ && (careful || !extra) && layout.vtordisps.count(&all_.record(around_))) {
+        if (around_ && base != around_ && (careful || !(extra || forgets_vtordisp(node, f, o))) && layout.vtordisps.count(&all_.record(around_))) {
             const int64_t vtordisp = all_.offsets[around_] - at_ - 4;
             e.symbol.vtordisp_offset = vtordisp;
             e.this_way.push_back(PointerStep{PointerStep::SubStored, vtordisp, 4});
-            if (base && (careful || (base == o.node && all_.virtuals.count(wanted.record)))) { // in another virtual base, whose place only the object knows
+            // The function may be in another virtual base, whose place only the object knows. cl looks for its class among them by
+            // name, so with several copies of that class it finds the virtual one.
+            const Record* through = base ? &all_.record(base) : nullptr;
+            if (!careful) {
+                const Record& r = all_.record(o.node);
+                through = all_.virtuals.count(&r) && all_.virtuals.count(origin_by_steps(c_, r, *o.function)) ? &r : nullptr;
+            }
+            if (through) {
                 // Clang goes on as if the function's class were the virtual base, and so passes a wrong `this`.
-                if (base != o.node && all_.offsets[base] != all_.offsets[o.node])
+                if (careful && all_.offsets[base] != all_.offsets[o.node])
                     c_.fail(unsupported("a thunk to a function in a base of a virtual base, which Clang gets wrong"));
                 e.symbol.vbptr_offset = at_ - layout.vbptr_offset;
-                e.symbol.vbtable_offset = vbtable_offset(c_, all_.record(0), &all_.record(base));
+                e.symbol.vbtable_offset = vbtable_offset(c_, all_.record(0), through);
                 append(e.this_way, -e.symbol.vbptr_offset);
                 e.this_way.push_back(add_loaded(e.symbol.vbtable_offset, static_cast<unsigned>(kVbTableEntry)));
-                offset = wanted.offset - all_.offsets[base];
+                offset = wanted.offset - all_.offsets[o.node];
             }
         }
         append(e.this_way, offset);

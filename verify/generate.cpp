@@ -2581,6 +2581,30 @@ void Generator::every_moved_base() {
     }
 }
 
+void Generator::random_vtordisps(unsigned count) {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    with_tables_ = true;
+    while (count) {
+        std::vector<const Record*> family;
+        for (unsigned size = 3 + random_.below(5); size && count; --size, --count) {
+            Record* r = start(Tag::Struct);
+            std::vector<const Record*> left = family;
+            for (unsigned bases = family.empty() ? 0 : random_.below(4); bases && !left.empty(); --bases) {
+                const size_t which = random_.chance(40) ? left.size() - 1 : random_.below(static_cast<unsigned>(left.size()));
+                add_base(*r, left[which], random_.chance(60));
+                left.erase(left.begin() + static_cast<std::ptrdiff_t>(which));
+                if (mixes_virtual(*r) || results_for(*r).empty()) r->bases.pop_back();
+            }
+            if (random_.chance(60)) r->default_ctor = Special::UserProvided;
+            for (unsigned name : {0u, 1u, 3u})
+                if (random_.chance(name == 3 ? 20 : 40)) add_virtual(*r, name);
+            if (random_.chance(40)) add_converting(*r, random_.pick(results_for(*r)));
+            if (random_.chance(60)) add_field(*r, context_.scalar(TypeKind::Int));
+            if (finish(r)) family.push_back(r);
+        }
+    }
+}
+
 void Generator::random_families(unsigned count) {
     with_tables_ = true;
     while (count) {
