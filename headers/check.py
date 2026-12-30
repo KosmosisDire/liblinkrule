@@ -118,8 +118,8 @@ def libcxx_headers():
     return [str(site), found[0]]
 
 
-def rows():
-    """What can be read here, and the names of what is missing."""
+def rows(clang):
+    """What can be read here with this version of Clang, and the names of what is missing."""
     found, missing = [], []
 
     def add(name, where, std, headers, code="", more=()):
@@ -129,7 +129,7 @@ def rows():
 
     places = {}  # name of the standard library -> where
     for _, version, env in run.msvc_toolchains() if run.WINDOWS else []:
-        if env and version < "19.50":  # Microsoft's library from there on refuses Clang 18
+        if env and (version < "19.50" or int(clang.split(".")[0]) >= 19):  # Microsoft's library asks for Clang 19 from there on
             # As with /MD, or the headers do not say what the library exports.
             paths = [*(a for p in env["INCLUDE"].split(";") if p for a in ("--system", p)), "--define", "_DLL", "--define", "_MT"]
             places[f"microsoft-{version}"] = ("x86_64-windows-msvc", "msvc", version, paths)
@@ -143,7 +143,7 @@ def rows():
         places["gnu"] = ("x86_64-linux-gnu", "gcc", f"{gnu[-1]}.0", [a for p in cxx for a in ("--cxx-library", str(p))] + system)
         libcxx = libcxx_headers()
         if libcxx:
-            places["llvm"] = ("x86_64-linux-gnu", "clang", "18.1", [a for p in libcxx for a in ("--cxx-library", p)] + system)
+            places["llvm"] = ("x86_64-linux-gnu", "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + system)
         else:
             missing.append("LLVM's standard library")
     else:
@@ -261,10 +261,12 @@ def ask_compiler(row, sample):
             continue
         numbers += len(theirs)
         answers = c["answers"]
-        if c["known"]:  # copied_by_template() in check.cpp: the compiler has to say the opposite here
-            known += 1
+        known += bool(c["known"])  # large_union_for_cl() and odd_copy_for_cl() in check.cpp
+        if c["known"] == "copy":
             answers = [a if q != "std::is_trivially_copyable<LrT>::value" else 1 - a for q, a in zip(c["asked"], answers)]
         wrong = [f"{what.replace('LrT', c['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(c["asked"], answers, theirs) if ours != their]
+        if c["known"] == "size":
+            wrong = [] if wrong else [f"{c['name']}: known to have another size, but the compiler agrees"]
         equal += not wrong and not c["known"]
         result["differences"] += wrong
     result["classes"].update(equal=equal, numbers=numbers, known=known)
@@ -351,7 +353,7 @@ def main():
     if not tool:
         sys.exit("build linkrule-headers-check first: cmake with -DLINKRULE_HEADERS=ON")
     tool = pathlib.Path(tool).resolve()
-    found, missing = rows()
+    found, missing = rows(run.output_of([str(tool), "--clang-version"])[1].strip())
     wanted = [row for row in found if options.only in row.name and not (options.skip and options.skip in row.name)]
     if not wanted:
         sys.exit("nothing to read here has such a name")

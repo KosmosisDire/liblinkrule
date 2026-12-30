@@ -15,6 +15,7 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/thread.h>
 
+#include "headers/clang_version.hpp"
 #include "headers/reader.hpp"
 
 namespace linkrule {
@@ -160,7 +161,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
         return invalid(what + (messages.all.empty() ? "" : ": " + messages.all.front().text));
     };
     clang::CreateInvocationOptions how;
-    how.Diags = clang::CompilerInstance::createDiagnostics(new clang::DiagnosticOptions, &messages, false);
+    how.Diags = diagnostics_for(messages);
     std::shared_ptr<clang::CompilerInvocation> invocation = clang::createInvocation(words, how);
     if (!invocation || messages.getNumErrors()) return failed("Clang does not take these flags");
     const std::string source = source_of(request);
@@ -180,7 +181,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     };
     clang::CompilerInstance compiler;
     compiler.setInvocation(invocation);
-    compiler.createDiagnostics(&messages, false);
+    create_diagnostics(compiler, messages);
     Action action(reader);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });

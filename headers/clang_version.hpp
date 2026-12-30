@@ -1,0 +1,34 @@
+// What Clang 18 and Clang 20 write differently. The only place in the headers module that looks at Clang's version.
+#pragma once
+#include <clang/AST/Decl.h>
+#include <clang/Basic/Version.h>
+#include <clang/Frontend/CompilerInstance.h>
+#include <llvm/Support/VirtualFileSystem.h>
+
+namespace linkrule {
+
+inline unsigned bit_width_of(const clang::FieldDecl& f) {
+#if CLANG_VERSION_MAJOR >= 20
+    return f.getBitWidthValue();
+#else
+    return f.getBitWidthValue(f.getASTContext());
+#endif
+}
+
+inline llvm::IntrusiveRefCntPtr<clang::DiagnosticsEngine> diagnostics_for(clang::DiagnosticConsumer& consumer) {
+#if CLANG_VERSION_MAJOR >= 20
+    return clang::CompilerInstance::createDiagnostics(*llvm::vfs::getRealFileSystem(), new clang::DiagnosticOptions, &consumer, false);
+#else
+    return clang::CompilerInstance::createDiagnostics(new clang::DiagnosticOptions, &consumer, false);
+#endif
+}
+
+inline void create_diagnostics(clang::CompilerInstance& compiler, clang::DiagnosticConsumer& consumer) {
+#if CLANG_VERSION_MAJOR >= 20
+    compiler.createDiagnostics(*llvm::vfs::getRealFileSystem(), &consumer, false);
+#else
+    compiler.createDiagnostics(&consumer, false);
+#endif
+}
+
+} // namespace linkrule

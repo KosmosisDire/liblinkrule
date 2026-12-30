@@ -15,6 +15,7 @@
 #include <clang/Sema/Sema.h>
 #include <clang/Sema/Template.h>
 
+#include "headers/clang_version.hpp"
 #include "headers/reader.hpp"
 
 namespace linkrule {
@@ -741,7 +742,7 @@ private:
         out.type = *t;
         out.access = access_of(f.getAccess());
         out.is_bitfield = f.isBitField();
-        if (out.is_bitfield) out.bit_width = f.getBitWidthValue(ast_);
+        if (out.is_bitfield) out.bit_width = bit_width_of(f);
         const unsigned odd = odd_align(f.getType());
         if (odd && odd < ast_.getTypeAlign(f.getType().getCanonicalType()) / 8) return cannot(unsupported("a typedef that lowers the alignment"));
         out.align = std::max(f.getMaxAlignment() / 8, odd);

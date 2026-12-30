@@ -33,7 +33,7 @@ struct Count {
     unsigned declined = 0; // what the reader or the core cannot do
     unsigned unlinked = 0; // kNothingToLink
     unsigned unseen = 0;   // there, but the reader does not mention it
-    unsigned known = 0;    // of the different ones: see copied_by_template()
+    unsigned known = 0;    // of the different ones: see odd_copy_inside()
     unsigned answers = 0;  // single numbers and names that were compared
     std::map<std::string, unsigned> reasons;
     std::map<std::string, std::string> examples; // one for each reason
@@ -59,25 +59,53 @@ std::string general(const std::string& reason) {
     return inner == std::string::npos ? s : "by value: " + s.substr(inner + 10);
 }
 
-// Whether a base or field is assigned by an operator= that is a template, as its real one is deleted: Microsoft's std::pair has
-// `operator=(const volatile pair&) = delete`. Record::copy_assign can only say Deleted then, and the core takes the class around it
-// for one that is not assigned at all, which would leave it trivially copyable. Nothing about places or calls depends on it.
-bool copied_by_template(clang::Sema& sema, const clang::CXXRecordDecl& c) {
-    const auto by_template = [&](clang::QualType t) {
-        clang::CXXRecordDecl* const part = sema.Context.getBaseElementType(t)->getAsCXXRecordDecl();
-        if (!part || !part->getDefinition()) return false;
-        bool deleted = false;
-        for (const clang::CXXMethodDecl* m : part->getDefinition()->methods()) deleted |= m->isCopyAssignmentOperator() && m->isDeletedAsWritten();
-        if (deleted) {
-            const clang::CXXMethodDecl* const used = sema.LookupCopyingAssignment(part, clang::Qualifiers::Const, false, 0);
-            if (used && !used->isDeleted() && used->getPrimaryTemplate()) return true;
+// Two mistakes of the core that real headers showed. Until they are repaired such classes are counted as known to be wrong, and the
+// compiler has to disagree about each.
+
+// Whether something inside of a class has a deleted copy that is not written `const X&`: Microsoft's std::pair has
+// `operator=(const volatile pair&) = delete`, and a template that assigns. Record can only say Deleted, and the core takes the class
+// around it for trivially copyable. Clang says no to all of them.
+bool odd_copy_inside(const clang::CXXRecordDecl& c) {
+    const auto odd = [](clang::QualType t) {
+        const clang::CXXRecordDecl* part = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+        if (!part || !(part = part->getDefinition())) return false;
+        for (const clang::CXXMethodDecl* m : part->methods()) {
+            const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
+            if (m->isDeletedAsWritten() && (m->isCopyAssignmentOperator() || (made && made->isCopyConstructor())) &&
+                m->getParamDecl(0)->getType().getNonReferenceType().getCVRQualifiers() != clang::Qualifiers::Const)
+                return true;
         }
-        return copied_by_template(sema, *part->getDefinition());
+        return odd_copy_inside(*part);
     };
     for (const clang::CXXBaseSpecifier& b : c.bases())
-        if (by_template(b.getType())) return true;
+        if (odd(b.getType())) return true;
     for (const clang::FieldDecl* f : c.fields())
-        if (by_template(f->getType())) return true;
+        if (odd(f->getType())) return true;
+    return false;
+}
+// cl says no only to a class that is assigned by calling that template, not where assigning is deleted. GCC says yes to all.
+bool odd_copy_for_cl(clang::Sema& sema, clang::CXXRecordDecl& c) {
+    if (!odd_copy_inside(c)) return false;
+    const clang::CXXMethodDecl* const used = sema.LookupCopyingAssignment(&c, clang::Qualifiers::Const, false, 0);
+    return used && !used->isDeleted() && !used->getPrimaryTemplate() && !used->isTrivial();
+}
+
+// In a union cl counts an array without a size, or of size 0, as one element; Clang and the core as nothing.
+bool large_union_for_cl(const clang::ASTContext& ast, const clang::RecordDecl& r) {
+    const auto inside = [&](clang::QualType t) {
+        const clang::RecordDecl* part = t->getBaseElementTypeUnsafe()->getAsRecordDecl();
+        return part && part->getDefinition() && large_union_for_cl(ast, *part->getDefinition());
+    };
+    for (const clang::FieldDecl* f : r.fields()) {
+        if (inside(f->getType())) return true;
+        const clang::ArrayType* a = ast.getAsArrayType(f->getType());
+        const auto* sized = a ? clang::dyn_cast<clang::ConstantArrayType>(a) : nullptr;
+        if (r.isUnion() && a && !(sized && sized->getSize().getBoolValue()) && ast.getTypeSizeInChars(a->getElementType()) > ast.getASTRecordLayout(&r).getSize())
+            return true;
+    }
+    if (const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&r))
+        for (const clang::CXXBaseSpecifier& b : c->bases())
+            if (inside(b.getType())) return true;
     return false;
 }
 
@@ -268,7 +296,7 @@ private:
         one.same("empty", t->empty, !c.isUnion() && c.isEmpty()); // as std::is_empty
         one.same("standard layout", t->standard_layout, c.isStandardLayout());
         const bool copyable = type.isTriviallyCopyableType(ast_);
-        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = copied_by_template(parsed_.sema, c);
+        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = odd_copy_inside(c);
         one.same("trivially copyable", t->trivially_copyable, copyable);
         one.same("trivial destructor", t->dtor.trivial, c.hasTrivialDestructor());
         // Clang does not work it out for an anonymous union, which nothing can pass.
@@ -433,9 +461,10 @@ private:
                 continue;
             ask("offsetof(LrT, " + field.name + ")", at / 8);
         }
-        const auto* in_cxx = clang::dyn_cast<clang::CXXRecordDecl>(&def);
-        // GCC calls these trivially copyable, as the core does.
-        const bool known = abi_.target.compiler != Compiler::Gcc && traits->trivially_copyable && in_cxx && copied_by_template(parsed_.sema, *in_cxx);
+        const bool cl = abi_.target.compiler == Compiler::Msvc;
+        auto* in_cxx = const_cast<clang::CXXRecordDecl*>(clang::dyn_cast<clang::CXXRecordDecl>(&def)); // Sema may add its implicit members
+        const char* const known = cl && large_union_for_cl(parsed_.sema.Context, def) ? "size"
+                                  : cl && traits->trivially_copyable && in_cxx && odd_copy_for_cl(parsed_.sema, *in_cxx) ? "copy" : "";
         classes_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(asked)}, {"answers", std::move(answers)}, {"known", known}});
     }
 
@@ -559,6 +588,7 @@ int main(int argc, char** argv) {
                                                        {"--compiler", &compiler}, {"--version", &version}};
     for (int i = 1; i < argc; ++i) {
         const std::string name = argv[i];
+        if (name == "--clang-version") return std::cout << CLANG_VERSION_MAJOR << "." << CLANG_VERSION_MINOR << "\n", 0;
         if (name == "--c") {
             request.c = true;
             continue;
