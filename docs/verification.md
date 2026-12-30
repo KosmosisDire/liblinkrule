@@ -531,8 +531,9 @@ void set(D* d) { d->f = -1; }  // clang++-18 --target=x86_64-w64-mingw32 -O1 -S 
 
 **The wrong slot of cl, not a rule.** cl 19.43 and 19.50 call the wrong function of `X` here: the number of the slot is from the
 table of `A`, the table is that of `M`. So they take an `R*` for a `D*`. The tables are right, and the library names the right slot.
-Clang calls that one, too. The check only believes this if the function called is the one that was asked for, its own result
-arrives with the library's call and not with cl's.
+Clang calls that one, too. The wrong slot can also be behind the end of the table: with `struct A { virtual R* w(); }`,
+`struct B : A { virtual void b(); D* w(); }` and `struct X : B, A { D* w(); }` the call crashes. The check only believes this if the function
+that ran returns the class that was asked for, and its own result arrives with the library's call and not with cl's.
 
 ```cpp
 struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};

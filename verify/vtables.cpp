@@ -372,17 +372,33 @@ template <class T> LR_NOINLINE T* lr_some(T* p) {
 )"
 // In two pieces: cl takes no literal above 16 KB.
 R"(static int lr_miscompiled;
-// cl can call the slot of another result (docs/verification.md). Only believed where the function itself is what was called:
-// what it returns needs no conversion then, the library's call gives that and C++'s own does not.
-static bool lr_is_lost(const LrCall& call, void* result, void* got) {
+// cl can call the slot of another result (docs/verification.md). Only believed where the function that ran returns the same class
+// as the one that was asked for: that needs no conversion then, the library's call gives it and C++'s own does not.
+static bool lr_is_lost(const LrCall& call, bool crashed, void* result, void* got) {
 #if defined(_MSC_VER) && !defined(__clang__)
-    if (call.function < 0 || lr_log.count != 1 || lr_log.events[0].who != call.function || !lr_functions[call.function].result) return false;
-    void* const returned = lr_functions[call.function].result();
-    return got == returned && result != returned;
+    if (call.function < 0 || lr_log.count != 1 || lr_log.events[0].who < 0) return false;
+    const LrFunction &asked = lr_functions[call.function], &ran = lr_functions[lr_log.events[0].who];
+    if (!asked.result || !ran.result || asked.result() != ran.result()) return false;
+    return got == ran.result() && (crashed || result != got);
 #else
-    (void)call, (void)result, (void)got;
+    (void)call, (void)crashed, (void)result, (void)got;
     return false;
 #endif
+}
+// Calls it as C++ does. The wrong slot of cl can be behind the end of the table: whether that crashed.
+static bool lr_call_crashes(const LrCall& call, void* q, void*& result) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    if (call.function >= 0 && lr_functions[call.function].result) {
+        __try {
+            result = call.native(q);
+        } __except (GetExceptionCode() == 0xC0000005 || GetExceptionCode() == 0xC000001D) { // memory, instruction
+            return true;
+        }
+        return false;
+    }
+#endif
+    result = call.native(q);
+    return false;
 }
 LR_NOINLINE static void lr_put_tables(const LrObject& o) {
     int slot = 0, next = 0, values = 0;
@@ -458,15 +474,21 @@ static void lr_check(const LrObject& o) {
             lr_make(o);
             void* const q = base.to(lr_place);
             lr_log.count = 0;
-            void* const result = call.native(q);
+            void* result = nullptr;
+            const bool crashed = lr_call_crashes(call, q, result);
             wanted = lr_log;
 
             lr_step_now = "as the library says";
             lr_make(o);
             lr_log.count = 0;
             void* const got = lr_call_as_said(call, q);
+            if (crashed) { // cl's own call is all that can go through the library's tables, too
+                if (lr_is_lost(call, crashed, result, got)) ++lr_miscompiled;
+                else ++lr_failures, printf("MISMATCH %s, %s: crashed as C++ calls it\n", o.name, call.what);
+                continue;
+            }
             if (!lr_same(wanted, lr_log)) lr_wrong("as the library says", wanted, lr_log, lr_place);
-            else if (!destructor && result != got && lr_is_lost(call, result, got)) ++lr_miscompiled;
+            else if (!destructor && result != got && lr_is_lost(call, crashed, result, got)) ++lr_miscompiled;
             else if (!destructor && call.native && result != got && result) ++lr_failures, printf("MISMATCH %s, %s: another result\n", o.name, call.what);
 
             lr_step_now = "through the library's tables";

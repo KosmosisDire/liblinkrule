@@ -2274,8 +2274,9 @@ void Generator::every_small_table() {
         add_converting(*below, results[3]);
         finish(below);
     }
-    // cl calls the wrong slot here (docs/verification.md).
+    // cl calls the wrong slot in x, also for an x in y, and in twice one behind the end of the table (docs/verification.md).
     Record *a = start(Tag::Struct), *b = start(Tag::Struct), *m = start(Tag::Struct), *x = start(Tag::Struct);
+    Record *y = start(Tag::Struct), *one_way = start(Tag::Struct), *way = start(Tag::Struct), *twice = start(Tag::Struct);
     add_converting(*a, results[2]);
     add_virtual(*a, 1);
     finish(a);
@@ -2289,6 +2290,19 @@ void Generator::every_small_table() {
     add_base(*x, m, true);
     add_converting(*x, results[4]);
     finish(x);
+    add_base(*y, x, true);
+    add_converting(*y, results[4]);
+    finish(y);
+    add_converting(*one_way, results[2]);
+    finish(one_way);
+    add_base(*way, one_way, false);
+    add_virtual(*way, 1);
+    add_converting(*way, results[4]);
+    finish(way);
+    add_base(*twice, way, false);
+    add_base(*twice, one_way, false);
+    add_converting(*twice, results[4]);
+    finish(twice);
     // The vbtable of a base that the class shares has its virtual bases first, whatever the class lists before.
     Record *shares = start(Tag::Struct), *shared = start(Tag::Struct);
     add_base(*shared, one, true);
