@@ -23,6 +23,9 @@ bool collect_bases(const Record& record, std::set<const Record*>& out);
 // The class behind a type, through any arrays; null for everything else.
 const Record* record_of(QualType type);
 QualType element_of(QualType type); // what an array of arrays consists of in the end; any other type itself
+// Whether an array without elements is anywhere inside: `T x[0]` or `T x[]`, or with `unsized` only the second. Compilers let
+// such a class be few things but the last field of another.
+bool holds_empty_array(const Record& r, bool unsized = false);
 bool is_std(const Scope* scope);    // the namespace std
 inline bool is_reference(QualType type) {
     return type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef;

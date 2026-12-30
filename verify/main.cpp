@@ -41,7 +41,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     static const std::map<std::string, bool AbiFacts::*> flags = {
 #define FLAG(name) {#name, &AbiFacts::name}
         FLAG(char_signed), FLAG(wchar_signed), FLAG(anonymous_bitfields_align), FLAG(wide_bitfields_use_int128),
-        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(pod_is_cxx11),
+        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(empty_arrays_fill_unions), FLAG(pod_is_cxx11),
         FLAG(pod_forbids_alignas_with_members),
         FLAG(pod_allows_defaulted_ctors), FLAG(pod_allows_defaulted_members),
         FLAG(pod_allows_user_move_assign), FLAG(pod_allows_field_initializers), FLAG(pod_allows_overlapping_fields),

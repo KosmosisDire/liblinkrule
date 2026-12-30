@@ -383,6 +383,7 @@ Program check_records(const Request& request) {
     generator.every_virtual_base_in_field();
     generator.every_aligned_field_after_empty();
     generator.every_large_alignment();
+    generator.every_empty_array();
     const size_t always_made = generator.records().size();
     Features features;
     generator.random_records(request.count, features);
@@ -492,7 +493,9 @@ Program check_records(const Request& request) {
             equal("offset of " + n + "::" + f.name, layout->field_bit_offsets[i] / 8,
                   "__builtin_offsetof(" + n + ", " + f.name + ")");
         }
-        if (!traits->abstract) equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
+        // cl lets no field follow a class with an array without elements.
+        if (!traits->abstract && !(abi.target.compiler == Compiler::Msvc && holds_empty_array(*r)))
+            equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
         if (!r->bases.empty()) { // Microsoft's depends on the bases
             if (const Result<SizeAlign> pointer = layout_of(abi, context.member_pointer(r, context.function(method))))
                 equal("size of a member function pointer of " + n, pointer->size, "sizeof(void (" + n + "::*)())");
@@ -537,7 +540,8 @@ Program check_records(const Request& request) {
         const uint64_t most = request.real.target.arch == Arch::AArch64 ? 16 : 64; // on arm64 so is one of more than 16 bytes
         const bool telling =
             request.real.target.os == OS::Windows ? size == 1 || size == 2 || size == 4 || size == 8 : size <= most;
-        const bool can_travel = !real_traits->abstract && !(microsoft && real_traits->dynamic) &&
+        // Clang passes one with `T x[]` inside by address or in memory, however trivial it is.
+        const bool can_travel = !real_traits->abstract && !(microsoft && real_traits->dynamic) && !holds_empty_array(*r, true) &&
                                 real_traits->dtor.state == RecordTraits::Member::Usable;
         if (real && r->fields.size() <= 2 && telling && can_travel) {
             ++program.cases, ++program.planned;

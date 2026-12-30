@@ -222,6 +222,18 @@ QualType element_of(QualType type) {
     return type;
 }
 
+bool holds_empty_array(const Record& r, bool unsized) {
+    for (const Base& b : r.bases)
+        if (holds_empty_array(*b.record, unsized)) return true;
+    for (const Field& f : r.fields) {
+        for (QualType t = f.type; t.type && t.type->kind == TypeKind::Array; t = t.type->element)
+            if (!t.type->count && (t.type->unsized || !unsized)) return true;
+        const Record* part = record_of(f.type);
+        if (part && holds_empty_array(*part, unsized)) return true;
+    }
+    return false;
+}
+
 bool is_std(const Scope* s) { return s && s->kind == ScopeKind::Namespace && !s->parent && s->name == "std"; }
 
 const Record* record_of(QualType type) {
