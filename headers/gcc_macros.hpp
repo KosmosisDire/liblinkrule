@@ -8,6 +8,7 @@ namespace linkrule {
 
 // __cpp_<name>, without further flags: the last row whose version and standard are not above those asked for counts; 0: not defined. Written by
 // gcc_macros.py from GCC's own source. check.py asks GCC itself.
+// Whoever lets one of these flags in takes its macros out: -fno-exceptions, -fno-rtti, -fno-char8_t, -fno-threadsafe-statics, -fno-aligned-new, -fno-sized-deallocation.
 struct GccFeature {
     const char* name;
     int gcc, cxx;
