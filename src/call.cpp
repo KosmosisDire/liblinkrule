@@ -929,7 +929,14 @@ private:
 };
 } // namespace
 
-Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Record* self,
+namespace {
+// What a constructor or destructor takes and returns that its declaration does not show.
+struct Structor {
+    std::vector<CallPlan::Hidden> behind_this, last;
+    bool returns_this = false;
+};
+
+Result<CallPlan> plan_call(const Abi& abi, const FunctionType& type, const Record* self, const Structor& structor,
                            const std::vector<QualType>& variadic_args) {
     if (!may_answer(abi, Question::Calls)) return unverified(abi.target, Question::Calls);
     const AbiFacts& f = abi.facts;
@@ -940,16 +947,20 @@ Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Recor
     Records records(abi);
     Result<Shape> result = classify(records, *rules, type.result, Use::Result, self != nullptr);
     if (!result) return result.error();
+    if (structor.returns_this) result = address_shape(f);
     if (f.sysv_x87_results_moved && rules->document == CallRules::SysV64 && !result->pieces.empty() &&
         result->pieces[0].reg_class == RegClass::X87)
         return unsupported("this compiler returns a long double from a sysv_abi function through a hidden slot on Windows");
 
     CallPlan plan;
+    plan.returns_this = structor.returns_this;
     Assigner args(f, rules->int_regs, rules->float_regs, *rules);
     const bool slot = result->how == Shape::Stack || result->how == Shape::Address;
     const auto hide = [&](CallPlan::Hidden what) {
-        if (what == CallPlan::This) args.next_written();
-        CallPlan::HiddenArg h = {what, args.place(address_shape(f)).parts[0]};
+        if (what != CallPlan::ReturnSlot) args.next_written();
+        Shape s = address_shape(f);
+        if (what == CallPlan::MostDerived || what == CallPlan::DeletingFlags) s.size = s.align = s.pieces[0].size = 4;
+        CallPlan::HiddenArg h = {what, args.place(s).parts[0]};
         plan.hidden.push_back(h);
     };
     // Itanium 3.1.3.1 makes the return slot the very first argument. Microsoft puts `this` before it for a class or a vector,
@@ -967,6 +978,7 @@ Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Recor
         plan.hidden.push_back(h);
     }
     if (self && !this_first) hide(CallPlan::This);
+    for (CallPlan::Hidden what : structor.behind_this) hide(what);
 
     struct Last {
         size_t arg, position;
@@ -1012,6 +1024,7 @@ Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Recor
             }
         if (empty && !stack) return unsupported("this compiler's va_start miscounts a named class without data in a register");
     }
+    for (CallPlan::Hidden what : structor.last) hide(what);
     settle();
 
     if (args.declined()) return unsupported(args.declined());
@@ -1030,6 +1043,44 @@ Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Recor
     plan.stack_size = round_up(plan.stack_used, plan.stack_align);
     plan.set_vector_count = type.variadic && rules->counts_vectors;
     return plan;
+}
+} // namespace
+
+Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Record* self,
+                           const std::vector<QualType>& variadic_args) {
+    return plan_call(abi, type, self, Structor(), variadic_args);
+}
+
+Result<CallPlan> call_plan(const Abi& abi, const Function& function, StructorVariant variant,
+                           const std::vector<QualType>& variadic_args) {
+    if (!function.type) return invalid("the function has no type");
+    const bool constructor = function.kind == FunctionKind::Constructor, destructor = function.kind == FunctionKind::Destructor;
+    const bool has_this = constructor || destructor || function.kind == FunctionKind::Method || function.kind == FunctionKind::Conversion;
+    const Record* const self = has_this && function.scope ? function.scope->record : nullptr;
+    if (has_this && !self) return invalid("a member function without its class");
+    Structor structor;
+    if (!constructor && !destructor) return plan_call(abi, *function.type, self, structor, variadic_args);
+
+    if (!may_answer(abi, Question::Lifetime)) return unverified(abi.target, Question::Lifetime);
+    if (!self->complete) return invalid("'" + self->name + "' is not complete");
+    if (function.type->conv != CallConv::Default) return unsupported("constructors and destructors with a calling convention of their own");
+    const bool microsoft = abi.facts.cxx_abi == CxxAbi::Microsoft, virtual_bases = has_virtual_bases(*self);
+    const bool deletes = variant == StructorVariant::Deleting || variant == StructorVariant::VectorDeleting;
+    if (constructor && deletes) return invalid("a constructor has no deleting variant");
+    if (!microsoft && variant == StructorVariant::VectorDeleting) return invalid("only the Microsoft ABI has a destructor that deletes arrays");
+    if (!microsoft && deletes && !has_virtual_dtor(*self)) return invalid("only a virtual destructor has a deleting variant");
+    if (!microsoft) {
+        if (variant == StructorVariant::Base && virtual_bases) structor.behind_this.push_back(CallPlan::Vtt);
+        structor.returns_this = abi.facts.structors_return_this && !deletes;
+    } else if (constructor) {
+        // Behind the other arguments, unless nobody but the caller knows how many those are.
+        if (virtual_bases) (function.type->variadic ? structor.behind_this : structor.last).push_back(CallPlan::MostDerived);
+        structor.returns_this = true;
+    } else if (deletes) {
+        structor.behind_this.push_back(CallPlan::DeletingFlags);
+        structor.returns_this = true;
+    }
+    return plan_call(abi, *function.type, self, structor, variadic_args);
 }
 
 } // namespace linkrule

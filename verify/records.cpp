@@ -339,6 +339,7 @@ void check_same_parameters(const Abi& abi, Context& context, Program& program, s
             if (abi.target.compiler != Compiler::Gcc || abi.target.compiler_major >= 10 || !((a.quals ^ b.quals) & QualRestrict)) {
                 calls += "    lr_equal(\"overrides: " + pair + "\", " + same + ", !__is_abstract(LrOverride<" + pair + ">));\n";
                 ++program.cases;
+                ++program.planned;
             }
             // For MSVC a function type with __restrict on a parameter is another template argument, although the
             // function overrides the one without it.
@@ -346,6 +347,7 @@ void check_same_parameters(const Abi& abi, Context& context, Program& program, s
             calls += "    lr_equal(\"same parameter: " + pair + "\", " + same + ", LrSame<void(" + spell(a) + "), void(" +
                      spell(b) + ")>::value);\n";
             ++program.cases;
+            ++program.planned;
         }
 }
 } // namespace
@@ -452,18 +454,19 @@ Program check_records(const Request& request) {
         if (!request.asks(question++)) continue;
         const auto wrong = [](const Error& error) { return error.code != Errc::Unsupported; };
         if ((!layout && wrong(layout.error())) || (!traits && wrong(traits.error())))
-            calls += "    lr_equal(\"" + r->name + " is C++\", 0, 1);\n";
+            calls += "    lr_equal(\"" + r->name + " is C++\", 0, 1);\n", ++program.planned;
         if (!layout || !traits) {
             program.unsupported += !declined.count(r);
             continue;
         }
         const std::string& n = r->name;
         const std::string wrong_about = contradiction(*r, *layout, *traits, request.real.facts.cxx_abi == CxxAbi::Microsoft);
-        if (!wrong_about.empty()) calls += "    lr_equal(\"" + wrong_about + " of " + n + " as the class says\", 1, 0);\n";
+        if (!wrong_about.empty()) calls += "    lr_equal(\"" + wrong_about + " of " + n + " as the class says\", 1, 0);\n", ++program.planned;
         const std::string probe = "LrProbe<" + std::to_string(index++) + ">";
         std::string body;
         const auto equal = [&](const std::string& what, uint64_t library, const std::string& compiler) {
             ++program.cases;
+            ++program.planned;
             body += "    lr_equal(\"" + what + "\", " + std::to_string(library) + ", " + compiler + ");\n";
         };
         equal("sizeof " + n, layout->size, "sizeof(" + n + ")");
@@ -479,6 +482,7 @@ Program check_records(const Request& request) {
                     continue;
                 }
                 program.cases += 2;
+                ++program.planned;
                 body += "    LR_BITS(\"bits of " + n + "::" + f.name + "\", " + n + ", " + f.name + ", (" + spell(f.type) + ")-1, " +
                         std::to_string(layout->field_bit_offsets[i]) + ", " +
                         std::to_string(std::min<uint64_t>(f.bit_width, bits)) + ");\n";
@@ -488,9 +492,11 @@ Program check_records(const Request& request) {
                   "__builtin_offsetof(" + n + ", " + f.name + ")");
         }
         if (!traits->abstract) equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
-        if (!r->bases.empty()) // Microsoft's depends on the bases
+        if (!r->bases.empty()) { // Microsoft's depends on the bases
             if (const Result<SizeAlign> pointer = layout_of(abi, context.member_pointer(r, context.function(method))))
                 equal("size of a member function pointer of " + n, pointer->size, "sizeof(void (" + n + "::*)())");
+            else ++program.unsupported;
+        }
         for (size_t i = 0; i < r->bases.size(); ++i) {
             const std::string base = spell(context.record(r->bases[i].record));
             if (!r->bases[i].is_virtual && is_unique(*r, r->bases[i].record))
@@ -501,10 +507,12 @@ Program check_records(const Request& request) {
             body += "    if (" + n + "* p = LrBuild<" + n + ">::object()) {\n    (void)p;\n";
             if (layout->vptr_offset >= 0) {
                 ++program.cases;
+                ++program.planned;
                 body += "    lr_pointer_at(\"vtable pointer of " + n + "\", " + std::to_string(layout->vptr_offset) + ");\n";
             }
             if (layout->vbptr_offset >= 0) {
                 ++program.cases;
+                ++program.planned;
                 body += "    lr_pointer_at(\"vbtable pointer of " + n + "\", " + std::to_string(layout->vbptr_offset) + ");\n";
             }
             for (const RecordLayout::VirtualBase& v : layout->virtual_bases) {
@@ -516,6 +524,7 @@ Program check_records(const Request& request) {
         }
         const bool broken = asking_is_an_error(request, *r);
         ++(broken ? program.miscompiled : program.cases);
+        if (!broken) ++program.planned;
         if (!broken)
             body += "    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(*traits)) + ", lr_traits<" + n + ">());\n";
         // On Windows x64 a class of another size than a register's is passed by address for that reason alone. Microsoft's
@@ -530,7 +539,7 @@ Program check_records(const Request& request) {
         const bool can_travel = !real_traits->abstract && !(microsoft && real_traits->dynamic) &&
                                 real_traits->dtor.state == RecordTraits::Member::Usable;
         if (real && r->fields.size() <= 2 && telling && can_travel) {
-            ++program.cases;
+            ++program.cases, ++program.planned;
             body += "    LR_BY_ADDRESS(\"" + n + " by address\", " + std::to_string(!traits->trivial_for_calls) + ", " +
                     n + ");\n";
         }
@@ -546,6 +555,7 @@ Program check_records(const Request& request) {
             return;
         }
         program.cases += 2;
+        program.planned += 2;
         const std::string text = spell(t);
         calls += "    lr_equal(\"sizeof " + text + "\", " + std::to_string(layout->size) + ", sizeof(" + text + "));\n" +
                  "    lr_equal(\"alignof " + text + "\", " + std::to_string(layout->align) + ", __builtin_offsetof(Member<" + text +

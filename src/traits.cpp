@@ -217,8 +217,15 @@ bool has_virtual_dtor(const Record& r) {
     return false;
 }
 
-const Record* record_of(QualType type) {
+QualType element_of(QualType type) {
     while (type.type && type.type->kind == TypeKind::Array) type = type.type->element;
+    return type;
+}
+
+bool is_std(const Scope* s) { return s && s->kind == ScopeKind::Namespace && !s->parent && s->name == "std"; }
+
+const Record* record_of(QualType type) {
+    type = element_of(type);
     return type.type && type.type->kind == TypeKind::Record ? type.type->record : nullptr;
 }
 
@@ -554,6 +561,10 @@ Result<CallTraits> Records::work_out_calls(const Record& r) {
 
 Result<RecordTraits> record_traits(const Abi& abi, const Record& r) {
     if (!may_answer(abi, Question::Layout)) return unverified(abi.target, Question::Layout);
+    return traits_of(abi, r);
+}
+
+Result<RecordTraits> traits_of(const Abi& abi, const Record& r) {
     Records all(abi);
     const Result<CallTraits>& calls = all.calls(r);
     if (!calls) return calls.error();

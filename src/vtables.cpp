@@ -193,6 +193,10 @@ Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record) {
 
 Result<VirtualCall> virtual_call(const Abi& abi, const Record& record, const Function* function, StructorVariant variant) {
     if (!may_answer(abi, Question::VirtualCalls)) return unverified(abi.target, Question::VirtualCalls);
+    return way_to_call(abi, record, function, variant);
+}
+
+Result<VirtualCall> way_to_call(const Abi& abi, const Record& record, const Function* function, StructorVariant variant) {
     TableContext context(abi);
     const Result<bool> good = check(context, record);
     if (!good) return good.error();
