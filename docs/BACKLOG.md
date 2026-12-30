@@ -98,7 +98,7 @@ what counts (`linkrule-gen evidence`):
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
-- Calls, declined: classes with an array without elements by value (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
+- Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target

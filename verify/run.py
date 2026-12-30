@@ -68,7 +68,8 @@ LLVM_MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integer
 ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size"]
 # Of the pointers to members: a number in one, the slot of a virtual function, a null value or a conversion.
 MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
-MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable"]
+MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
+            "own_empty_arrays_declined"]  # those of which only the address is passed
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -89,7 +90,7 @@ CHECKS = {
         "results_need_trivial_copy", "nullptr_is_memory", "nullptr_stays_unnamed", "vector_bases_in_registers",
         "sysv_int128_stays_whole", "vectorcall_returns_any_class",
         "homogeneous_counts_empty", "calls_ignore_moves", "has_trivial_abi", "vectorcall_heeds_copies",
-        "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector"], "")},
+        "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector", "own_empty_arrays_declined"], "")},
     # Of the plan only what llvm_call() reads as well: the rest is the calls check's to notice.
     "llvm": {"targets": "^(?!aarch64-windows)", "optimized": True, "some_unused": True, "static": True, "ir": True, "facts": {**dict.fromkeys([
         "call_rules", "stack_args_packed", "variadic_args_on_stack"], ""),
@@ -244,6 +245,9 @@ DECLINED = {
               ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
     "calls": [
         ("a base with only unnamed bit-fields, by Apple's Clang", "-macos appleclang ", 8),
+        # More where a deleted copy leaves a class to travel itself, or a destructor does.
+        *[("passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and C++",
+           who, most) for who, most in [("-msvc clang ", 52), (MSVC, 26), (" gcc [5-7][.]", 54), ("-macos appleclang ", 86), ("", 18)]],
         ("passing _Float16 is not confirmed by a compiler yet", "", 1),
         ("passing vectors other than those of 8 and 16 bytes", "^aarch64-", 5),
         ("passing vectors other than those of 8 and 16 bytes", "", 2),
