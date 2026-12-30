@@ -2335,7 +2335,67 @@ void Generator::every_small_table() {
         add_base(*below, r, true);
         finish(below);
     }
+    every_vtordisp();
     every_vector();
+}
+
+// What cl does in a thunk to a function in one virtual base when it is called through another that has a vtordisp.
+void Generator::every_vtordisp() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    struct Above {
+        const Record* record;
+        bool is_virtual;
+    };
+    const std::vector<const Record*> results = results_for(*start(Tag::Struct));
+    // `functions` are numbers for add_virtual(); 5 is w(), whose result is `result`.
+    const auto derive = [&](std::initializer_list<Above> bases, bool constructor, std::initializer_list<unsigned> functions, unsigned result = 0) {
+        Record* r = start(Tag::Struct);
+        for (const Above& b : bases) add_base(*r, b.record, b.is_virtual);
+        if (constructor) r->default_ctor = Special::UserProvided;
+        for (unsigned f : functions) {
+            if (f == 5) add_converting(*r, results[result]);
+            else add_virtual(*r, f);
+        }
+        add_field(*r, context_.scalar(TypeKind::Int));
+        finish(r);
+        return static_cast<const Record*>(r);
+    };
+    const Record *one = derive({}, false, {0, 1, 5}), *other = derive({}, false, {0, 1, 5});
+    // Declared in a virtual base and in another one, and overridden once or twice on the way to the last class.
+    for (bool overrides : {false, true})
+        for (unsigned result : {0u, 1u}) {
+            const Record* middle = overrides ? derive({{one, true}, {other, false}}, true, {0, 5}) : derive({{one, true}, {other, false}}, true, {0, 1, 5});
+            const Record* last = overrides ? derive({{middle, true}}, false, {0, 1, 5}, result) : derive({{middle, true}, {one, true}}, false, {5}, result);
+            derive({{last, true}}, true, {3});
+            derive({{derive({{middle, true}, {one, true}}, true, {}), true}}, true, {0});
+        }
+    // The first class with the vtordisp, which has the table from another base than the overrider, or from one with it; and below it.
+    for (bool is_virtual : {false, true})
+        for (bool constructor : {false, true}) {
+            const Record* overrides = derive({{one, true}}, constructor, {0});
+            for (const Record* first : {derive({{one, true}, {overrides, is_virtual}}, true, {1}), derive({{overrides, is_virtual}, {one, true}}, true, {1}),
+                                        derive({{derive({{one, true}}, true, {1}), false}, {overrides, is_virtual}}, true, {}),
+                                        derive({{derive({{one, true}}, false, {0}), true}, {derive({{overrides, true}}, true, {0}), true}}, true, {0, 1})})
+                derive({{first, true}}, true, {3});
+        }
+    // The class of the overrider twice, in a virtual base and in one that is not. C++ says that this is ambiguous, cl takes the first.
+    if (abi_.facts.overriders_compare_classes) {
+        const Record* overrides = derive({{one, true}}, false, {5});
+        const Record *a = derive({{overrides, false}}, true, {0, 1}), *b = derive({{overrides, true}}, true, {0, 1});
+        for (bool is_virtual : {false, true}) derive({{a, is_virtual}, {b, true}}, false, {0, 1});
+    }
+    // A function of a class between the one with the pointer and the last, whose result only one of two ways converts: declined.
+    const Record* between = derive({{derive({}, false, {0}), false}}, false, {5});
+    const Record* converts = derive({{between, true}}, true, {1, 5}, 1);
+    for (bool overrides : {false, true}) {
+        Record* r = start(Tag::Struct);
+        add_base(*r, between, true);
+        add_base(*r, converts, true);
+        r->default_ctor = Special::UserProvided;
+        add_virtual(*r, 0);
+        if (overrides) add_converting(*r, results[1]);
+        finish(r);
+    }
 }
 
 // For Microsoft's ABI: what a vector's own alignment does to #pragma pack and to the gap of a vtordisp, alone, in arrays and

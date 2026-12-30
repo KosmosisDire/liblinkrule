@@ -123,6 +123,7 @@ public:
     // Microsoft since 19.51: an empty base that moved inside its class by a byte, alone and with bases of its own, with that
     // class as a base at another offset, virtual, twice and two levels up; and functions whose results are converted to it.
     void every_moved_base();
+    void every_vtordisp(); // and the thunks to functions in another virtual base, for Microsoft's ABI
     void every_vector(); // with an alignment of its own, for Microsoft's ABI
     void random_records(unsigned count, const Features& features);
 
