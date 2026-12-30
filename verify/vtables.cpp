@@ -535,18 +535,20 @@ public:
             ++count;
         }
         if (slots > kSlots || word - words_ > kWords || layout->size > kSize) return; // a table larger than the program's
-        const std::map<const Record*, unsigned> times = Subobjects(r).copies();
+        const Subobjects all(r); // its order, and not that of the map: a seed always gives the same program
+        const std::map<const Record*, unsigned> times = all.copies();
         const std::string& n = r.name;
         std::string bases;
         int found = 0;
-        for (const auto& t : times) {
-            const Result<RecordTraits> traits = record_traits(real_, *t.first);
-            if (t.second != 1 || !traits || !traits->dynamic) continue;
-            const int c = class_of(*t.first);
+        for (const Subobjects::Node& node : all.nodes) {
+            const Record& base = *node.record;
+            const Result<RecordTraits> traits = record_traits(real_, base);
+            if (times.at(&base) != 1 || !traits || !traits->dynamic) continue;
+            const int c = class_of(base);
             if (c < 0) continue;
             ++found;
             program_.cases += 2 * counts_[c];
-            bases += "    {" + std::to_string(c) + ", " + conversion(r, *t.first) + "},\n";
+            bases += "    {" + std::to_string(c) + ", " + conversion(r, base) + "},\n";
         }
         if (!found) return;
         for (const VtorDisp& v : tables->vtordisps) vtordisps += std::to_string(v.offset) + ", ";
@@ -717,18 +719,20 @@ private:
         const auto known = known_.find(&r);
         if (known != known_.end()) return known->second;
         const int first = calls_;
-        const std::map<const Record*, unsigned> times = Subobjects(r).copies();
-        for (const auto& t : times) {
-            if (t.second != 1) continue;
+        const Subobjects all(r);
+        const std::map<const Record*, unsigned> times = all.copies();
+        for (const Subobjects::Node& node : all.nodes) {
+            const Record& base = *node.record;
+            if (times.at(&base) != 1) continue;
             bool written = false;
-            for (const Function* f : t.first->methods) {
+            for (const Function* f : base.methods) {
                 if (!f->is_virtual || f->is_deleted) continue;
                 const bool destructor = f->kind == FunctionKind::Destructor;
                 written |= destructor;
-                add_call(r, *t.first, f, StructorVariant::Complete);
-                if (destructor) add_deletes(r, *t.first, f);
+                add_call(r, base, f, StructorVariant::Complete);
+                if (destructor) add_deletes(r, base, f);
             }
-            if (written || t.first != &r || !has_virtual_dtor(r)) continue;
+            if (written || &base != &r || !has_virtual_dtor(r)) continue;
             add_call(r, r, nullptr, StructorVariant::Complete);
             add_deletes(r, r, nullptr);
         }
