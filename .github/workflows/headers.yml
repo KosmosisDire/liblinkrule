@@ -2,6 +2,9 @@
 name: headers
 on:
   push:
+    branches: [main]
+    paths: [headers/**, include/**, src/**, CMakeLists.txt, .github/workflows/headers.yml]
+  pull_request:
     paths: [headers/**, include/**, src/**, CMakeLists.txt, .github/workflows/headers.yml]
   workflow_dispatch:
 permissions:

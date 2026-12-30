@@ -396,6 +396,11 @@ private:
         return false;
     }
 
+    static bool stands_for_gcc_type(const clang::Decl& d) {
+        const auto* a = d.getAttr<clang::AnnotateAttr>();
+        return a && a->getAnnotation() == kOnlyGccHasIt;
+    }
+
     Class& class_of(const clang::RecordDecl& d) {
         const auto place = classes_.emplace(d.getCanonicalDecl(), Class());
         Class& c = place.first->second; // stays where it is, whatever comes to the map
@@ -409,6 +414,10 @@ private:
         c.record->name = name_of(d);
         c.record->abi_tags = abi_tags(d);
         const auto cannot = [&](const Error& e) { c.unnamed.reset(new Error(e)); };
+        if (stands_for_gcc_type(d)) {
+            cannot(unsupported("the model has no type like '" + name_of(d) + "'"));
+            return c;
+        }
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) {
             cannot(scope.error());
@@ -1128,7 +1137,7 @@ private:
             return;
         }
         if (const auto* r = clang::dyn_cast<clang::RecordDecl>(&d)) {
-            if (r->isDependentContext()) return;
+            if (r->isDependentContext() || stands_for_gcc_type(d)) return;
             find(Declaration::Class, *r);
             if (r->isThisDeclarationADefinition() && walked_.insert(r).second) visit(static_cast<const clang::DeclContext*>(r));
             return;

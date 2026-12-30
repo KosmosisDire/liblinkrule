@@ -7,6 +7,7 @@
 
 #include <clang/Basic/Version.h>
 #include <llvm/Support/FormatVariadic.h>
+#include <llvm/Support/Signals.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include "headers/check.hpp"
@@ -159,6 +160,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed) {
 } // namespace
 
 int main(int argc, char** argv) {
+    llvm::sys::PrintStackTraceOnErrorSignal(argv[0]); // a crash has to say where
     HeaderRequest request;
     std::string mistake, sample, compiler = "clang", version, target = "x86_64-linux-gnu";
     int std_version = 17;

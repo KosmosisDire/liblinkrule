@@ -79,6 +79,17 @@ std::string source_of(const HeaderRequest& request) {
     return text + "#line 1 \"code\"\n" + request.code + "\n";
 }
 
+// From version 13 on GCC has these in C++ as types of their own, with names of their own in symbols, and glibc uses them without declaring
+// them. A class in the place of each keeps the headers around them readable; the reader declines what has one.
+std::string types_of_gcc(const HeaderRequest& request) {
+    if (request.c || request.target.compiler != Compiler::Gcc || request.target.compiler_major < 13) return "";
+    std::string text;
+    for (const std::string name : {"_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x"})
+        text += "struct __attribute__((annotate(\"" + std::string(kOnlyGccHasIt) + "\"))) " + name + " { " + name + "() = default; constexpr " + name +
+                "(long double x) : value(x) {} constexpr operator long double() const { return value; } long double value; };\n";
+    return text;
+}
+
 // Only what cannot change an answer of the core, beside -D and -U, which the headers themselves ask about. What the others change is said in
 // Target, or cannot be said, and then nobody would notice.
 Result<bool> check_flags(const std::vector<std::string>& flags) {
@@ -190,9 +201,11 @@ private:
 
 class Action : public clang::ASTFrontendAction {
 public:
-    Action(const Reader& read, Pragmas& pragmas) : read_(read), pragmas_(pragmas) {}
+    Action(const Reader& read, const std::string& first, Pragmas& pragmas) : read_(read), first_(first), pragmas_(pragmas) {}
     std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance& compiler, llvm::StringRef) override {
-        compiler.getPreprocessor().setTokenWatcher([this](const clang::Token& t) {
+        clang::Preprocessor& preprocessor = compiler.getPreprocessor();
+        preprocessor.setPredefines(first_ + preprocessor.getPredefines());
+        preprocessor.setTokenWatcher([this](const clang::Token& t) {
             if (t.is(clang::tok::annot_pragma_pack) || t.is(clang::tok::annot_pragma_align)) pragmas_.packs.push_back(t.getLocation());
         });
         return std::make_unique<Consumer>(read_);
@@ -200,6 +213,7 @@ public:
 
 private:
     const Reader& read_;
+    const std::string first_; // in front of everything
     Pragmas& pragmas_;
 };
 } // namespace
@@ -247,7 +261,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     clang::CompilerInstance compiler;
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
-    Action action(reader, pragmas);
+    Action action(reader, types_of_gcc(request), pragmas);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
     with_room.join();

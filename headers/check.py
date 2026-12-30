@@ -185,9 +185,9 @@ def rows(clang):
                 continue
             target, compiler, version, paths = places[place]
             small = odd in SMALL
-            found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, version, odd.std, [], odd.code,
+            found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, odd.version or version, odd.std, [], odd.code,
                              [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(wanted, ()), odd.refused, small,
-                             not (odd.target or odd.more)))
+                             not (odd.target or odd.version or odd.more)))
 
     for name, where in places.items():
         for std, headers, code in ((14, STL, USES), (17, STL17, USES17), (20, STL20, USES17)):
@@ -686,6 +686,8 @@ def main():
     for name in missing:
         print(f"not here: {name}")
     failed += dll_failed
+    if not dlls_and_more and not any(c["compared"] for c in total.values()) and not all(row.reasons is not None for row in wanted):
+        sys.exit("nothing was compared")
     print(f"{len(wanted) + dlls_and_more - failed} of {len(wanted) + dlls_and_more} rows passed")
     sys.exit(1 if failed else 0)
 

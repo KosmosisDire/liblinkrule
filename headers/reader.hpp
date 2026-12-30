@@ -24,6 +24,9 @@ struct Pragmas {
     clang::SourceLocation member_pointers;    // the #pragma pointers_to_members that makes them larger than they need to be
 };
 
+// On a class that stands for a type which Clang does not have: nothing that mentions it can be said.
+const char* const kOnlyGccHasIt = "linkrule: only GCC has this type";
+
 struct Parsed {
     clang::Sema& sema;
     Target target;

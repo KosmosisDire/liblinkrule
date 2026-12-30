@@ -505,6 +505,18 @@ private:
                     if (p.internal) may(init);
                     else must(init);
                 } else program_.refuse("a thread wrapper", wrapper);
+                // The older word beside it: a wrapper that a compiler made for this one would be a symbol nobody expects.
+                Variable* old = c_.new_variable();
+                *old = *t;
+                old->name = fresh("t");
+                old->no_thread_wrapper = true;
+                for (SpecialKind kind : {SpecialKind::ThreadWrapper, SpecialKind::ThreadInit})
+                    if (name(of(kind, old))) program_.symbols.push_back("<a __thread variable has a name for what it does not have>");
+                const Result<std::string> symbol = symbol_name(abi_, *old);
+                if (emulates_thread_locals()) program_.refuse("a thread_local variable that may be emulated", symbol);
+                else must(symbol);
+                text_ += in_namespaces(p.scope, with_linkage(extern_c, attributes(own) + (itanium_ ? "__thread int " : "__declspec(thread) int ") + old->name + " = 1;"));
+                touch(old);
             }
         const Variable *r = variable(p.scope, fresh("r"), reference_to(made_)), *two = variable(p.scope, fresh("two"), QualType(c_.record(made_twice_), QualConst));
         text_ += in_namespaces(p.scope, "extern const ::Made& " + r->name + "; const ::Made& " + r->name + " = ::Made(); extern const ::MadeTwice " +

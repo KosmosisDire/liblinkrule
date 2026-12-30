@@ -136,6 +136,12 @@ private:
         static bool inside(const clang::Decl& d) {
             const auto* r = clang::dyn_cast<clang::CXXRecordDecl>(&d);
             if (r && r->isLambda()) return true;
+            const clang::SourceManager& source = d.getASTContext().getSourceManager();
+            if (source.isWrittenInBuiltinFile(d.getLocation())) return true; // what parse.cpp puts in front
+            // `extern void terminate();` in a function belongs to the namespace, but only that function sees it.
+            bool seen = false;
+            for (const clang::Decl* one : d.redecls()) seen |= !one->getLexicalDeclContext()->isFunctionOrMethod();
+            if (!seen) return true;
             for (const clang::DeclContext* c = d.getDeclContext(); c; c = c->getParent()) {
                 const auto* around = clang::dyn_cast<clang::CXXRecordDecl>(c);
                 if (c->isFunctionOrMethod() || (around && around->isLambda())) return true;
@@ -477,7 +483,8 @@ private:
         return name ? *name : "no name: " + name.error().message;
     }
     std::string plain_name(const VtableEntry& e) const {
-        const Result<std::string> name = symbol_name(abi_, *e.function, e.variant);
+        // The entry of a pure destructor does not hold a destructor, so there is none to name but the class's.
+        const Result<std::string> name = symbol_name(abi_, *e.function, StructorVariant::Base);
         return name ? *name : "no name: " + name.error().message;
     }
     std::string line(const clang::VTableComponent& c, const clang::ThunkInfo* thunk) {
@@ -492,8 +499,10 @@ private:
         }
         const clang::GlobalDecl d = c.getGlobalDecl();
         const auto* m = clang::cast<clang::CXXMethodDecl>(d.getDecl());
-        if (m->isPureVirtual()) return "pure " + mangled(d);
-        if (m->isDeleted()) return "deleted " + mangled(d);
+        const auto* ended = clang::dyn_cast<clang::CXXDestructorDecl>(m);
+        const clang::GlobalDecl plain = ended ? clang::GlobalDecl(ended, clang::Dtor_Base) : d;
+        if (m->isPureVirtual()) return "pure " + mangled(plain);
+        if (m->isDeleted()) return "deleted " + mangled(plain);
         if (!thunk || thunk->isEmpty()) return mangled(d);
         std::string s;
         llvm::raw_string_ostream out(s);

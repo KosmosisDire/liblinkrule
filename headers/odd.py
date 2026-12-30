@@ -8,8 +8,8 @@ EVERY = (MICROSOFT, GNU, CLANG)
 
 # places: where it is read, each by the compiler of that place. reasons: what has to be declined at a place; anything else has to be right.
 # With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason.
-# target: another than that of the place, more: words for linkrule-headers-check; with either only Clang is asked.
-Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more", defaults=(17, {}, (), None, None, ()))
+# target, version: others than those of the place, more: words for linkrule-headers-check; with any of them only Clang is asked.
+Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version", defaults=(17, {}, (), None, None, (), None))
 
 OTHER_ORDER = {MICROSOFT: ("a virtual function whose name the class first declares as something else",)}
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
@@ -32,6 +32,8 @@ ODD = [
     Odd("a virtual <=> brings ==", BOTH, "#include <compare>\nstruct C { int a; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20, {GNU: ("the operator== of a virtual defaulted <=>",)}),
     Odd("a virtual <=> beside another ==", BOTH, "#include <compare>\nstruct C { int a; bool operator==(int) const; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
+
+    Odd("pure and deleted destructors in tables", BOTH, "struct A { virtual ~A() = 0; virtual void f() = 0; }; struct B { virtual ~B() = delete; virtual void g() = delete; }; struct C : A { ~C(); void f(); };"),
 
     # The definition says whether a name has the tag of a class or a struct; without one, look at what cl does.
     Odd("tag, first a class", BOTH, "class X; struct X { int a; }; void f(X*);"),
@@ -64,6 +66,9 @@ ODD = [
 
     Odd("a vector of bool", CLANG, "typedef bool BV __attribute__((ext_vector_type(8))); struct S { BV v; }; void f(BV);", reasons={CLANG: ("the model has no type like",)}),
     Odd("__m64", (GNU, CLANG), "#include <mmintrin.h>\nvoid f(__m64);", reasons={GNU: ("the model has no type like",)}),
+    Odd("types that only GCC 13 has", GNU, "extern _Float32 a(const char*, char**); extern _Float64 b(_Float64); _Float128 c(); void d(_Float32x*); struct S { _Float64x x; }; template <class T> struct B {}; void e(B<_Float32>); inline bool f(_Float128 x) { return x == 0; } void g(int); namespace n { inline void h() { extern void i(); i(); } }",
+        reasons={GNU: ("the model has no type like",)}, version="13.0"),
+    Odd("no_unique_address on what is no class", BOTH, "enum class U : unsigned {}; struct S { int a; [[no_unique_address]] int b; }; struct T { char a; [[no_unique_address]] U b; [[no_unique_address]] char c[2]; }; void f(S, T);"),
     Odd("abstract", MICROSOFT, "struct X abstract { int a; }; struct Y abstract { virtual void f(); }; struct Z : X { int b; };", reasons={MICROSOFT: ("`abstract` behind the name of a class",)}),
     Odd("__thread", (GNU, CLANG), "extern __thread int x; extern thread_local int y;"),
     Odd("__declspec(thread)", MICROSOFT, "extern __declspec(thread) int x; extern thread_local int y;"),

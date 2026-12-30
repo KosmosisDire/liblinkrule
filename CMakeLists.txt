@@ -45,6 +45,7 @@ if(LINKRULE_BUILD_VERIFY)
 endif()
 
 if(LINKRULE_HEADERS)
+  enable_language(C) # what LLVM looks for in its own find modules is written in C
   find_package(Clang CONFIG REQUIRED)
   if(NOT LLVM_VERSION_MAJOR MATCHES "^(18|20)$")
     message(FATAL_ERROR "The headers module is written for the libraries of Clang 18 and 20, found ${LLVM_VERSION}")
