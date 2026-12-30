@@ -18,6 +18,9 @@
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
 ## Next
+- Headers: a reason where `aligned`, `packed`, `ms_struct`, `mode`, `vector_size`, `regparm`, a calling convention, `abi_tag` or
+  `trivial_abi` is written and Clang ignores it at that place, because GCC may honour it. Not everything that is ignored: `packed` on a `char`
+  and `stdcall` on x64 are ignored by both. `vector_size`, `regparm` and conventions end in the type, not in an attribute
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
 - Last full run of everything on one commit of main: empty `verify/covered.txt` first and `--record` all of it, so that no answer is
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`

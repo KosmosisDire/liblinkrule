@@ -823,7 +823,7 @@ with `-w`. What is known not to matter (`is_harmless_when_skipped`) passes. Ever
 places in the source tell: `scalar_storage_order`, `[[vendor::x]]`, `__declspec(x)`. Where nothing is found, as on a namespace, and for
 `#pragma scalar_storage_order`, there is an error in `Headers::messages`. Inside of a function's body and on an enumerator it does not matter.
 If the library was made with Clang, none of this is asked: Clang skipped them there, too. Not noticed: `#pragma GCC target` and `optimize`, and a header that asks
-`__has_attribute` for what only GCC has, and is told no.
+`__has_attribute` for what only GCC has, and is told no. Also not noticed: an attribute that Clang knows and ignores where it stands, if GCC honours it there.
 
 A class with `internal_linkage` has a reason, and so has what is in it or has it as a template argument: the names of its members and tables are
 others (`_ZNL1A1fEv`).

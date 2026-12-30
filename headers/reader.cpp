@@ -111,7 +111,7 @@ private:
     std::map<const clang::Decl*, const Scope*> namespaces_, function_scopes_;
     std::map<const clang::Type*, const Record*> dependent_; // Box<T> in the signature of a template
     std::vector<std::pair<Record*, const clang::ClassTemplateDecl*>> friend_templates_;
-    std::set<const clang::Type*> aligned_arguments_; // see AlignedArguments
+    std::map<const clang::Type*, std::string> aligned_arguments_; // see AlignedArguments: which typedef of it, and where it became one
     std::set<const clang::Decl*> seen_;
     std::set<const clang::Decl*> walked_; // what was looked into this time: a friend can lead back to where it is declared
     std::vector<std::pair<Declaration::Kind, const clang::NamedDecl*>> found_; // everything to say, in order
@@ -907,7 +907,7 @@ private:
         if (def.hasAttr<clang::AlignMac68kAttr>()) return unsupported("#pragma options align=mac68k");
         for (const clang::RecordDecl* one : {&def, clang::cast<clang::RecordDecl>(def.getMostRecentDecl())})
             if (const auto why = unknown_attribute(*one)) return *why;
-        if (has_aligned_argument(def)) return unsupported("a class of a template with an aligned typedef as an argument, whose alignment cl keeps");
+        if (const std::string* const which = aligned_argument(def)) return unsupported("a class of a template with an aligned typedef as an argument, whose alignment cl keeps: " + *which);
         if (def.hasFlexibleArrayMember() && def.field_empty()) return unsupported("an array without a size alone in a class");
         if (!by_clang() && packed_inside(def)) return unsupported("#pragma pack between the braces of a class, which each compiler takes in another way");
         if (microsoft() && !by_clang())
@@ -1228,6 +1228,13 @@ private:
     public:
         explicit AlignedArguments(Reader& reader) : reader_(reader) {}
         bool shouldVisitTemplateInstantiations() const { return true; }
+        bool TraverseDecl(clang::Decl* d) {
+            const clang::SourceLocation around = where_;
+            if (d && d->getLocation().isValid()) where_ = d->getLocation();
+            const bool go_on = Everything::TraverseDecl(d);
+            where_ = around;
+            return go_on;
+        }
         bool TraverseTemplateArgumentLoc(const clang::TemplateArgumentLoc& a) {
             add(a.getArgument());
             return Everything::TraverseTemplateArgumentLoc(a);
@@ -1254,19 +1261,26 @@ private:
 
     private:
         Reader& reader_;
+        clang::SourceLocation where_; // of the declaration that is being looked at
 
         void add(const clang::TemplateArgument& a) { reader_.each_type(a, [this](clang::QualType t) { see(t); }); }
         void add(clang::QualType t) { reader_.each_type(t, [this](clang::QualType part) { see(part); }); }
         void see(clang::QualType t) {
             const auto* const named = clang::dyn_cast<clang::TypedefType>(t.getTypePtr());
-            if (named && named->getDecl()->hasAttr<clang::AlignedAttr>()) reader_.aligned_arguments_.insert(plain(t));
+            if (!named || !named->getDecl()->hasAttr<clang::AlignedAttr>()) return;
+            const clang::PresumedLoc at = reader_.ast_.getSourceManager().getPresumedLoc(where_);
+            reader_.aligned_arguments_.emplace(plain(t), "'" + named->getDecl()->getQualifiedNameAsString() + "', a '" + t.getCanonicalType().getUnqualifiedType().getAsString(reader_.ast_.getPrintingPolicy()) +
+                                                             "', became one at " + (at.isValid() ? std::string(at.getFilename()) + ":" + std::to_string(at.getLine()) : "an unknown place"));
         }
     };
     static const clang::Type* plain(clang::QualType t) { return t.getCanonicalType().getTypePtr(); }
-    bool has_aligned_argument(const clang::RecordDecl& def) const {
-        if (aligned_arguments_.empty()) return false;
-        bool found = false;
-        const std::function<void(clang::QualType)> see = [&](clang::QualType t) { found |= aligned_arguments_.count(plain(t)) != 0; };
+    const std::string* aligned_argument(const clang::RecordDecl& def) const {
+        if (aligned_arguments_.empty()) return nullptr;
+        const std::string* found = nullptr;
+        const std::function<void(clang::QualType)> see = [&](clang::QualType t) {
+            const auto known = aligned_arguments_.find(plain(t));
+            if (!found && known != aligned_arguments_.end()) found = &known->second;
+        };
         for (const clang::DeclContext* in = &def; !found && in && in->isRecord(); in = in->getParent())
             if (const auto* made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(in))
                 for (const clang::TemplateArgument& a : made->getTemplateArgs().asArray()) each_type(a, see);
