@@ -3,9 +3,10 @@
 ## Working now
 - Evidence: the library only answers where a compiler confirmed that kind of answer (design in PLAN.md, first list below)
 - Constructors, destructors and arrays: hidden parameters, who destroys what, array cookies, which `operator new` and `delete`
+- Member pointers: how one is stored, made, compared, converted and called through
+- Consistency audit of main: second implementations, missed siblings, what was left behind
 
 ## Next
-- Member pointers: how one is stored, called through and compared; starts when the LLVM view is in
 - Headers module: see PLAN.md, step 5; starts when all of the above are in
 
 ## Answered, but never seen by a check
