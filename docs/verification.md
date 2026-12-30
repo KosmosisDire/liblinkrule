@@ -428,8 +428,8 @@ all of them, such as the last of a diamond, is answered; Clang refuses some of t
 class off the first way, and it counts for the functions of every class between that one and the last. Also a new function in the table of a
 base that `__declspec(empty_bases)` and an empty base have moved: calling it crashes with cl and with Clang. And everywhere an assignment operator nobody wrote that overrides a virtual one.
 
-Clang for Windows can also crash itself when it makes an object of such a class, or of one with it inside. Seen with 18 to 22 for x64 and
-arm64; the same program crashes one version and not the next, so it is luck, and no version is asked:
+Clang for Windows can also crash itself when it makes an object of such a class, or of one with it inside. Seen with Clang 18 to 22
+for x64 and arm64; the same program crashes one version and not the next, so it is luck, and no version is asked:
 
 ```cpp
 struct V {}; struct T { virtual void v(); }; struct E {}; struct N { N(); };
@@ -438,7 +438,7 @@ struct D : M { virtual ~D(); }; struct X : D { N n; }; // new X: Clang crashes i
 ```
 
 The checks that need the virtual tables never make one, as the library declines it. `records`, which only asks for the layout, makes it always, but
-no object of it for Clang, and counts that as `miscompiled` (`has_new_function_in_moved_table`).
+no object of it for Clang, and counts that as `miscompiled` (`has_new_function_in_moved_table`). It also compares, class by class, that this shape is what the library declines.
 
 ## Pointers to members
 Two checks on the classes of the virtual tables checks and those of `every_inheritance()`, `every_own_pointer()` and `every_table_choice()`. On Windows the

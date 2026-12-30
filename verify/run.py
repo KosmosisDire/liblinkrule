@@ -70,7 +70,8 @@ ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arra
 MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
 MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
             "lost_slot",  # only where cl calls a wrong slot itself
-            "own_empty_arrays_declined"]  # those of which only the address is passed
+            "own_empty_arrays_declined",  # those of which only the address is passed
+            "moved_table_answered"]  # tables that Clang for Windows can crash at
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -105,7 +106,7 @@ CHECKS = {
                          "unnamed_bitfields_have_access", "base_in_field", "repeated_bases_are_standard",
                          "virtual_bases_of_abstract", "const_union", "const_class",
                          "own_unnamed_bitfields_are_fields", "alignas_ends_empty"], RUN),
-        "every_answer": " compiled",
+        "every_answer": " compiled", "moved_table_answered": "-msvc clang ",
         **dict.fromkeys(["member_pointers_ask_offsets", "vtordisp_ignores_defaulted",
                          "declared_empty_bases_hide_edges", "declared_empty_bases_start_at_zero", "max_register_class", "gnu_vectors"], MSVC + "|^x86_64-windows-msvc clang"),
         **dict.fromkeys(["overriders_compare_classes", "empty_base_stays_inside", "member_pointers_fixed_in_class",
