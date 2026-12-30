@@ -1,6 +1,7 @@
 """Small headers for check.py. ODD: what the reader or its comparison once got wrong, kept so that it stays right. SMALL: a header with
 something of everything, in which the mistakes made on purpose are looked for."""
 import collections
+import pathlib
 
 MICROSOFT, GNU, CLANG = "microsoft", "gnu", "llvm"  # places of check.py
 BOTH = (MICROSOFT, GNU)
@@ -12,6 +13,7 @@ EVERY = (MICROSOFT, GNU, CLANG)
 Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version", defaults=(17, {}, (), None, None, (), None))
 
 OTHER_ORDER = {MICROSOFT: ("a virtual function whose name the class first declares as something else",)}
+TABLE_ORDER = (pathlib.Path(__file__).parent / "table_order.hpp").read_text(encoding="utf-8")
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
 ODD = [
     # Microsoft puts a virtual function where the class first declares anything of its name.
@@ -29,6 +31,8 @@ ODD = [
     Odd("order, a class that is only mentioned does not count", BOTH, "struct S { struct f *p; " + ORDER, reasons=OTHER_ORDER),
     Odd("order, a template to convert does not count", BOTH, "struct S { template <class T> operator T(); virtual void g(); virtual operator int(); virtual void h(); };"),
     Odd("order, a template whose place changes nothing", BOTH, "struct S { virtual void f(int); template <class T> void f(T); virtual void g(); template <class T> void h(T); virtual void h(); };"),
+    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, reasons=OTHER_ORDER),
+    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, 20, {**OTHER_ORDER, GNU: ("the operator== of a virtual defaulted <=>",)}),
     Odd("a virtual <=> brings ==", BOTH, "#include <compare>\nstruct C { int a; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20, {GNU: ("the operator== of a virtual defaulted <=>",)}),
     Odd("a virtual <=> beside another ==", BOTH, "#include <compare>\nstruct C { int a; bool operator==(int) const; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
