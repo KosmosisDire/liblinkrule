@@ -12,6 +12,7 @@ Nothing of the libraries is run. Those of Linux are copied out of WSL once, into
 import argparse
 import collections
 import concurrent.futures
+import ctypes
 import glob
 import json
 import os
@@ -592,6 +593,8 @@ def self_test(tool, wanted):
 
 
 def main():
+    if run.WINDOWS:  # a compiler that crashes only gives its exit code: no window on somebody's screen. What it starts inherits this
+        ctypes.windll.kernel32.SetErrorMode(0x8003)
     parser = argparse.ArgumentParser()
     parser.add_argument("--tool", default=None, help="linkrule-headers-check; found in build*/ otherwise")
     parser.add_argument("--only", default="")

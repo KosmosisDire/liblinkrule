@@ -415,7 +415,10 @@ private:
             if (!name && one.wrong.empty()) return decline(functions, d, name.error(), &f);
             if (name) one.same("name", *name, mangled(v.second));
         }
-        const Result<CallPlan> call = call_plan(abi_, ours, StructorVariant::Complete, {});
+        // Whether the headers give enough for a call. That the calls of this compiler were never checked is another matter.
+        Abi any = abi_;
+        any.target.accept_unverified = true;
+        const Result<CallPlan> call = call_plan(any, ours, StructorVariant::Complete, {});
         if (!call) ++not_called[general(call.error().message)];
         else ++called;
         if (d.file == "code") (call ? called_in_code : not_called_in_code).push_back(call ? d.name : d.name + ": " + call.error().message);
