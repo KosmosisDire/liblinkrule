@@ -1,14 +1,20 @@
 // What the programs share that call member functions of real objects, as text: a log of who was called with which `this`, values
 // and results, and walking a PointerWay.
 #pragma once
+#include <algorithm>
 #include <map>
 #include <string>
+#include <vector>
 
+#include "src/overriders.hpp"
 #include "verify/check.hpp"
 
 namespace verify {
 
 const char* const kObjects = R"LR(
+#ifdef _MSC_VER
+#include <excpt.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -35,6 +41,20 @@ template <class T> T* lr_result() {
     alignas(64) static unsigned char at[sizeof(T)];
     static T* const made = new (LrPlace{at}) T;
     return made;
+}
+extern const int lr_result_of[]; // by function, the class it returns a pointer to; or -1
+extern void* (*const lr_converted[])(); // C++ makes a pointer to one class of the result of another, for each two
+extern const int lr_result_classes;
+// What C++ makes of the result of the function `ran` for a caller of the function `asked`; null if there is no such thing.
+inline void* lr_right(int asked, int ran) {
+    if (asked < 0 || ran < 0 || lr_result_of[asked] < 0 || lr_result_of[ran] < 0) return nullptr;
+    return lr_converted[lr_result_of[ran] * lr_result_classes + lr_result_of[asked]]();
+}
+// Which function of an object a call of `asked` has to run, and where its class is, as C++ converts to it; null if it is there twice.
+struct LrFinal { int asked, who; void* (*to)(void*); };
+// Whether the log has that one, with the `this` it has to get, and nothing else.
+inline bool lr_is_final(const LrFinal& f, const LrLog& log, void* object) {
+    return log.count == 1 && log.events[0].who == f.who && f.to && static_cast<const char*>(log.events[0].self) + LR_SHIFT == f.to(object);
 }
 // A class by value, all of whose bytes must arrive and come back, each one higher.
 template <class V> V lr_value() {
@@ -98,6 +118,42 @@ inline std::string noting_body(int id, const linkrule::Function& f) {
         returns = "return lr_result<" + spell(result.type->element) + ">(); ";
     if (result.type->kind == linkrule::TypeKind::Record) returns = "return lr_next(p0); ";
     return "{ lr_note(" + std::to_string(id) + ", this); " + returns + "}";
+}
+
+// What lr_right() needs to know: the class that each function returns a pointer to.
+class Results {
+public:
+    void add(int id, const linkrule::Function& f) {
+        if (of_.size() <= static_cast<size_t>(id)) of_.resize(static_cast<size_t>(id) + 1, -1);
+        if (f.type->result.type->kind != linkrule::TypeKind::Pointer) return;
+        const std::string name = spell(f.type->result.type->element);
+        const auto at = std::find(classes_.begin(), classes_.end(), name);
+        of_[static_cast<size_t>(id)] = static_cast<int>(at - classes_.begin());
+        if (at == classes_.end()) classes_.push_back(name);
+    }
+    // To be written behind the classes.
+    std::string table() const {
+        std::string of, converted;
+        for (int c : of_) of += std::to_string(c) + ", ";
+        for (const std::string& from : classes_)
+            for (const std::string& to : classes_) converted += "    lr_convert<" + from + ", " + to + ">,\n";
+        return "template <class T> void* lr_as(T* p) { return p; }\ntemplate <class T> void* lr_as(...) { return nullptr; }\n"
+               "template <class From, class To> void* lr_convert() { return lr_as<To>(lr_result<From>()); }\n"
+               "const int lr_result_of[] = {" + of + "-1};\nvoid* (*const lr_converted[])() = {\n" + converted + "    nullptr};\nconst int lr_result_classes = " +
+               std::to_string(classes_.size()) + ";\n";
+    }
+
+private:
+    std::vector<int> of_;
+    std::vector<std::string> classes_;
+};
+
+// An LrFinal: for a call of `f` of the class at `node`. `id` numbers the functions, `to` names the conversion to a class.
+template <class Id, class To>
+std::string final_of(const linkrule::Subobjects& all, size_t node, const linkrule::Function& f, bool compare_classes, Id id, To to) {
+    const linkrule::Overrider last = linkrule::final_overriders(all, node, f, compare_classes)[0];
+    const linkrule::Record* const owner = all.nodes[last.node].record;
+    return "{" + std::to_string(id(f)) + ", " + std::to_string(id(*last.function)) + ", " + (all.copies().at(owner) == 1 ? to(*owner) : "nullptr") + "}";
 }
 
 // The ways of a program, each written once.

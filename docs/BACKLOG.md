@@ -6,8 +6,6 @@
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
   whichever compiler built the generator. The cases that are always made have exact numbers in `verify/counts.txt`. After this:
   `lifetime`, `calls` and `llvm`, which do not count yet
-- A wrong thunk name with Microsoft's compiler: a function that returns another class, in a class with several virtual bases, got a
-  name that cl does not write. Found with seed 2, so the other checks now run with more seeds, too
 
 ## Next
 - Headers module: see PLAN.md, step 5; starts when all of the above are in
@@ -61,7 +59,8 @@ what counts (`linkrule-gen evidence`):
   and destroys a variable (`??__E`, `??__F`), throw info (`_TI`, `_CT`)
 
 - Virtual tables, declined: with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
-  of them converts its result, and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md); an assignment operator that
+  of them converts its result (with cl also `struct Second : Named, Circle` with
+  `clone()`, a shape that libraries have: cl writes the last slot twice, which could be answered once a rule for more than this shape is known), and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md); an assignment operator that
   nobody wrote and that overrides a virtual one
 - Virtual tables, not answered: which file has an Itanium table (the key function). `Function::is_inline` does not say whether
   a function became inline in the class or only at its definition, and compilers and systems treat the second differently

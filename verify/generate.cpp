@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 
+#include "src/overriders.hpp"
 #include "src/records.hpp" // has_virtual_dtor, record_of
 #include "verify/check.hpp"
 
@@ -26,6 +27,30 @@ bool inherits(const Record& r, const Record* base, bool is_virtual) {
 bool mixes_virtual(const Record& r) {
     for (const Base& b : r.bases)
         if (inherits(r, b.record, !b.is_virtual)) return true;
+    return false;
+}
+// Microsoft's compiler goes through the direct bases in order and refuses a class (C2250) once neither of two overriders overrides
+// the other, although one that overrides both may follow. It compares classes: the same one twice is no second overrider.
+bool overriders_meet_too_early(const Record& r) {
+    const Subobjects all(r);
+    for (const Subobjects::Node& node : all.nodes)
+        for (const Function* f : node.record->methods) {
+            if (!f->is_virtual || f->kind == FunctionKind::Destructor) continue;
+            const size_t origin = static_cast<size_t>(&node - all.nodes.data());
+            size_t last = all.nodes.size(); // the overrider so far
+            for (const Function* own : r.methods)
+                if (same_function(*own, *f)) last = 0;
+            if (!last || all.overrides(origin, *f)) continue;
+            for (size_t b : all.nodes[0].bases) {
+                if (b != origin && !all.contains(b, origin)) continue;
+                size_t here = origin; // the overrider in this base; it was accepted, so there is one
+                for (size_t n = 0; n < all.nodes.size(); ++n)
+                    for (const Function* m : all.nodes[n].record->methods)
+                        if ((n == b || all.contains(b, n)) && all.contains(n, origin) && all.contains_class(n, here) && same_function(*m, *f)) here = n;
+                if (last == all.nodes.size() || all.contains_class(here, last)) last = here;
+                else if (all.nodes[here].record != all.nodes[last].record && !all.contains_class(last, here)) return true;
+            }
+        }
     return false;
 }
 // GCC says that such a class can be default constructed, and then does not compile the constructor if that needs code.
@@ -265,6 +290,7 @@ bool Generator::finish(Record* r) {
         const Result<VirtualTables> tables = virtual_tables(abi_, *r);
         if (!tables) return decline(tables.error());
     }
+    if (abi_.target.compiler == Compiler::Msvc && overriders_meet_too_early(*r)) return false;
     records_.push_back(r);
     return true;
 }
@@ -2355,8 +2381,9 @@ void Generator::every_small_table() {
         add_converting(*below, results[3]);
         finish(below);
     }
-    // cl calls the wrong slot here (docs/verification.md).
+    // cl calls the wrong slot in x, also for an x in y, and in twice one behind the end of the table (docs/verification.md).
     Record *a = start(Tag::Struct), *b = start(Tag::Struct), *m = start(Tag::Struct), *x = start(Tag::Struct);
+    Record *y = start(Tag::Struct), *one_way = start(Tag::Struct), *way = start(Tag::Struct), *twice = start(Tag::Struct);
     add_converting(*a, results[2]);
     add_virtual(*a, 1);
     finish(a);
@@ -2370,6 +2397,49 @@ void Generator::every_small_table() {
     add_base(*x, m, true);
     add_converting(*x, results[4]);
     finish(x);
+    add_base(*y, x, true);
+    add_converting(*y, results[4]);
+    finish(y);
+    add_converting(*one_way, results[2]);
+    finish(one_way);
+    add_base(*way, one_way, false);
+    add_virtual(*way, 1);
+    add_converting(*way, results[4]);
+    finish(way);
+    add_base(*twice, way, false);
+    add_base(*twice, one_way, false);
+    add_converting(*twice, results[4]);
+    finish(twice);
+    // The wrong slot holds a destructor in x, and that of a field runs after it; in y the right result is another class, which has to be
+    // converted for x.
+    Record* field = start(Tag::Struct);
+    add_virtual(*field, 3);
+    finish(field);
+    for (const bool destroys : {true, false}) {
+        a = start(Tag::Struct), b = start(Tag::Struct), m = start(Tag::Struct), x = start(Tag::Struct), y = start(Tag::Struct);
+        add_converting(*a, results[0]);
+        add_virtual(*a, 1);
+        finish(a);
+        add_converting(*b, results[0]);
+        add_virtual(*b, 2);
+        add_virtual(*b, destroys ? 3 : 0);
+        if (destroys) add_field(*b, context_.record(field));
+        finish(b);
+        add_base(*m, a, true);
+        add_base(*m, b, false);
+        add_converting(*m, results[0]);
+        finish(m);
+        add_base(*x, m, true);
+        add_converting(*x, results[2]);
+        finish(x);
+        add_base(*y, x, true);
+        add_converting(*y, results[4]);
+        finish(y);
+        Record* z = start(Tag::Struct); // as y, for pointers to members, which do not go through a virtual base
+        add_base(*z, x, false);
+        add_converting(*z, results[4]);
+        finish(z);
+    }
     // The vbtable of a base that the class shares has its virtual bases first, whatever the class lists before.
     Record *shares = start(Tag::Struct), *shared = start(Tag::Struct);
     add_base(*shared, one, true);
@@ -2416,7 +2486,124 @@ void Generator::every_small_table() {
         add_base(*below, r, true);
         finish(below);
     }
+    // An array of a class with a large alignment has its length further in front, where this one has a 0.
+    for (unsigned align : {16u, 32u}) {
+        Record *zeros = start(Tag::Struct), *aligned = start(Tag::Struct), *both = start(Tag::Struct);
+        add_virtual(*zeros, 1);
+        for (int i = 0; i < 4; ++i) {
+            add_field(*zeros, context_.scalar(TypeKind::LongLong));
+            zeros->fields.back().has_initializer = true;
+        }
+        finish(zeros);
+        aligned->align = align;
+        add_virtual(*aligned, 3);
+        finish(aligned);
+        add_base(*both, zeros, false);
+        add_base(*both, aligned, false);
+        finish(both);
+    }
+    every_vtordisp();
     every_vector();
+}
+
+// What cl does in a thunk to a function in one virtual base when it is called through another that has a vtordisp.
+void Generator::every_vtordisp() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    struct Above {
+        const Record* record;
+        bool is_virtual;
+    };
+    const std::vector<const Record*> results = results_for(*start(Tag::Struct));
+    // `functions` are numbers for add_virtual(); 5 is w(), whose result is `result`.
+    const auto derive = [&](std::initializer_list<Above> bases, bool constructor, std::initializer_list<unsigned> functions, unsigned result = 0) {
+        Record* r = start(Tag::Struct);
+        for (const Above& b : bases) add_base(*r, b.record, b.is_virtual);
+        if (constructor) r->default_ctor = Special::UserProvided;
+        for (unsigned f : functions) {
+            if (f == 5) add_converting(*r, results[result]);
+            else add_virtual(*r, f);
+        }
+        add_field(*r, context_.scalar(TypeKind::Int));
+        finish(r);
+        return static_cast<const Record*>(r);
+    };
+    const Record *one = derive({}, false, {0, 1, 5}), *other = derive({}, false, {0, 1, 5});
+    // Declared in a virtual base and in another one, and overridden once or twice on the way to the last class.
+    for (bool overrides : {false, true})
+        for (unsigned result : {0u, 1u}) {
+            const Record* middle = overrides ? derive({{one, true}, {other, false}}, true, {0, 5}) : derive({{one, true}, {other, false}}, true, {0, 1, 5});
+            const Record* last = overrides ? derive({{middle, true}}, false, {0, 1, 5}, result) : derive({{middle, true}, {one, true}}, false, {5}, result);
+            derive({{last, true}}, true, {3});
+            derive({{derive({{middle, true}, {one, true}}, true, {}), true}}, true, {0});
+        }
+    // The first class with the vtordisp, which has the table from another base than the overrider, or from one with it; and below it.
+    for (bool is_virtual : {false, true})
+        for (bool constructor : {false, true}) {
+            const Record* overrides = derive({{one, true}}, constructor, {0});
+            for (const Record* first : {derive({{one, true}, {overrides, is_virtual}}, true, {1}), derive({{overrides, is_virtual}, {one, true}}, true, {1}),
+                                        derive({{derive({{one, true}}, true, {1}), false}, {overrides, is_virtual}}, true, {}),
+                                        derive({{derive({{one, true}}, false, {0}), true}, {derive({{overrides, true}}, true, {0}), true}}, true, {0, 1})})
+                derive({{first, true}}, true, {3});
+        }
+    // The class of the overrider twice, in a virtual base and in one that is not. C++ says that this is ambiguous, cl takes the first.
+    if (abi_.facts.overriders_compare_classes) {
+        const Record* overrides = derive({{one, true}}, false, {5});
+        const Record *a = derive({{overrides, false}}, true, {0, 1}), *b = derive({{overrides, true}}, true, {0, 1});
+        for (bool is_virtual : {false, true}) derive({{a, is_virtual}, {b, true}}, false, {0, 1});
+    }
+    // A diamond in which one side converts the result, as clone() does, and the last class converts it again or not; and the
+    // same base reached directly and through the side.
+    const Record* shape = derive({{derive({}, false, {3, 0}), false}}, false, {5});
+    for (bool constructor : {false, true}) {
+        const Record *circle = derive({{shape, true}}, constructor, {5}, 1), *named = derive({{shape, true}}, constructor, {1});
+        for (unsigned result : {1u, 3u})
+            for (const Record* second : {named, shape}) {
+                derive({{circle, false}, {second, second == shape}}, constructor, {5}, result);
+                derive({{second, second == shape}, {circle, false}}, constructor, {5}, result);
+            }
+    }
+    // Which overridden v0() cl goes on from is decided by all that it overrides, but the origin is another one of those.
+    const Record *plain = derive({}, false, {0}), *in_front = derive({}, false, {0});
+    for (bool constructor : {false, true}) {
+        const Record* first = derive({{plain, false}, {in_front, true}}, constructor, {0});
+        const Record* second = derive({{in_front, true}}, constructor, {0});
+        for (const Record* both : {derive({{first, true}, {second, true}}, constructor, {0}), derive({{second, true}, {first, true}}, constructor, {0}),
+                                   derive({{first, false}, {second, true}}, constructor, {0}), derive({{second, false}, {first, false}}, constructor, {0})})
+            derive({{both, true}}, true, {1});
+    }
+    for (bool constructor : {false, true}) {
+        const Record* two = derive({{in_front, true}, {plain, false}}, constructor, {0});
+        const Record* passes = derive({{two, false}, {derive({}, false, {0}), true}}, constructor, {});
+        derive({{derive({{passes, true}}, constructor, {0}), true}}, true, {1});
+    }
+    // cl calls w() of the last one by the wrong slot: one of the table of `other`, where a function was added.
+    const Record* added = derive({{derive({{one, true}, {other, false}}, true, {0, 5}), false}}, false, {2});
+    derive({{added, true}}, false, {5}, 3);
+    // A base with a table that cl moves because of an empty one, and a new function in that table.
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    for (bool is_virtual : {false, true}) {
+        Record* r = start(Tag::Struct);
+        r->empty_bases = true;
+        add_base(*r, plain, false);
+        add_base(*r, empty, false);
+        if (is_virtual) add_base(*r, in_front, true);
+        add_virtual(*r, 0);
+        add_virtual(*r, 1);
+        finish(r);
+    }
+    // A function of a class between the one with the pointer and the last, whose result only one of two ways converts.
+    const Record* between = derive({{derive({}, false, {0}), false}}, false, {5});
+    const Record* converts = derive({{between, true}}, true, {1, 5}, 1);
+    for (bool overrides : {false, true}) {
+        Record* r = start(Tag::Struct);
+        add_base(*r, between, true);
+        add_base(*r, converts, true);
+        r->default_ctor = Special::UserProvided;
+        add_virtual(*r, 0);
+        if (overrides) add_converting(*r, results[1]);
+        finish(r);
+    }
 }
 
 // For Microsoft's ABI: what a vector's own alignment does to #pragma pack and to the gap of a vtordisp, alone, in arrays and
@@ -2660,6 +2847,31 @@ void Generator::every_moved_base() {
                     finish(converts);
                 }
             }
+        }
+    }
+}
+
+void Generator::random_vtordisps(unsigned count) {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    with_tables_ = true;
+    while (count) {
+        std::vector<const Record*> family;
+        const bool deep = random_.chance(50); // more classes, and nearly all bases virtual
+        for (unsigned size = (deep ? 6 : 3) + random_.below(deep ? 6 : 5); size && count; --size, --count) {
+            Record* r = start(Tag::Struct);
+            std::vector<const Record*> left = family;
+            for (unsigned bases = family.empty() ? 0 : random_.below(deep ? 5 : 4); bases && !left.empty(); --bases) {
+                const size_t which = random_.chance(40) ? left.size() - 1 : random_.below(static_cast<unsigned>(left.size()));
+                add_base(*r, left[which], random_.chance(deep ? 85 : 60));
+                left.erase(left.begin() + static_cast<std::ptrdiff_t>(which));
+                if (mixes_virtual(*r) || results_for(*r).empty()) r->bases.pop_back();
+            }
+            if (random_.chance(60)) r->default_ctor = Special::UserProvided;
+            for (unsigned name : {0u, 1u, 3u})
+                if (random_.chance(name == 3 ? 20 : 40)) add_virtual(*r, name);
+            if (random_.chance(40)) add_converting(*r, random_.pick(results_for(*r)));
+            if (random_.chance(60)) add_field(*r, context_.scalar(TypeKind::Int));
+            if (finish(r)) family.push_back(r);
         }
     }
 }

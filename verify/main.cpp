@@ -58,7 +58,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(vtordisp_ignores_defaulted), FLAG(unnamed_bitfields_have_access), FLAG(pod_asks_access_of_unnamed_bitfields),
         FLAG(packs_wide_bitfields), FLAG(overlapping_fields_keep_padding), FLAG(empty_fields_stand_aside),
         FLAG(unpackable_field_ends_packed),
-        FLAG(overriders_compare_classes), FLAG(unusable_destructors_are_zero), FLAG(vtordisp_thunks_are_partial), FLAG(constructions_keep_own_slots), FLAG(converting_slots_follow_their_class), FLAG(constructions_have_vcall_offsets), FLAG(covariant_slots_repeat), FLAG(tables_have_scalar_destructors),
+        FLAG(overriders_compare_classes), FLAG(unusable_destructors_are_zero), FLAG(vtordisp_thunks_are_partial), FLAG(covariant_ways_are_mixed_up), FLAG(constructions_keep_own_slots), FLAG(converting_slots_follow_their_class), FLAG(constructions_have_vcall_offsets), FLAG(covariant_slots_repeat), FLAG(tables_have_scalar_destructors),
         FLAG(hidden_bases_by_class), FLAG(type_info_hashes_names), FLAG(type_info_has_unmoved_bases), FLAG(type_info_marks_internal), FLAG(type_info_marks_shared), FLAG(type_info_forgets_method_quals),
         FLAG(type_info_sees_shared_once), FLAG(incomplete_like_the_language), FLAG(incomplete_names_are_shared),
         FLAG(incomplete_specializations_unclear),
@@ -236,7 +236,7 @@ int main(int argc, char** argv) {
     const Abi real = *abi;
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size", "hidden_as_this", "returned_this_left_out", "last_result_piece",
-                                            "later_result_pieces", "eight_byte_integers", "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "nothing_compared", "half_dropped",
+                                            "later_result_pieces", "eight_byte_integers", "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot", "nothing_compared", "half_dropped",
                                             "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
                                             "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");

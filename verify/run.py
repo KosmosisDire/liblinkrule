@@ -68,7 +68,7 @@ LLVM_MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integer
 ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size"]
 # Of the pointers to members: a number in one, the slot of a virtual function, a null value or a conversion.
 MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
-MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable"]
+MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable", "lost_slot"]  # the last one only where cl calls a wrong slot itself
 # Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first three; with
 # `always_wrong` every single comparison has to fail, and `only_a_comment` is no mistake, so nothing may notice it; the others belong to one.
 LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "only_a_comment", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
@@ -172,7 +172,7 @@ CHECKS = {
         "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
     }},
     "vtables": {"optimized": True, "facts": {
-        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang",
+        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC,
         "virtual_bases_declined": "", "tables_too_small": "", "vtt_not_compared": ITANIUM, "base_places_moved": "",
     }},
     # The constants: of every target but cl, which makes most of them when the program starts. The programs: made, converted, compared and used, by C++ and as the library says.
@@ -182,13 +182,14 @@ CHECKS = {
         "constant_conversions_lose_levels": "-windows-msvc clang ",
         "constant_conversions_lose_fields": "-windows-msvc clang (?![78][.])"}},  # those stop at the constants and show nothing
     "member_pointers": {"optimized": True, "facts": {
-        **dict.fromkeys(MEMBER_MISTAKES, ""), "member_conversion": "", "member_vbtable": MICROSOFT,
+        **dict.fromkeys(MEMBER_MISTAKES, ""), "member_conversion": "", "member_vbtable": MICROSOFT, "lost_slot": MSVC,
         "virtual_bit_in_offset": ITANIUM, "null_data_member_by_class": MICROSOFT,
         **dict.fromkeys(["member_pointers_ask_offsets", "member_pointers_fixed_in_class", "converted_pointers_have_vbptr", "overriders_compare_classes"], "msvc msvc ")}},
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets"], ITANIUM),
         **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors"], MICROSOFT),
+        "covariant_ways_are_mixed_up": "^x86_64-windows-msvc clang",  # for cl no class is made that is declined because of it
         "virtual_bases_declined": "",
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
@@ -1449,6 +1450,9 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             flags.append("-mno-sse")
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
+        if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:
+            # Or it stores the pointers of a virtual base with one instruction for aligned memory where the base is not.
+            flags.append("-fno-tree-slp-vectorize")
     if broken == "always_wrong":
         flags.append("-DLR_SHIFT=1")
     if check == "member_pointers" and tool.compiler == "gcc":

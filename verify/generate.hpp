@@ -124,9 +124,12 @@ public:
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
     void every_small_inheritance();
     void random_families(unsigned count);
+    // Microsoft: small families in which most classes have constructors and virtual bases and override what is in them.
+    void random_vtordisps(unsigned count);
     // Microsoft since 19.51: an empty base that moved inside its class by a byte, alone and with bases of its own, with that
     // class as a base at another offset, virtual, twice and two levels up; and functions whose results are converted to it.
     void every_moved_base();
+    void every_vtordisp(); // and the thunks to functions in another virtual base, for Microsoft's ABI
     void every_vector(); // with an alignment of its own, for Microsoft's ABI
     void random_records(unsigned count, const Features& features);
 
