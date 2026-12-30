@@ -388,6 +388,9 @@ whether the compiler has a thunk of that function, whatever it adjusts, and coun
 C++ calls ambiguous, the tables are declined: cl looks for the class by name, so its `this` can be the other one, in a call as well.
 These shapes are in `every_vtordisp()`, and `random_vtordisps()` makes families of them.
 
+The three cases were also tested by a generator that shares nothing with ours, against all table entries in cl's listings (30 Dec, b6628f3, cl 19.50 and 19.43):
+449,140 classes with 1,081,009 entries, of which the library named 956,453, none of them wrong, and declined 124,556.
+
 **Bugs of Clang for Windows, not rules.** Behind a pure or deleted function that would need a thunk, Clang (20) leaves out the
 thunks of the functions after it as well. That table is only in use while the class is being constructed. The library gives the
 entries that would be right, as cl has them; `tables` does not compare them for Clang, and `vtables` leaves out classes with deleted functions:
@@ -794,6 +797,14 @@ bytes with cl and 12 with Clang.
 ```cpp
 struct V { int a[4]; };
 struct A { int n; union { V x[]; V y[]; }; };  // cl 20, Clang 8: a union of size 0 is made as large as its alignment
+```
+
+By value, as an argument, a result or for `...`, a class with such an array is declined for every compiler: how it travels differs
+between them, and in GCC between C and C++. By address, and as `this`, it is answered. The calls check asks for both.
+
+```cpp
+struct A { int n; int x[]; };     // Clang for Windows passes its address, cl the value in ecx
+struct B { float n; int x[0]; };  // on x86-64 Linux GCC passes it in edi, Clang in xmm0
 ```
 
 The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. cl lets no
