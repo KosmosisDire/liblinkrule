@@ -820,6 +820,9 @@ Without one, because sizes, places and names do not depend on it, but whoever li
 - Templates in `Record::more_copy_ctors` and `more_assigns`: only those that Clang chooses for a `T&`, `const T&`, `T&&` or `const T&&`.
 - `Record::member_pointers_needed`: Clang decides it by its own rules. Which uses count for cl depends on cl's version, so the reader
   looks for uses between the braces itself, and the rest is Clang's view.
+- What is trivial, and how a class is passed: the reader says who wrote which special member and never what its own Clang concludes from it. That
+  conclusion depends on the version: Clang up to 14 and Apple's take a copy or an assignment for non-trivial whose parameter is not the one the compiler
+  itself would write (`X(X&) = default;`, `volatile`). The core has that rule; an answer copied from the reading Clang would be wrong for Apple.
 - Words only GCC knows (`_Float32` and so on in C) are given to Clang as defines.
 - What a header asks the compiler is answered by the Clang that reads it, not by the version in `Target`: `__has_builtin`, `__has_feature`,
   `__clang_major__`, and builtins like `__is_trivially_relocatable`. One answer is set right: Apple's Clang says no to `__has_feature(modules)` in C++20,

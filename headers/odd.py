@@ -55,6 +55,7 @@ ODD = [
 
     # Every way to take an object of the class, also as a field, a base and through a private one.
     Odd("copies, not const", EVERY, "struct X { X(); X(X&); X& operator=(X&); }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, not const but defaulted", EVERY, "struct X { X(); X(X&) = default; X& operator=(X&) = default; int i; }; struct HX { X x; }; struct DX : X {}; void f(X); void g(HX);"),
     Odd("copies, both", EVERY, "struct X { X(); X(X&); X(const X&); X& operator=(X&) = delete; X& operator=(const X&) = default; }; struct HX { X x; }; struct DX : X {};"),
     Odd("copies, volatile", EVERY, "struct X { X(); X(const volatile X&) = delete; X& operator=(const volatile X&) = delete; int i; }; struct HX { X x; }; struct DX : X {};"),
     Odd("copies, a constant that is moved", EVERY, "struct X { X(); X(const X&&); X& operator=(const X&&); int i; }; struct HX { X x; }; struct DX : X {};"),
