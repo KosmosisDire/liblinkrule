@@ -369,8 +369,8 @@ Program check_typeinfo(const Request& request) {
     for (const Record* r : generator.records()) {
         program.source += define(*r);
         const bool built = can_be_built(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
-        // An abstract class is only made as part of another, and cl allows no class below one with an array without elements.
-        const bool made = built && !(abstract && request.real.target.compiler == Compiler::Msvc && holds_empty_array(*r));
+        // An abstract class is only made as part of another, and compilers allow none below one with `T x[]`, nor cl below one with `T x[0]`.
+        const bool made = built && !(abstract && holds_empty_array(*r, request.real.target.compiler != Compiler::Msvc));
         program.unasked += built && !made;
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
