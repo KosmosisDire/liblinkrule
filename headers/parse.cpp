@@ -22,6 +22,7 @@
 
 #include "headers/attributes.hpp"
 #include "headers/clang_version.hpp"
+#include "headers/gcc_macros.hpp"
 #include "headers/reader.hpp"
 
 namespace linkrule {
@@ -305,11 +306,14 @@ private:
 
 class Action : public clang::ASTFrontendAction {
 public:
-    Action(const Reader& read, const std::string& first, Pragmas& pragmas, std::vector<Skipped>* skipped, std::vector<Message>& said)
-        : read_(read), first_(first), pragmas_(pragmas), skipped_(skipped), said_(said) {}
+    Action(const Target& target, const Reader& read, const std::string& first, Pragmas& pragmas, std::vector<Skipped>* skipped, std::vector<Message>& said)
+        : target_(target), read_(read), first_(first), pragmas_(pragmas), skipped_(skipped), said_(said) {}
     std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance& compiler, llvm::StringRef) override {
         clang::Preprocessor& preprocessor = compiler.getPreprocessor();
-        preprocessor.setPredefines(first_ + preprocessor.getPredefines());
+        const std::string clangs = preprocessor.getPredefines();
+        const clang::LangOptions& lang = compiler.getLangOpts();
+        const bool gcc = target_.compiler == Compiler::Gcc;
+        preprocessor.setPredefines(first_ + (gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : clangs));
         if (skipped_) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
         const std::shared_ptr<SkippedAttributes> attributes(skipped_ ? new SkippedAttributes(preprocessor, *skipped_) : nullptr);
         preprocessor.setTokenWatcher([this, attributes](const clang::Token& t) {
@@ -320,6 +324,7 @@ public:
     }
 
 private:
+    const Target& target_;
     const Reader& read_;
     const std::string first_; // in front of everything
     Pragmas& pragmas_;
@@ -379,7 +384,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
     const bool by_clang = request.target.compiler == Compiler::Clang || request.target.compiler == Compiler::AppleClang;
-    Action action(reader, types_of_gcc(request), pragmas, by_clang ? nullptr : &skipped, messages.all);
+    Action action(request.target, reader, types_of_gcc(request), pragmas, by_clang ? nullptr : &skipped, messages.all);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
     with_room.join();

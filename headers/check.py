@@ -465,6 +465,27 @@ extern int here;
     return problems
 
 
+def by_macros(tool, gcc, triple):
+    """Whether a header read for GCC sees the macros of GCC, and none of Clang: what is wrong, and how many were asked about. gcc: runs it."""
+    known = {f"__cpp_{name}" for name in re.findall(r'\{"(\w+)", \d', (ROOT / "headers" / "gcc_macros.hpp").read_text(encoding="utf-8"))}
+    version = gcc("-dumpversion").split(".")[0]
+    problems, asked = [], 0
+    for std in (11, 14, 17, 20, 23):
+        real = dict(re.findall(r"^#define (__cpp_\w+|__GXX_ABI_VERSION|__GNUC__|__GNUG__|__cplusplus) (\w+)\s*$", gcc(f"-std=c++{std}", "-dM", "-E", "-x", "c++", "-"), re.M))
+        if not real:
+            continue  # it does not know this standard yet
+        code = "".join(f"#if !defined({name}) || {name} != {value}\n#error {name} is {value} for GCC\n#endif\n" for name, value in real.items())
+        code += "".join(f"#ifdef {name}\n#error {name} is not defined by GCC\n#endif\n" for name in sorted((known | {"__clang__", "__clang_major__", "__llvm__"}) - set(real)))
+        code += "extern int here;\n"
+        said = subprocess.run([str(tool), "--target", triple, "--compiler", "gcc", "--version", f"{version}.0", "--std", str(std), "--code", code], capture_output=True, text=True)
+        try:
+            problems += [f"C++{std}: {e}" for e in json.loads(said.stdout)["errors"]]
+        except ValueError:
+            problems.append(f"C++{std}: no answer: {said.stderr[-300:]}")
+        asked += len(real)
+    return problems + ([] if asked else ["GCC said nothing"]), asked, version
+
+
 SHOP = """
 #ifdef MAKING_THE_DLL
 #define SHOP __declspec(dllexport)
@@ -619,7 +640,10 @@ def main():
     dlls = [v for v in sorted({row.version for row in found if row.compiler == "msvc"})
             if options.only in f"dll {v}" and not (options.skip and options.skip in f"dll {v}")]
     dlls_and_more = len(dlls)
-    if not wanted and (options.self_test or not (dlls or options.only in "surroundings")):
+    gnu = next((row for row in found if row.compiler == "gcc"), None)
+    if gnu and (options.only not in "macros of GCC" or (options.skip and options.skip in "macros of GCC")):
+        gnu = None
+    if not wanted and (options.self_test or not (dlls or gnu or options.only in "surroundings")):
         sys.exit("nothing to read here has such a name")
     if options.self_test:
         sys.exit(1 if self_test(tool, wanted) else 0)
@@ -629,6 +653,13 @@ def main():
         dll_failed += bool(problems)
         dlls_and_more += 1
         print(f"{'FAILED' if problems else 'passed'} surroundings: nothing of the environment or the current folder is read")
+        for p in problems:
+            print(f"       ! {p}")
+    if gnu:
+        problems, asked, version = by_macros(tool, lambda *words: on_linux("g++", *words), gnu.target)
+        dll_failed += bool(problems)
+        dlls_and_more += 1
+        print(f"{'FAILED' if problems else 'passed'} macros of GCC {version}: {asked} seen as it has them")
         for p in problems:
             print(f"       ! {p}")
     for version in dlls:

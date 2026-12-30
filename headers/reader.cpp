@@ -711,6 +711,7 @@ private:
         f.extern_c = !cxx() || d.isExternC();
         f.is_inline = last.isInlined();
         f.is_deleted = d.isDeleted();
+        f.is_implicit = d.isImplicit() && d.getOverloadedOperator() == clang::OO_EqualEqual;
         f.op = operator_of(d.getOverloadedOperator());
         if (clang::isa<clang::CXXConstructorDecl>(d)) f.kind = FunctionKind::Constructor;
         else if (clang::isa<clang::CXXDestructorDecl>(d)) f.kind = FunctionKind::Destructor;
@@ -1059,7 +1060,7 @@ private:
 
     // Copies or moves of one kind that `requires` rules out, all of them: nobody can use one, and there is no implicit one either.
     static bool copies_ruled_out(const clang::CXXRecordDecl& def) {
-        bool there[4] = {}, left[4] = {};
+        bool there[4] = {}, left[4] = {}, written[4] = {};
         for (const clang::CXXMethodDecl* m : def.methods()) {
             const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
             const int kind = made ? (made->isCopyConstructor() ? 0 : made->isMoveConstructor() ? 1 : -1)
@@ -1067,9 +1068,11 @@ private:
             if (kind < 0) continue;
             there[kind] = true;
             left[kind] |= !m->isIneligibleOrNotSelected();
+            written[kind] |= !m->isImplicit() && !m->isIneligibleOrNotSelected();
         }
         for (int kind = 0; kind < 4; ++kind)
-            if (there[kind] && !left[kind]) return true;
+            // Beside a copy and an assignment that are written, no move is made in its place, and it is as if it were not there: std::pair<const int, int>.
+            if (there[kind] && !left[kind] && !(kind % 2 && written[0] && written[2])) return true;
         return false;
     }
 
