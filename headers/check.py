@@ -95,6 +95,8 @@ def linux_headers():
     if not run.WINDOWS:
         return pathlib.Path("/usr/include")
     there = OUT / "linux"
+    if on_linux("echo", "here", timeout=60) != "here":  # a WSL that hangs says nothing at all: then its rows are missing, and the others run
+        return None
     if not (there / "done").exists():
         there.mkdir(parents=True, exist_ok=True)
         wanted = (r"[a-z_0-9-]+\.h|c\+\+|asm-generic|linux|x86_64-linux-gnu|fmt|SDL2|spdlog|bullet|eigen3|opencv4|gtest")
@@ -109,9 +111,10 @@ def linux_headers():
     return there
 
 
-def on_linux(*command):
-    """What a command says where the GNU compiler and its headers are."""
-    return (run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()).execute(list(command))[1].strip()
+def on_linux(*command, **kw):
+    """What a command says where the GNU compiler and its headers are; nothing if it fails."""
+    code, said = (run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()).execute(list(command), **kw)
+    return said.strip() if code == 0 else ""
 
 
 def libcxx_headers():
