@@ -1171,12 +1171,43 @@ def read_counts():
         for line in row["for"]:
             (target, compiler, *releases), stds = (part.split() for part in line.split(":"))
             for version, std in itertools.product(releases, stds):
-                counts[row["check"], target, compiler, version, int(std)] = {key: row[key] for key in FIXED}
+                counts[row["check"], target, compiler, version, int(std)] = {key: row.get(key, {}) for key in FIXED}
     return counts
+
+
+class Counted:
+    """A compiler that only the generator is asked about: it need not be here."""
+    def __init__(self, target, compiler, version):
+        self.name, self.target, self.compiler, self.version = f"{target}-{compiler}-{version}", target, compiler, version
+
+    def __str__(self):
+        return f"{self.target} {self.compiler} {self.version}"
 
 
 def counted_as(tool):
     return tool.target, tool.compiler, tool.version if tool.compiler == "msvc" else tool.version.split(".")[0]
+
+
+def check_counts(gen, checks):
+    """A row for the fixed cases of every target, which needs no compiler: one release and standard for each line of counts.json.
+    The others are asked where their compiler is."""
+    lines = {}
+    for (check, target, compiler, version, std), numbers in read_counts().items():
+        if check in checks:
+            lines.setdefault((check, target, compiler, json.dumps(numbers, sort_keys=True)), (version, std))
+    wrong = [f"no numbers for {check} in {COUNTED.name}: python verify/run.py --write-counts" for check in checks if not any(check == key[0] for key in lines)]
+
+    def ask(one):
+        (check, target, compiler, _), (version, std) = one
+        tool = Counted(target, compiler, version)
+        fixed = fixed_cases(gen, check, tool, std)
+        other = other_count(check, tool, std, fixed) if fixed else "the generator finds something wrong"
+        return f"{check} {tool} C++{std}: {other}" if other else ""
+
+    with concurrent.futures.ThreadPoolExecutor(min(JOBS, 4)) as pool:
+        wrong += filter(None, pool.map(ask, lines.items()))
+    return {"row": "counts", "check": "counts", "cases": len(lines), "result": "failed" if wrong else "passed",
+            **({"detail": "\n".join(wrong[:12])} if wrong else {})}
 
 
 def write_counts(gen, checks, only, more):
@@ -1184,17 +1215,16 @@ def write_counts(gen, checks, only, more):
     counts = read_counts()
     tools = {}
     for target, compiler, version, _, std in read_covered():
-        tools.setdefault(counted_as(argparse.Namespace(target=target, compiler=compiler, version=version)), set()).add(std)
+        tools.setdefault(counted_as(Counted(target, compiler, version)), set()).add(std)
     for _, *tool, std in counts:
         tools.setdefault(tuple(tool), set()).add(std)
     for target, compiler, version in map(str.split, more):
-        tools.setdefault(counted_as(argparse.Namespace(target=target, compiler=compiler, version=version)), set()).update(standards(compiler, version))
+        tools.setdefault(counted_as(Counted(target, compiler, version)), set()).update(standards(compiler, version))
     asked = [(check, *tool, std) for check in checks for tool, stds in tools.items() if only in " ".join(tool) for std in stds]
 
     def count(key):
         check, target, compiler, version, std = key
-        tool = argparse.Namespace(name=f"{target}-{compiler}-{version}", target=target, compiler=compiler, version=version)
-        return fixed_cases(gen, check, tool, std)
+        return fixed_cases(gen, check, Counted(target, compiler, version), std)
 
     with concurrent.futures.ThreadPoolExecutor(min(JOBS, 4)) as pool:
         for n, (key, numbers) in enumerate(zip(asked, pool.map(count, asked)), 1):
@@ -1672,6 +1702,9 @@ def check_all(args, found, missing):
     gens = [g for g in gens if pathlib.Path(g).suffix in ("", ".exe") and pathlib.Path(g).is_file()]
     evidence = check_evidence(gens[-1], args.self_test) if gens else {"result": "failed"}
     print(json.dumps(evidence), flush=True)
+    counted = check_counts(gens[-1], [c for c in args.check or CHECKS if c not in UNCOUNTED]) if gens and not args.self_test else {"result": "passed"}
+    if "row" in counted:
+        print(json.dumps(counted), flush=True)
     if not gens or not found:
         print("no linkrule-gen built" if not gens else "no toolchain matches", file=sys.stderr)
         return 2
@@ -1684,7 +1717,7 @@ def check_all(args, found, missing):
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == bool(CHECKS[c].get("optimized") and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)
-    failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()
+    failed, answered, unused, noticed = (evidence["result"] == "failed") + (counted["result"] == "failed"), 0, set(), set()
     print(PLANNED.format(len(jobs)), flush=True)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         cases = {pool.submit(run_case, gens[-1], c, t, s, o, args.seed, args.count, b): (c, t, s, o, b) for c, t, s, o, b in jobs}
