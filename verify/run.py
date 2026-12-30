@@ -223,8 +223,10 @@ CHECKS = {
 }
 # What a check may leave out, so that it cannot leave out more unnoticed: `declined` by the library, which is never wrong then,
 # `skipped` by the check, or planned and then `uncompared` or `miscompiled`. For each the reason, the targets and compilers as in
-# CHECKS (the first line that fits counts), and how much at most a seed may add to the numbers of counts.txt, as a part of
-# everything the check set out to ask, and 3 more: twice what any of the seeds 1 to 20 adds. What has no line here no seed may add.
+# CHECKS (the first line that fits counts), and how much at most a seed may add to the numbers of counts.txt, as a part of all
+# that it adds, whatever --count is, and 3 more: twice what any of the seeds 1 to 20 adds. What has no line here no seed may add.
+# `only_ran` is what is miscompiled and only shows when the program runs, also in the cases that are always made, so that
+# counts.txt does not have it: a part of everything that is asked.
 LIMITS = {
     "scalars": [],
     "calls": [],
@@ -259,7 +261,7 @@ LIMITS = {
         ("declined", "a thunk to a function in a base of a virtual base, which Clang gets wrong", "-msvc clang", 0.00039),
         ("declined", "a virtual base that another base inherits privately", "", 0.0018),
         ("may_leave", "an optimized program may do without the VTT", ITANIUM, 0.017),
-        ("miscompiled", "cl calls the slot of another result", MSVC, 0.00014),
+        ("only_ran", "cl calls the slot of another result", MSVC, 0.00014),
         ("skipped", "C++ cannot name a base that is there twice", "", 0.044),
         ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.00058),
         ("skipped", "a base without a virtual function that can be called", "", 0.0071),
@@ -290,7 +292,7 @@ LIMITS = {
     "casts": [
         ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.00052),
         ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0013),
-        ("miscompiled", "libstdc++ crashes in this cast in any program", "linux", 0.00040),
+        ("only_ran", "libstdc++ crashes in this cast in any program", "linux", 0.00040),
         ("skipped", "a cast to a base does not look at the object", MICROSOFT, 0.048),
         ("skipped", "a cast to a base does not look at the object", ITANIUM, 0.20),
         ("skipped", "a class that C++ cannot copy cannot be thrown or caught by value", MSVC, 0.0087),
@@ -1128,19 +1130,20 @@ def plus(count, before):
 
 def left_out_too_much(check, tool, row, fixed):
     """The first thing that a row left out more often than LIMITS allows, or nothing. `fixed` are the numbers of the cases that are
-    always made: those are exact, and only what the seed added to them is held against the limits."""
+    always made: those are exact, and only what the seed added to them is held against the limits, as a part of all that it added."""
     if fixed["compiled"] and row["seen"] == "compiled":
         fixed = {**fixed, **fixed["compiled"]}
-    whole = row["planned"] + sum(row["declined"].values()) + sum(row["skipped"].values())
+    whole, always = (some["planned"] + sum(some["declined"].values()) + sum(some["skipped"].values()) for some in (row, fixed))
     for reason, times in row["uncompared"].items():
         if times > row["may_leave"].get(reason, 0):
             return f"too much is uncompared: {times}, and {row['may_leave'].get(reason, 0)} may be. {reason}"
     for field in LEFT_OUT:
         for reason, times in row[field].items() if field != "uncompared" else ():
             times -= fixed[field].get(reason, 0)
-            most = next((most * whole + 3 for f, known, who, most in LIMITS[check] if (f, known) == (field, reason) and re.search(who, str(tool))), 0)
+            fields = {field: whole - always, **({"only_ran": whole} if field == "miscompiled" else {})}
+            most = next((most * fields[f] + 3 for f, known, who, most in LIMITS[check] if f in fields and known == reason and re.search(who, str(tool))), 0)
             if times > most:
-                return f"too much is {field}: {times} of {whole}, {most:.1f} allowed. {reason}"
+                return f"too much is {field}: {times} of the {whole - always} that the seed added to {always}, {most:.1f} allowed. {reason}"
     return ""
 
 

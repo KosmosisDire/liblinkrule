@@ -55,8 +55,8 @@ asks with `how_seen()`. The rows are checked, not trusted:
   change is meant, `python verify/run.py --write-counts` writes them anew and says for each check how much more or
   less is asked and left out than before (`FEWER` is what to look at); the difference is part of the commit; for a new
   compiler, `--write-counts "x86_64-linux-gnu gcc 17"`.
-- `LIMITS` in `run.py` is only for what the seed adds to that: a share of all questions, twice the largest seen with seeds 1 to 20,
-  and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
+- `LIMITS` in `run.py` is only for what the seed adds to that: a share of all that it adds, so that it holds for any `--count`, twice
+  the largest seen with seeds 1 to 20, and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
   than the generator says of that program (`may_leave`).
 - A name that a compiler only may write (`allowed` in `names`, `special` and `typeinfo`) has to be written at least once for each kind, or the
   row fails with ALLOWED: nobody would know whether the names are right.
