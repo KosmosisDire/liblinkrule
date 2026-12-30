@@ -304,6 +304,7 @@ private:
     // What the compiler has all the same.
     void declined(QualType type) {
         for (SpecialKind kind : {SpecialKind::TypeInfo, SpecialKind::TypeInfoName}) {
+            if (kind == SpecialKind::TypeInfoName && abi_.facts.cxx_abi == CxxAbi::Microsoft) continue; // has none
             SpecialSymbol s;
             s.kind = kind;
             s.type = type;

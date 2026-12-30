@@ -782,6 +782,7 @@ private:
             bool written = false;
             for (const Function* f : base.methods) {
                 if (!f->is_virtual) continue;
+                if (request_.drops_group() && f->kind != FunctionKind::Destructor && f->type->result.type->kind == TypeKind::Pointer) continue;
                 if (f->is_deleted) {
                     ++left_[&r].deleted;
                     continue;
