@@ -557,10 +557,10 @@ public:
             program_.cases += 2 * counts_[c];
             const int last = finals_;
             const size_t at = static_cast<size_t>(&node - all.nodes.data());
-            for (size_t n = 0; n < all.nodes.size(); ++n)
-                for (const Function* f : all.nodes[n].record->methods)
-                    if ((n == at || all.contains(at, n)) && f->is_virtual && !f->is_deleted && f->type->result.type->kind == TypeKind::Pointer) {
-                        finals_text_ += "    " + final_of(all, n, *f, real_.facts.overriders_compare_classes, [this](const Function& g) { return ids_.at(&g); },
+            for (size_t in = 0; in < all.nodes.size(); ++in)
+                for (const Function* f : all.nodes[in].record->methods)
+                    if ((in == at || all.contains(at, in)) && f->is_virtual && !f->is_deleted && f->type->result.type->kind == TypeKind::Pointer) {
+                        finals_text_ += "    " + final_of(all, in, *f, real_.facts.overriders_compare_classes, [this](const Function& g) { return ids_.at(&g); },
                                                           [&](const Record& to) { return conversion(r, to); }) + ",\n";
                         ++finals_;
                     }
