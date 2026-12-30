@@ -13,8 +13,8 @@
   `/permissive-`, which new Visual Studio projects set;
   `trivially_copyable` is wrong for a class that holds one with several assignments, such as
   Microsoft's `std::pair`; the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
-- A class that makes Clang 18 to 22 for Windows crash (`__declspec(empty_bases)`, a virtual empty base that has moved, a new virtual
-  function): the class layout check skips and counts it, and compares that with what the library declines
+- Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
+  windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
 ## Next
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
@@ -24,8 +24,6 @@
   commit: those have to be recorded again
 - Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed a wrong
   thunk name of cl
-- Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. Tried:
-  the installer on GitHub's windows-2022 machine adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
