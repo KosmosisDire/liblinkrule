@@ -650,12 +650,13 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   target is cl, only this part says something about cl.
 - **Row `odd`** (`headers/odd.py`): small headers with everything that once came out wrong. Each has to be right, or be declined for exactly the
   reason that is written there. Row `surroundings`: with every variable set that Clang's libraries ask the environment for, and a header in the
-  current folder, nothing of that is read.
+  current folder, nothing of that is read. `headers/table_order.hpp` has the classes whose table cl orders differently, with what cl, Clang for
+  Windows and GCC say of each.
 - **Planted mistakes** (`--self-test`): each is made in everything the reader said about a small header with something of everything. The comparison
   with Clang has to notice it; the real compilers are asked with the mistake, too, and the run says which part noticed.
 - **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
   reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
-  fails, and so do a difference, a row that compared nothing, and a real compiler that refuses more than a fifth of the questions.
+  fails, and so do a difference, a row that compared nothing, a run whose `--only` chose no row, and a real compiler that refuses more than a fifth of the questions.
 - **Known to differ**, until the core is repaired. These are counted apart, and the compiler has to disagree about each:
   - A class around one with a deleted copy that is not written `const X&` (Microsoft's `std::pair` has
     `operator=(const volatile pair&) = delete`). `Record` can only say Deleted, so the core calls it trivially copyable, as GCC does. Clang
@@ -678,7 +679,8 @@ depends on others, in a function's pattern; template arguments that are alias te
 than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; `#pragma vtordisp`;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
-`_Atomic`, vectors of `bool`, address spaces and other types the model lacks; `regparm`, `pass_object_size`; C functions without a prototype;
+`_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
+`_Float64x`, which are types of their own for GCC from version 13 on; `regparm`, `pass_object_size`; C functions without a prototype;
 Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
 (`pointers_to_members`, `__virtual_inheritance`), and the classes behind such a pragma; `noexcept` that depends on a parameter, in a function type
 inside of a signature; for Microsoft, a virtual function whose name the class first declares as a template, by `using` or as a nested

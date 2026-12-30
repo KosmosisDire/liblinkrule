@@ -26,7 +26,9 @@ struct HeaderRequest {
     // C and C++ library have to be named, too. Paths that are not absolute start in the current folder.
     std::vector<std::string> include_paths;        // -I
     std::vector<std::string> cxx_library_paths;    // of the C++ standard library, if it has folders of its own
-    std::vector<std::string> system_include_paths; // of the C library and the system, for Microsoft's also its C++ library
+    // Of the C library and the system, for Microsoft's also its C++ library. For GCC, `g++ -v` lists them: all but its own `include`, and with
+    // its `include-fixed`, without which GCC 13 and an older glibc do not fit together.
+    std::vector<std::string> system_include_paths;
     std::vector<std::string> defines;              // "NAME" or "NAME=value"
     // -D, -U, -I, -include and -W... as for clang++, one word each. Any other is an error: what changes the binary interface is said in
     // `target`, or the core does not know of it, as of -fpack-struct or -fno-rtti.
