@@ -451,7 +451,9 @@ private:
         const Enum& ours = *d.model->enumeration;
         One one;
         type(one, "type", d.model->type, ast_.getEnumType(&e));
-        type(one, "underlying type", ours.underlying, e.getIntegerType());
+        // Clang picks another type by the values in a template, unlike cl, which is asked about it itself.
+        const bool ints = parsed_.target.compiler == Compiler::Msvc && !e.getIntegerTypeSourceInfo();
+        type(one, "underlying type", ours.underlying, ints ? ast_.IntTy : e.getIntegerType());
         one.same("scoped", ours.scoped, e.isScoped());
         compare_type_name(one, d.model->type, ast_.getEnumType(&e));
         settle(enumerations, d, one);

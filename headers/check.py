@@ -43,6 +43,7 @@ DECLINED = [
     "#pragma vtordisp",
     "this deduced result",
     "a typedef that lowers the alignment",
+    "a typedef with an alignment of its own",
     "a function with a `requires` of its own",
     "a function with enable_if",
     "an operator declared extern",
@@ -263,7 +264,11 @@ def ask_compiler(row, sample, stem):
             code, text = compile_file(source, out)
             if code == 0:
                 return wanted, out, refused, None
-            bad = {int(n) - len(lines) - 1 for n in re.findall(re.escape(source.name) + r"[:(](\d+)", text)} & set(range(len(wanted)))
+            # Where the errors are; or, if they are all inside of a template, who used it. GCC also mentions lines that are only similar.
+            for at_line in (r"[:(](\d+)[:)][\d: ]*(?:fatal )?error", r"[:(](\d+)"):
+                bad = {int(n) - len(lines) - 1 for n in re.findall(re.escape(source.name) + at_line, text)} & set(range(len(wanted)))
+                if bad:
+                    break
             if not bad:
                 return [], None, refused, f"{source.name} does not compile: {run.why_not(code, text)[:900]}"
             refused += [wanted[i]["name"] for i in sorted(bad)]

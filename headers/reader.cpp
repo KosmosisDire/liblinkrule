@@ -204,6 +204,9 @@ private:
         if (const auto* v = clang::dyn_cast<clang::VectorType>(bare)) {
             // NEON's have names of their own, and those of bool a bit for each.
             if (v->getVectorKind() != clang::VectorKind::Generic || v->isExtVectorBoolType()) return cannot_say(whole);
+            // __m64 is this in Clang's own header, and two int in GCC's, which is in the names of functions.
+            const bool m64 = v->getNumElements() == 1 && v->getElementType()->isSpecificBuiltinType(clang::BuiltinType::LongLong);
+            if (m64 && out_.target.compiler == Compiler::Gcc) return cannot_say(whole);
             return around(v->getElementType(), quals, [&](QualType e) { return context_.vector(e, v->getNumElements()); });
         }
         if (const auto* f = clang::dyn_cast<clang::FunctionProtoType>(bare)) {
@@ -431,7 +434,9 @@ private:
         if (def.getMaxAlignment()) return answer(unsupported("an enumeration with an alignment of its own"));
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) return answer(scope.error());
-        const Result<QualType> underlying = type(def.getIntegerType());
+        // Nothing written: always int for cl, also in a template, where Clang picks the type by the values.
+        const bool ints = out_.target.compiler == Compiler::Msvc && !def.getIntegerTypeSourceInfo();
+        const Result<QualType> underlying = type(ints ? ast_.IntTy : def.getIntegerType());
         if (!underlying) return answer(underlying.error());
         Enum* const e = context_.new_enum();
         e->name = name_of(d);
@@ -745,6 +750,7 @@ private:
         const clang::RecordDecl* const def = d.getDefinition();
         if (!def) return; // perhaps later
         c.filled = true;
+        c.record->tag = tag_of(*def); // a partial specialization can have another than the template
         const Result<bool> done = fill(*c.record, *def);
         if (!done) c.unknown.reset(new Error(done.error()));
         c.record->complete = bool(done);

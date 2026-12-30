@@ -47,6 +47,8 @@ ODD = [
     Odd("tag, a template in a deduced result", BOTH, "template <class T> class X; template <class T> struct X { T a; }; template <class T> X<T> made(T); template <> X<int> made(int);"),
     Odd("enumerations declared first", BOTH, "enum class E : char; void f(E); enum class E : char { one }; enum U : unsigned; void f(U); enum U : unsigned { two };"),
 
+    Odd("enumerations in a template", BOTH, "template <class T> struct S { enum E { one, two }; enum F { low = -1 }; enum G : unsigned char { byte }; E e; F f; G g; int bits : 3; E in : 2; }; void f(S<int>); void g(S<int>::E);"),
+
     # How large a pointer to a member is.
     Odd("member pointers, pragma multiple", MICROSOFT, "#pragma pointers_to_members(full_generality, multiple_inheritance)\nstruct C; typedef void (C::*P)(); struct H { P p; }; struct C { int a; }; void f(P);", reasons={MICROSOFT: ("a class whose pointers to members have a form", "a pointer to a member whose form")}),
     Odd("member pointers, pragma virtual", MICROSOFT, "#pragma pointers_to_members(full_generality, virtual_inheritance)\nstruct C; typedef void (C::*P)(); struct H { P p; }; struct C { int a; }; void f(P);", reasons={MICROSOFT: ("a class whose pointers to members have a form", "a pointer to a member whose form")}),
@@ -61,6 +63,7 @@ ODD = [
     Odd("noexcept of the template itself", BOTH, "template <bool B> void dep(int) noexcept(B); extern template void dep<true>(int) noexcept;"),
 
     Odd("a vector of bool", CLANG, "typedef bool BV __attribute__((ext_vector_type(8))); struct S { BV v; }; void f(BV);", reasons={CLANG: ("the model has no type like",)}),
+    Odd("__m64", (GNU, CLANG), "#include <mmintrin.h>\nvoid f(__m64);", reasons={GNU: ("the model has no type like",)}),
     Odd("abstract", MICROSOFT, "struct X abstract { int a; }; struct Y abstract { virtual void f(); }; struct Z : X { int b; };", reasons={MICROSOFT: ("`abstract` behind the name of a class",)}),
     Odd("__thread", (GNU, CLANG), "extern __thread int x; extern thread_local int y;"),
     Odd("__declspec(thread)", MICROSOFT, "extern __declspec(thread) int x; extern thread_local int y;"),
