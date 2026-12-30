@@ -223,8 +223,8 @@ DECLINED = {
     "llvm": [],
     # Classes whose layout is declined, and results that the names of thunks are not known for.
     "vtables": [("", "", 0.01)],
-    # With cl also the names of thunks that it may leave a part out of.
-    "tables": [("", MSVC, 0.02), ("", "", 0.01)],
+    # With cl also the names of thunks that it may leave a part out of; with Clang 7 classes with vectors in them.
+    "tables": [("", MSVC, 0.025), ("", "-msvc clang 7[.]", 0.015), ("", "", 0.01)],
     # Clang for Windows up to 16 gets constants wrong that are converted over several levels of bases, and 7 and 8 also many with
     # several fields.
     "member_constants": [("", "-msvc clang [78][.]", 0.058), ("", "-msvc clang (9|1[0-6])[.]", 0.025), ("", "", 0.01)],

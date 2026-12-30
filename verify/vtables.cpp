@@ -153,6 +153,7 @@ Program check_tables(const Request& request) {
     program.wrong = generator.wrong();
     program.source = prelude();
     for (const Enum* e : generator.enums()) program.source += define(*e);
+    if (request.part == 0) program.unsupported = generator.unsupported(); // whole classes; add() counts the entries
     Tables tables(request.abi, program);
     std::string uses;
     size_t question = 0;
