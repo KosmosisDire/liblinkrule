@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 
+#include "src/overriders.hpp"
 #include "src/records.hpp" // has_virtual_dtor, record_of
 #include "verify/check.hpp"
 
@@ -26,6 +27,30 @@ bool inherits(const Record& r, const Record* base, bool is_virtual) {
 bool mixes_virtual(const Record& r) {
     for (const Base& b : r.bases)
         if (inherits(r, b.record, !b.is_virtual)) return true;
+    return false;
+}
+// Microsoft's compiler goes through the direct bases in order and refuses a class (C2250) once neither of two overriders overrides
+// the other, although one that overrides both may follow. It compares classes: the same one twice is no second overrider.
+bool overriders_meet_too_early(const Record& r) {
+    const Subobjects all(r);
+    for (const Subobjects::Node& node : all.nodes)
+        for (const Function* f : node.record->methods) {
+            if (!f->is_virtual || f->kind == FunctionKind::Destructor) continue;
+            const size_t origin = static_cast<size_t>(&node - all.nodes.data());
+            size_t last = all.nodes.size(); // the overrider so far
+            for (const Function* own : r.methods)
+                if (same_function(*own, *f)) last = 0;
+            if (!last || all.overrides(origin, *f)) continue;
+            for (size_t b : all.nodes[0].bases) {
+                if (b != origin && !all.contains(b, origin)) continue;
+                size_t here = origin; // the overrider in this base; it was accepted, so there is one
+                for (size_t n = 0; n < all.nodes.size(); ++n)
+                    for (const Function* m : all.nodes[n].record->methods)
+                        if ((n == b || all.contains(b, n)) && all.contains(n, origin) && all.contains_class(n, here) && same_function(*m, *f)) here = n;
+                if (last == all.nodes.size() || all.contains_class(here, last)) last = here;
+                else if (all.nodes[here].record != all.nodes[last].record && !all.contains_class(last, here)) return true;
+            }
+        }
     return false;
 }
 // GCC says that such a class can be default constructed, and then does not compile the constructor if that needs code.
@@ -265,6 +290,7 @@ bool Generator::finish(Record* r) {
         const Result<VirtualTables> tables = virtual_tables(abi_, *r);
         if (!tables) return decline(tables.error());
     }
+    if (abi_.target.compiler == Compiler::Msvc && overriders_meet_too_early(*r)) return false;
     records_.push_back(r);
     return true;
 }
@@ -2303,6 +2329,27 @@ void Generator::every_small_table() {
     add_base(*twice, one_way, false);
     add_converting(*twice, results[4]);
     finish(twice);
+    // The wrong slot holds a destructor in x; in y the right result is another class, which has to be converted for x.
+    for (const bool destroys : {true, false}) {
+        a = start(Tag::Struct), b = start(Tag::Struct), m = start(Tag::Struct), x = start(Tag::Struct), y = start(Tag::Struct);
+        add_converting(*a, results[0]);
+        add_virtual(*a, 1);
+        finish(a);
+        add_converting(*b, results[0]);
+        add_virtual(*b, 2);
+        add_virtual(*b, destroys ? 3 : 0);
+        finish(b);
+        add_base(*m, a, true);
+        add_base(*m, b, false);
+        add_converting(*m, results[0]);
+        finish(m);
+        add_base(*x, m, true);
+        add_converting(*x, results[2]);
+        finish(x);
+        add_base(*y, x, true);
+        add_converting(*y, results[4]);
+        finish(y);
+    }
     // The vbtable of a base that the class shares has its virtual bases first, whatever the class lists before.
     Record *shares = start(Tag::Struct), *shared = start(Tag::Struct);
     add_base(*shared, one, true);

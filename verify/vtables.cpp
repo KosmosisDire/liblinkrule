@@ -218,7 +218,10 @@ struct LrObject {
     const void* const* vtt; // or null
     int inside, insides; // in lr_insides
 };
-struct LrFunction { long long this_in_class; void* (*result)(); bool value; int owner; };
+struct LrFunction { long long this_in_class; void* (*result)(); bool value; int owner; int result_class; }; // the last in lr_converted, or -1
+typedef void* (*LrConverted)();
+extern const LrConverted lr_converted[]; // C++ makes a pointer to one class of the result of another, for each two
+extern const int lr_result_classes;
 extern const int lr_insides[]; // the owners of functions that are in an object
 extern const LrStep lr_steps[];
 extern const LrCall lr_calls[];
@@ -377,14 +380,15 @@ template <class T> LR_NOINLINE T* lr_some(T* p) {
 )"
 // In two pieces: cl takes no literal above 16 KB.
 R"(static int lr_miscompiled;
-// cl can call the slot of another result (docs/verification.md). Only believed where the function that ran returns the same class
-// as the one that was asked for: that needs no conversion then, the library's call gives it and C++'s own does not.
+// cl can call the slot of another result (docs/verification.md). Only believed where the library's call gives what C++ itself makes
+// of the result of the function that ran, as a pointer to the class that was asked for, and cl's own call does not.
 static bool lr_is_lost(const LrCall& call, bool strayed, void* result, void* got) {
 #if defined(_MSC_VER) && !defined(__clang__)
     if (call.function < 0 || lr_log.count != 1 || lr_log.events[0].who < 0) return false;
     const LrFunction &asked = lr_functions[call.function], &ran = lr_functions[lr_log.events[0].who];
-    if (!asked.result || !ran.result || asked.result() != ran.result()) return false;
-    return got == ran.result() && (strayed || result != got);
+    if (!asked.result || !ran.result) return false;
+    void* const right = lr_converted[ran.result_class * lr_result_classes + asked.result_class]();
+    return right && got == right && (strayed || result != got);
 #else
     (void)call, (void)strayed, (void)result, (void)got;
     return false;
@@ -392,7 +396,7 @@ static bool lr_is_lost(const LrCall& call, bool strayed, void* result, void* got
 }
 // Calls it as C++ does. The wrong slot of cl can be behind the end of the table: whether that crashed, or was in the table of
 // another class and ran a function that C++ cannot mean: one of a class that is not in the object, or one without such a result,
-// which overrides nothing that has one.
+// which overrides nothing that has one. That can be a destructor, and those of the bases run after it.
 static bool lr_call_strays(const LrObject& o, const LrCall& call, void* q, void*& result) {
 #if defined(_MSC_VER) && !defined(__clang__)
     if (call.function >= 0 && lr_functions[call.function].result) {
@@ -401,7 +405,7 @@ static bool lr_call_strays(const LrObject& o, const LrCall& call, void* q, void*
         } __except (GetExceptionCode() == 0xC0000005 || GetExceptionCode() == 0xC000001D) { // memory, instruction
             return true;
         }
-        if (lr_log.count != 1 || lr_log.events[0].who < 0) return false;
+        if (!lr_log.count || lr_log.events[0].who < 0) return false;
         const LrFunction& ran = lr_functions[lr_log.events[0].who];
         for (int i = o.inside; i < o.inside + o.insides; ++i)
             if (lr_insides[i] == ran.owner) return !ran.result;
@@ -546,9 +550,16 @@ public:
         const std::string value = value_of(f);
         functions_ += returns ? "lr_any_result<" + result + ">" : "nullptr";
         const int owner = owners_.insert(std::make_pair(f.scope->record, static_cast<int>(owners_.size()))).first->second;
-        functions_ += (value.empty() ? ", false, " : ", true, ") + std::to_string(owner) + "},\n";
+        functions_ += (value.empty() ? ", false, " : ", true, ") + std::to_string(owner) + ", " + std::to_string(returns ? result_class(result) : -1) + "},\n";
         if (!value.empty()) return "{ lr_note(" + std::to_string(id) + ", this); return lr_next(p0); }";
         return "{ lr_note(" + std::to_string(id) + ", this); " + (returns && !destructor ? "return lr_result<" + result + ">(); " : "") + "}";
+    }
+
+    int result_class(const std::string& name) {
+        const auto at = std::find(result_classes_.begin(), result_classes_.end(), name);
+        if (at != result_classes_.end()) return static_cast<int>(at - result_classes_.begin());
+        result_classes_.push_back(name);
+        return static_cast<int>(result_classes_.size()) - 1;
     }
 
     // The class that a function takes and returns by value; all of them have the same.
@@ -652,16 +663,22 @@ public:
     }
 
     std::string finish(const std::string& classes) const {
+        std::string converted;
+        for (const std::string& from : result_classes_)
+            for (const std::string& to : result_classes_) converted += "    lr_convert<" + from + ", " + to + ">,\n";
         const auto table = [](const std::string& type, const std::string& name, const std::string& rows, const std::string& last) {
             return "const " + type + " " + name + "[] = {\n" + rows + "    " + last + "};\n";
         };
         return prelude() + "#ifdef __cpp_aligned_new\n#define _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH // Microsoft's headers want the newest Clang\n#include <new>\n#endif\n#define LR_SLOTS " + std::to_string(kSlots) + "\n#define LR_WORDS " + std::to_string(kWords) + "\n#define LR_BUILTS " + std::to_string(kBuilts) + "\n#define LR_SIZE " +
-               std::to_string(kSize) + "\n" + kRunner + classes + "template <class T> void* lr_any_result() { return lr_result<T>(); }\n" + code_ +
+               std::to_string(kSize) + "\n" + kRunner + classes + "template <class T> void* lr_any_result() { return lr_result<T>(); }\n"
+               "template <class T> void* lr_as(T* p) { return p; }\ntemplate <class T> void* lr_as(...) { return nullptr; }\n"
+               "template <class From, class To> void* lr_convert() { return lr_as<To>(lr_result<From>()); }\n" + code_ +
                "void* const lr_value_stubs[16] = {" + (value_.empty() ? "" : "LR_VALUES_4(" + value_ + ", 0), LR_VALUES_4(" + value_ + ", 4), LR_VALUES_4(" + value_ + ", 8), LR_VALUES_4(" + value_ + ", 12)") + "};\n" +
                table("LrStep", "lr_steps", steps_text_, "{3, 0, 0}") + table("LrCall", "lr_calls", calls_text_, "{}") +
                table("LrClass", "lr_classes", classes_text_, "{}") + table("LrBase", "lr_bases", bases_text_, "{}") +
                table("LrWord", "lr_words", words_text_, "{}") + table("LrTable", "lr_tables", tables_text_, "{}") +
-               table("long long", "lr_vtordisps", vtordisps_text_, "0") + table("LrFunction", "lr_functions", functions_, "{}") + table("int", "lr_insides", insides_text_, "0") +
+               table("long long", "lr_vtordisps", vtordisps_text_, "0") + table("LrFunction", "lr_functions", functions_, "{}") +
+               table("LrConverted", "lr_converted", converted, "nullptr") + "const int lr_result_classes = " + std::to_string(result_classes_.size()) + ";\n" + table("int", "lr_insides", insides_text_, "0") +
                table("LrPart", "lr_parts", parts_text_, "{}") + table("LrBuilt", "lr_builts", builts_text_, "{}") +
                "static " + table("LrObject", "lr_objects", objects_, "{}") +
                "int main() {\n    signal(SIGSEGV, lr_crashed);\n    signal(SIGILL, lr_crashed);\n    for (int i = 0; i < " + std::to_string(objects_count_) +
@@ -675,6 +692,7 @@ private:
     std::map<const Function*, int> ids_;
     std::map<const Record*, int> constructors_;
     std::map<const Record*, int> owners_; // the classes of the functions
+    std::vector<std::string> result_classes_; // the classes that functions return pointers to
     std::set<std::string> conversions_;
     std::map<const Record*, int> known_; // in lr_classes; -1 for one with nothing to call
     std::vector<unsigned> counts_;

@@ -608,8 +608,14 @@ void set(D* d) { d->f = -1; }  // clang++-18 --target=x86_64-w64-mingw32 -O1 -S 
 **The wrong slot of cl, not a rule.** cl 19.43 and 19.50 call the wrong function of `X` here: the number of the slot is from the
 table of `A`, the table is that of `M`. So they take an `R*` for a `D*`. The tables are right, and the library names the right slot.
 Clang calls that one, too. The wrong slot can also be behind the end of the table: with `struct A { virtual R* w(); }`,
-`struct B : A { virtual void b(); D* w(); }` and `struct X : B, A { D* w(); }` the call crashes, or runs whatever is in the table behind it. The check only believes this if the function
-that ran returns the class that was asked for, and its own result arrives with the library's call and not with cl's.
+`struct B : A { virtual void b(); D* w(); }` and `struct X : B, A { D* w(); }` the call crashes, or runs whatever is in the table behind it. The slot can hold
+a destructor, too, which then runs. The check only believes this if the library's call gives what C++ itself makes of the result of the function
+that ran, as a pointer to the class that was asked for, and cl's call does not.
+
+**A class that cl refuses.** cl goes through the direct bases in order and reports C2250 once neither of two overriders overrides the other,
+although one that overrides both may follow: with `struct B : virtual A`, `struct C : virtual A` and `struct D : virtual B, virtual C` that all
+override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
+not make such classes for cl.
 
 ```cpp
 struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};
