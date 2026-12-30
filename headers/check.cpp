@@ -59,7 +59,7 @@ std::string general(const std::string& reason) {
     return inner == std::string::npos ? s : "by value: " + s.substr(inner + 10);
 }
 
-// Two mistakes of the core that real headers showed. Until they are repaired such classes are counted as known to be wrong, and the
+// Three mistakes of the core that real headers showed. Until they are repaired such classes are counted as known to be wrong, and the
 // compiler has to disagree about each.
 
 // Whether something inside of a class has a deleted copy that is not written `const X&`: Microsoft's std::pair has
@@ -88,6 +88,14 @@ bool odd_copy_for_cl(clang::Sema& sema, clang::CXXRecordDecl& c) {
     if (!odd_copy_inside(c)) return false;
     const clang::CXXMethodDecl* const used = sema.LookupCopyingAssignment(&c, clang::Qualifiers::Const, false, 0);
     return used && !used->isDeleted() && !used->getPrimaryTemplate() && !used->isTrivial();
+}
+
+// For Clang alone, what is in an anonymous union counts as if it were in the class itself: with a member that has a move constructor of
+// its own, neither is trivially copyable. With a named union the class is, for its assignments and constructors are deleted.
+bool copied_like_its_anonymous_union(const clang::CXXRecordDecl& c) {
+    for (const clang::FieldDecl* f : c.fields())
+        if (f->isAnonymousStructOrUnion() && !f->getType()->getAsCXXRecordDecl()->getDefinition()->isTriviallyCopyable()) return true;
+    return false;
 }
 
 // In a union cl counts an array without a size, or of size 0, as one element; Clang and the core as nothing.
@@ -298,7 +306,7 @@ private:
         one.same("empty", t->empty, !c.isUnion() && c.isEmpty()); // as std::is_empty
         one.same("standard layout", t->standard_layout, c.isStandardLayout());
         const bool copyable = type.isTriviallyCopyableType(ast_);
-        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = odd_copy_inside(c);
+        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = odd_copy_inside(c) || copied_like_its_anonymous_union(c);
         one.same("trivially copyable", t->trivially_copyable, copyable);
         one.same("trivial destructor", t->dtor.trivial, c.hasTrivialDestructor());
         // Clang does not work it out for an anonymous union, which nothing can pass.

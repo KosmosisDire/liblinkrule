@@ -651,6 +651,8 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   - A class around one with a deleted copy that is not written `const X&` (Microsoft's `std::pair` has
     `operator=(const volatile pair&) = delete`). `Record` can only say Deleted, so the core calls it trivially copyable, as GCC does. Clang
     never does, and cl does not where assigning calls a template.
+  - Clang alone: a class with an anonymous union whose member has copy or move functions of its own is not trivially copyable, although
+    its own are deleted. With a named union it is, and for the core with both.
   - A union with an array that has no size, or size 0, for cl: it counts as one element there.
 - **What a user misses:** of what is declined, the run lists apart what a library can have a symbol for: `dllimport`, `extern template`, or
   no body in the headers, also not in the template it was made from. Microsoft's headers are read as with `/MD`; otherwise they do not say
