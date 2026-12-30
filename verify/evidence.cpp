@@ -95,6 +95,13 @@ struct Questions {
         add(Question::VirtualTables, "virtual_tables", [&](const Abi& a) { return error_of(virtual_tables(a, record)); });
         add(Question::VirtualCalls, "virtual_call", [&](const Abi& a) { return error_of(virtual_call(a, record, &method)); });
         add(Question::TypeInfo, "type_info_of", [&](const Abi& a) { return error_of(type_info_of(a, c.record(&record))); });
+        const Type* const pointer = c.member_pointer(&record, c.function(signature));
+        const Type* const data = c.member_pointer(&record, c.scalar(TypeKind::Int));
+        add(Question::MemberPointers, "member_pointer_layout", [pointer](const Abi& a) { return error_of(member_pointer_layout(a, pointer)); });
+        add(Question::MemberPointers, "member_pointer_to(function)", [&, pointer](const Abi& a) { return error_of(member_pointer_to(a, pointer, method)); });
+        add(Question::MemberPointers, "member_pointer_to(field)", [&, data](const Abi& a) { return error_of(member_pointer_to(a, data, record, 0)); });
+        add(Question::MemberPointers, "member_pointer_conversion", [pointer](const Abi& a) { return error_of(member_pointer_conversion(a, pointer, pointer)); });
+        add(Question::MemberPointerUse, "member_pointer_use", [pointer](const Abi& a) { return error_of(member_pointer_use(a, pointer)); });
     }
 };
 

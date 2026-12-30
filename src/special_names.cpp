@@ -117,6 +117,7 @@ Result<Pieces> itanium_pieces(const Abi& abi, const SpecialSymbol& s) {
     case SpecialKind::BaseArray:
     case SpecialKind::ClassHierarchy:
     case SpecialKind::ObjectLocator:
+    case SpecialKind::VirtualCallThunk:
     case SpecialKind::PureVirtual:
     case SpecialKind::DeletedVirtual: break;
     }
@@ -130,6 +131,19 @@ std::string signed_number(int64_t n) {
 }
 std::string number32(int64_t n) { return microsoft_number(static_cast<uint32_t>(n), false); }
 
+} // namespace
+
+std::vector<NamePiece> virtual_call_thunk(const Abi& abi, const Function& f, int64_t slot) {
+    const bool by_operator = abi.facts.operators_name_their_thunks && (f.op != Operator::None || f.kind == FunctionKind::Conversion);
+    Pieces all;
+    if (by_operator) all.push_back(NamePiece(NamePiece::FunctionName, f, StructorVariant::Complete));
+    else all = {"?_9", NamePiece(NamePiece::RecordName, *f.scope->record)};
+    all.push_back("$B" + number32(slot) + "A");
+    all.push_back(NamePiece(NamePiece::Convention, f, StructorVariant::Complete));
+    return all;
+}
+
+namespace {
 // `code` and the class, then `kind` and the path to the base.
 Pieces table(const char* code, const char* kind, const SpecialSymbol& s) {
     Pieces all{code, NamePiece(NamePiece::RecordName, *s.record), kind};
@@ -272,6 +286,7 @@ Result<std::string> microsoft_special(const Abi& abi, const SpecialSymbol& s) {
         pieces = Pieces{NamePiece(NamePiece::SourceName, "$RT" + std::to_string(s.index)), *s.variable};
         break;
     case SpecialKind::Thunk: pieces = microsoft_thunk(abi, s, function, type); break;
+    case SpecialKind::VirtualCallThunk: pieces = virtual_call_thunk(abi, *s.function, s.offset); break;
     case SpecialKind::Vtt:
     case SpecialKind::ConstructionVtable:
     case SpecialKind::TypeInfoName:
@@ -350,6 +365,12 @@ Result<std::string> name_of(const Abi& abi, const SpecialSymbol& symbol) {
         if (s.function->kind == FunctionKind::Destructor && !in_vtable(abi, s.variant))
             return invalid(abi.facts.cxx_abi == CxxAbi::Itanium ? "only the complete and the deleting destructor have thunks"
                                                                 : "only the vector deleting destructor has thunks");
+        break;
+    case SpecialKind::VirtualCallThunk:
+        if (!s.function || !s.function->type || !s.function->is_virtual || !s.function->scope || !s.function->scope->record ||
+            (s.function->kind != FunctionKind::Method && s.function->kind != FunctionKind::Conversion))
+            return invalid("only pointers to virtual functions that are no destructors have such a thunk");
+        if (s.offset < 0 || s.offset % abi.facts.pointer_size) return invalid("a virtual table has no function there");
         break;
     case SpecialKind::PureVirtual:
     case SpecialKind::DeletedVirtual: {

@@ -1,7 +1,9 @@
 // Size and alignment of every type, and the layout of classes.
 #include <algorithm>
+#include <set>
 
 #include "evidence.hpp"
+#include "member_pointers.hpp"
 #include "records.hpp"
 
 namespace linkrule {
@@ -56,8 +58,49 @@ bool collect_bases(const Record& r, std::set<const Record*>& out) {
     return fresh;
 }
 
+namespace {
+const Type* without_arrays(const Type* t) {
+    while (t && t->kind == TypeKind::Array) t = t->element.type;
+    return t;
+}
+
+// Whether a class was defined between the braces of another: written there, or made from a template that a field needed.
+bool defined_inside(const Record& holder, const Record& of) {
+    for (const Record* r = &holder; r;) {
+        if (r == &of || r->is_template) return true;
+        r = r->scope && r->scope->kind == ScopeKind::Record ? r->scope->record : nullptr;
+    }
+    return false;
+}
+
+// Where a class that is a field or a base needs the size of a pointer to a member of `of`.
+MemberPointersNeeded needed_by(const Record& holder, const Record& of, std::set<const Record*>& seen) {
+    MemberPointersNeeded first = MemberPointersNeeded::AfterClass;
+    if (!seen.insert(&holder).second) return first;
+    for (const Base& b : holder.bases)
+        if (b.record) first = std::max(first, needed_by(*b.record, of, seen));
+    for (const Field& f : holder.fields) {
+        const Type* t = without_arrays(f.type.type);
+        if (t && t->kind == TypeKind::MemberPointer && t->member_of == &of) first = std::max(first, MemberPointersNeeded::InsideClass);
+        if (t && t->kind == TypeKind::Record && t->record) first = std::max(first, needed_by(*t->record, of, seen));
+    }
+    if (first == MemberPointersNeeded::AfterClass || defined_inside(holder, of)) return first;
+    return MemberPointersNeeded::BeforeClass; // it was there before the class
+}
+} // namespace
+
+MemberPointersNeeded first_needed(const Record& r) {
+    std::set<const Record*> seen;
+    MemberPointersNeeded first = std::max(r.member_pointers_needed, needed_by(r, r, seen));
+    for (const Base& b : r.bases) { // bases come before the braces, also those made from a template
+        std::set<const Record*> in_base;
+        if (b.record && needed_by(*b.record, r, in_base) != MemberPointersNeeded::AfterClass) first = MemberPointersNeeded::BeforeClass;
+    }
+    return first;
+}
+
 Inheritance inheritance_of(const Record& r) {
-    if (!r.complete) return Inheritance::Unknown;
+    if (!r.complete || first_needed(r) == MemberPointersNeeded::BeforeClass) return Inheritance::Unknown;
     if (has_virtual_bases(r)) return Inheritance::Virtual;
     for (const Record* c = &r; !c->bases.empty(); c = c->bases[0].record) {
         if (c->bases.size() > 1) return Inheritance::Multiple;
@@ -68,43 +111,6 @@ Inheritance inheritance_of(const Record& r) {
 }
 
 namespace {
-// Microsoft's compiler does not count the bases: what matters is that none is away from offset zero, so an empty class in
-// front of another base changes nothing. A base that was moved inside its class (since 19.51) counts where it was before.
-bool bases_at_zero(Records& all, const Record& r) {
-    const Result<ClassLayout>& l = all.layout(r);
-    if (!l->unmoved_base_offsets.empty()) return false;
-    for (size_t i = 0; i < r.bases.size(); ++i)
-        if (l->base_offsets[i] || !bases_at_zero(all, *r.bases[i].record)) return false;
-    return true;
-}
-
-} // namespace
-
-Result<Inheritance> member_pointer_form(Records& all, const Record& of) {
-    const Inheritance kind = inheritance_of(of);
-    if (kind != Inheritance::Multiple || !all.facts().member_pointers_ask_offsets) return kind;
-    // Fails for a class that holds such a pointer to itself, too: its offsets are not known yet.
-    if (!all.layout(of)) return unsupported("a member pointer into a class whose layout is not known");
-    return bases_at_zero(all, of) ? Inheritance::Single : kind;
-}
-
-namespace {
-Result<SizeAlign> member_pointer(Records& all, const Type& type) {
-    const AbiFacts& f = all.facts();
-    const bool function = type.element.type->kind == TypeKind::FunctionProto;
-    // Itanium C++ ABI 2.3: an offset, or an address and an adjustment.
-    if (f.cxx_abi == CxxAbi::Itanium) return SizeAlign{f.pointer_size * (function ? 2u : 1u), f.pointer_size};
-    const Result<Inheritance> form = member_pointer_form(all, *type.member_of);
-    if (!form) return form.error();
-    const Inheritance kind = *form;
-    if (!function) {
-        const uint64_t offsets = kind == Inheritance::Virtual ? 2 : kind == Inheritance::Unknown ? 3 : 1;
-        return SizeAlign{offsets * 4, 4};
-    }
-    const uint64_t offsets = static_cast<uint64_t>(kind);
-    return SizeAlign{round_up(f.pointer_size + offsets * 4, f.pointer_size), f.pointer_size};
-}
-
 Result<SizeAlign> vector(const AbiFacts& f, SizeAlign element, uint64_t count) {
     const uint64_t size = element.size * count;
     if (!count || (size & (size - 1))) return unsupported("vectors whose size is not a power of two");
@@ -169,7 +175,12 @@ Result<SizeAlign> Records::size_of(QualType type) {
         if (!element) return element;
         return vector(f, *element, type.type->count);
     }
-    case TypeKind::MemberPointer: return member_pointer(*this, *type.type);
+    case TypeKind::MemberPointer: {
+        const Result<std::vector<MemberPointerField>> fields =
+            member_pointer_fields(*this, *type.type->member_of, type.type->element.type->kind == TypeKind::FunctionProto);
+        if (!fields) return fields.error();
+        return size_of_member_pointer(*fields);
+    }
     case TypeKind::Void:
     case TypeKind::FunctionProto:
     case TypeKind::TemplateParam:

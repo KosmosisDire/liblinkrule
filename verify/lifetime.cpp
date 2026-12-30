@@ -190,9 +190,8 @@ struct LrScenario {
 };
 static const char* lr_now = "";
 static void lr_ended(int) {
-    printf("MISMATCH %s: crashed\n", lr_now);
-    fflush(stdout);
-    _Exit(3);
+    printf("CRASH in %s\n", lr_now);
+    _Exit(1);
 }
 static void lr_tell(const char* name, int m, int e, const LrLog& wanted, const LrLog& got) {
     if (++lr_failures > 40) return;
@@ -225,19 +224,20 @@ static void lr_play(const LrScenario& s) {
         lr_log.count = 0;
         void* const p = s.make[m]();
         memcpy(way ? now : bytes, lr_arena, sizeof lr_arena);
-        s.end[e](p);
-        if (!way) {
-            wanted = lr_log;
-            continue;
-        }
-        if (!lr_same(wanted, lr_log)) lr_tell(s.name, m, e, wanted, lr_log);
-        for (size_t i = 0; !s.pairs && i < sizeof lr_arena; ++i)
+        // Before the end, which can crash if these are wrong: a crash alone does not say what was.
+        for (size_t i = 0; way && !s.pairs && i < sizeof lr_arena; ++i)
             if (now[i] != bytes[i]) {
                 const size_t in = i - static_cast<size_t>(static_cast<unsigned char*>(p) - lr_arena); // huge in front of the object
                 if (in < strlen(s.bytes) && s.bytes[in] == 'x') continue;
                 if (++lr_failures < 40) printf("MISMATCH %s, made %s: byte %d is %x, C++ has %x\n", s.name, m ? "as the library says" : "by C++", static_cast<int>(i), now[i], bytes[i]);
                 break;
             }
+        s.end[e](p);
+        if (!way) {
+            wanted = lr_log;
+            continue;
+        }
+        if (!lr_same(wanted, lr_log)) lr_tell(s.name, m, e, wanted, lr_log);
     }
 }
 )LR";
@@ -286,7 +286,7 @@ public:
         p.source += kRunner + values_ + rows_ + "extern const LrCase lr_cases[] = {\n" + cases_ + "    {}\n};\n" + bodies_ + code_ +
                     "extern const LrOurs lr_ours[] = {\n" + ours_rows_ + "    {}\n};\nstatic const LrScenario lr_scenarios[] = {\n" + scenarios_ +
                     "    {}\n};\nint main() {\n    lr_instead = &lr_ours_called;\n    lr_found();\n" + setup_ +
-                    "    signal(SIGSEGV, lr_ended);\n    signal(SIGILL, lr_ended);\n    for (const LrScenario* s = lr_scenarios; s->name; ++s) lr_play(*s);\n"
+                    "    lr_catch_crashes(lr_ended);\n    for (const LrScenario* s = lr_scenarios; s->name; ++s) lr_play(*s);\n"
                     "    return lr_failures != 0;\n}\n#endif\n";
         return p;
     }

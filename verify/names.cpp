@@ -92,6 +92,10 @@ private:
                        const std::string& body = "") {
         Record* r = new_record(scope, tag, name, tags);
         world_ += in_namespaces(scope, keyword(tag) + attributes(tags) + name + " { public: int value; " + body + "};");
+        Field value;
+        value.name = "value";
+        value.type = scalar(TypeKind::Int);
+        r->fields.push_back(value);
         types_.push_back(c_.record(r));
         return r;
     }
@@ -1277,8 +1281,10 @@ private:
     void pointers_to_members() {
         const QualType i = scalar(TypeKind::Int);
         const auto with = [&](const std::vector<const Record*>& bases, bool is_virtual, bool empty = false,
-                              QualType without_address = QualType()) {
+                              QualType without_address = QualType(), bool virtual_bases = false,
+                              MemberPointersNeeded needed = MemberPointersNeeded::AfterClass) {
             Record* r = new_record(nullptr, Tag::Struct, fresh("W"), {});
+            r->member_pointers_needed = needed;
             FunctionType nothing;
             nothing.result = scalar(TypeKind::Void);
             Function* own = method(r, FunctionKind::Method, nothing);
@@ -1303,10 +1309,12 @@ private:
             for (const Record* b : bases) {
                 Base base;
                 base.record = b;
+                base.is_virtual = virtual_bases;
                 r->bases.push_back(base);
-                text += (text.empty() ? " : " : ", ") + b->name;
+                text += (text.empty() ? " : " : ", ") + std::string(virtual_bases ? "virtual " : "") + b->name;
             }
-            world_ += "struct " + r->name + text + " { void " + own->name + "(); void " + quiet->name +
+            if (needed == MemberPointersNeeded::BeforeClass) world_ += "struct " + r->name + "; typedef char lr_early_" + r->name + "[sizeof(int " + r->name + "::*)];\n";
+            world_ += "struct " + r->name + text + " { " + (needed == MemberPointersNeeded::InsideClass ? "enum { lr_sized = sizeof(int (" + r->name + "::*)()) }; " : "") + "void " + own->name + "(); void " + quiet->name +
                       "() noexcept; " + (empty ? "" : "int value; ") + hidden + (is_virtual ? "virtual " : "") + "void " + v->name + "() noexcept; };\n";
             return r;
         };
@@ -1341,6 +1349,15 @@ private:
         // Where the layout is not known, neither is the form of a pointer to a member: with cl from 19.43 on that of a class
         // that holds such a union without an address, and before that of all with such a field.
         const bool cl = abi_.target.compiler == Compiler::Msvc;
+        if (!itanium_)
+            for (const Records& bases : {Records{plain}, Records{plain, dynamic}, Records{dynamic}})
+                for (MemberPointersNeeded needed : {MemberPointersNeeded::AfterClass, MemberPointersNeeded::BeforeClass}) {
+                    all.push_back(with(bases, true, false, QualType(), true, needed));
+                    if (needed == MemberPointersNeeded::BeforeClass) all.push_back(with(bases, false, false, QualType(), false, needed));
+                }
+        if (cl) // Clang refuses the first and the third
+            for (const Records& bases : {Records{plain}, Records{plain, other}, Records{empty, plain}, Records{dynamic}})
+                all.push_back(with(bases, true, false, QualType(), false, MemberPointersNeeded::InsideClass));
         const bool old_cl = cl && (abi_.target.compiler_major < 19 || (abi_.target.compiler_major == 19 && abi_.target.compiler_minor < 43));
         for (const Record* first : {row, hollow, hollow_union, hollow_twice, hollow_inside}) {
             const Record* r = with(Records{first, plain}, false);
@@ -1363,14 +1380,36 @@ private:
                 argument_everywhere(null);
             }
             const bool in_pack = !(std_ >= 17 && before(Compiler::Clang, 10));
-            for (size_t m : {0, 1}) {
+            for (size_t m : {0, 1, 2}) {
                 // cl 19.29 alone has an internal error (C1001) in C++20 when a function template gets the address of a
                 // noexcept member of a class that adds a base or a virtual function to another.
-                if (m == 1 && msvc_ && std_ >= 20 && abi_.target.compiler_minor == 29 && !r->bases.empty()) continue;
+                if (m >= 1 && msvc_ && std_ >= 20 && abi_.target.compiler_minor == 29 && !r->bases.empty()) continue;
                 argument_everywhere(address_of(to_function, nullptr, r->methods[m]), in_pack);
+                if (!itanium_ && r->methods[m]->is_virtual) allow_thunk(*r, *r->methods[m]);
+            }
+            if (itanium_ || r->fields.empty() || r->fields[0].name != "value") continue; // there it is the same for every class: see below
+            Variable* value = c_.new_variable();
+            value->name = "value";
+            value->scope = c_.scope_of(r);
+            value->type = i;
+            argument_everywhere(address_of(to_data, value));
+        }
+        if (!itanium_) { // cl gives their thunks names of their own
+            Record* r = new_record(nullptr, Tag::Struct, fresh("W"), {});
+            FunctionType to_int = nothing;
+            to_int.result = i;
+            std::string text;
+            for (Function* f : {method(r, FunctionKind::Method, nothing, Operator::Plus), method(r, FunctionKind::Conversion, to_int)}) {
+                f->is_virtual = true;
+                r->methods.push_back(f);
+                text += declare(*f, Spelling::InClass) + "; ";
+            }
+            world_ += "struct " + r->name + " { " + text + "};\n";
+            for (const Function* f : r->methods) {
+                argument_everywhere(address_of(c_.member_pointer(r, c_.function(nested(*f->type))), nullptr, f));
+                allow_thunk(*r, *f);
             }
         }
-        if (!itanium_) return; // written as an offset there, see refusals()
         Variable* value = c_.new_variable();
         value->name = "value";
         value->scope = c_.scope_of(simple_);
@@ -1379,6 +1418,16 @@ private:
         // Clang does not find a function template by such a conversion in a pack before C++17 either.
         argument_everywhere(address_of(c_.member_pointer(simple_, QualType(i.type, QualConst)), value),
                             std_ >= 17 && !before(Compiler::Clang, 10));
+    }
+    // Microsoft: a file that takes the address of a virtual function may write the thunk behind it, and then under this name.
+    void allow_thunk(const Record& r, const Function& f) {
+        const Result<VirtualCall> call = virtual_call(abi_, r, &f);
+        SpecialSymbol thunk;
+        thunk.kind = SpecialKind::VirtualCallThunk;
+        thunk.function = &f;
+        thunk.offset = call ? call->slot : 0;
+        const Result<std::string> name = symbol_name(abi_, thunk);
+        if (name) program_.allowed.push_back(*name);
     }
     void complex_results() {
         for (TypeKind of : {TypeKind::Float, TypeKind::Double})
@@ -1744,22 +1793,12 @@ private:
             program_.refuse("vectorcall", symbols(*new_function(nullptr, FunctionKind::Free, "f", type))[0]);
             return;
         }
-        Variable* value = c_.new_variable();
-        value->name = "value";
-        value->scope = c_.scope_of(simple_);
-        value->type = i;
-        program_.refuse("a pointer to a data member", taking(address_of(c_.member_pointer(simple_, i), value)));
+        // These would have to be converted first, which the language does before it names anything.
         Record* r = new_record(nullptr, Tag::Struct, "R", {});
         Base base;
         base.record = simple_;
-        base.is_virtual = true;
         r->bases = {base};
-        type.conv = CallConv::Default;
-        const QualType member = c_.member_pointer(r, c_.function(type));
-        program_.refuse("a member of a class with virtual bases", taking(address_of(member, nullptr, method(r, FunctionKind::Method, type))));
-        Function* v = method(simple_, FunctionKind::Method, type);
-        v->is_virtual = true;
-        program_.refuse("a virtual member", taking(address_of(c_.member_pointer(simple_, c_.function(type)), nullptr, v)));
+        program_.reject("a member of a base", taking(address_of(c_.member_pointer(r, c_.function(type)), nullptr, method(simple_, FunctionKind::Method, type))));
     }
 
     // Function templates as arguments: the same one twice, and two of the same name, which are not the same component.

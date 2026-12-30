@@ -253,6 +253,8 @@ enum class SpecialKind {
     ThreadInit,              // Itanium: the function that initializes it
     // Of the virtual function `function`. A destructor needs `variant`: Complete or Deleting, VectorDeleting for Microsoft
     Thunk,
+    // Microsoft: what a pointer to the virtual `function` points to. It calls what the vtable has at `offset`
+    VirtualCallThunk,
     // Of the C++ runtime, what a table has in the slot of a function that is pure or deleted. Both end the program.
     PureVirtual,
     DeletedVirtual,
@@ -326,6 +328,7 @@ struct PointerStep {
     Kind kind;
     int64_t offset;
     unsigned size; // of the signed number that is read: AddLoaded, SubStored
+    int field;     // in MemberPointerUse::way: add to `offset` the number that the pointer has in this one of `fields`. Else -1
 };
 typedef std::vector<PointerStep> PointerWay; // empty: the same address
 
@@ -424,6 +427,111 @@ struct VirtualTables {
 };
 // Also for a class that is not C++: describe it as a C++ compiler would see it, and fill its tables from the answer.
 Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record);
+
+// ---- Pointers to members -------------------------------------------------------------------------------------
+//
+// How `int C::*` and `void (C::*)()` are stored, made, compared, converted and used. call_plan() says how one is passed.
+// Two questions of evidence.hpp: member_pointer_layout(), member_pointer_to() and member_pointer_conversion() are answered where a
+// compiler's constants agreed (Question::MemberPointers), member_pointer_use() only where programs ran (MemberPointerUse).
+//
+// Microsoft's form follows from the class and from where the source first needed the size of such a pointer: before the class,
+// inside or after it. Record::member_pointers_needed says so, and nothing here can check it:
+// - Not told of InsideClass, the answers for cl are wrong for a class with virtual functions and with bases that have none and would
+//   all be at offset zero without its new vtable pointer, as an only base is: 16 bytes instead of 8 for functions, and an Offset
+//   that is not there. Every other class has the same form inside and after. Clang refuses these classes, or the form is the same.
+// - Not told of BeforeClass, they are wrong for every class.
+// __single_inheritance and the like choose nothing: cl and Clang refuse one that the
+// class would not have anyway. /vms, /vmm, /vmv and #pragma pointers_to_members(full_generality, ...) with a form behind it
+// can give a class another one, and are not described: the answers are for builds without them.
+
+// One signed number in the pointer. Bytes that no field has are padding: compilers leave anything there.
+struct MemberPointerField {
+    enum Kind {
+        Function,      // The address of the function. Itanium: of a virtual one, where the vtable has it instead, as
+                       // VirtualCall::slot, and 1 more if MemberPointerUse::virtual_field is this field
+        Offset,        // what is added to the address of the object, or after the vbtable to where that led
+        VbptrOffset,   // Microsoft, incomplete class: where the vbtable pointer is in the object
+        VbtableOffset, // Microsoft: where the vbtable has the way to the virtual base with the member. 0: it is in none
+    };
+    Kind kind;
+    unsigned offset, size;
+    int64_t null; // What to store here for a null pointer. The numbers behind the Function of a null one are not fixed: Clang for
+                  // Windows can store -1 as VbtableOffset where this says 0. See member_pointer_use() for how to tell one.
+};
+struct MemberPointerLayout {
+    std::vector<MemberPointerField> fields;
+};
+// `type` is a TypeKind::MemberPointer.
+Result<MemberPointerLayout> member_pointer_layout(const Abi& abi, QualType type);
+
+struct MemberPointerUse {
+    // Itanium, functions: the field whose lowest bit is set if the function is virtual, 0 or 1. Else -1: Microsoft's compilers
+    // point to a small function that calls through the table (SpecialKind::VirtualCallThunk).
+    int virtual_field = -1;
+    PointerWay way;       // from the object to the field, or to the `this` of the function
+    int skip_unless = -1; // Microsoft, incomplete class: if the number in this field is 0, only the last step of `way` is done
+    unsigned shift = 0;   // 1 where the lowest bit of the number that `way` adds is not part of it (Arm, WebAssembly: functions)
+};
+// To use one that is not null, with `n[i]` the number in MemberPointerLayout::fields[i], read as signed, and `object` the address of an object
+// of the class in the type:
+//     p = object
+//     for each step of `way`, or only the last one if skip_unless >= 0 and n[skip_unless] == 0:
+//         do it as PointerStep says; one with `field` f has the offset  offset + (n[f] >> shift)
+//     data:     p is the address of the field
+//     function: p is its `this`, and what to call is
+//               n[0]                                    if virtual_field is -1, or the lowest bit of n[virtual_field] is 0
+//               *(function*)(*(char**)p + n[0] - 1)     if virtual_field is 0: the vtable is that of p, not of `object`
+//               *(function*)(*(char**)p + n[0])         if virtual_field is 1 (Arm, WebAssembly)
+// It gets its arguments as call_plan() says for a member function of that type.
+//
+// Data: null if every field is as its `null` says; two are equal if all fields are.
+// Function: null if n[0] is 0 and, with virtual_field 1, the lowest bit of n[1] is 0 as well; whatever else is in it. Two are
+// equal if both are null, or all fields are equal.
+// cl from 19.43 on and Clang store another null for data members of some classes with virtual functions (-1 and 0): between
+// files of the two a null pointer is not null, and a pointer to what is at 0 cannot be told from one.
+// `type` is a TypeKind::MemberPointer.
+Result<MemberPointerUse> member_pointer_use(const Abi& abi, QualType type);
+
+struct MemberPointerValue {
+    std::vector<int64_t> numbers; // one per field, as they are stored. Function: 0 if the address of a symbol belongs there
+    const Function* function = nullptr; // whose address that is, or for whose call the thunk is
+    // Microsoft, virtual functions. Every file that makes such a pointer writes this function, and the linker keeps one
+    // (COMDAT). It only loads the vtable pointer that `this` points to, and jumps to what the table has at
+    // `thunk.offset`: every register but one that calls destroy (rax, x9...) and the stack stay as they are.
+    // Any function that does the same works, but only one with this symbol is equal to C++'s own pointers.
+    SpecialSymbol thunk;
+};
+// A pointer to a function of the class or of a base of it that member_pointer_conversion() can start from, virtual or not. The
+// types must be the same but for noexcept and the convention. Unsupported if the form of the pointer has no room for the way to
+// that base, which happens with a form that was fixed inside the class: cl's own pointer has a wrong `this` then.
+// Also for cl, only with virtual bases, if the function is in several virtual tables and it is not known which one C++'s pointer names:
+// another would work, but not be equal to it.
+Result<MemberPointerValue> member_pointer_to(const Abi& abi, QualType type, const Function& function);
+// A pointer to what is at `offset` in the class `in`, which is that of `type` or a base of it: a field that is no
+// bit-field. record_layout() has its place; in an unnamed struct or union it is the sum of the two. A field of a base is asked
+// for with the base as `in`; InvalidInput for the place of a virtual base in `in`, which is another one in a derived class.
+Result<MemberPointerValue> member_pointer_to(const Abi& abi, QualType type, const Record& in, uint64_t offset);
+// What the Function field holds the address of. InvalidInput if it holds none.
+Result<std::string> symbol_name(const Abi& abi, const MemberPointerValue& value);
+
+// A null pointer becomes the null pointer of the new type. For any other, take the case with its VbtableOffset (0 if it has
+// no such field), add `add` to Offset, as it is stored, and put the others in their fields. Function stays as it is.
+// A pointer without a case points to a member that the new class does not have, and so does one whose sum is not 0 where the new
+// type has no Offset.
+struct MemberPointerConversion {
+    struct Case {
+        int64_t from_vbtable_offset;
+        int64_t add;
+        int64_t vbptr_offset, vbtable_offset;
+    };
+    std::vector<Case> cases;
+};
+// Both are pointers to data members or both to functions, and one class is a base of the other, which is there once and not
+// virtual or in a virtual one: C++ converts no others (cl does, from a virtual base).
+// If one of the classes has virtual bases, the conversions of the compilers for Windows can be wrong themselves: what cl gives
+// can lead to another field, what Clang gives for a function in a virtual base to another function (docs/verification.md). The
+// answer is what works.
+Result<MemberPointerConversion> member_pointer_conversion(const Abi& abi, QualType from, QualType to);
 
 // ---- Constructors, destructors and arrays -------------------------------------------------------------------
 

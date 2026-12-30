@@ -62,7 +62,8 @@ const std::vector<Confirmed>& confirmed() {
     const std::vector<Question> kCompiled = {Question::Scalars,      Question::Layout,        Question::Names,
                                              Question::SpecialNames, Question::VirtualTables, Question::TypeInfo};
     const std::vector<Question> kLlvm = {Question::LlvmViews}; // in rows of its own: it needs LLVM as well as the compiler
-    const std::vector<Question> kLifetime = {Question::Lifetime};
+    const std::vector<Question> kMemberConstants = {Question::MemberPointers}; // how one is used takes a program
+    const std::vector<Question> kObjects = {Question::Lifetime, Question::MemberPointers, Question::MemberPointerUse};
     static const std::vector<Confirmed> table = {
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kPrograms, kSymbols},
@@ -162,29 +163,53 @@ const std::vector<Confirmed>& confirmed() {
         {"aarch64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kLlvm, kNothing},
         {"x86_64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kLlvm},
         {"x86_64-android", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kLlvm},
-        {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kLifetime, kNothing},
-        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-windows-msvc", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-windows-gnu", Compiler::Gcc, 15, 15, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-windows-gnu", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-linux-gnu", Compiler::Gcc, 5, 6, {11, 14}, kLifetime, kNothing},
-        {"x86_64-linux-gnu", Compiler::Gcc, 7, 9, {11, 14, 17}, kLifetime, kNothing},
-        {"x86_64-linux-gnu", Compiler::Gcc, 10, 10, {11, 14, 17, 20}, kLifetime, kNothing},
-        {"x86_64-linux-gnu", Compiler::Gcc, 11, 16, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-linux-gnu", Compiler::Clang, 7, 9, {11, 14, 17}, kLifetime, kNothing},
-        {"x86_64-linux-gnu", Compiler::Clang, 10, 12, {11, 14, 17, 20}, kLifetime, kNothing},
-        {"x86_64-linux-gnu", Compiler::Clang, 13, 22, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"aarch64-linux-gnu", Compiler::Gcc, 7, 9, {11, 14, 17}, kLifetime, kNothing},
-        {"aarch64-linux-gnu", Compiler::Gcc, 10, 10, {11, 14, 17, 20}, kLifetime, kNothing},
-        {"aarch64-linux-gnu", Compiler::Gcc, 11, 16, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"aarch64-linux-gnu", Compiler::Clang, 11, 12, {11, 14, 17, 20}, kLifetime, kNothing},
-        {"aarch64-linux-gnu", Compiler::Clang, 13, 22, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"aarch64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"aarch64-macos", Compiler::AppleClang, 21, 21, {11, 14, 17, 20, 23}, kLifetime, kNothing},
-        {"x86_64-macos", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kLifetime, kNothing},
+        {"x86_64-windows-msvc", Compiler::Clang, 7, 9, {11, 14, 17}, kNothing, kMemberConstants},
+        {"x86_64-windows-msvc", Compiler::Clang, 10, 12, {11, 14, 17, 20}, kNothing, kMemberConstants},
+        {"x86_64-windows-msvc", Compiler::Clang, 13, 19, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-windows-msvc", Compiler::Clang, 21, 22, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-windows-gnu", Compiler::Clang, 7, 9, {11, 14, 17}, kNothing, kMemberConstants},
+        {"x86_64-windows-gnu", Compiler::Clang, 10, 12, {11, 14, 17, 20}, kNothing, kMemberConstants},
+        {"x86_64-windows-gnu", Compiler::Clang, 13, 19, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-windows-gnu", Compiler::Clang, 21, 22, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-macos", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-macos", Compiler::Clang, 20, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-macos", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-macos", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-macos", Compiler::Clang, 20, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-macos", Compiler::AppleClang, 21, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-android", Compiler::Clang, 20, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-android", Compiler::Clang, 20, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-ios", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-ios", Compiler::Clang, 20, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-ios", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-ios", Compiler::AppleClang, 21, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-windows-msvc", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"aarch64-windows-msvc", Compiler::Clang, 20, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kObjects, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-windows-msvc", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-windows-gnu", Compiler::Gcc, 15, 15, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-windows-gnu", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 5, 6, {11, 14}, kObjects, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 7, 9, {11, 14, 17}, kObjects, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 10, 10, {11, 14, 17, 20}, kObjects, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 11, 16, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 7, 9, {11, 14, 17}, kObjects, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 10, 12, {11, 14, 17, 20}, kObjects, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 13, 22, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"aarch64-linux-gnu", Compiler::Gcc, 7, 9, {11, 14, 17}, kObjects, kNothing},
+        {"aarch64-linux-gnu", Compiler::Gcc, 10, 10, {11, 14, 17, 20}, kObjects, kNothing},
+        {"aarch64-linux-gnu", Compiler::Gcc, 11, 16, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"aarch64-linux-gnu", Compiler::Clang, 11, 12, {11, 14, 17, 20}, kObjects, kNothing},
+        {"aarch64-linux-gnu", Compiler::Clang, 13, 22, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"aarch64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"aarch64-macos", Compiler::AppleClang, 21, 21, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-macos", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kObjects, kNothing},
     };
     return table;
 }
@@ -201,6 +226,8 @@ const char* question_name(Question question) {
     case Question::VirtualTables: return "virtual tables";
     case Question::VirtualCalls: return "calls of virtual functions";
     case Question::TypeInfo: return "type info";
+    case Question::MemberPointers: return "pointers to members";
+    case Question::MemberPointerUse: return "uses of pointers to members";
     }
     return "";
 }

@@ -1,7 +1,6 @@
 # Backlog
 
 ## Working now
-- Member pointers: how one is stored, made, compared, converted and called through
 - Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
@@ -28,6 +27,8 @@ what counts (`linkrule-gen evidence`):
   Clang 22 for Windows and MinGW, whose runs were before `--record` could read them
 - Function calls and calls of virtual functions wherever programs did not run: iOS, Android, Windows on arm64, Clang for macOS,
   Clang for Windows and MinGW other than 20 and 22, Apple's Clang 21 on x64 and 17 on arm64
+- Pointers to members with GCC 13 for MinGW and with Clang 22 for macOS, iOS, Android and Windows on arm64. How one is used, also wherever
+  programs did not run, as for function calls below, and with Clang 22 for Windows and MinGW
 - LLVM views: Windows on arm64
 - C++23 with cl 19.29, C++11 with cl, C++26
 - Whole targets: riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's systems, Clang with musl
@@ -37,8 +38,7 @@ what counts (`linkrule-gen evidence`):
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
-  `auto` parameters), Microsoft anonymous namespaces and 32-bit names, as Microsoft template arguments pointers to
-  data members, to virtual members, to members of classes with virtual bases, vectorcall and
+  `auto` parameters), Microsoft anonymous namespaces and 32-bit names, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
@@ -53,8 +53,7 @@ what counts (`linkrule-gen evidence`):
   contain such a class or something in an anonymous namespace), and in a specialization of a template, or a member of
   one, that is not marked inline (an explicit one has another name, and Function does not say which it is), the construction vtable of a base that is
   also in the class's own name with Apple Clang other than 17, thunks with implied ABI tags of GCC 5 and 6
-- Compiler-made symbols that have no `SpecialKind` yet: guards of cl with `/Zc:threadSafeInit-` (`??_B`), thunks behind
-  pointers to virtual members (`??_9`), constructor closures (`??_F`, `??_O`), string literals (`??_C`), what initializes
+- Compiler-made symbols that have no `SpecialKind` yet: guards of cl with `/Zc:threadSafeInit-` (`??_B`), constructor closures (`??_F`, `??_O`), string literals (`??_C`), what initializes
   and destroys a variable (`??__E`, `??__F`), throw info (`_TI`, `_CT`)
 
 - Virtual tables, declined: with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
@@ -73,6 +72,15 @@ what counts (`linkrule-gen evidence`):
 - Type info, not answered: whether a class has a key function, and so its type info in one file only (`Linking::Shared`)
 - Record layout, declined: with Clang 7 for Windows every class that holds a vector outside an array (docs/verification.md)
 
+- Pointers to members, declined: to a member of an empty base that cl 19.51 and later moved inside its class
+- Pointers to members whose size cl needed inside the class: declined where the pointer has no room for the way to a base (cl's own is
+  wrong there). The headers module has to find such uses and set
+  `Record::member_pointers_needed`; the caller has to know of a use before the class
+- Pointers to members, declined for cl with virtual bases: to a virtual function in several tables where cl's choice is not known (docs/verification.md,
+  "Which table"; the calls themselves work)
+- Pointers to members, declined with Clang 7 to 16 for Windows: conversions over several levels of bases, and with 7 and 8 those of data
+  pointers with several fields, which these compilers get wrong in constants (docs/verification.md)
+
 ## Later
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
 - Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
@@ -85,7 +93,7 @@ what counts (`linkrule-gen evidence`):
   constructor uses
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
-- Compiler flags that change the interface (-mavx on macOS, /Zp, -fpack-struct, -fshort-enums...) as part of Target
+- Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions
 - Exceptions as returned results
 - C API

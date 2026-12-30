@@ -28,6 +28,7 @@ struct NamePiece {
         ConstructionBase, // Itanium: the class behind the offset in the name of a construction vtable
         Function,     // the whole encoding: name and signature
         FunctionName, // Microsoft: the qualified name alone
+        Convention,   // Microsoft: the letter for the calling convention of a function
         FunctionType, // Microsoft: what follows the letter for access and virtual
         Variable,
         VariableName,  // Itanium: as the names of what belongs to a variable have it
@@ -115,6 +116,10 @@ private:
     bool ok_ = true;
     Error error_ = Error();
 };
+
+// Microsoft: the pieces of what a pointer to a virtual member points to (SpecialKind::VirtualCallThunk). Also in the names
+// of templates that have one as an argument.
+std::vector<NamePiece> virtual_call_thunk(const Abi& abi, const Function& function, int64_t slot);
 
 // extern "C", main, and on Windows its relatives: the name in the source is the symbol.
 bool has_plain_name(const AbiFacts& facts, const Function& function);

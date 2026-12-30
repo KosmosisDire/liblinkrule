@@ -33,7 +33,7 @@ arm32, riscv64.
 
 1. [x] Model, facts, harness, built-in types
 2. [x] Record layout · call plans · symbol names
-3. [x] Names of compiler-made symbols · virtual tables · type info · LLVM view · [ ] object lifetime (in review) · member pointers (started)
+3. [x] Names of compiler-made symbols · virtual tables · type info · LLVM view · [ ] object lifetime (in review) · member pointers (in review)
 4. [x] Evidence table that turns unverified answers into errors
 5. [ ] Headers module, wrappers, exceptions as results, standard library types
 6. [ ] C API, real C++ libraries end to end
@@ -61,7 +61,7 @@ Decided on 30 Dec:
 
 ## Member pointers (step 3)
 Decided on 30 Dec:
-- `Record` says which form its member pointers have, if a header chose one (keyword, pragma, use before the definition): it cannot
+- `Record` says where the size of its member pointers was needed first (before, inside or after the class), which decides the form: it cannot
   be seen from the class, and a wrong guess would be silent.
 - Conversion through a virtual base is refused for every compiler. It is not C++, and only cl takes it.
 - Where cl converts wrongly, the answer is the value that works in cl's own code, and the check proves both in one program.

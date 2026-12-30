@@ -1,0 +1,126 @@
+// What the programs share that call member functions of real objects, as text: a log of who was called with which `this`, values
+// and results, and walking a PointerWay.
+#pragma once
+#include <map>
+#include <string>
+
+#include "verify/check.hpp"
+
+namespace verify {
+
+const char* const kObjects = R"LR(
+#include <stdlib.h>
+#include <string.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#define LR_NOINLINE __declspec(noinline)
+#else
+#define LR_NOINLINE __attribute__((noinline))
+#endif
+enum { LrFreed = -1, LrDestroyed = -2, LrDeleted = -3, LrDeletedArray = -4, LrNobody = -5 };
+struct LrEvent { int who; const void* self; };
+struct LrLog { int count; LrEvent events[1000]; };
+static LrLog lr_log;
+static void lr_note(int who, const volatile void* self) {
+    if (lr_log.count < 1000) lr_log.events[lr_log.count] = LrEvent{who, const_cast<const void*>(self)};
+    ++lr_log.count;
+}
+static bool lr_same(const LrLog& a, const LrLog& b) {
+    if (a.count != b.count || a.count > 1000) return false;
+    for (int i = 0; i < a.count; ++i)
+        if (a.events[i].who != b.events[i].who || a.events[i].self != b.events[i].self) return false;
+    return true;
+}
+// The objects that functions return pointers to.
+template <class T> T* lr_result() {
+    alignas(64) static unsigned char at[sizeof(T)];
+    static T* const made = new (LrPlace{at}) T;
+    return made;
+}
+// A class by value, all of whose bytes must arrive and come back, each one higher.
+template <class V> V lr_value() {
+    V v;
+    for (size_t i = 0; i < sizeof v; ++i) reinterpret_cast<unsigned char*>(&v)[i] = static_cast<unsigned char>(i * 7 + 1);
+    return v;
+}
+template <class V> V lr_next(V v) {
+    for (size_t i = 0; i < sizeof v; ++i) ++reinterpret_cast<unsigned char*>(&v)[i];
+    return v;
+}
+template <class V> void* lr_sum(V v) {
+    unsigned long long sum = 1;
+    for (size_t i = 0; i < sizeof v; ++i) sum = sum * 31 + reinterpret_cast<unsigned char*>(&v)[i];
+    return reinterpret_cast<void*>(sum | 1);
+}
+// How a function is called: with nothing, with a number, or with a class by value, which it returns, too. The rest is for a
+// destructor.
+enum LrShape { LrPlain, LrNumber, LrValue, LrDestroy, LrDelete, LrDeleteArray };
+// Microsoft's member functions get the place of the result behind `this`; everywhere else it is as for other functions.
+#ifdef _MSC_VER
+template <class V> void* lr_said(void* function, void* self) {
+    V v;
+    reinterpret_cast<V* (*)(void*, V*, V)>(function)(self, &v, lr_value<V>());
+    return lr_sum(v);
+}
+#else
+template <class V> void* lr_said(void* function, void* self) { return lr_sum(reinterpret_cast<V (*)(void*, V)>(function)(self, lr_value<V>())); }
+#endif
+LR_NOINLINE static void* lr_call(LrShape shape, void* function, void* self, void* (*said)(void*, void*)) {
+    if (shape == LrValue) return said(function, self);
+    if (shape == LrNumber) return reinterpret_cast<void* (*)(void*, int)>(function)(self, 7);
+    return reinterpret_cast<void* (*)(void*)>(function)(self);
+}
+
+struct LrStep { int kind; long long offset; int size, field; }; // PointerStep; 3 ends a way
+extern const LrStep lr_steps[];
+// `fields` are the numbers of a pointer to member, for steps that name one.
+LR_NOINLINE static void* lr_walk(void* from, int way, const long long* fields = nullptr) {
+    char* p = static_cast<char*>(from);
+    for (const LrStep* s = lr_steps + way; s->kind != 3; ++s) {
+        char* at = p;
+        const long long offset = s->offset + (s->field >= 0 ? fields[s->field] : 0);
+        if (s->kind == 1) memcpy(&at, p, sizeof at);
+        if (s->kind == 0) { p += offset; continue; }
+        long long wide = 0;
+        int narrow = 0;
+        if (s->size == 8) memcpy(&wide, at + offset, 8);
+        else memcpy(&narrow, at + offset, 4), wide = narrow;
+        p += s->kind == 1 ? wide : -wide;
+    }
+    return p;
+}
+)LR";
+
+// The body of a function that writes down who was called, and returns something that lr_result() or lr_next() makes.
+inline std::string noting_body(int id, const linkrule::Function& f) {
+    const linkrule::QualType result = f.type->result;
+    std::string returns;
+    if (f.kind != linkrule::FunctionKind::Destructor && result.type->kind == linkrule::TypeKind::Pointer)
+        returns = "return lr_result<" + spell(result.type->element) + ">(); ";
+    if (result.type->kind == linkrule::TypeKind::Record) returns = "return lr_next(p0); ";
+    return "{ lr_note(" + std::to_string(id) + ", this); " + returns + "}";
+}
+
+// The ways of a program, each written once.
+class Ways {
+public:
+    // Where it starts in lr_steps.
+    int add(const linkrule::PointerWay& way) {
+        std::string rows;
+        for (const linkrule::PointerStep& s : way)
+            rows += "{" + std::to_string(static_cast<int>(s.kind)) + ", " + std::to_string(s.offset) + ", " + std::to_string(s.size) + ", " + std::to_string(s.field) + "}, ";
+        const auto known = known_.insert(std::make_pair(rows, steps_));
+        if (known.second) {
+            text_ += "    " + rows + "{3, 0, 0, -1},\n";
+            steps_ += static_cast<int>(way.size()) + 1;
+        }
+        return known.first->second;
+    }
+    std::string table() const { return "const LrStep lr_steps[] = {\n" + text_ + "    {3, 0, 0, -1}};\n"; }
+
+private:
+    std::map<std::string, int> known_;
+    std::string text_;
+    int steps_ = 0;
+};
+
+} // namespace verify
