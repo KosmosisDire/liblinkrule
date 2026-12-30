@@ -992,6 +992,23 @@ def containers(only, every):
         return list(pool.map(start, wanted))
 
 
+def find_mingw():
+    """Makes the first g++ that compiles for x64 the first in this process's PATH, from where it also needs its own DLLs. A 32-bit one is
+    often before it, or it is only in CLion. The answer is what Clang must be told to use that one, too."""
+    if gnu_version(["g++"], Here(), "x86_64"):
+        return []
+    path = os.environ["PATH"]
+    clion = glob.glob(os.path.join(os.environ.get("ProgramFiles", ""), "JetBrains", "CLion*", "bin", "mingw", "bin"))
+    for folder in [*path.split(os.pathsep), *sorted(clion, reverse=True)]:
+        if folder and os.path.isfile(os.path.join(folder, "g++.exe")):
+            os.environ["PATH"] = folder + os.pathsep + path
+            if gnu_version(["g++"], Here(), "x86_64"):
+                print(f"MinGW for x64: {folder}", file=sys.stderr)
+                return [f"--sysroot={os.path.dirname(folder)}"]
+    os.environ["PATH"] = path
+    return []
+
+
 def discover(only="", every=False):
     """The toolchains found, and the names of those missing. `only` and `every` limit what is started in Docker."""
     found, missing, asked = [], [], []
@@ -1030,6 +1047,7 @@ def discover(only="", every=False):
             asked.append(pool.submit(ask, name, *args, numbered=numbered, **kw))
 
     if WINDOWS:
+        sysroot = find_mingw()
         msvc = msvc_toolchains()
         missing += [f"windows-x64-msvc-{version} (vcvarsall fails)" for _, version, env in msvc if not env]
         msvc = [m for m in msvc if m[2]]
@@ -1042,7 +1060,7 @@ def discover(only="", every=False):
             env=msvc[-1][2] if msvc else None)
         add("windows-x64-mingw", "x86_64-windows-gnu", "gcc", ["g++"], extra=["-static", "-Wa,-mbig-obj"])
         # Clang finds the headers and libraries by the g++ in the PATH. That libstdc++ needs threads, which only GCC adds unasked.
-        add("windows-x64-mingw-clang", "x86_64-windows-gnu", "clang", ["clang++", "--target=x86_64-w64-mingw32"],
+        add("windows-x64-mingw-clang", "x86_64-windows-gnu", "clang", ["clang++", "--target=x86_64-w64-mingw32", *sysroot],
             extra=["-static", "-pthread"], tried=True)
         add("linux-x64-gcc", "x86_64-linux-gnu", "gcc", ["g++"], place=Wsl("Ubuntu-22.04"))
     else:

@@ -697,8 +697,9 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   standard unless `--std` names others. It never downloads: an image that is not here is listed as missing.
 - `run.py --all-versions` uses every standard of every image of `verify/images.json`: GCC from 5 and Clang from 7, for x64 and arm64, and
   downloads what is not here, about 45 GB in all. Narrow it with `--only docker-linux-x64-gcc`, `--check` and `--std`.
-- Clang with MinGW's headers and libraries is a toolchain of its own (`windows-x64-mingw-clang`), if there is a `g++` in the
-  path that Clang finds them through. It is only listed when a small program of it builds and runs.
+- Clang with MinGW's headers and libraries is a toolchain of its own (`windows-x64-mingw-clang`), if there is a `g++` that
+  Clang finds them through. It is only listed when a small program of it builds and runs. `run.py` takes the first `g++` in the path
+  that makes programs for x64, else the one CLion brings, and says which when it is not the first.
 - Each Clang image for x64 is asked about Windows, too, in every check that needs no running program: for MinGW
   (`docker-linux-x64-clang-N-for-mingw`) and for Microsoft's ABI (`...-for-windows`). For MinGW, bit-fields follow
   System V up to version 10, and Microsoft's rule from 11 on. What differs for Microsoft's ABI, by version:
