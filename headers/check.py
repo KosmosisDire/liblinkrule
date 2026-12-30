@@ -394,7 +394,7 @@ def read(tool, row, mistake=None):
 def wrong_with(row, answer, said):
     """Why this row fails, or nothing."""
     if row.refused:
-        return [] if answer is None and row.refused in said else [f"it has to be refused, and the message to name {row.refused}: {'it was read' if answer else said[-300:]}"]
+        return [] if (row.refused in said if answer is None else any(row.refused in e for e in answer["errors"])) else [f"it has to be refused, and the message to name {row.refused}: {'it was read' if answer else said[-300:]}"]
     library = row.reasons is None or "#include" in row.code  # or a few lines of ours
     if answer is None:
         return [f"no answer: {said[-600:]}"]
@@ -564,7 +564,7 @@ def link_with_a_dll(tool, version):
 def self_test(tool, wanted):
     """Every mistake is made in the small headers, and the comparison with Clang has to notice it by a difference: neither a crash nor what
     is known to be wrong without the mistake counts. The real compilers are asked with the mistake as well; there what they refuse, and
-    take without it, counts too. One that could be made nowhere is "not here" where no row is Microsoft's or none is GCC's: some things only one of them has."""
+    take without it, counts too. One is "not here" only if every row says that its ABI does not ask for such a thing; one that found nothing to change is missed."""
     mistakes = re.findall(r'^\s*\{"(\w+)", \[', (ROOT / "headers" / "check.cpp").read_text(), re.M)
     failed = by_real = 0
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -574,11 +574,11 @@ def self_test(tool, wanted):
                 print(f"FAILED without a mistake: {row.name}: {p[:300]}")
         jobs = {(m, row.name): pool.submit(read, tool, row, m) for m in mistakes for row in wanted}
         for at, mistake in enumerate(mistakes):
-            clang, real, times = {}, {}, 0
+            clang, real, here = {}, {}, False
             for row in wanted:
                 answer, said = jobs[mistake, row.name].result()
+                here |= f"not for this ABI: {mistake}" not in (said or "")
                 made = re.search(r"(\d+) times", said or "")
-                times += int(made[1]) if made else 1  # without an answer nothing says that it was not made
                 if not (made and int(made[1]) and answer):
                     continue
                 name = row.name.split(", ")[-1] + (" C" if row.std == "c" else "")
@@ -587,11 +587,10 @@ def self_test(tool, wanted):
                 sample = answer.get("sample")
                 kinds = [k for k in ASKED if sample[k]["refused"] or sample[k]["equal"] < sample[k]["asked"]] if sample else []
                 real.update({name: kinds} if kinds else {})
-            elsewhere = not times and not {"msvc", "gcc"} <= {row.compiler for row in wanted}
             say = lambda who: "; ".join(f"{name}: {', '.join(kinds)}" for name, kinds in who.items()) or "nothing"  # noqa: E731
-            print(f"{'noticed' if clang else 'not here' if elsewhere else 'MISSED ':8} {mistake:32} beside Clang by {say(clang)}\n{'':41} by the compiler itself: {say(real)}", flush=True)
+            print(f"{'noticed' if clang else 'not here' if not here else 'MISSED ':8} {mistake:32} beside Clang by {say(clang)}\n{'':41} by the compiler itself: {say(real)}", flush=True)
             print(json.dumps({"done": at + 1, "total": len(mistakes)}), flush=True)
-            failed += not clang and not elsewhere
+            failed += here and not clang
             by_real += bool(real)
     print(f"{len(mistakes)} mistakes, {failed} problems; the real compilers notice {by_real} of them, too")
     return failed

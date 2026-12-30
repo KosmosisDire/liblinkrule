@@ -1,6 +1,8 @@
 // What Clang understood, said again with model.hpp. Nothing here knows a rule of the binary interface: what matters to one and has no
 // place in the model is a reason, never left out.
 #include <algorithm>
+#include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -60,10 +62,17 @@ std::vector<std::string> abi_tags(const clang::Decl& d) {
 }
 
 // What is said for an attribute that attributes.hpp does not list.
-Error unknown(const clang::Attr& a) { return unsupported(std::string("the attribute ") + a.getSpelling()); }
+bool stands_for_skipped(const clang::Attr& a) {
+    const auto* const text = clang::dyn_cast<clang::AnnotateAttr>(&a);
+    return text && text->getAnnotation().starts_with(kSkipped);
+}
+Error unknown(const clang::Attr& a) {
+    const std::string name = stands_for_skipped(a) ? clang::cast<clang::AnnotateAttr>(a).getAnnotation().drop_front(std::strlen(kSkipped)).str() : a.getSpelling();
+    return unsupported("the attribute " + name);
+}
 const clang::Attr* unknown_attribute(const clang::Decl& d) {
     for (const clang::Attr* a : d.attrs())
-        if (!is_read(a->getKind()) && !is_harmless(a->getKind())) return a;
+        if ((!is_read(a->getKind()) && !is_harmless(a->getKind())) || stands_for_skipped(*a)) return a;
     return nullptr;
 }
 
@@ -75,7 +84,11 @@ public:
         : context_(context), said_(said), out_(out), sema_(out.sema), ast_(out.sema.Context) {}
 
     void all() {
-        if (microsoft() && !by_clang()) FromAligned(*this).TraverseDecl(ast_.getTranslationUnitDecl());
+        if (microsoft() && !by_clang()) {
+            AnyAligned any;
+            any.TraverseDecl(ast_.getTranslationUnitDecl());
+            if (any.found) AlignedArguments(*this).TraverseDecl(ast_.getTranslationUnitDecl());
+        }
         // What the headers declare first. Saying it can make Clang fill in more templates, which come behind it.
         size_t said = 0;
         for (may_complete_ = true;; may_complete_ = false) {
@@ -112,7 +125,7 @@ private:
     std::map<const clang::Decl*, const Scope*> namespaces_, function_scopes_;
     std::map<const clang::Type*, const Record*> dependent_; // Box<T> in the signature of a template
     std::vector<std::pair<Record*, const clang::ClassTemplateDecl*>> friend_templates_;
-    std::set<const clang::Decl*> made_from_aligned_;
+    std::set<const clang::Type*> aligned_arguments_; // see AlignedArguments
     std::set<const clang::Decl*> seen_;
     std::set<const clang::Decl*> walked_; // what was looked into this time: a friend can lead back to where it is declared
     std::vector<std::pair<Declaration::Kind, const clang::NamedDecl*>> found_; // everything to say, in order
@@ -455,6 +468,10 @@ private:
             return c;
         }
         c.record->scope = *scope;
+        if (d.hasAttr<clang::InternalLinkageAttr>()) { // which is in the names of its members and tables, and of what has it as an argument
+            cannot(unsupported("a class with internal_linkage"));
+            return c;
+        }
         if (only_an_alias(d)) {
             cannot(unsupported(kOnlyAnAlias));
             return c;
@@ -862,7 +879,7 @@ private:
         if (def.hasAttr<clang::AlignMac68kAttr>()) return unsupported("#pragma options align=mac68k");
         for (const clang::RecordDecl* one : {&def, clang::cast<clang::RecordDecl>(def.getMostRecentDecl())})
             if (const clang::Attr* a = unknown_attribute(*one)) return unknown(*a);
-        if (made_from_aligned_.count(def.getCanonicalDecl())) return unsupported("a class of a template with an aligned typedef as an argument, whose alignment cl keeps");
+        if (has_aligned_argument(def)) return unsupported("a class of a template with an aligned typedef as an argument, whose alignment cl keeps");
         if (def.hasFlexibleArrayMember() && def.field_empty()) return unsupported("an array without a size alone in a class");
         if (!by_clang() && packed_inside(def)) return unsupported("#pragma pack between the braces of a class, which each compiler takes in another way");
         if (microsoft() && !by_clang())
@@ -1120,6 +1137,7 @@ private:
             }
             if (!fits) return fits;
             if (!*fits) return unsupported("two default constructors or destructors that are not written the same way");
+            if (m->isVirtual() && m->hasAttr<clang::InternalLinkageAttr>()) return unsupported("a virtual function with internal_linkage, which its tables name");
             if (made || (clang::isa<clang::CXXDestructorDecl>(m) && !m->isVirtual())) continue;
             const Result<const Function*> f = function_of(*m);
             if (f) {
@@ -1168,22 +1186,89 @@ private:
         return tag && tag->isFirstDecl() && !tag->isThisDeclarationADefinition() ? tag : nullptr;
     }
 
-    // Finds Box<A> where A is a typedef with an alignment. Clang makes the same class from the type alone; cl keeps the alignment, and
-    // Box<int> is then what was made first.
-    class FromAligned : public clang::RecursiveASTVisitor<FromAligned> {
+    // cl keeps the alignment of a typedef that is an argument of a template: Box<A> has it, and Box<int> is then what was made first. It
+    // goes on into other templates (`template <class T> struct Two { Box<T> a, b; };`), comes out of A* and A(), out of the default of a
+    // parameter and out of what a call deduces. Clang makes the same classes from the types alone. So what is remembered is the type under
+    // the typedef, and every class of a template with that type in its arguments is declined.
+    struct AnyAligned : clang::RecursiveASTVisitor<AnyAligned> {
+        bool found = false;
+        bool VisitTypedefNameDecl(clang::TypedefNameDecl* d) { return found |= d->hasAttr<clang::AlignedAttr>(), !found; }
+    };
+    class AlignedArguments : public clang::RecursiveASTVisitor<AlignedArguments> {
+        typedef clang::RecursiveASTVisitor<AlignedArguments> Everything;
+
     public:
-        explicit FromAligned(Reader& reader) : reader_(reader) {}
+        explicit AlignedArguments(Reader& reader) : reader_(reader) {}
+        bool shouldVisitTemplateInstantiations() const { return true; }
+        bool TraverseTemplateArgumentLoc(const clang::TemplateArgumentLoc& a) {
+            add(a.getArgument());
+            return Everything::TraverseTemplateArgumentLoc(a);
+        }
         bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* t) {
-            if (t->isDependentType()) return true;
-            for (const clang::TemplateArgument& a : t->template_arguments())
-                if (a.getKind() == clang::TemplateArgument::Type && reader_.typedef_align(a.getAsType()).outermost)
-                    if (const clang::CXXRecordDecl* c = t->getAsCXXRecordDecl()) reader_.made_from_aligned_.insert(c->getCanonicalDecl());
+            for (const clang::TemplateArgument& a : t->template_arguments()) add(a);
+            return true;
+        }
+        bool VisitTemplateTypeParmDecl(clang::TemplateTypeParmDecl* p) {
+            if (p->hasDefaultArgument()) add(default_of(*p));
+            return true;
+        }
+        bool VisitCallExpr(clang::CallExpr* e) {
+            const clang::FunctionDecl* const f = e->getDirectCallee();
+            if (!f || f->getPrimaryTemplate())
+                for (const clang::Expr* a : e->arguments()) add(a->getType());
+            return true;
+        }
+        bool VisitCXXConstructExpr(clang::CXXConstructExpr* e) {
+            if (clang::isa<clang::ClassTemplateSpecializationDecl>(e->getConstructor()->getParent()) || e->getConstructor()->getPrimaryTemplate())
+                for (const clang::Expr* a : e->arguments()) add(a->getType());
             return true;
         }
 
     private:
         Reader& reader_;
+
+        void add(const clang::TemplateArgument& a) { reader_.each_type(a, [this](clang::QualType t) { see(t); }); }
+        void add(clang::QualType t) { reader_.each_type(t, [this](clang::QualType part) { see(part); }); }
+        void see(clang::QualType t) {
+            const auto* const named = clang::dyn_cast<clang::TypedefType>(t.getTypePtr());
+            if (named && named->getDecl()->hasAttr<clang::AlignedAttr>()) reader_.aligned_arguments_.insert(plain(t));
+        }
     };
+    static const clang::Type* plain(clang::QualType t) { return t.getCanonicalType().getTypePtr(); }
+    bool has_aligned_argument(const clang::RecordDecl& def) const {
+        if (aligned_arguments_.empty()) return false;
+        bool found = false;
+        const std::function<void(clang::QualType)> see = [&](clang::QualType t) { found |= aligned_arguments_.count(plain(t)) != 0; };
+        for (const clang::DeclContext* in = &def; !found && in && in->isRecord(); in = in->getParent())
+            if (const auto* made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(in))
+                for (const clang::TemplateArgument& a : made->getTemplateArgs().asArray()) each_type(a, see);
+        return found;
+    }
+    // A type and all that it is written with: what typedefs stand for, what is pointed to, parameters, arguments of templates.
+    void each_type(const clang::TemplateArgument& a, const std::function<void(clang::QualType)>& see) const {
+        if (a.getKind() == clang::TemplateArgument::Type) each_type(a.getAsType(), see);
+        if (a.getKind() == clang::TemplateArgument::Pack)
+            for (const clang::TemplateArgument& one : a.pack_elements()) each_type(one, see);
+    }
+    void each_type(clang::QualType t, const std::function<void(clang::QualType)>& see) const {
+        if (t.isNull()) return;
+        for (;;) {
+            see(t);
+            if (const auto* s = clang::dyn_cast<clang::TemplateSpecializationType>(t.getTypePtr()))
+                for (const clang::TemplateArgument& a : s->template_arguments()) each_type(a, see);
+            const clang::QualType next = clang::QualType(t.getTypePtr(), 0).getSingleStepDesugaredType(ast_);
+            if (next.getTypePtr() == t.getTypePtr()) break;
+            t = next;
+        }
+        each_type(t->getPointeeType(), see);
+        if (const auto* array = clang::dyn_cast<clang::ArrayType>(t.getTypePtr())) each_type(array->getElementType(), see);
+        if (const auto* f = clang::dyn_cast<clang::FunctionType>(t.getTypePtr())) each_type(f->getReturnType(), see);
+        if (const auto* f = clang::dyn_cast<clang::FunctionProtoType>(t.getTypePtr()))
+            for (clang::QualType p : f->param_types()) each_type(p, see);
+        const auto* made = t.isCanonical() ? clang::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl()) : nullptr;
+        if (made)
+            for (const clang::TemplateArgument& a : made->getTemplateArgs().asArray()) each_type(a, see);
+    }
 
     // Microsoft's `struct X abstract`, with no function that says so.
     static bool abstract_by_word(const clang::CXXRecordDecl& def) {

@@ -8,11 +8,12 @@ BOTH = (MICROSOFT, GNU)
 EVERY = (MICROSOFT, GNU, CLANG)
 
 # places: where it is read, each by the compiler of that place. reasons: what has to be declined at a place; anything else has to be right.
-# With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason.
+# With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason, or it is among its errors.
 # target, version: others than those of the place, more: words for linkrule-headers-check; with any of them only Clang is asked.
 # called: functions in the code of which the core has to say how they are called. needs: a processor or a compiler; only read where the place has it.
 Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called needs", defaults=(17, {}, (), None, None, (), None, (), None))
 
+KEPT = "a class of a template with an aligned typedef as an argument, whose alignment cl keeps"
 ASSIGNS = "a virtual assignment operator that is overridden by one that nobody wrote"
 # Fields with every kind of typedef that has an alignment.
 def aligned(typedef, own, kinds):
@@ -87,6 +88,19 @@ ODD = [
     Odd("aligned typedefs of aligned typedefs", MICROSOFT, "typedef __declspec(align(32)) int A; typedef __declspec(align(8)) A B; typedef B C; struct S { char c; B b; }; struct T { char c; C b; };", reasons={MICROSOFT: ("typedefs of typedefs with alignments", "a typedef with an alignment of its own")}),
     Odd("aligned typedefs behind decltype", MICROSOFT, "typedef __declspec(align(8)) int A; extern A a; struct S { char c; decltype(a) x; };", reasons={MICROSOFT: ("a typedef with an alignment behind decltype", "a typedef with an alignment of its own")}),
     Odd("aligned typedefs in a template", MICROSOFT, "typedef __declspec(align(32)) int A; template <class T> struct Has { T t; }; struct S { Has<A> h; }; struct U { Has<int> *p; }; struct V { Has<char> h; };", reasons={MICROSOFT: ("a class of a template with an aligned typedef", "a typedef with an alignment of its own")}),
+    Odd("internal_linkage", (GNU, CLANG), "struct __attribute__((internal_linkage)) A { virtual void f(); struct N { virtual void n(); }; }; template <class T> struct Box { virtual void b(); }; struct HasBox { Box<A> *p; }; struct HasA { A a; }; struct Own { virtual void f() __attribute__((internal_linkage)); virtual void g(); }; struct Fine { int i; };",
+        reasons=dict.fromkeys((GNU, CLANG), ("a class with internal_linkage", "a virtual function with internal_linkage"))),
+    Odd("aligned arguments of templates", MICROSOFT, "typedef __declspec(align(16)) int A; template <class T> struct X { char c; T x; }; " + "".join(f"struct S{i} {{ {t} x; }}; " for i, t in enumerate(["X<A>", "X<int>", "X<char>"])), reasons={MICROSOFT: (KEPT, "a typedef with an alignment of its own")}),
+    *(Odd(f"aligned arguments of templates, {how}", MICROSOFT, "typedef __declspec(align(16)) int A; template <class T> struct X { char c; T x; }; " + code + " struct S { X<int> x; }; struct Fine { X<char> x; };", reasons={MICROSOFT: (KEPT, "a typedef with an alignment of its own")})
+      for how, code in (("by another template", "template <class T> struct Y { X<T> x; }; struct R { Y<A> y; };"), ("made at once", "template struct X<A>;"), ("by a default", "template <class T = A> struct D { char c; T x; }; struct R { D<> d; };"),
+                        ("by a second default", "template <class T, class U = A> struct D { T t; U u; }; struct R { D<char> d; };"), ("by the default of an alias", "template <class T = A> using L = X<T>; struct R { L<> d; };"),
+                        ("by a member", "template <class T> struct M { typedef __declspec(align(16)) T type; }; template <class T> struct W { X<typename M<T>::type> x; }; struct R { W<int> w; };"),
+                        ("behind a pointer", "template <class T> struct P; template <class T> struct P<T*> { char c; T x; }; struct R { P<A*> p; };"), ("behind a function", "template <class T> struct P; template <class T> struct P<T()> { char c; T x; }; struct R { P<A()> p; };"),
+                        ("by a call", "template <class T> X<T> make(T); extern A v; struct R { decltype(make(v)) m; };"))),
+    Odd("an attribute that only GCC knows", GNU, 'struct __attribute__((scalar_storage_order("big-endian"))) S { unsigned int x; }; struct H { struct S s; }; struct T { int i; } __attribute__((__packed__, __scalar_storage_order__("big-endian"))); struct F { int i; };', "c", reasons={GNU: ("the attribute scalar_storage_order",)}, flags=("-w",)),
+    Odd("an attribute that nobody has looked at", GNU, "struct [[gnu::deprecated, gnu::brand_new(1, 2)]] S { int i; };", refused="Clang skips the attribute 'gnu::brand_new'", flags=("-w",)),
+    Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",)),
+    Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; return a[[i] { return i; }()]; }", flags=("-Wall",)),
     Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),
     Odd("__restrict in a type", EVERY, "struct S; void f(void (S::*)() __restrict); void g(void (S::*)() const __restrict);", reasons={p: ("a type of a member function, or a template of one, with __restrict",) if p == MICROSOFT else ("a type of a member function with __restrict",) for p in BOTH}),
     Odd("a class that only using names", EVERY, "using X = struct { int a; }; void f(X*); using E = enum { e }; void g(E); typedef struct { int a; } Y; void h(Y*); struct O { using I = struct { int b; }; void m(I*); };", reasons={GNU: ("a class or enumeration that only `using` names",)}),

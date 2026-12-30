@@ -26,6 +26,9 @@ struct Pragmas {
 
 // On a class that stands for a type which Clang does not have: nothing that mentions it can be said.
 const char* const kOnlyGccHasIt = "linkrule: only GCC has this type";
+// In front of the name of an attribute of GCC that Clang does not know and that changes what is in a class: parse.cpp puts an annotation in
+// its place.
+const char* const kSkipped = "linkrule: Clang skips ";
 
 struct Parsed {
     clang::Sema& sema;

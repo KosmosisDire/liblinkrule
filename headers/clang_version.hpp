@@ -2,6 +2,7 @@
 #pragma once
 #include <clang/AST/Attr.h>
 #include <clang/AST/Decl.h>
+#include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Mangle.h>
 #include <clang/AST/VTableBuilder.h>
 #include <clang/Basic/Version.h>
@@ -42,6 +43,15 @@ inline void mangle_thunk(clang::MangleContext& mangler, clang::GlobalDecl d, con
 #else
     if (dtor) mangler.mangleCXXDtorThunk(dtor, d.getDtorType(), thunk.This, out);
     else mangler.mangleThunk(clang::cast<clang::CXXMethodDecl>(d.getDecl()), thunk, out);
+#endif
+}
+
+// `A` of `template <class T = A>`.
+inline clang::QualType default_of(const clang::TemplateTypeParmDecl& p) {
+#if CLANG_VERSION_MAJOR >= 20
+    return p.getDefaultArgument().getArgument().getAsType();
+#else
+    return p.getDefaultArgument();
 #endif
 }
 

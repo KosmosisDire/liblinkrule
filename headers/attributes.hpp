@@ -3,6 +3,7 @@
 #pragma once
 #include "clang_version.hpp"
 #include <clang/AST/Attr.h>
+#include <llvm/ADT/StringSet.h>
 
 namespace linkrule {
 
@@ -22,6 +23,7 @@ inline bool is_read(clang::attr::Kind kind) {
     case clang::attr::EmptyBases:
     case clang::attr::EnableIf:
     case clang::attr::Final:
+    case clang::attr::InternalLinkage:
     case clang::attr::LayoutVersion:
     case clang::attr::MSInheritance:
     case clang::attr::MSStruct:
@@ -215,7 +217,6 @@ inline bool is_harmless(clang::attr::Kind kind) {
     case clang::attr::IFunc:
     case clang::attr::InitPriority:
     case clang::attr::InitSeg:
-    case clang::attr::InternalLinkage:
     case clang::attr::LTOVisibilityPublic:
     case clang::attr::MSNoVTable:
     case clang::attr::Naked:
@@ -275,6 +276,19 @@ inline bool is_harmless(clang::attr::Kind kind) {
     case clang::attr::SwiftVersionedRemoval: return true;
     default: return is_harmless_and_new(kind);
     }
+}
+
+// Attributes of cl and GCC that Clang does not know and skips, without `__` around them, and that do not matter for linking. Any other name is
+// an error of the whole request (parse.cpp): nothing in Clang's tree says where it stood.
+inline bool is_harmless_when_skipped(llvm::StringRef name) {
+    static const llvm::StringSet<> names = {
+        // GCC: what the optimizer and warnings are told.
+        "access", "copy", "designated_init", "externally_visible", "fd_arg", "fd_arg_read", "fd_arg_write", "hot", "no_reorder", "noclone", "noipa",
+        "nonstring", "null_terminated_string_arg", "optimize", "stack_protect", "tainted_args", "warn_if_not_aligned",
+        // cl.
+        "deprecated", "noalias", "safebuffers", "spectre",
+    };
+    return names.contains(name);
 }
 
 } // namespace linkrule

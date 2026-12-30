@@ -16,7 +16,13 @@ using namespace linkrule;
 
 namespace {
 
-// `microsoft`: the ABI that is asked. What only that one asks for is no mistake elsewhere, and is not made there.
+// Mistakes in what only one ABI asks for: no mistake with the other, and not made there. check.py reads which. Any other mistake has to be
+// possible in the small headers of every place.
+const std::set<std::string> only_microsoft = {"lost_alignment_that_is_natural", "lost_earlier_names", "lost_vtordisps", "lost_empty_bases",
+                                              "other_member_pointers", "lost_restrict", "lost_dll_import"};
+const std::set<std::string> only_itanium = {"lost_record_tags", "lost_asm_label"};
+
+// `microsoft`: the ABI that is asked.
 bool plant(const std::string& mistake, Context& context, const Parsed& parsed, bool microsoft) {
     std::set<Record*> records;
     std::set<Function*> functions;
@@ -63,7 +69,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
              return any;
          }},
         {"lost_alignment_that_is_natural", [&](Record& r) {
-             return microsoft && r.pack && each_field(r, [](Field& f) { return f.align == 4 && f.type.type->kind == TypeKind::Int && (f.align = 0, true); });
+             return r.pack && each_field(r, [](Field& f) { return f.align == 4 && f.type.type->kind == TypeKind::Int && (f.align = 0, true); });
          }},
         {"lost_bit_width", [](Record& r) {
              bool any = false;
@@ -92,9 +98,9 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
              return any;
          }},
         {"lost_friends", [](Record& r) { return !r.friends.empty() && (r.friends.clear(), true); }},
-        {"lost_earlier_names", [&](Record& r) { return microsoft && !r.earlier_names.empty() && (r.earlier_names.clear(), true); }},
-        {"lost_vtordisps", [&](Record& r) { return microsoft && r.vtordisps != Vtordisps::Default && (r.vtordisps = Vtordisps::Default, true); }},
-        {"lost_empty_bases", [&](Record& r) { return microsoft && r.empty_bases && (r.empty_bases = false, true); }},
+        {"lost_earlier_names", [&](Record& r) { return !r.earlier_names.empty() && (r.earlier_names.clear(), true); }},
+        {"lost_vtordisps", [&](Record& r) { return r.vtordisps != Vtordisps::Default && (r.vtordisps = Vtordisps::Default, true); }},
+        {"lost_empty_bases", [&](Record& r) { return r.empty_bases && (r.empty_bases = false, true); }},
         {"lost_final_of_a_class", [](Record& r) { return r.is_final && (r.is_final = false, true); }},
         {"lost_initializer", [&](Record& r) { return each_field(r, [](Field& f) { return f.has_initializer && (f.has_initializer = false, true); }); }},
         {"lost_default_constructor", [](Record& r) { return r.default_ctor != Special::Implicit && (r.default_ctor = Special::Implicit, true); }},
@@ -122,7 +128,6 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
              return at.size() > 1 && (std::swap(r.methods[at.front()], r.methods[at.back()]), true);
          }},
         {"other_member_pointers", [&](Record& r) { // see member_pointer_fields()
-             if (!microsoft) return false;
              const bool before = r.member_pointers_needed == MemberPointersNeeded::BeforeClass;
              r.member_pointers_needed = before ? MemberPointersNeeded::AfterClass : MemberPointersNeeded::BeforeClass;
              return true;
@@ -141,7 +146,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
              return true;
          }},
         {"lost_restrict", [&](Function& f) {
-             if (!microsoft || !(f.type->this_quals & QualRestrict)) return false;
+             if (!(f.type->this_quals & QualRestrict)) return false;
              const_cast<FunctionType*>(f.type)->this_quals &= ~unsigned(QualRestrict);
              return true;
          }},
@@ -196,6 +201,10 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
              return const_cast<Variable&>(*d.model->variable).no_thread_wrapper = false, true;
          }},
     };
+    if ((microsoft ? only_itanium : only_microsoft).count(mistake)) {
+        std::cerr << "not for this ABI: " << mistake << "\n";
+        return true;
+    }
     unsigned made = 0;
     if (in_declarations.count(mistake))
         for (const Declaration& d : parsed.declarations) made += in_declarations.at(mistake)(const_cast<Declaration&>(d));
