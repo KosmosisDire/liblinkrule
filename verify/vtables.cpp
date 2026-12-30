@@ -137,6 +137,9 @@ namespace {
 // through each base; then the object gets tables made from the library's answer, whose functions write down the same, and
 // C++ calls those.
 const char* const kRunner = R"(
+#ifdef _MSC_VER
+#include <excpt.h>
+#endif
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
