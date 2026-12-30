@@ -285,7 +285,7 @@ inline bool is_harmless_when_skipped(llvm::StringRef name) {
         "access", "copy", "designated_init", "externally_visible", "fd_arg", "fd_arg_read", "fd_arg_write", "hot", "no_reorder", "noclone", "noipa",
         "nonstring", "null_terminated_string_arg", "optimize", "stack_protect", "tainted_args", "warn_if_not_aligned",
         // cl.
-        "deprecated", "noalias", "no_unique_address" /* cl ignores it, only its own [[msvc::no_unique_address]] counts */, "safebuffers", "spectre",
+        "deprecated", "no_init_all" /* locals are not filled with zeros: CONTEXT in winnt.h */, "noalias", "no_unique_address" /* cl ignores it, only its own [[msvc::no_unique_address]] counts */, "safebuffers", "spectre",
     };
     return names.contains(name);
 }
