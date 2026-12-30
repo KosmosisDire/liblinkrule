@@ -398,6 +398,8 @@ private:
     }
 
     void function_type(const FunctionType& f) {
+        if (f.this_quals & QualRestrict && !abi_.facts.restrict_in_function_types)
+            fail(unsupported("a type of a member function with __restrict: GCC writes the word in some names and not in others"));
         quals(f.this_quals);
         // A vendor qualifier (5.1.5.1), which GCC and Clang write for the conventions of the other system.
         const bool ms = f.conv == CallConv::Win64;
@@ -445,7 +447,7 @@ private:
         const bool nested = is_nested(f.scope);
         if (nested) out_ += "N";
         if (member) {
-            quals(f.type->this_quals);
+            quals(f.type->this_quals & ~unsigned(QualRestrict)); // which nobody writes for the function itself
             ref_qual(f.type->ref_qual);
         }
         if (f.is_template) {

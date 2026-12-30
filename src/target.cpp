@@ -339,6 +339,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.longest_name = clang_before(12) ? 4096 : 4095;
     f.convs_in_names = !clang_before(8) && !(t.compiler == Compiler::Gcc && t.compiler_major < 6);
     f.win64_is_default_conv = windows && t.arch == Arch::X86_64;
+    f.restrict_in_function_types = t.compiler == Compiler::Clang || t.compiler == Compiler::AppleClang;
     f.windows_entry_points = windows;
     f.thread_locals_emulated = t.os == OS::Android || (windows && gcc); // Android before API 29, GCC as it is often built
     f.intel_vectors_in_names = x86;

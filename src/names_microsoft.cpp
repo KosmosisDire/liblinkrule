@@ -134,6 +134,7 @@ public:
             const bool member = base.function->this_quals || base.function->ref_qual != RefQual::None;
             if (where == Mangle) out_ += "6";
             else out_ += member ? "$$A8@@" : "$$A6";
+            restricted(*base.function, false);
             return signature(*base.function, member);
         }
         const bool pointer = base.kind == TypeKind::Pointer || base.kind == TypeKind::MemberPointer;
@@ -205,6 +206,7 @@ public:
     void type_of(const Function& f, StructorVariant variant) {
         if (!f.type) return fail(invalid("a function has no type"));
         const bool has_this = f.scope && f.scope->kind == ScopeKind::Record && f.kind != FunctionKind::StaticMethod;
+        restricted(*f.type, !f.is_template);
         if (f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor) {
             this_quals(*f.type);
             convention(f.type->conv);
@@ -387,6 +389,7 @@ private:
             if (function) {
                 out_ += own_quals & QualRestrict ? "I8" : "8";
                 name(*t.member_of);
+                restricted(*t.element.type->function, false);
                 return signature(*t.element.type->function, true);
             }
             out_ += marks + "QRST"[cv(t.element.quals)];
@@ -457,6 +460,11 @@ private:
             return;
         case CallConv::SysV64: fail(unsupported("sysv_abi in a Microsoft name")); return;
         }
+    }
+    // cl writes the I of a member function, but not always in a type, and for a template only if the explicit instantiation has the word.
+    void restricted(const FunctionType& f, bool is_function) {
+        if (f.this_quals & QualRestrict && !is_function && !abi_.facts.restrict_in_function_types)
+            fail(unsupported("a type of a member function, or a template of one, with __restrict: cl writes the word in some names and not in others"));
     }
     void this_quals(const FunctionType& f) {
         out_ += "E";

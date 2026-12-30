@@ -160,6 +160,7 @@ CHECKS = {
                          "anonymous_names_marked"], ITANIUM),
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "windows_entry_points": "",
+        "restrict_in_function_types": " (apple)?clang ",
         "operators_name_their_thunks": MICROSOFT,
         "member_pointers_fixed_in_class": "msvc msvc ",
         "member_pointers_ask_offsets": "msvc msvc ", # breaking it for Clang only makes the library refuse more
