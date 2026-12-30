@@ -461,7 +461,7 @@ private:
         case CallConv::SysV64: fail(unsupported("sysv_abi in a Microsoft name")); return;
         }
     }
-    // cl writes the I of a member function, but not always in a type or for a template.
+    // cl writes the I of a member function, but not always in a type, and for a template only if the explicit instantiation has the word.
     void restricted(const FunctionType& f, bool is_function) {
         if (f.this_quals & QualRestrict && !is_function && !abi_.facts.restrict_in_function_types)
             fail(unsupported("a type of a member function, or a template of one, with __restrict: cl writes the word in some names and not in others"));

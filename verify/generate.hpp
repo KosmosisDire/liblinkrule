@@ -105,6 +105,8 @@ public:
     // Every pair of fields from a short list under packed and #pragma pack, and every one of them above a base; bit-fields wider
     // than their type, and field initializers, above which a class is plain data only for some compilers.
     void every_small_packing();
+    // Fields and bases, packed or not, that cannot be where they should: an empty class there would meet another of its type.
+    void every_moved_part();
     // Every order of up to four fields of which some are empty and [[no_unique_address]]; shorter ones with a base, too.
     void every_small_overlap();
     // [[no_unique_address]] on every kind of type, most of them no classes: alone, between others, twice, beside empty classes and
@@ -145,6 +147,8 @@ public:
     void every_earlier_name();
     // The operator== that a virtual defaulted <=> brings, among other functions, below a base and beside a virtual destructor.
     void every_implicit_equality();
+    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round.
+    void every_restricted_override();
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
     void every_small_inheritance();

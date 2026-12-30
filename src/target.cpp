@@ -288,7 +288,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.empty_base_stays_inside = msvc > 1950;
     f.overlapping_class_fields_have_size = f.cxx_abi == CxxAbi::Microsoft && t.compiler != Compiler::Msvc;
     f.overlapping_arrays_are_nothing = gcc && t.compiler_major < 10;
-    f.empty_fields_stand_aside = gcc;
+    f.empty_fields_stand_aside = f.moved_parts_ignore_packing = gcc;
     f.overlapping_fields_span_virtual_bases = !gcc                    ? SpannedBases::NotEmpty
                                               : t.compiler_major < 12 ? SpannedBases::All
                                                                       : SpannedBases::OfTheirSize;

@@ -410,6 +410,7 @@ Program check_records(const Request& request) {
     generator.every_assigned_value();
     generator.every_small_bitfield();
     generator.every_small_packing();
+    generator.every_moved_part();
     generator.every_small_hierarchy();
     generator.every_vtordisp_pragma();
     generator.every_small_overlap();

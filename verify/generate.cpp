@@ -1283,6 +1283,41 @@ void Generator::every_small_hierarchy() {
         }
 }
 
+void Generator::every_moved_part() {
+    const bool msvc = abi_.target.compiler == Compiler::Msvc; // has no packed
+    const auto make = [&](std::initializer_list<const Record*> bases, std::initializer_list<QualType> fields) {
+        Record* r = start(Tag::Struct);
+        for (const Record* b : bases) add_base(*r, b, false);
+        for (QualType type : fields) add_field(*r, type);
+        finish(r);
+        return static_cast<const Record*>(r);
+    };
+    const QualType character = context_.scalar(TypeKind::Char);
+    const Record *empty = make({}, {}), *other = make({empty}, {}), *third = make({empty}, {});
+    const Record *front = make({other}, {character}), *numbers = make({}, {character, character, character});
+    const Record* const parts[] = {make({empty}, {character}), make({empty}, {context_.scalar(TypeKind::Short), character}),
+                                   make({empty}, {context_.scalar(TypeKind::Int)}), make({empty}, {context_.scalar(TypeKind::Double)}),
+                                   third};
+    // What is in front: the empty class at 0, that and a byte, three bytes and the empty class behind them.
+    const std::vector<std::vector<const Record*>> fronts = {{other}, {front}, {numbers, other}};
+    for (const Record* part : parts)
+        for (const std::vector<const Record*>& bases : fronts)
+            for (unsigned pack = 0; pack < 5; ++pack) // #pragma pack(1), (2), (4) and packed
+                for (int shape = 0; shape < 6; ++shape) { // a field, one with alignas, an array, behind a byte, a base, a virtual one
+                    if (msvc && pack == 4) continue;
+                    Record* r = start(Tag::Struct);
+                    r->packed = pack == 4;
+                    r->pack = pack && pack < 4 ? 1u << (pack - 1) : 0;
+                    for (const Record* b : bases) add_base(*r, b, false);
+                    if (shape >= 4) add_base(*r, part, shape == 5);
+                    if (shape == 3) add_field(*r, character);
+                    if (shape < 4) add_field(*r, shape == 2 ? context_.array(context_.record(part), 2) : context_.record(part));
+                    if (shape == 1) r->fields.back().align = 8;
+                    add_field(*r, character);
+                    finish(r);
+                }
+}
+
 void Generator::every_small_packing() {
     const bool msvc = abi_.target.compiler == Compiler::Msvc; // has no packed
     const bool wide = abi_.facts.cxx_abi == CxxAbi::Itanium && abi_.facts.bitfields != BitFields::MicrosoftByClang;
@@ -2828,6 +2863,26 @@ void Generator::every_implicit_equality() {
                 add_virtual(*below, 2);
                 finish(below);
             }
+}
+
+// `__restrict` behind a function says nothing about what it overrides: one with it and one without it, both ways round.
+void Generator::every_restricted_override() {
+    with_tables_ = true;
+    const auto restricted = [&](Record& r, unsigned name) {
+        Function* const f = add_virtual(r, name);
+        FunctionType type = *f->type;
+        type.this_quals |= QualRestrict;
+        f->type = context_.function(type)->function;
+    };
+    Record *const r = start(Tag::Struct), *const below = start(Tag::Struct);
+    restricted(*r, 0);
+    add_virtual(*r, 2);
+    add_field(*r, context_.scalar(TypeKind::Int));
+    if (!finish(r)) return;
+    add_base(*below, r, false);
+    restricted(*below, 2);
+    add_virtual(*below, 0);
+    finish(below);
 }
 
 void Generator::every_small_table() {

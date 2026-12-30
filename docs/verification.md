@@ -300,6 +300,33 @@ their thunks come from `virtual_tables`, those of base descriptors from `type_in
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`; only a failed row keeps its files.
 
+**`__restrict` behind a member function.** `void r() __restrict;` has the word in its name with cl and Clang for Windows (`?r@S@@QEIAAXXZ`, the `I`)
+and never with the Itanium ABI (`_ZN1S1rEv`). It does not matter for overriding: a function without it overrides one with it, and the other way
+round. In the type of a member function Clang writes it everywhere. cl and GCC do in some names and not in others, so the library declines
+those types for both, and for cl also templates of such functions (`restrict_in_function_types`). Asked of cl 19.43, GCC 11 and Clang 20:
+
+```cpp
+struct S { void r() __restrict; template <class T> void t(T) __restrict {} };
+typedef void (S::*P)() __restrict;
+typedef void F() __restrict;
+template <class T> struct X {};
+template <class T> void deduced(T) {}
+template <class T> void written(T) {}
+template <class T> void member(T S::*) {}
+```
+
+| | cl | GCC | Clang for Linux |
+|---|---|---|---|
+| `void pointer(P)` | no: `?pointer@@YAXP8S@@EAAXXZ@Z` | no: `_Z7pointerM1SFvvE` | `_Z7pointerM1SrFvvE` |
+| `void argument(X<P>)` | no: `?argument@@YAXU?$X@P8S@@EAAXXZ@@@Z` | no: `_Z8argument1XIM1SFvvEE` | `_Z8argument1XIM1SrFvvEE` |
+| `void bare(X<F>)` | yes: `?bare@@YAXU?$X@$$A8@@EIAAXXZ@@@Z` | yes: `_Z4bare1XIrFvvEE` | `_Z4bare1XIrFvvEE` |
+| `written<P>(&S::r)` | no: `??$written@P8S@@EAAXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z7writtenIM1SFvvEEvT_` | `_Z7writtenIM1SrFvvEEvT_` |
+| `deduced(&S::r)` | yes: `??$deduced@P8S@@EIAAXXZ@@YAXP8S@@EIAAXXZ@Z` | no: `_Z7deducedIM1SFvvEEvT_` | `_Z7deducedIM1SrFvvEEvT_` |
+| `member(&S::r)` | no: `??$member@$$A6AXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z6memberIFvvEEvM1ST_` | `_Z6memberIrFvvEEvM1ST_` |
+
+A template of a member function has the word for cl as well (`??$t@H@S@@QEIAAXH@Z`), but cl also takes an explicit instantiation that forgets
+it, `template void S::t<int>(int);`, and then the name is `??$t@H@S@@QEAAXH@Z`. Clang refuses that one. GCC and Clang for Linux have `_ZN1S1tIiEEvT_`.
+
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
 (`write` with `before_returns` in `src/names_itanium.cpp`; a name that is the same both ways is answered):
@@ -804,8 +831,8 @@ typedef that lowers it, and `Box<A>` with such a typedef (cl keeps the alignment
 does link it, under a name that the model does not have: a reason there.
 `using X = struct {...};` has no name for GCC that others can link with.
 
-`void f() __restrict;`: cl and Clang for Windows write it into the name of the function; Itanium names never do. In types of member functions
-only Clang does it everywhere, so the core declines those for cl and GCC, and for cl also templates of member functions.
+`void f() __restrict;`: the reader takes the word over as it is written. In which names it stands, and what the core declines, is said above under
+"`__restrict` behind a member function".
 
 Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
 - `__declspec(novtable)`: constructors do not set the table.
@@ -962,6 +989,18 @@ for Clang on Windows (`deleted_templates_are_ctors`) and where GCC counts defaul
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
 type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions
 also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((aligned))`, which the model does not have.
+
+**Two empty classes in a packed class** (`moved_parts_ignore_packing`). Where a field or base would bring an empty class to the address of
+another of its type, it moves on. GCC goes on by the alignment that the type has without packing, Clang by the one it has in this
+class. Ours was Clang's for both until `records` with seed 3 met it in GCC 15; GCC 11 agrees, and `every_moved_part()` makes them now.
+
+```cpp
+struct E {};
+struct I : E { int i; };
+#pragma pack(push, 1)
+struct N : E { I f; };                                    // E is at 0, so f cannot be: at 4 with GCC, at 1 with Clang
+#pragma pack(pop)
+```
 
 **A bug of GCC with virtual bases.** With `-O2`, GCC 13 to 16 (11 with `-O3`) stores two vtable pointers at once in a constructor, with an instruction for
 memory aligned to 16, because the virtual base it stores them in has that alignment as a class of its own. Inside another class it does not: there

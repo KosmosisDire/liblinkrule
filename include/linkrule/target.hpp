@@ -311,6 +311,9 @@ struct AbiFacts {
                                          // of size zero as a [[no_unique_address]] field
     bool overlapping_arrays_are_nothing; // GCC 9: a class with only arrays of empty objects as such fields is empty as well
     bool empty_fields_stand_aside;       // GCC: an empty one is placed like a base, apart from the other fields
+    // A field or base that cannot be where it should, because an empty class there would meet another of its type, moves on by
+    // the alignment that its type has without packing (GCC), or by the one it has in this class.
+    bool moved_parts_ignore_packing;
     bool overlapping_fields_end_at_bits; // GCC: what follows such a field starts right after its last bit-field, which one
                                          // wider than its type ends as if it had the width of the type
     SpannedBases overlapping_fields_span_virtual_bases; // what follows such a field starts after these virtual bases

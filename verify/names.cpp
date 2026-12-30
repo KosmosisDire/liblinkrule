@@ -760,14 +760,12 @@ private:
             const bool is_static = chance(25);
             FunctionType type = function_type(2, !is_static);
             type.conv = CallConv::Default;
-            type.this_quals &= ~unsigned(QualRestrict);
+            const bool restricted = !is_static && chance(15);
+            type.this_quals = (type.this_quals & ~unsigned(QualRestrict)) | (restricted ? unsigned(QualRestrict) : 0u);
             Function* f = method(r, is_static ? FunctionKind::StaticMethod : FunctionKind::Method, type);
             f->access = access();
             f->abi_tags = some_tags();
-            // A template of one is made by an explicit instantiation, which Clang does not take with the word.
-            const bool restricted = !is_static && chance(15);
-            if (restricted) const_cast<FunctionType*>(f->type)->this_quals |= QualRestrict;
-            else if (chance(25)) make_template(f, !is_static);
+            if (!(restricted && msvc_) && chance(25)) make_template(f, !is_static); // the library declines a template of one for cl
             else f->is_virtual = !is_static && can_be_virtual && chance(25);
             if (f->type->conv != CallConv::Default) continue;
             methods.push_back(f);

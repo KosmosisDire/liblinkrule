@@ -128,7 +128,7 @@ CHECKS = {
         "packs_wide_bitfields": "linux-gnu gcc",
         "const_members_move_by_code": GCC + "|" + CLANG,
         **dict.fromkeys(["deleted_copies_by_address", "unwritten_copies_count_as_usable",
-                         "unnamed_bitfields_need_initializer", "empty_fields_stand_aside",
+                         "unnamed_bitfields_need_initializer", "empty_fields_stand_aside", "moved_parts_ignore_packing",
                          "max_alignas", "unpackable_field_ends_packed", "overlapping_fields_span_virtual_bases",
                          "overlapping_fields_end_at_bits"], GCC),
         # On Windows it could only show in packed classes that are declined there.
