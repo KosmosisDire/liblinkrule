@@ -2580,6 +2580,10 @@ void Generator::every_vtordisp() {
         const Record* passes = derive({{two, false}, {derive({}, false, {0}), true}}, constructor, {});
         derive({{derive({{passes, true}}, constructor, {0}), true}}, true, {1});
     }
+    // cl keeps the vtordisp in the thunk of the first, as a base has it with an older override, and forgets it in the second.
+    const Record *base = derive({}, false, {0, 1}), *older = derive({{base, true}}, false, {0}), *has = derive({{older, true}}, true, {1});
+    derive({{base, true}, {derive({{older, true}}, false, {0}), false}, {has, false}}, false, {});
+    derive({{base, true}, {older, true}, {has, false}}, false, {});
     // cl calls w() of the last one by the wrong slot: one of the table of `other`, where a function was added.
     const Record* added = derive({{derive({{one, true}, {other, false}}, true, {0, 5}), false}}, false, {2});
     derive({{added, true}}, false, {5}, 3);

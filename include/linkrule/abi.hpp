@@ -298,7 +298,7 @@ struct SpecialSymbol {
     // Clang has it for every slot that a class got because of its result, also where this is the type of `function` itself.
     QualType adjusted_result;
     int64_t vtordisp_offset = 0; // from `this`: -4, or 0 for a thunk without vtordisp
-    bool name_unknown = false;   // with vtordisp: cl may leave out a part of it, so that symbol_name() is Unsupported
+    bool unknown = false;        // cl may leave out parts of this one, and which is not known: symbol_name() is Unsupported
     // Thunk with vtordisp, BaseDescriptor
     int64_t vbptr_offset = -1;  // of the vbptr in the class; for a thunk how far it is in front of `this`. -1 for none
     int64_t vbtable_offset = 0; // of the entry for the base in the vbtable
@@ -364,11 +364,13 @@ struct VtableEntry {
     StructorVariant variant = StructorVariant::Complete;
     // Function: from the `this` of a call through this slot to the one that `function` wants, and from its result to the
     // one that the caller wants (a null pointer stays null). If either has a step, the entry is a thunk that does it.
+    // It is a thunk, too, if `symbol.unknown`: then `this_way` is empty because it is not known what cl does there while the
+    // object is constructed. All else in the entry is right, and virtual_call() does not depend on it.
     PointerWay this_way, result_way;
     SpecialSymbol symbol; // of the thunk, type info, Pure or Deleted
 };
 // What the entry holds the address of. InvalidInput for a number and for Zero. Unsupported for a thunk whose name is not known
-// (SpecialSymbol::name_unknown): the rest of the entry and of the table is right, and a thunk that goes its `this_way` can stand there.
+// (SpecialSymbol::unknown).
 Result<std::string> symbol_name(const Abi& abi, const VtableEntry& entry);
 
 struct Vtable {

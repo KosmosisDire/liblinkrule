@@ -325,7 +325,7 @@ private:
         // Clang names it like that even where nothing is converted in the end.
         converts &= c_.facts().covariant_slots_repeat || !same_type(f.type->result, o.function->type->result);
         if (converts) e.symbol.adjusted_result = f.type->result;
-        if (converts || !e.this_way.empty()) {
+        if (converts || !e.this_way.empty() || e.symbol.unknown) {
             e.symbol.function = o.function;
             if (o.function->kind == FunctionKind::Destructor) e.variant = StructorVariant::VectorDeleting;
             e.symbol.variant = e.variant;
@@ -358,25 +358,28 @@ private:
         // Within one virtual base nothing moves.
         const bool may_move = around_ && base != around_ && layout.vtordisps.count(&all_.record(around_));
         const Moves known = may_move ? moves(o, extra) : Moves::NoVtordisp;
+        if (known == Moves::Unknown) {
+            // cl looks for the class among the virtual bases by name, so it can take the other copy.
+            const auto copy = all_.virtuals.find(&all_.record(o.node));
+            if (copy != all_.virtuals.end() && copy->second != o.node)
+                c_.fail(unsupported("a function of a class that is a virtual base and another base, too: which one cl passes as `this` is not known"));
+            e.symbol.unknown = true;
+            return;
+        }
         if (known != Moves::NoVtordisp) {
             const int64_t vtordisp = all_.offsets[around_] - at_ - 4;
             e.symbol.vtordisp_offset = vtordisp;
-            e.symbol.name_unknown = known == Moves::Unknown;
-            // cl looks for the class among the virtual bases by name, so it can take the other copy.
-            const auto copy = all_.virtuals.find(&all_.record(o.node));
-            if (e.symbol.name_unknown && copy != all_.virtuals.end() && copy->second != o.node)
-                c_.fail(unsupported("a function of a class that is a virtual base and another base, too: which one cl passes as `this` is not known"));
             e.this_way.push_back(PointerStep{PointerStep::SubStored, vtordisp, 4, -1});
             // The function may be in another virtual base, whose place only the object knows.
             if (base && known != Moves::NotOverVbtable) {
                 // Clang goes on as if the function's class were the virtual base, and so passes a wrong `this`.
-                if (known == Moves::All && all_.offsets[base] != all_.offsets[o.node])
+                if (all_.offsets[base] != all_.offsets[o.node])
                     c_.fail(unsupported("a thunk to a function in a base of a virtual base, which Clang gets wrong"));
                 e.symbol.vbptr_offset = at_ - layout.vbptr_offset;
                 e.symbol.vbtable_offset = vbtable_offset(c_, all_.record(0), &all_.record(base));
                 append(e.this_way, -e.symbol.vbptr_offset);
                 e.this_way.push_back(add_loaded(e.symbol.vbtable_offset, static_cast<unsigned>(kVbTableEntry)));
-                offset = wanted - all_.offsets[base];
+                offset = wanted - all_.offsets[o.node];
             }
         }
         append(e.this_way, offset);

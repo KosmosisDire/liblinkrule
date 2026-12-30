@@ -365,37 +365,28 @@ struct C : B { R1* w(); virtual void last(); };  // `last` is the third function
 
 **What cl leaves out of a thunk.** While a base with a vtordisp is under construction, only the object knows how far it is from the
 function's class. So a thunk has to take the vtordisp off (`$4` in its name) and, to get to another virtual base, go through the
-vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, and no rule that we tried says for all classes when. So the library
-names such a thunk only in three cases (`moves()` in `src/vtables_microsoft.cpp`, `vtordisp_thunks_are_partial`):
+vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, which is a bug: the function can get a wrong `this` from a constructor.
+The library says what cl does in three cases (`moves()` in `src/vtables_microsoft.cpp`, `vtordisp_thunks_are_partial`):
 
 - The class itself overrides the function: as Clang.
 - A base that is not virtual overrides it, and on each step from the class to that base one base alone leads to the table: as Clang, but where
   that base is inside another virtual base cl writes the constant distance that it has in this class, and does not go through the vbtable.
 - The slot is one that the class adds for its own converted result, as `clone()` does: without the vtordisp.
 
-For any other the entry says `name_unknown`, and `symbol_name()` is `Unsupported`. The table still has the entry, with the function and the
-whole way to its `this`: the slot, calls, the layout and the vtordisps do not depend on it. `tables` looks there whether the compiler has a thunk
-of that function, whatever it adjusts, and counts it as not answered. Only if the function's class is a virtual base and another base, too, which
-C++ calls ambiguous, the tables are declined: cl looks for the class by name, so its `this` can be the other one, in a call as well.
-
-These are bugs of cl: the function gets a wrong `this` if a constructor lets it be called while the two bases are not as far apart as in
-the complete object. Seen in a program with both versions, where Clang 20 is right:
+Everything else is `SpecialSymbol::unknown`, because cl does it now this way, now that, and each rule that fitted all classes seen met one that it did not fit:
 
 ```cpp
-struct A { virtual void f(); virtual void g(); int i; }; struct P { virtual void p(); char c[40]; };
-struct L : virtual A { void f(); int l; };
-struct T : virtual A, virtual L { T() { ((A*)this)->f(); } void g(); int t; };  // ?f@L@@W..., no vtordisp
-struct U : virtual A, virtual P, virtual T { U(); };                            // L::f gets a wrong `this` in T()
-
-struct B { virtual void h(); int i; }; struct C { virtual void h(); int i; };
-struct M : virtual B, C { M(); void h(); };
-struct N : virtual M { void h(); int n; };                      // N::h, from M::h, from C::h: C is no virtual base
-struct X : virtual N { X() { ((B*)this)->h(); } ~X(); int x; }; // ?h@N@@$4..., no vbtable
-struct Y : virtual B, virtual P, virtual X { Y(); };            // N::h gets a wrong `this` in X()
+struct A { virtual int f(); virtual int g(); }; struct B : virtual A { int f(); }; struct C : virtual B { int f(); };
+struct D : virtual B { D() {} int g(); };
+struct X : virtual A, C, D {};          // f: ?f@C@@$4..., with the vtordisp
+struct Z : virtual A, virtual B, D {};  // f: ?f@B@@W..., without
 ```
 
-`tables` finds this, no program of `vtables` does: it calls functions of complete objects, where every vtordisp is 0 and all ways
-lead to the same place. The shapes above are in `every_vtordisp()`, and `random_vtordisps()` makes families of them.
+Such an entry has its function and slot, but no name and no way to `this`; calls, the layout and the vtordisps do not depend on it. `tables` looks there
+whether the compiler has a thunk of that function, whatever it adjusts, and counts it as not answered. The programs use the thunk that does all
+(`whole_tables`), as they look at finished objects, where all ways lead to the same place. If the function's class is a virtual base and another base, too, which
+C++ calls ambiguous, the tables are declined: cl looks for the class by name, so its `this` can be the other one, in a call as well.
+These shapes are in `every_vtordisp()`, and `random_vtordisps()` makes families of them.
 
 **Bugs of Clang for Windows, not rules.** Behind a pure or deleted function that would need a thunk, Clang (20) leaves out the
 thunks of the functions after it as well. That table is only in use while the class is being constructed. The library gives the

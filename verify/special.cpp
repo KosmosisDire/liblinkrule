@@ -199,7 +199,8 @@ private:
     // What the library says belongs to the tables of a class: their own names, and those of the thunks in them.
     void tables(const Record* r, bool internal) {
         objects_of(c_.record(r));
-        const Result<VirtualTables> tables = virtual_tables(abi_, *r);
+        // Which thunk cl makes is for the tables check. The classes here have one that does all, and this is how that is written.
+        const Result<VirtualTables> tables = whole_tables(abi_, *r);
         if (!tables) return must(tables.error());
         for (const Vtable& t : tables->vtables) table(t);
         for (const VbTable& t : tables->vbtables) must(name(t.symbol));
@@ -215,17 +216,14 @@ private:
         for (const VtableEntry& e : t.entries) {
             if (e.kind == VtableEntry::TypeInfo) must(symbol_name(abi_, e));
             if (e.kind != VtableEntry::Function || !e.symbol.function) continue;
-            // Which thunk cl makes is for the tables check. Here it is one that does all, and this is how that is written.
-            SpecialSymbol whole = e.symbol;
-            whole.name_unknown = false;
-            must(name(whole));
+            must(symbol_name(abi_, e));
             if (e.result_way.empty()) continue;
             // Compilers do not agree on which others they make: one that adjusts only the result, or only `this`.
-            SpecialSymbol s = whole;
+            SpecialSymbol s = e.symbol;
             if (!itanium_ && (s.offset || s.vtordisp_offset)) {
                 s.adjusted_result = QualType();
                 may(name(s));
-                s = whole;
+                s = e.symbol;
             }
             s.offset = s.vcall_offset = s.vtordisp_offset = 0;
             s.vbptr_offset = -1;

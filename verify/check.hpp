@@ -26,6 +26,9 @@ struct Request {
     bool asks(size_t question) const { return question % parts == part; }
 };
 
+// The tables, and where the library does not know a thunk of cl the one that does all, as Clang's: right in a finished object.
+linkrule::Result<linkrule::VirtualTables> whole_tables(const linkrule::Abi& abi, const linkrule::Record& record);
+
 struct Program {
     std::string source;
     std::string assembly;     // for a compiler without inline assembly: a second file, for its assembler

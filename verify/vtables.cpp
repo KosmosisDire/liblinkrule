@@ -35,6 +35,23 @@ bool has_broken_tables(const Abi& abi, const Record& r) {
     return false;
 }
 
+Result<VirtualTables> whole_tables(const Abi& abi, const Record& record) {
+    Result<VirtualTables> tables = virtual_tables(abi, record);
+    if (!tables) return tables;
+    Abi all = abi;
+    all.facts.vtordisp_thunks_are_partial = false;
+    Result<VirtualTables> whole = tables;
+    for (size_t t = 0; t < tables->vtables.size(); ++t)
+        for (size_t e = 0; e < tables->vtables[t].entries.size(); ++e) {
+            VtableEntry& entry = tables->vtables[t].entries[e];
+            if (!entry.symbol.unknown) continue;
+            if (!whole || whole->vtables[t].entries[e].symbol.unknown) whole = virtual_tables(all, record);
+            if (!whole) return whole;
+            entry = whole->vtables[t].entries[e];
+        }
+    return tables;
+}
+
 namespace {
 void generate(Generator& generator, const Request& request) {
     generator.every_small_table();
@@ -99,7 +116,8 @@ private:
     // The start of the name, which every thunk of the function has, and a star for the rest.
     std::string thunk_of(const VtableEntry& e) const {
         SpecialSymbol some = e.symbol;
-        some.name_unknown = false;
+        some.unknown = false;
+        some.vtordisp_offset = -4; // any
         const std::string plain = name(symbol_name(abi_, *e.function, e.variant)), thunk = name(symbol_name(abi_, some));
         const size_t length = std::min(plain.size(), thunk.size());
         return plain.substr(0, static_cast<size_t>(std::mismatch(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(length), thunk.begin()).first - plain.begin())) + "*";
@@ -116,7 +134,7 @@ private:
                 stopped |= abi_.facts.cxx_abi == CxxAbi::Microsoft && abi_.target.compiler == Compiler::Clang &&
                            (e.kind == VtableEntry::Pure || e.kind == VtableEntry::Deleted);
                 if (stopped && e.symbol.function) value = "?";
-                if (e.symbol.name_unknown) {
+                if (e.symbol.unknown) {
                     value = thunk_of(e);
                     program_.unsupported += counts_;
                 }
@@ -535,7 +553,7 @@ public:
     }
 
     void add(const Record& r) {
-        const Result<VirtualTables> tables = virtual_tables(abi_, r);
+        const Result<VirtualTables> tables = whole_tables(abi_, r);
         const Result<RecordLayout> layout = record_layout(real_, r);
         if (!tables || !layout) {
             ++program_.unsupported;
