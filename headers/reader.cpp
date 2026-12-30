@@ -945,7 +945,8 @@ private:
     // One that is written as a copy or a move of the class.
     Result<bool> add_copy(Record& r, const clang::CXXRecordDecl& of, const clang::CXXMethodDecl& m) {
         const bool made = clang::isa<clang::CXXConstructorDecl>(m);
-        if (m.isVolatile() && !m.isDeleted()) return unsupported("an assignment that is itself volatile");
+        if ((m.isVolatile() || m.isConst()) && !m.isDeleted()) return unsupported("an assignment that is itself const or volatile");
+        if (m.getRefQualifier() == clang::RQ_RValue) return unsupported("an assignment that only temporaries have, `operator=(...) &&`");
         CopyFunction f;
         if (!takes(of, m.getParamDecl(0)->getType(), f.takes)) return unsupported("a copy or a move that takes a volatile T&&");
         f.written = written(m);
@@ -1011,12 +1012,29 @@ private:
             }
     }
 
+    // Copies or moves of one kind that `requires` rules out, all of them: nobody can use one, and there is no implicit one either.
+    static bool copies_ruled_out(const clang::CXXRecordDecl& def) {
+        bool there[4] = {}, left[4] = {};
+        for (const clang::CXXMethodDecl* m : def.methods()) {
+            const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
+            const int kind = made ? (made->isCopyConstructor() ? 0 : made->isMoveConstructor() ? 1 : -1)
+                                  : m->isCopyAssignmentOperator() ? 2 : m->isMoveAssignmentOperator() ? 3 : -1;
+            if (kind < 0) continue;
+            there[kind] = true;
+            left[kind] |= !m->isIneligibleOrNotSelected();
+        }
+        for (int kind = 0; kind < 4; ++kind)
+            if (there[kind] && !left[kind]) return true;
+        return false;
+    }
+
     Result<bool> fill_cxx(Record& r, const clang::CXXRecordDecl& def) {
         if (const auto* a = def.getAttr<clang::MSVtorDispAttr>()) {
             const clang::MSVtorDispMode mode = a->getVtorDispMode();
             r.vtordisps = mode == clang::MSVtorDispMode::Never ? Vtordisps::None : mode == clang::MSVtorDispMode::ForVFTable ? Vtordisps::All : Vtordisps::Needed;
         }
         if (forced_member_pointers(def)) return unsupported("a class whose pointers to members have a form that a pragma or keyword chose");
+        if (copies_ruled_out(def)) return unsupported("a class whose copies or moves `requires` rules out");
         if (abstract_by_word(def)) return unsupported("`abstract` behind the name of a class");
         for (const clang::CXXBaseSpecifier& b : def.bases()) {
             const clang::CXXRecordDecl* const of = b.getType()->getAsCXXRecordDecl();

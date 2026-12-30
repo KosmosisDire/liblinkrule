@@ -776,7 +776,7 @@ With a reason, also for everything that has it by value: variable templates; tem
 depends on others, in a function's pattern; template arguments that are alias templates, class values, floating-point numbers or wider
 than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; an assignment that is itself
-`volatile`, unless it is deleted;
+`const` or `volatile`, unless it is deleted, or that only temporaries have (`operator=(...) &&`); a constructor from `volatile T&&`; a class whose copies or moves `requires` rules out;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
 `_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
 `_Float64x`, which are types of their own for GCC from version 13 on; `regparm`; outside of Windows, a type
