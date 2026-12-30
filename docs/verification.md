@@ -821,7 +821,8 @@ struct FV { V v; };                            // cl 1, Clang 0, GCC 1
   from a temporary. A deleted copy by value, or a deleted move from `const T&&`, needs code for it, any other deleted one does not
   (`unusual_copies_need_code`).
 - For Clang before 15 and for Apple's, 21 included, only a copy from `const T&` can do without code (`other_copies_need_code`; CWG 2171,
-  `-fclang-abi-compat=14`): `struct R { R(const R&) = delete; R(R&) = default; int i; };` is passed by address there, and in registers since.
+  `-fclang-abi-compat=14`): `struct R { R(const R&) = delete; R(R&) = default; int i; };` is passed by address there, and in registers since. Apple's
+  also counts a copy that is deleted because nothing takes a volatile part, `struct { Plain volatile p; }`: by address.
 - cl asks the same as Clang, but leaves out what is deleted.
 - Before C++20 cl also lets `T&` take a temporary, unless `/permissive-` or `/Zc:referenceBinding` is given. The library answers as with
   the second, which the check uses. Without it a class with `T(T&)` or `operator=(T&)` may be movable though the library says no. Of more than 600 tried, only those

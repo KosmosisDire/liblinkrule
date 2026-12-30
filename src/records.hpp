@@ -105,6 +105,9 @@ struct CopyFunctions {
     bool quiet_copies = true, quiet_moves = true;
     bool can_copy = false, can_move = false; // one of those is not deleted
     bool lost_move = false; // its own move cannot exist, so C++ copies instead ([over.match.funcs], CWG1402)
+    // One of those takes `T&` or another reference that is not `const T&`, which older Clangs never pass an object without, whatever its
+    // parts and trivial_abi say. Deleted ones only count where a deleted copy does (calls_ignore_moves).
+    bool others_run_code = false;
     bool has_quiet_copy = false;             // one copy is not deleted and needs no code, whatever the others do
 
     // How cl looks at it: whatever a part is copied from, it asks the part's copy from a const object; and passing the class asks the

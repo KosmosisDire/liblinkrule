@@ -605,6 +605,7 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
             else if (usable(c.member) || !facts_.copyable_ignores_deleted) quiet &= c.member.trivial;
             (moves ? all.can_move : all.can_copy) |= usable(c.member);
             all.has_quiet_copy |= !moves && usable(c.member) && c.member.trivial;
+            all.others_run_code |= !moves && c.takes != CopyFunction::ConstRef && facts_.other_copies_need_code && (usable(c.member) || facts_.calls_ignore_moves);
         }
         return all;
     };
@@ -770,10 +771,12 @@ Result<CallTraits> Records::work_out_calls(const Record& r) {
         const bool copy = c->copy && !(forgotten && written_copy_ctor(part) == Special::UserProvided);
         const bool move = c->move && !(forgotten && written_move_ctor(part) == Special::UserProvided);
         // What the class uses for this part. Without code of its own, or only with some that trivial_abi allows, which no template has.
+        // Where nothing takes the part, as when it is volatile, the class's own is deleted, but not one without code: Apple's Clang counts it.
         const auto quiet = [&](CopySource from) {
             const CopyFunctions::Candidate* const used = this->copies(part).ctors.chosen(from);
-            if (used && (used->member.trivial || used->is_template)) return used->member.trivial;
-            return used && is_move(used->takes) ? move : copy;
+            if (!used) return false;
+            if (used->member.trivial || used->is_template) return used->member.trivial;
+            return is_move(used->takes) ? move : copy;
         };
         const unsigned quals = field ? quals_of(field->type) : 0u;
         inside.copy &= quiet(source_with(from_const ? quals | QualConst : quals, false));
@@ -800,7 +803,7 @@ Result<CallTraits> Records::work_out_calls(const Record& r) {
         return parts || (asked && s == Special::Implicit);
     };
     CallTraits c;
-    c.copy = quiet(copies.quiet_copies, written_copy_ctor(r), inside.copy);
+    c.copy = quiet(copies.quiet_copies, written_copy_ctor(r), inside.copy && !copies.others_run_code);
     c.move = quiet(copies.quiet_moves, written_move_ctor(r), inside.move);
     c.dtor = quiet(t.dtor.trivial, r.dtor, inside.dtor);
     if (facts_.cxx_abi == CxxAbi::Microsoft) {
