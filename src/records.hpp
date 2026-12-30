@@ -20,26 +20,86 @@ bool collect_bases(const Record& record, std::set<const Record*>& out);
 
 // The class behind a type, through any arrays; null for everything else.
 const Record* record_of(QualType type);
+// Whether a class with only this bit-field is empty.
+inline bool is_no_data(const Field& f, const AbiFacts& facts) {
+    return !f.bit_width || (f.name.empty() && facts.unnamed_bitfields_leave_empty);
+}
+
+// The virtual bases, direct and inherited, each after its own virtual bases.
+void collect_virtual_bases(const Record& r, std::vector<const Record*>& out);
+
+// A destructor is virtual, written or not, when that of any base is.
+bool has_virtual_dtor(const Record& r);
+
+// Two member functions with one signature: in a base and a derived class, the second overrides the first.
+bool same_function(const Function& a, const Function& b);
+
+// The bases of a class as the binary interface needs them, beside what callers see.
+struct ClassLayout : RecordLayout {
+    uint64_t nv_size = 0; // without virtual bases: what a derived class reserves for this base
+    uint64_t nv_align = 1;
+    const Record* primary_base = nullptr; // the base whose vtable pointer this class shares
+    bool primary_base_is_virtual = false; // Itanium only
+    bool no_data = false; // empty in the sense of the binary interface: unlike std::is_empty, a union can be
+    bool packed = false;
+    bool nearly_empty = false; // Itanium 2.4: nothing but a vtable pointer
+    bool spreads_empties = false; // GCC, of an empty class: another empty one is inside and not at its start
+    uint64_t empty_align = 1; // what it asks for as an empty base or [[no_unique_address]] field
+    uint64_t largest_empty = 0; // the size of the largest empty class anywhere inside
+    bool of_size_zero = false; // Itanium only: before the rule that every object takes a byte
+    // Microsoft
+    std::set<const Record*> vtordisps; // the virtual bases with four bytes before them that adjust `this` during construction
+    uint64_t required_align = 1; // from alignas, which #pragma pack cannot lower
+    bool leads_with_empty = false;
+    bool ends_with_empty = false;
+    // Without bases, and one byte of empty [[msvc::no_unique_address]] fields: as the first base it takes no room.
+    bool one_overlapping_byte = false;
+    bool base_moved_inside = false; // an empty base stands one byte before the place it was given first
+
+    uint64_t virtual_offset(const Record& base) const {
+        for (const VirtualBase& v : virtual_bases)
+            if (v.record == &base) return v.offset;
+        return 0;
+    }
+};
 
 class Records {
 public:
     explicit Records(const Abi& abi) : abi_(abi), facts_(abi.facts) {}
 
-    const Abi& abi() const { return abi_; }
     const AbiFacts& facts() const { return facts_; }
 
+    // Whether a field may share its room with others. A compiler that does not know the attribute ignores it.
+    bool overlaps(const Field& f) const { return f.no_unique_address && facts_.has_overlapping_fields; }
+
+    // What an alignas asks for, 0 if nothing.
+    unsigned asked_align(unsigned written) const {
+        return facts_.max_alignas && written > facts_.max_alignas ? 0 : written;
+    }
+
     Result<SizeAlign> size_of(QualType type);
-    const Result<RecordLayout>& layout(const Record& record);
+    const Result<ClassLayout>& layout(const Record& record);
+    // Without trivial_for_calls, which can depend on the size: record_traits() adds it.
     const Result<RecordTraits>& traits(const Record& record);
 
 private:
-    Result<RecordLayout> work_out_layout(const Record& record);
+    Result<ClassLayout> work_out_layout(const Record& record);
     Result<RecordTraits> work_out_traits(const Record& record);
 
     const Abi& abi_;
     const AbiFacts& facts_;
-    std::map<const Record*, std::unique_ptr<Result<RecordLayout>>> layouts_; // null while being worked out
+    std::map<const Record*, std::unique_ptr<Result<ClassLayout>>> layouts_;
     std::map<const Record*, std::unique_ptr<Result<RecordTraits>>> traits_;
 };
+
+// The two sets of rules. Every base and field is known to have a layout and traits already.
+Result<ClassLayout> itanium_layout(Records& all, const Record& record);
+Result<ClassLayout> microsoft_layout(Records& all, const Record& record);
+
+// The form of a pointer to members of a class. Microsoft's compiler does not count the bases: several that are all at
+// offset zero are as good as one.
+Result<Inheritance> member_pointer_form(Records& all, const Record& of);
+
+inline uint64_t round_up(uint64_t n, uint64_t align) { return (n + align - 1) / align * align; }
 
 } // namespace linkrule

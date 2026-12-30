@@ -91,18 +91,6 @@ const char* operator_code(Operator op) {
 char tag_code(Tag tag) { return tag == Tag::Union ? 'T' : tag == Tag::Struct ? 'U' : 'V'; }
 unsigned cv(unsigned quals) { return quals & (QualConst | QualVolatile); } // 0 none, 1 const, 2 volatile, 3 both
 
-// Whether a base that is not the first one could still be at offset zero. Also true when that is not known.
-bool leads_with_empty(const Abi& abi, const Record& r) {
-    if (r.bases.size() > 1) {
-        const Record& first = *r.bases[0].record;
-        const Result<RecordTraits> traits = record_traits(abi, first);
-        if (!has_virtual_functions(first) && (!traits || traits->empty)) return true;
-    }
-    for (const Base& b : r.bases)
-        if (leads_with_empty(abi, *b.record)) return true;
-    return false;
-}
-
 // Names and parameters seen before are replaced by one digit: the first ten of each. Every template instance starts
 // over. A raw encoder writes everything out in full; that text is what identifies a parameter.
 class Microsoft : public NameWriter {
@@ -509,16 +497,15 @@ private:
             template_arg(args[i], of_function);
         }
     }
-    // The classes whose pointers to members have a known form.
-    bool simple_members(const Record& r) {
-        const Inheritance kind = inheritance_of(r);
-        if (abi_.facts.member_pointers_ask_offsets && kind == Inheritance::Multiple && leads_with_empty(abi_, r)) {
-            fail(unsupported("pointers to members of a class with a base in front of another that is empty, or may be"));
-            return false;
-        }
-        if (kind == Inheritance::Single || kind == Inheritance::Multiple) return true;
-        fail(unsupported("pointers to members of a class that has virtual bases or is not complete"));
-        return false;
+    // The form of a pointer to members of a class; Unknown, and refused, when names of it are not known.
+    Inheritance member_form(const Record& r) {
+        Records all(abi_);
+        const linkrule::Result<Inheritance> form = member_pointer_form(all, r);
+        if (!form) fail(form.error());
+        else if (*form != Inheritance::Single && *form != Inheritance::Multiple)
+            fail(unsupported("pointers to members of a class that has virtual bases or is not complete"));
+        else return *form;
+        return Inheritance::Unknown;
     }
     void template_arg(const TemplateArg& a, bool of_function = false) {
         if (a.deduced_type) return fail(unsupported("a template parameter declared auto, or whose type depends on another"));
@@ -539,9 +526,10 @@ private:
                 return;
             }
             const Record& of = *a.type.type->member_of;
-            if (!simple_members(of)) return;
+            const Inheritance form = member_form(of);
+            if (form == Inheritance::Unknown) return;
             if (a.type.type->element.type->kind == TypeKind::FunctionProto) {
-                out_ += inheritance_of(of) == Inheritance::Multiple && !of_function ? "$HA@" : "$0A@";
+                out_ += form == Inheritance::Multiple && !of_function ? "$HA@" : "$0A@";
                 return;
             }
             const bool zero = (abi_.facts.null_data_member_by_class && has_virtual_functions(of)) ||
@@ -553,8 +541,9 @@ private:
             if (!a.function) return fail(invalid("a template argument points to nothing"));
             const Record* const of = a.function->kind == FunctionKind::Method ? a.function->scope->record : nullptr;
             if (of && a.function->is_virtual) return fail(unsupported("pointers to virtual members"));
-            if (of && !simple_members(*of)) return;
-            const bool multiple = of && inheritance_of(*of) == Inheritance::Multiple;
+            const Inheritance form = of ? member_form(*of) : Inheritance::Single;
+            if (form == Inheritance::Unknown) return;
+            const bool multiple = form == Inheritance::Multiple;
             out_ += multiple ? "$H?" : "$1?";
             as_written_ = !raw_; // a declaration again
             encoding(*a.function, StructorVariant::Base); // in full, even for extern "C"

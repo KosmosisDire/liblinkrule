@@ -29,8 +29,12 @@ private:
 
 // Which parts of the language the generated classes use.
 struct Features {
-    bool specials = true; // constructors, assignments and destructors, written, defaulted or deleted
-    bool access = true;   // private and protected fields
+    bool specials = true;  // constructors, assignments and destructors, written, defaulted or deleted
+    bool access = true;    // private and protected fields
+    bool bases = false;    // single, multiple and virtual inheritance, and virtual functions
+    bool bitfields = false;
+    bool alignment = false; // alignas, #pragma pack and packed
+    bool no_unique_address = false;
 };
 
 // Classes in an order in which each only uses earlier ones, with names that are unique in one Generator.
@@ -42,10 +46,47 @@ public:
     void every_small_record();
     // Every state of one special member and of each pair of them, and what each does to a class that contains it.
     void every_special_member();
+    // Every class with up to two bases from a short list, virtual or not, every diamond made of the simplest
+    // of those, and every special member over a virtual base.
+    void every_small_hierarchy();
+    // Every struct and union of up to three bit-fields and other fields from a short list, and what they do in a base.
+    void every_small_bitfield();
+    // Every pair of fields from a short list under packed and #pragma pack, and every one of them above a base; bit-fields wider
+    // than their type, and field initializers, above which a class is plain data only for some compilers.
+    void every_small_packing();
+    // Every order of up to four fields of which some are empty and [[no_unique_address]]; shorter ones with a base, too.
+    void every_small_overlap();
+    // Every pair of bases of which the first may end and the second may start with something empty.
+    void every_pair_of_empties();
+    // Every base from a short list with every way to have a field of its type, at the start and further in,
+    // and every short row of fields that have the types of each other and of a base.
+    void every_base_in_field();
+    // Every class with up to two bases from a short list and __declspec(empty_bases), and what it does as a base.
+    void every_declared_empty_base();
+    // Microsoft: empty bases that would start where the class ends, with the same empty class elsewhere in it or not.
+    void every_empty_base_at_end();
+    // Microsoft: bases with bit-fields and empty classes below a class with empty [[msvc::no_unique_address]] fields.
+    void every_overlap_above_a_base();
+    // Microsoft: every list of up to two bases from a short list, virtual or not, below every short list of fields with empty
+    // [[msvc::no_unique_address]] ones, of a new class or of one in the bases.
+    void every_overlap_above_two_bases();
+    // Every way from a short list to have a field of a type that is in a virtual base, too.
+    void every_virtual_base_in_field();
+    // Every field from a short list with an alignas, after an empty [[no_unique_address]] one and before others.
+    void every_aligned_field_after_empty();
+    void every_large_alignment();
     void random_records(unsigned count, const Features& features);
 
     const std::vector<const linkrule::Enum*>& enums() const { return enums_; }
     const std::vector<const linkrule::Record*>& records() const { return records_; }
+    // How many are missing there because the library declines to give their traits.
+    unsigned unsupported() const { return unsupported_; }
+    // Classes that are not C++ if the library is right. The compiler has to refuse each of them.
+    const std::vector<const linkrule::Record*>& forbidden() const { return forbidden_; }
+    // Classes that the library has to answer, or to decline. Declining is otherwise only noticed by how much it is.
+    const std::vector<std::pair<const linkrule::Record*, bool>>& expected() const { return expected_; }
+    // Not empty when the library called a class invalid: all of them are meant to be valid, so one of the two is wrong.
+    const std::string& wrong() const { return wrong_; }
     // The scalar types that this compiler accepts as fields.
     const std::vector<linkrule::QualType>& scalars() const { return scalars_; }
 
@@ -53,16 +94,27 @@ private:
     linkrule::Record* start(linkrule::Tag tag);
     void add_field(linkrule::Record& r, linkrule::QualType type);
     bool finish(linkrule::Record* r); // keeps the class if C++ allows it
+    void finish(linkrule::Record* r, bool answered); // the same for a class of expected()
+    void forbid(const linkrule::Record& r);
+    bool decline(const linkrule::Error& error);
+    void every_row_of_empties(const linkrule::Record* empty, const linkrule::Record* above, const linkrule::Record* holder);
     linkrule::QualType random_type(unsigned depth);
     void random_record(const Features& features);
+    linkrule::Function* add_virtual(linkrule::Record& r, unsigned name);
+    void add_base(linkrule::Record& r, const linkrule::Record* base, bool is_virtual);
 
     linkrule::Context& context_;
     const linkrule::Abi& abi_;
     Random random_;
     std::vector<linkrule::QualType> scalars_;
+    std::vector<linkrule::QualType> integers_; // what a bit-field can be declared with
     std::vector<const linkrule::Enum*> enums_;
     std::vector<const linkrule::Record*> records_;
     unsigned names_ = 0;
+    unsigned unsupported_ = 0;
+    std::vector<const linkrule::Record*> forbidden_;
+    std::vector<std::pair<const linkrule::Record*, bool>> expected_;
+    std::string wrong_;
 };
 
 // What the checks of symbols make their declarations with.

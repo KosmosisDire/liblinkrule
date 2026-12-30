@@ -8,7 +8,8 @@
 
 Each case: linkrule-gen writes a C++ program holding the library's answers, the real compiler compiles it, and it runs.
 A check of symbols is judged on the object file instead: linkrule-gen lists what it must define, and nothing runs. Such a
-check also uses compilers for systems that are not here.
+check also uses compilers for systems that are not here. So does the records check: there Clang's optimizer works out the
+comparisons ("compiled" in the name of the row), and what it cannot work out is counted as undecided.
 A toolchain that is missing is listed as missing, never counted as passed. Prints JSON lines for `atrium run --live`.
 """
 import argparse
@@ -37,14 +38,66 @@ IMAGES = json.loads((ROOT / "verify" / "images.json").read_text())
 FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64"), ("silkeh/clang:22", "amd64"),
               ("gcc:16", "arm64")}
 # Every check: the facts it must notice being wrong (--self-test), each with the targets and compilers it matters to as
-# a pattern for "x86_64-linux-gnu gcc 12.5"; whether an object file is enough to judge the check; and the largest part of its
-# cases that the library may decline, which is just above what it does, so that it cannot decline more unnoticed.
+# a pattern for "x86_64-linux-gnu gcc 12.5", with " compiled" behind it where the programs cannot run; whether an object file
+# is enough to judge the check, or Clang's optimizer (static); and the largest part of its cases that the library may
+# decline, which is just above what it does, so that it cannot decline more unnoticed. `declined_by_X` is for compiler X, and
+# `declined_by_X_N` for its version N.
 ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
+RUN = "^(?!.*compiled)"
+MSVC, GCC, CLANG, APPLE = " msvc", " gcc", "^(?!.*compiled).* clang", "^(?!.*compiled).* appleclang"
+NOT_OLD_CL = "^(?!.*msvc 19[.]29)"
 CHECKS = {
     "scalars": {"facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], ""), "declined": 0},
-    "records": {"declined": 0.0005, "facts": dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar"], "")},
-    "names": {"object": True, "declined": 0.0006, "declined_by_gcc": 0.002, "facts": {
+    # With Microsoft's compiler all that is declined has [[msvc::no_unique_address]] fields, before 19.43 every such class,
+    # or in C++20 from 19.50 on an int : 0 in an empty class.
+    "records": {"static": True, "declined": 0.0005, "declined_by_msvc": 0.02, "declined_by_msvc_19.29": 0.07,
+                "declined_by_appleclang": 0.002, "facts": {
+        **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
+                         "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
+                         "unnamed_bitfields_have_access", "base_in_field", "repeated_bases_are_standard",
+                         "virtual_bases_of_abstract", "const_union", "const_class",
+                         "own_unnamed_bitfields_are_fields", "alignas_ends_empty"], RUN),
+        **dict.fromkeys(["member_pointers_ask_offsets", "vtordisp_ignores_defaulted",
+                         "declared_empty_bases_hide_edges", "max_register_class", "gnu_vectors"], MSVC + "|^x86_64-windows-msvc clang"),
+        **dict.fromkeys(["overriders_compare_classes", "empty_base_stays_inside",
+                         "declared_empty_bases_move_vbptr"], MSVC),
+        "overlapping_class_fields_have_size": "^x86_64-windows-msvc clang",
+        "packs_bases": "^x86_64-linux-gnu clang|^x86_64-macos|" + GCC,
+        "inherited_pure": CLANG + "| gcc ([7-9]|[1-9][0-9])[.]",  # GCC 5 and 6 count all virtual bases
+        **dict.fromkeys(["unusable_copies_count", "zero_bitfields_are_fields"], CLANG + "|" + GCC),
+        "bitfields": GCC + "|^x86_64-windows-gnu clang",
+        "wide_bitfields_use_int128": GCC + "|^aarch64-linux-gnu|^x86_64-linux-gnu clang",
+        "packs_every_field": GCC + "|^x86_64-linux-gnu clang|^x86_64-macos",
+        **dict.fromkeys(["packs_every_array", "pod_allows_defaulted_ctors", "pod_allows_defaulted_members",
+                         "pod_allows_user_move_assign", "pod_allows_field_initializers",
+                         "pod_allows_overlapping_fields", "nearly_empty_by_parts",
+                         "pod_asks_access_of_unnamed_bitfields"], GCC + "|^x86_64-linux-gnu clang"),
+        "pod_is_cxx11": GCC + "|^aarch64-macos",
+        "packs_wide_bitfields": "linux-gnu gcc",
+        "const_members_move_by_code": GCC + "|" + CLANG,
+        **dict.fromkeys(["deleted_copies_by_address", "unwritten_copies_count_as_usable",
+                         "unnamed_bitfields_need_initializer", "empty_fields_stand_aside",
+                         "max_alignas", "unpackable_field_ends_packed", "overlapping_fields_span_virtual_bases",
+                         "overlapping_fields_end_at_bits"], GCC),
+        # On Windows it could only show in packed classes that are declined there.
+        "bitfield_padding_aligns": "linux-gnu gcc",
+        "overlapping_arrays_are_nothing": " gcc (9|[1-9][0-9])[.]",
+        "one_initializer_fills_union": CLANG,
+        **dict.fromkeys(["anonymous_bitfields_align", "bitfields_align_empty_bases"], "^aarch64-linux-gnu"),
+        "pod_forbids_alignas_with_members": "^aarch64-macos",
+        "overlapping_fields_keep_padding": "^x86_64-linux-gnu clang|" + GCC,
+        "max_vector_align": GCC + "|^aarch64-macos|^x86_64-linux-gnu clang",
+        "calls_ignore_moves": GCC + "|" + APPLE,
+        # These are about classes that are declined before 19.43, so nothing can show them to be wrong there. Without the
+        # last one 19.29 agrees with the answers for all always-made classes.
+        **dict.fromkeys(["unnamed_bitfields_are_nothing", "empty_bases_with_fields", "has_overlapping_fields",
+                         "overlapping_fields_are_unknown"], RUN + NOT_OLD_CL),
+        "msvc_overlapping_fields": NOT_OLD_CL + ".*" + MSVC + "|^x86_64-windows-msvc clang",
+        **dict.fromkeys(["overlapping_fields_take_room", "overlapping_fields_see_inside"], NOT_OLD_CL + ".*" + MSVC),
+    }},
+    "names": {"object": True, "declined": 0.0006, "declined_by_gcc": 0.002, "declined_by_gcc_5": 0.25,
+              "declined_by_gcc_6": 0.25, "facts": {
         **dict.fromkeys(["underscore_prefix", "noexcept_in_names"], ""),
         **dict.fromkeys(["restrict_tells_params", "array_quals_in_variables", "c_scopes_are_plain",
                          "static_members_start_over", "deduced_results", "null_data_member_by_class",
@@ -70,6 +123,8 @@ CHECKS = {
         **dict.fromkeys(["temporaries_guarded", "c_variables_keep_scope", "construction_base"], ITANIUM),
     }},
 }
+# What the parts of a check are added up in.
+COUNTS = ["cases", "unsupported", "refused", "miscompiled", "not_built", "undecided"]
 WINDOWS = os.name == "nt"
 TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
 
@@ -177,15 +232,17 @@ class Container(Elsewhere):
 class Toolchain:
     """One real compiler for one target, and the place where it and its programs run."""
 
-    def __init__(self, name, target, compiler, version, stds, command, place, env=None, object_only=False):
+    def __init__(self, name, target, compiler, version, stds, command, place, env=None, object_only=False, parts=1):
+        self.parts = parts  # programs that share the questions of the records check, for a slow compiler
         self.name, self.target, self.compiler, self.version = name, target, compiler, version
         self.stds, self.command, self.place, self.env, self.object_only = stds, command, place, env, object_only
 
-    def compile(self, src, out, std, obj=False):
-        """To a program, or to an object file, which is always written to `out` itself."""
+    def compile(self, src, out, std, kind="program", flags=()):
+        """To a program, to an "object" file, or to the assembly that shows what the optimizer made of the comparisons
+        ("static"). Only a program is not always written to `out` itself."""
         env = self.env and {**self.env, "PATH": self.env.get("PATH", self.env.get("Path", "")) + os.pathsep + os.environ["PATH"]}
-        out = self.place.path(out) if obj else self.place.program(out)
-        return self.place.execute(self.command(self.place.path(src), out, std, obj), env=env, cwd=OUT)
+        out = self.place.program(out) if kind == "program" else self.place.path(out)
+        return self.place.execute([*self.command(self.place.path(src), out, std, kind), *flags], env=env, cwd=OUT)
 
     def run(self, exe):
         return self.place.run(exe)
@@ -197,14 +254,15 @@ def instructions(target):
 
 
 def gnu_compile(target, driver, *extra):
-    return lambda src, out, std, obj: [*driver, *instructions(target), f"-std=gnu++{std}", "-w",
-                                       *(["-c"] if obj else extra), src, "-o", out]
+    kinds = {"program": ["-w", *extra], "object": ["-w", "-c"],
+             "static": ["-Wno-everything", "-Wattribute-warning", "-DLR_STATIC", "-O2", "-S"]}
+    return lambda src, out, std, kind: [*driver, *instructions(target), f"-std=gnu++{std}", *kinds[kind], src, "-o", out]
 
 
 def cl_compile(cl):
     # cl has no switch below C++14: that mode is what C++11 code gets built with.
-    return lambda src, out, std, obj: [cl, "/nologo", "/w", "/EHsc", "/bigobj", f"/std:c++{max(std, 14)}", src,
-                                        *(["/c", f"/Fo{out}"] if obj else [f"/Fe{out}", f"/Fo{out}.obj"])]
+    return lambda src, out, std, kind: [cl, "/nologo", "/w", "/EHsc", "/bigobj", f"/std:c++{max(std, 14)}", src,
+                                        *(["/c", f"/Fo{out}"] if kind == "object" else [f"/Fe{out}", f"/Fo{out}.obj"])]
 
 
 def msvc_toolchains():
@@ -354,14 +412,14 @@ def discover(only="", every=False):
     # Each answers with a toolchain or the name of one that is missing. Asked all at once: starting them takes a while.
     pool = concurrent.futures.ThreadPoolExecutor(8)
 
-    def ask(name, target, compiler, driver, extra=(), place=here, env=None, object_only=False, numbered=True):
+    def ask(name, target, compiler, driver, extra=(), place=here, env=None, object_only=False, numbered=True, parts=1):
         if compiler == "gcc":  # else GCC also defines the names that older versions gave, as aliases
             driver = [*driver, "-fabi-compat-version=0"]
         version = gnu_version(driver, place, target.split("-")[0])
         if not version:
             return name
         return Toolchain(name + (f"-{version.split('.')[0]}" if numbered else ""), target, compiler, version,
-                         standards(compiler, version), gnu_compile(target, driver, *extra), place, env, object_only)
+                         standards(compiler, version), gnu_compile(target, driver, *extra), place, env, object_only, parts)
 
     def add(*args, **kw):
         asked.append(pool.submit(ask, *args, **kw))
@@ -377,7 +435,7 @@ def discover(only="", every=False):
             missing.append("windows-x64-msvc")
         add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"],
             env=msvc[-1][2] if msvc else None)
-        add("windows-x64-mingw", "x86_64-windows-gnu", "gcc", ["g++"], extra=["-static"])
+        add("windows-x64-mingw", "x86_64-windows-gnu", "gcc", ["g++"], extra=["-static", "-Wa,-mbig-obj"], parts=4)
         add("linux-x64-gcc", "x86_64-linux-gnu", "gcc", ["g++"], place=Wsl("Ubuntu-22.04"))
     else:
         arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[os.uname().machine]
@@ -409,14 +467,41 @@ def discover(only="", every=False):
 
 
 def run_case(gen, check, tool, std, seed, count, broken=None):
-    """With `broken`, one fact is wrong on purpose and the row passes only if the program ran and found it."""
-    is_object = CHECKS[check].get("object", False)
-    stem = OUT / f"{check}-{tool.name}-{std}-{seed}{'-' + broken if broken else ''}"
+    """With `broken`, one fact is wrong on purpose and the row passes only if a program ran and found it, or if the library
+    then declines too much."""
+    total, unnoticed = {}, False
+    parts = tool.parts if check == "records" else 1
+    for part in range(parts):
+        row = run_part(gen, check, tool, std, seed, count, broken, part, parts)
+        for key in COUNTS:
+            if key in row:
+                row[key] += total.get(key, 0)
+        total = row
+        unnoticed = broken and row.get("detail", "").startswith("not noticed")  # another part may notice
+        if not unnoticed and (broken or row["result"] != "passed"):
+            break
+    # A library that refuses to answer must not pass for a right one. GCC adds names that depend on the rest of the source
+    # file, and GCC 5 and 6 have ABI tags that no rule is known for.
+    limits = CHECKS[check]
+    limit = next(limits[key] for key in [f"declined_by_{tool.compiler}_{tool.version}",
+                                         f"declined_by_{tool.compiler}_{tool.version.split('.')[0]}",
+                                         f"declined_by_{tool.compiler}", "declined"] if key in limits)
+    if total.get("unsupported", 0) > total.get("cases", 0) * limit and (unnoticed or total["result"] == "passed"):
+        total["detail"] = f"the library declines too much: {total['unsupported']} of {total['cases']} cases"
+        total["result"] = "passed" if broken else "failed"
+    return total
+
+
+def run_part(gen, check, tool, std, seed, count, broken, part, parts):
+    kind = "object" if CHECKS[check].get("object") else "static" if tool.object_only else "program"
+    stem = OUT / f"{check}-{tool.name}-{std}-{seed}{'-' + broken if broken else ''}{f'-{part}' if parts > 1 else ''}"
     src, exe = f"{stem}.cpp", f"{stem}.exe"
-    row = {"row": f"{check} {tool.name} C++{std}{' without ' + broken if broken else ''}", "check": check, "toolchain": tool.name, "std": std}
+    row = {"row": f"{check} {tool.name} C++{std}{' compiled' if kind == 'static' else ''}{' without ' + broken if broken else ''}",
+           "check": check, "toolchain": tool.name, "std": std}
     sabotage = ["--sabotage", broken] if broken else []
     code, text = output_of([str(gen), check, "--target", tool.target, "--compiler", tool.compiler, "--version",
-                            tool.version, "--std", str(std), "--seed", str(seed), "--count", str(count), "--out", src, *sabotage])
+                            tool.version, "--std", str(std), "--seed", str(seed), "--count", str(count), "--out", src,
+                            "--part", str(part), "--parts", str(parts), *sabotage])
     if code != 0:
         return {**row, "result": "failed", "detail": text.strip()}
     answer = json.loads(text)
@@ -424,28 +509,46 @@ def run_case(gen, check, tool, std, seed, count, broken=None):
     row.update(answer)
     if row["cases"] == 0:
         return {**row, "result": "failed", "detail": "the program checks nothing"}
-    # A library that refuses to answer must not pass for a right one. GCC adds names that depend on the rest of the source
-    # file, and GCC 5 and 6 have ABI tags that no rule is known for.
-    limit = CHECKS[check]["declined"]
-    if tool.compiler == "gcc" and "declined_by_gcc" in CHECKS[check]:
-        limit = CHECKS[check]["declined_by_gcc"] if float(tool.version) >= 7 else 0.25
-    if not broken and row.get("unsupported", 0) > row["cases"] * limit:
-        return {**row, "result": "failed", "detail": "the library refuses too much"}
-    result = f"{stem}.o" if is_object else exe
-    code, text = tool.compile(src, result, std, is_object)
+    for i in range(0 if broken else row.get("refused", 0)):  # what the library says is no C++
+        for name, accepted in [("refused", False), ("parts", True)]:
+            code, text = tool.compile(f"{src}.{i}.{name}.cpp", f"{src}.{i}.{name}.o", std, "object",
+                                      ["-DLR_STATIC"] if kind == "static" else [])
+            if (code == 0) != accepted:
+                return {**row, "result": "failed", "detail": f"{name} {i}: the compiler does not agree: {text.strip()[:600]}"}
+    result = exe if kind == "program" else f"{stem}.o"
+    flags = []
+    if check == "records" and tool.compiler == "gcc":
+        flags.append("-Wno-packed-bitfield-compat")  # notes about GCC 4.4 that -w keeps, ahead of any error
+        if tool.target.startswith("x86_64"):
+            # Its own constructors use aligned SSE stores even on a base that `packed` put at an address that is not aligned.
+            flags.append("-mno-sse")
+    code, text = tool.compile(src, result, std, kind, flags)
     if code != 0:
         return {**row, "result": "failed", "detail": "does not compile: " + text.strip()[:600]}
-    if is_object:
+    if kind == "object":
         wrong = judge_object(result, symbols, others, allowed)
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
         code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
+    elif kind == "static":
+        lines = pathlib.Path(src).read_text(encoding="utf-8").splitlines()
+        row["cases"] -= sum(line.startswith("    LR_BY_ADDRESS(") for line in lines)  # these need a real call
+        wrong = sorted({int(n) for n in re.findall(r":(\d+):\d+: warning: .*MISMATCH", text)})
+        code, text = int(bool(wrong)), "\n".join("MISMATCH " + lines[n - 1].strip() for n in wrong)
+        row["undecided"] = pathlib.Path(result).read_text(encoding="utf-8").count("lr_unknowny")
     else:
         code, text = tool.run(exe)
     if broken:
         noticed = code == 1 and "MISMATCH" in text
         return {**row, "result": "passed" if noticed else "failed", "detail": text.strip().split("\n")[0]
                 if noticed else "not noticed: " + (text.strip()[:600] or "the check passes")}
-    return {**row, "result": "passed" if code == 0 else "failed", **({"detail": text.strip()[:2000]} if code else {})}
+    last = text.strip().split("\n")[-1]
+    if last.startswith("{"):  # what the program itself could not look at
+        row.update(json.loads(last))
+    good = code == 0 and "MISMATCH" not in text
+    if not good and kind != "object":
+        pathlib.Path(f"{stem}.txt").write_text(text)
+    return {**row, "result": "passed" if good else "failed",
+            **({} if good else {"detail": text.strip()[:2000] or f"exit code {code}"})}
 
 
 def main():
@@ -456,6 +559,10 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--count", type=int, default=200)
     parser.add_argument("--gen", default=None, help="linkrule-gen; found in build*/ by default")
+    # No more than ten at once: a compiler can take 1 GB for the thousands of classes of one program.
+    cores = os.cpu_count() or 4  # on GitHub nobody else needs them
+    parser.add_argument("--jobs", type=int, default=cores if os.environ.get("CI") else min(10, max(2, cores // 2)),
+                        help="cases at once")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--all-versions", action="store_true", help="every compiler version there is an image of")
@@ -490,12 +597,13 @@ def check_all(args, found, missing):
         print("no linkrule-gen built" if not gens else "no toolchain matches", file=sys.stderr)
         return 2
     jobs = [(c, t, s, None) for c in args.check or CHECKS for t in found
-            if CHECKS[c].get("object") or not t.object_only for s in chosen_standards(args, t)]
+            if CHECKS[c].get("object") or CHECKS[c].get("static") or not t.object_only for s in chosen_standards(args, t)]
     if args.self_test:
         jobs = [(c, t, s, fact) for c, t, s, _ in jobs if s == 17
-                for fact, who in CHECKS[c]["facts"].items() if re.search(who, f"{t.target} {t.compiler} {t.version}")]
+                for fact, who in CHECKS[c]["facts"].items() if re.search(who, f"{t.target} {t.compiler} {t.version}"
+                                  + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))]
     failed = 0
-    with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         cases = [pool.submit(run_case, gens[-1], c, t, s, args.seed, args.count, b) for c, t, s, b in jobs]
         for case in concurrent.futures.as_completed(cases):
             row = case.result()

@@ -12,15 +12,19 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
-        # Side by side, so that a failed check does not hide the self-test.
-        run: ["", --self-test]
-        # The self-test on Windows takes over 20 minutes in one job. Every toolchain there has one of these in its name.
-        exclude:
-          - {os: windows-latest, run: --self-test}
+        # Side by side, so that a failed check does not hide the self-test. That one needs no random cases: see docs/verification.md.
+        run: [""]
+        # The self-test takes up to 20 minutes in one job. Every toolchain has one of its machine's words here in its name.
         include:
-          - {os: windows-latest, run: --self-test --only msvc}
-          - {os: windows-latest, run: --self-test --only mingw}
-          - {os: windows-latest, run: --self-test --only clang}
+          - {os: macos-26, run: --self-test --count 0}
+          - {os: macos-15-intel, run: --self-test --count 0}
+          - {os: ubuntu-latest, run: --self-test --count 0 --only gcc}
+          - {os: ubuntu-latest, run: --self-test --count 0 --only clang}
+          - {os: ubuntu-24.04-arm, run: --self-test --count 0 --only gcc}
+          - {os: ubuntu-24.04-arm, run: --self-test --count 0 --only clang}
+          - {os: windows-latest, run: --self-test --count 0 --only msvc}
+          - {os: windows-latest, run: --self-test --count 0 --only mingw}
+          - {os: windows-latest, run: --self-test --count 0 --only clang}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

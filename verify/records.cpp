@@ -1,4 +1,8 @@
-// Size, alignment, the place of every field, and the traits of generated classes.
+// Size, alignment, the place of every field and base, and the traits of generated classes.
+#include <algorithm>
+#include <set>
+
+#include "src/records.hpp" // record_of
 #include "verify/check.hpp"
 #include "verify/generate.hpp"
 
@@ -30,6 +34,95 @@ uint64_t trait_bits(const RecordTraits& t) {
     return mask;
 }
 
+// How many base subobjects of one type a class has: a cast to a type that is there twice is ambiguous.
+unsigned count_bases(const Record& r, const Record* wanted, std::set<const Record*>& virtuals) {
+    unsigned n = 0;
+    for (const Base& b : r.bases) {
+        if (b.is_virtual && !virtuals.insert(b.record).second) continue;
+        n += (b.record == wanted) + count_bases(*b.record, wanted, virtuals);
+    }
+    return n;
+}
+
+bool is_unique(const Record& r, const Record* base) {
+    std::set<const Record*> virtuals;
+    return count_bases(r, base, virtuals) == 1;
+}
+
+// What the class itself says about its virtual bases and pointers. The library's answers only lead to questions for the
+// compiler where there is one, so a missing pointer or base would otherwise go unnoticed.
+void add_virtual_bases(const Record& r, std::set<const Record*>& out) {
+    for (const Base& b : r.bases) {
+        if (b.is_virtual) out.insert(b.record);
+        add_virtual_bases(*b.record, out);
+    }
+}
+
+bool has_function(const Record& r, const Function& wanted) {
+    for (const Function* f : r.methods)
+        if (f->is_virtual && f->kind == wanted.kind && (f->kind == FunctionKind::Destructor || f->name == wanted.name)) return true;
+    for (const Base& b : r.bases)
+        if (has_function(*b.record, wanted)) return true;
+    return false;
+}
+
+// Microsoft: a vtable pointer comes with a base that is not virtual, or with a function that no virtual base has. Itanium:
+// every class with virtual functions or virtual bases has one.
+bool has_vtable_pointer(const Record& r, bool microsoft) {
+    std::set<const Record*> shared;
+    add_virtual_bases(r, shared);
+    if (!microsoft && !shared.empty()) return true;
+    for (const Base& b : r.bases)
+        if (!b.is_virtual && has_vtable_pointer(*b.record, microsoft)) return true;
+    for (const Function* f : r.methods) {
+        bool there = false;
+        for (const Record* base : shared) there |= has_function(*base, *f);
+        if (f->is_virtual && !there) return true;
+    }
+    return false;
+}
+
+// What in the library's answer contradicts the class, or nothing.
+std::string contradiction(const Record& r, const RecordLayout& layout, const RecordTraits& traits, bool microsoft) {
+    std::set<const Record*> shared, listed;
+    add_virtual_bases(r, shared);
+    for (const RecordLayout::VirtualBase& v : layout.virtual_bases) listed.insert(v.record);
+    if (listed != shared || layout.virtual_bases.size() != shared.size()) return "virtual bases";
+    if ((layout.vptr_offset >= 0) != has_vtable_pointer(r, microsoft)) return "vtable pointer";
+    if ((layout.vbptr_offset >= 0) != (microsoft && !shared.empty())) return "vbtable pointer";
+    if (traits.dynamic != (traits.polymorphic || !shared.empty())) return "dynamic";
+    for (size_t i = 0; i < r.bases.size(); ++i)
+        for (const RecordLayout::VirtualBase& v : layout.virtual_bases)
+            if (r.bases[i].is_virtual && r.bases[i].record == v.record && layout.base_offsets[i] != v.offset) return "base offsets";
+    return "";
+}
+
+// The definition of a class after those of everything it uses.
+void define_all(const Record& r, std::set<const Record*>& done, std::string& out) {
+    if (!done.insert(&r).second) return;
+    for (const Base& b : r.bases) define_all(*b.record, done, out);
+    for (const Field& f : r.fields)
+        if (const Record* record = record_of(f.type)) define_all(*record, done, out);
+    out += define(r);
+}
+
+// What an abstract class's own default constructor is only shows in a class below that builds the virtual base itself, with
+// an argument, where that has no default constructor. Empty if `r` is no such class.
+std::string built_below(const Abi& abi, const Record& r, const RecordTraits& traits) {
+    if (!traits.abstract || r.is_final || r.bases.empty() || !r.bases[0].is_virtual) return "";
+    const Record& shared = *r.bases[0].record;
+    if (!shared.has_other_ctors || shared.default_ctor != Special::Deleted || !shared.bases.empty()) return "";
+    for (const Base& b : r.bases)
+        if (b.access != Access::Public || (&b != &r.bases[0] && (b.is_virtual || !b.record->bases.empty()))) return "";
+    for (const Record* part : {&r, &shared}) {
+        const Result<RecordTraits> t = record_traits(abi, *part);
+        if (!t || t->dtor.state != RecordTraits::Member::Usable) return "";
+    }
+    const std::string name = "LrBelow" + r.name;
+    return "struct " + name + " : " + r.name + " { " + name + "() : " + shared.name +
+           "(static_cast<LrOther*>(0)) {} };\n";
+}
+
 const char* const kHelpers = R"(
 static const char* const lr_trait_names[] = {
     "empty", "polymorphic", "abstract", "standard_layout", "trivially_copyable", "destructible", "trivially_destructible",
@@ -59,6 +152,96 @@ template <class T> constexpr unsigned lr_traits() {
            __is_trivially_assignable(T&, const T&) << 14 | __is_assignable(T&, T&&) << 15 |
            __is_trivially_assignable(T&, T&&) << 16;
 }
+// Room to build one object in, or to look at one that was never built.
+alignas(4096) static unsigned char lr_room[1 << 16];
+#ifdef _MSC_VER
+#define LR_NOINLINE __declspec(noinline)
+#else
+#define LR_NOINLINE __attribute__((noinline))
+#endif
+#ifdef LR_STATIC
+#define LR_INLINE __attribute__((always_inline)) inline
+#define LR_PROBE __attribute__((noinline))
+#else
+#define LR_INLINE inline
+#define LR_PROBE
+#endif
+#ifndef LR_STATIC
+// Whether a class travels by address is seen by calling a function that takes it as if it took a pointer: then its
+// parameter is the very object. Nothing is copied, so this also works for classes that cannot be.
+static void* volatile lr_sent;
+template <class T> LR_NOINLINE static int lr_received(T value) { return &reinterpret_cast<char&>(value) == lr_sent; }
+template <class T> static int lr_by_address() {
+    alignas(64) static long long room[8] = {};
+    static_assert(sizeof(T) <= sizeof room, "only small classes are asked");
+    lr_sent = room;
+    int (*volatile f)(T) = &lr_received<T>;
+    return ((int (*)(void*))f)(room);
+}
+#endif
+template <class T> LR_INLINE T* lr_clean() {
+    static_assert(sizeof(T) <= sizeof lr_room, "make lr_room larger");
+#ifdef LR_STATIC
+    __builtin_memset(lr_room, 0, sizeof(T));
+#else
+    for (size_t i = 0; i < sizeof(T); ++i) lr_room[i] = 0;
+#endif
+    return reinterpret_cast<T*>(lr_room);
+}
+template <class T> struct LrNext { LR_NO_UNIQUE_ADDRESS T first; char next; };
+static int lr_skipped = 0; // where a virtual base is can only be seen in an object, and not every class can have one
+template <class T, bool = __is_constructible(T)> struct LrBuild {
+    static T* object() { return new (LrPlace{lr_clean<T>()}) T; }
+};
+template <class T> struct LrBuild<T, false> {
+    static T* object() { return nullptr; }
+};
+// A C cast also reaches private bases.
+template <class To, class From> LR_INLINE unsigned long long lr_distance(From* object) {
+    return reinterpret_cast<char*>((To*)object) - reinterpret_cast<char*>(object);
+}
+#ifdef LR_STATIC
+struct LrBits { unsigned long long first, count; };
+LR_INLINE LrBits lr_find_bits(const unsigned char* room, size_t words) {
+    LrBits found = {~0ull, 0};
+    for (size_t i = 0; i < words; ++i) {
+        unsigned long long word;
+        __builtin_memcpy(&word, room + i * 8, 8);
+        if (found.first == ~0ull && word) found.first = i * 64 + __builtin_ctzll(word);
+        found.count += __builtin_popcountll(word);
+    }
+    return found;
+}
+#define LR_BITS(what, T, field, ones, first_bit, bit_count)                                  \
+    do {                                                                                     \
+        alignas(4096) unsigned char room[(sizeof(T) + 7) / 8 * 8];                           \
+        __builtin_memset(room, 0, sizeof room);                                              \
+        reinterpret_cast<T*>(room)->field = ones;                                            \
+        const LrBits found = lr_find_bits(room, sizeof room / 8);                            \
+        lr_equal(what, first_bit, found.first);                                              \
+        lr_equal(what, bit_count, found.count);                                              \
+    } while (0)
+#define lr_pointer_at(what, offset) lr_equal(what, 1, *reinterpret_cast<void**>(lr_room + offset) != nullptr)
+#define lr_same_traits(what, library, compiler) lr_equal(what, library, compiler)
+#define LR_BY_ADDRESS(what, library, T) (void)0 // needs a call that really happens
+#else
+// The first bit that is set and how many are.
+static void lr_bits(const char* what, size_t size, unsigned long long first, unsigned long long count) {
+    unsigned long long found = ~0ull, set = 0;
+    for (size_t i = 0; i < size * 8; ++i)
+        if (lr_room[i / 8] >> i % 8 & 1) {
+            if (!set++) found = i;
+        }
+    lr_equal(what, first, found);
+    lr_equal(what, count, set);
+}
+#define LR_BITS(what, T, field, ones, first, count) \
+    (lr_clean<T>()->field = ones, lr_bits(what, sizeof(T), first, count))
+#define LR_BY_ADDRESS(what, library, T) lr_equal(what, library, lr_by_address<T>())
+static void lr_pointer_at(const char* what, long long offset) {
+    void* p = *reinterpret_cast<void**>(lr_room + offset);
+    if (!p) lr_equal(what, 1, 0);
+}
 static void lr_same_traits(const char* what, unsigned library, unsigned compiler) {
     for (unsigned i = 0; i < 17; ++i)
         if ((library ^ compiler) >> i & 1) {
@@ -66,7 +249,37 @@ static void lr_same_traits(const char* what, unsigned library, unsigned compiler
             printf("MISMATCH %s of %s: the library says %u\n", lr_trait_names[i], what, library >> i & 1);
         }
 }
+#endif
 )";
+// Clang before 19 with Microsoft's bit-fields on MinGW: where the unit of a bit-field reaches over a virtual base with
+// data, the code that writes it stores nothing (`store i0`). Newer versions write where the library says.
+bool writes_nothing(const Request& request, const RecordLayout& layout, uint64_t first_bit, uint64_t unit) {
+    const Target& target = request.real.target;
+    if (target.compiler != Compiler::Clang || target.compiler_major >= 19 ||
+        request.real.facts.bitfields != BitFields::MicrosoftByClang || request.real.facts.cxx_abi != CxxAbi::Itanium)
+        return false;
+    const uint64_t start = first_bit / 8;
+    for (const RecordLayout::VirtualBase& v : layout.virtual_bases) {
+        const Result<RecordTraits> traits = record_traits(request.real, *v.record);
+        if (v.offset > start && v.offset < start + unit && !(traits && traits->empty)) return true;
+    }
+    return false;
+}
+
+// GCC 5 and 6 make some special members only to find that they cannot exist, and call that an error instead of answering:
+// where something is packed, const or cannot be destroyed.
+bool asking_is_an_error(const Request& request, const Record& r) {
+    const Target& target = request.real.target;
+    if (target.compiler != Compiler::Gcc || target.compiler_major >= 7) return false;
+    if (r.packed || r.dtor == Special::Deleted) return true;
+    for (const Base& b : r.bases)
+        if (asking_is_an_error(request, *b.record)) return true;
+    for (const Field& f : r.fields) {
+        const Record* record = record_of(f.type);
+        if (record && ((f.type.quals & QualConst) || asking_is_an_error(request, *record))) return true;
+    }
+    return false;
+}
 
 // Pairs of parameter types that are written differently: the same function or not? Asked twice, of the function types and
 // of a pure virtual function that the other one overrides or leaves abstract.
@@ -119,24 +332,95 @@ void check_same_parameters(const Abi& abi, Context& context, Program& program, s
 Program check_records(const Request& request) {
     const Abi& abi = request.abi;
     Context context;
-    Generator generator(context, abi, request.seed);
+    Generator generator(context, request.real, request.seed);
     generator.every_small_record();
     generator.every_special_member();
-    generator.random_records(request.count * 5, Features());
+    generator.every_small_bitfield();
+    generator.every_small_packing();
+    generator.every_small_hierarchy();
+    generator.every_small_overlap();
+    generator.every_pair_of_empties();
+    generator.every_base_in_field();
+    generator.every_declared_empty_base();
+    generator.every_empty_base_at_end();
+    generator.every_overlap_above_a_base();
+    generator.every_overlap_above_two_bases();
+    generator.every_virtual_base_in_field();
+    generator.every_aligned_field_after_empty();
+    generator.every_large_alignment();
+    const size_t always_made = generator.records().size();
+    Features features;
+    generator.random_records(request.count, features);
+    features.bitfields = true;
+    generator.random_records(request.count, features);
+    features.alignment = true;
+    generator.random_records(request.count, features);
+    features.bases = true;
+    generator.random_records(request.count * 2, features);
+    features.no_unique_address = true;
+    generator.random_records(request.count * 2, features);
 
     Program program;
+    if (request.part == 0) program.unsupported = generator.unsupported();
+    size_t question = 0;
+    for (const Record* r : generator.forbidden()) {
+        if (request.part != 0) break;
+        std::string parts = prelude();
+        for (const Enum* e : generator.enums()) parts += define(*e);
+        std::set<const Record*> done;
+        for (const Base& b : r->bases) define_all(*b.record, done, parts);
+        for (const Field& f : r->fields)
+            if (const Record* record = record_of(f.type)) define_all(*record, done, parts);
+        program.refused.push_back(std::make_pair(parts + define(*r) + "int main() {}\n", parts + "int main() {}\n"));
+    }
+    std::string below; // of the abstract classes that can be built
+    for (const Record* r : generator.records()) {
+        const Result<RecordTraits> traits = record_traits(request.real, *r);
+        const std::string text = request.part == 0 && traits ? built_below(request.real, *r, *traits) : "";
+        if (!text.empty()) ++program.cases;
+        if (!text.empty() && traits->default_ctor.state != RecordTraits::Member::Usable) {
+            std::string parts = prelude();
+            for (const Enum* e : generator.enums()) parts += define(*e);
+            std::set<const Record*> done;
+            define_all(*r, done, parts);
+            program.refused.push_back(std::make_pair(parts + text + "int main() {}\n", parts + "int main() {}\n"));
+        } else {
+            below += text;
+        }
+    }
+    program.wrong = generator.wrong();
+    std::set<const Record*> declined; // on purpose, so not part of what is declined too much
+    for (const auto& e : generator.expected()) { // from the real facts, also while one is wrong on purpose
+        if (static_cast<bool>(record_layout(request.real, *e.first)) != e.second)
+            program.wrong = e.first->name + (e.second ? ", which it declines" : ", which it answers");
+        if (!e.second) declined.insert(e.first);
+    }
+    // For GCC and Clang nothing always-made is declined except what is expected above.
+    if (request.real.target.compiler == Compiler::Gcc || request.real.target.compiler == Compiler::Clang)
+        for (size_t i = 0; i < always_made; ++i) {
+            const Record* r = generator.records()[i];
+            if (!declined.count(r) && !record_layout(request.real, *r)) program.wrong = r->name + ", which it declines";
+        }
     std::string definitions, calls;
     for (const Enum* e : generator.enums()) definitions += define(*e);
     unsigned index = 0;
+    FunctionType method;
+    method.result = context.scalar(TypeKind::Void);
     for (const Record* r : generator.records()) {
         const Result<RecordLayout> layout = record_layout(abi, *r);
         const Result<RecordTraits> traits = record_traits(abi, *r);
         definitions += define(*r);
+        if (!request.asks(question++)) continue;
+        const auto wrong = [](const Error& error) { return error.code != Errc::Unsupported; };
+        if ((!layout && wrong(layout.error())) || (!traits && wrong(traits.error())))
+            calls += "    lr_equal(\"" + r->name + " is C++\", 0, 1);\n";
         if (!layout || !traits) {
-            ++program.unsupported;
+            program.unsupported += !declined.count(r);
             continue;
         }
         const std::string& n = r->name;
+        const std::string wrong_about = contradiction(*r, *layout, *traits, request.real.facts.cxx_abi == CxxAbi::Microsoft);
+        if (!wrong_about.empty()) calls += "    lr_equal(\"" + wrong_about + " of " + n + " as the class says\", 1, 0);\n";
         const std::string probe = "LrProbe<" + std::to_string(index++) + ">";
         std::string body;
         const auto equal = [&](const std::string& what, uint64_t library, const std::string& compiler) {
@@ -144,19 +428,79 @@ Program check_records(const Request& request) {
             body += "    lr_equal(\"" + what + "\", " + std::to_string(library) + ", " + compiler + ");\n";
         };
         equal("sizeof " + n, layout->size, "sizeof(" + n + ")");
-        equal("alignof " + n, layout->align, "alignof(" + n + ")");
+        equal("alignof " + n, layout->align, "LR_ALIGNOF(" + n + ")");
         for (size_t i = 0; i < r->fields.size(); ++i) {
             const Field& f = r->fields[i];
+            if (f.name.empty()) continue; // an unnamed bit-field cannot be looked at; what follows it shows its size
+            if (f.is_bitfield) {
+                const uint64_t unit = layout_of(request.real, f.type)->size;
+                const uint64_t bits = f.type.type->kind == TypeKind::Bool ? 1 : unit * 8;
+                if (writes_nothing(request, *layout, layout->field_bit_offsets[i], unit)) {
+                    program.miscompiled += 2;
+                    continue;
+                }
+                program.cases += 2;
+                body += "    LR_BITS(\"bits of " + n + "::" + f.name + "\", " + n + ", " + f.name + ", (" + spell(f.type) + ")-1, " +
+                        std::to_string(layout->field_bit_offsets[i]) + ", " +
+                        std::to_string(std::min<uint64_t>(f.bit_width, bits)) + ");\n";
+                continue;
+            }
             equal("offset of " + n + "::" + f.name, layout->field_bit_offsets[i] / 8,
                   "__builtin_offsetof(" + n + ", " + f.name + ")");
         }
-        ++program.cases;
-        body += "    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(*traits)) + ", lr_traits<" + n + ">());\n";
-        definitions += "template <> struct " + probe + " { static void run() {\n" + body + "} };\n";
+        if (!traits->abstract) equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
+        if (!r->bases.empty()) // Microsoft's depends on the bases
+            if (const Result<SizeAlign> pointer = layout_of(abi, context.member_pointer(r, context.function(method))))
+                equal("size of a member function pointer of " + n, pointer->size, "sizeof(void (" + n + "::*)())");
+        for (size_t i = 0; i < r->bases.size(); ++i) {
+            const std::string base = spell(context.record(r->bases[i].record));
+            if (!r->bases[i].is_virtual && is_unique(*r, r->bases[i].record))
+                equal("offset of " + n + "'s base " + base, layout->base_offsets[i],
+                      "lr_distance<" + base + ">(lr_clean<" + n + ">())");
+        }
+        if (layout->vptr_offset >= 0 || layout->vbptr_offset >= 0) {
+            body += "    if (" + n + "* p = LrBuild<" + n + ">::object()) {\n    (void)p;\n";
+            if (layout->vptr_offset >= 0) {
+                ++program.cases;
+                body += "    lr_pointer_at(\"vtable pointer of " + n + "\", " + std::to_string(layout->vptr_offset) + ");\n";
+            }
+            if (layout->vbptr_offset >= 0) {
+                ++program.cases;
+                body += "    lr_pointer_at(\"vbtable pointer of " + n + "\", " + std::to_string(layout->vbptr_offset) + ");\n";
+            }
+            for (const RecordLayout::VirtualBase& v : layout->virtual_bases) {
+                const std::string base = spell(context.record(v.record));
+                if (is_unique(*r, v.record))
+                    equal("offset of " + n + "'s virtual base " + base, v.offset, "lr_distance<" + base + ">(p)");
+            }
+            body += "    } else ++lr_skipped;\n";
+        }
+        const bool broken = asking_is_an_error(request, *r);
+        ++(broken ? program.miscompiled : program.cases);
+        if (!broken)
+            body += "    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(*traits)) + ", lr_traits<" + n + ">());\n";
+        // On Windows x64 a class of another size than a register's is passed by address for that reason alone. Microsoft's
+        // callee also destroys the object, which needs a vtable in a dynamic class.
+        const Result<RecordLayout> real = record_layout(request.real, *r);
+        const Result<RecordTraits> real_traits = record_traits(request.real, *r);
+        const bool microsoft = request.real.facts.cxx_abi == CxxAbi::Microsoft;
+        const uint64_t size = real ? real->size : 0;
+        const uint64_t most = request.real.target.arch == Arch::AArch64 ? 16 : 64; // on arm64 so is one of more than 16 bytes
+        const bool telling =
+            request.real.target.os == OS::Windows ? size == 1 || size == 2 || size == 4 || size == 8 : size <= most;
+        const bool can_travel = !real_traits->abstract && !(microsoft && real_traits->dynamic) &&
+                                real_traits->dtor.state == RecordTraits::Member::Usable;
+        if (real && r->fields.size() <= 2 && telling && can_travel) {
+            ++program.cases;
+            body += "    LR_BY_ADDRESS(\"" + n + " by address\", " + std::to_string(!traits->trivial_for_calls) + ", " +
+                    n + ");\n";
+        }
+        definitions += "template <> struct " + probe + " { static LR_PROBE void run() {\n" + body + "} };\n";
         calls += "    " + probe + "::run();\n";
     }
     // The other types whose layout has rules of its own.
     const auto type = [&](QualType t) {
+        if (!request.asks(question++)) return;
         const Result<SizeAlign> layout = layout_of(abi, t);
         if (!layout) {
             ++program.unsupported;
@@ -168,8 +512,6 @@ Program check_records(const Request& request) {
                  "    lr_equal(\"alignof " + text + "\", " + std::to_string(layout->align) + ", __builtin_offsetof(Member<" + text +
                  ">, value));\n";
     };
-    FunctionType method;
-    method.result = context.scalar(TypeKind::Void);
     Record* unknown = context.new_record();
     unknown->name = "Unknown";
     definitions += "struct Unknown;\n";
@@ -187,8 +529,13 @@ Program check_records(const Request& request) {
             if (size >= 8 && size <= 64) type(context.vector(context.scalar(k), count));
         }
 
-    check_same_parameters(abi, context, program, definitions, calls);
-    program.source = prelude() + kHelpers + definitions + "\nint main() {\n" + calls + "    return lr_failures != 0;\n}\n";
+    definitions += below;
+    if (request.part == 0) check_same_parameters(request.real, context, program, definitions, calls);
+    // In an unnamed namespace, or MinGW takes minutes to link the tens of thousands of functions that could be shared.
+    program.source = prelude() + kHelpers + "namespace {\n" + definitions +
+                     "void lr_run() {\n" + calls + "}\n} // namespace\n"
+                     "int main() {\n    lr_run();\n    printf(\"{\\\"not_built\\\":%d}\\n\", lr_skipped);\n"
+                     "    return lr_failures != 0;\n}\n";
     return program;
 }
 

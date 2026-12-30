@@ -14,9 +14,7 @@
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
   `auto` parameters), Microsoft anonymous namespaces and 32-bit names, as Microsoft template arguments pointers to
-  data members, to virtual members, to members of classes with virtual bases, and with cl of classes with an empty
-  base in front of another, or one that has bases itself, as traits do not know those yet
-  (`member_pointers_ask_offsets`: ask the layout once it knows the offsets), vectorcall and
+  data members, to virtual members, to members of classes with virtual bases, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks. With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions)
@@ -36,6 +34,14 @@
   and destroys a variable (`??__E`, `??__F`), throw info (`_TI`, `_CT`)
 
 ## Later
+- Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
+  bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
+  `#pragma pack` (both in docs/verification.md; in C++20 also with `int : 0` instead of such a field), or on an
+  empty class made of several empty ones, or with MSVC before 19.43 (19.29 agrees with the answers for all always-made classes, random ones were not tried); classes above one with only unnamed
+  bit-fields with Apple's Clang, whose code contradicts its own layout; with GCC for Windows, packed
+  classes with a bit-field wider than its type or with an `alignas` field after a bit-field
+- Record layout, unconfirmed: GCC on macOS, 32 bits, MSVC 19.30 to 19.42 and 19.51, MinGW GCC before 13, and every compiler
+  newer than those seen (cl 19.52, GCC 16, Clang 22, Apple's 21), which gets the answers of the newest one
 - Compiler flags that change the interface (-mavx on macOS, /Zp, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions
 - Exceptions as returned results

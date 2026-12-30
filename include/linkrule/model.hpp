@@ -214,6 +214,7 @@ struct Record {
     bool packed = false;    // __attribute__((packed))
     unsigned pack = 0;      // #pragma pack(n) in force, 0 for none
     unsigned align = 0;     // alignas, 0 for none
+    bool empty_bases = false; // __declspec(empty_bases)
     bool trivial_abi = false; // [[clang::trivial_abi]]
 };
 

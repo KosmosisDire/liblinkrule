@@ -77,6 +77,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     if (t.compiler == Compiler::AppleClang && !apple) return unsupported("Apple's Clang for a system that is not Apple's");
     if (t.cxx_std < 11) return unsupported("C++ before C++11");
 
+    // Microsoft's version as one number: 19.29 is 1929. Zero for the others.
+    const unsigned msvc = t.compiler == Compiler::Msvc ? t.compiler_major * 100 + t.compiler_minor : 0;
+
     AbiFacts f;
     f.cxx_abi = t.env == Env::Msvc ? CxxAbi::Microsoft : CxxAbi::Itanium;
     f.pointer_size = bits64 ? 8 : 4;
@@ -105,20 +108,100 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.gnu_vectors = t.compiler != Compiler::Msvc;
     // On Intel macOS Clang raises this with -mavx and -mavx512f; without such a flag it is 16.
     f.max_vector_align = arm || apple ? 16 : 0;
+    f.max_alignas = t.compiler == Compiler::Gcc && t.compiler_major < 7 ? 128 : 0;
+    f.bitfields = !windows                    ? BitFields::SystemV
+                  : t.compiler == Compiler::Gcc ? BitFields::MicrosoftByGcc
+                                                : BitFields::MicrosoftByClang;
+    // AAPCS64 8.1.8: without exception for unnamed bit-fields. Apple's variant makes that exception.
+    f.anonymous_bitfields_align = arm && !apple;
+    f.wide_bitfields_use_int128 =
+        f.has_int128 && (t.compiler == Compiler::Gcc || (t.compiler_major >= 21 && t.arch == Arch::AArch64));
+    f.packs_every_array = t.compiler != Compiler::Gcc;
+    // Apple's Clang behaves like its original with -fclang-abi-compat=4.
+    const bool apple_clang = t.compiler == Compiler::AppleClang;
+    f.packs_every_field = t.compiler != Compiler::Gcc && (apple || t.compiler_major < 16);
+    f.packs_bases = apple_clang; // as Clang did up to version 6
     f.max_register_class = t.arch == Arch::AArch64 ? 16 : 8;
 
     const bool gcc = t.compiler == Compiler::Gcc;
     // Clang follows GCC here since 16, but Apple's targets kept the older rule.
     const bool clang_like_gcc = t.compiler == Compiler::Clang && t.compiler_major >= 16 && !apple;
     f.pod_is_cxx11 = (apple && t.arch == Arch::AArch64) || t.arch == Arch::Wasm32;
-    f.pod_allows_defaulted_ctors = (gcc && t.cxx_std < 20) || clang_like_gcc;
+    // Clang works out the layout of a class with alignas before it knows that its defaulted members are trivial.
+    f.pod_forbids_alignas_with_members = f.pod_is_cxx11 && !gcc;
+    // GCC 16: -fabi-version=21
+    f.pod_allows_defaulted_ctors = (gcc && (t.cxx_std < 20 || t.compiler_major >= 16)) || clang_like_gcc;
     f.pod_allows_defaulted_members = gcc || clang_like_gcc;
     f.pod_allows_user_move_assign = gcc || clang_like_gcc;
     f.pod_allows_field_initializers = gcc && t.compiler_major < 12 && t.cxx_std >= 14; // GCC 12: -fabi-version=17
+    f.pod_allows_overlapping_fields = !gcc;
     f.copyable_ignores_deleted = t.compiler == Compiler::Msvc;
     f.unusable_copies_count = gcc;
-    f.const_union = gcc ? ConstUnion::WithInitializer
-                        : t.compiler == Compiler::Msvc ? ConstUnion::Always : ConstUnion::Never;
+    // Clang up to 4 did this everywhere (-fclang-abi-compat=4.0). Seen in Apple Clang 17 on Intel and 21 on arm64; upstream
+    // Clang does not do it for Apple's targets.
+    f.calls_ignore_moves = t.compiler == Compiler::AppleClang;
+    f.virtual_bases_of_abstract = t.compiler == Compiler::Msvc ? AbstractRule::Microsoft
+                                  : gcc && (t.cxx_std < 14 || t.compiler_major < 7) ? AbstractRule::Count
+                                  : gcc && t.compiler_major < 9                     ? AbstractRule::CountDestructor
+                                                                                    : AbstractRule::Ignore;
+    f.inherited_pure = gcc ? InheritedPure::UnknownToDefaulted : InheritedPure::UnknownToCopies; // GCC 7 to 16, Clang 7 to 22
+    // GCC 12 stopped dropping them early.
+    f.zero_bitfields_are_fields = t.compiler != Compiler::Msvc && (!gcc || t.compiler_major >= 12);
+    f.unnamed_bitfields_are_nothing = msvc > 1929 && t.cxx_std < 20;
+    f.own_unnamed_bitfields_are_fields = t.compiler != Compiler::Msvc || t.cxx_std >= 20;
+    f.alignas_ends_empty = msvc && msvc <= 1929; // not observed from 19.30 to 19.42
+    f.unnamed_bitfields_leave_empty = apple_clang || f.unnamed_bitfields_are_nothing;
+    f.empty_bases_with_fields = gcc                              ? EmptyBases::CountDirectly
+                                : t.compiler == Compiler::Msvc ? EmptyBases::OnlyEmptinessCounts
+                                                               : EmptyBases::Count;
+    f.base_in_field = gcc                              ? BaseInField::First
+                      : t.compiler == Compiler::Msvc ? BaseInField::Anywhere
+                                                     : BaseInField::AtStart;
+    f.overriders_compare_classes = t.compiler == Compiler::Msvc;
+    f.vtordisp_ignores_defaulted = t.compiler == Compiler::Msvc;
+    f.unnamed_bitfields_have_access = gcc || (t.compiler == Compiler::Msvc && t.cxx_std >= 20);
+    f.pod_asks_access_of_unnamed_bitfields = gcc || t.compiler == Compiler::Msvc;
+    f.packs_wide_bitfields = gcc;
+    f.nearly_empty_by_parts = gcc;
+    f.bitfield_padding_aligns = gcc && f.anonymous_bitfields_align;
+    f.repeated_bases_are_standard = gcc && t.compiler_major < 10;
+    f.bitfields_align_empty_bases = !gcc;
+    f.overlapping_fields_end_at_bits = gcc && t.compiler_major >= 12;
+    f.has_overlapping_fields = gcc                                    ? t.compiler_major >= 9
+                               : t.compiler == Compiler::AppleClang ? t.compiler_major >= 12 // has LLVM 10
+                               : t.compiler == Compiler::Clang
+                                   ? t.compiler_major >= (f.cxx_abi == CxxAbi::Microsoft ? 18 : 9)
+                                   : msvc >= 1929;
+    // Not observed in between: 19.29 differs from 19.43.
+    f.overlapping_fields_are_unknown = t.compiler == Compiler::Msvc && f.has_overlapping_fields && msvc < 1943;
+    f.empty_base_stays_inside = msvc > 1950;
+    f.overlapping_class_fields_have_size = f.cxx_abi == CxxAbi::Microsoft && t.compiler != Compiler::Msvc;
+    f.overlapping_arrays_are_nothing = gcc && t.compiler_major < 10;
+    f.empty_fields_stand_aside = gcc;
+    f.overlapping_fields_span_virtual_bases = !gcc                    ? SpannedBases::NotEmpty
+                                              : t.compiler_major < 12 ? SpannedBases::All
+                                                                      : SpannedBases::OfTheirSize;
+    f.overlapping_fields_keep_padding = !gcc;
+    f.unpackable_field_ends_packed = gcc;
+    f.declared_empty_bases_move_vbptr = msvc > 1950;
+    f.declared_empty_bases_hide_edges = t.compiler == Compiler::Msvc;
+    f.member_pointers_ask_offsets = t.compiler == Compiler::Msvc;
+    f.msvc_overlapping_fields = t.compiler == Compiler::Msvc;
+    f.overlapping_fields_see_inside = t.compiler == Compiler::Msvc && t.cxx_std >= 20;
+    f.overlapping_fields_take_room = msvc && msvc < 1950;
+    f.deleted_copies_by_address = !gcc || t.compiler_major >= 8; // GCC 8: -fabi-version=12. Apple: calls_ignore_moves
+    f.const_members_move_by_code = t.compiler != Compiler::Msvc && !gcc;
+    f.unwritten_copies_count_as_usable = gcc;
+    f.const_class = t.compiler == Compiler::Msvc                             ? ConstClass::Always
+                    : t.compiler == Compiler::Clang && t.compiler_major < 15 ? ConstClass::WrittenConstructor
+                                                                             : ConstClass::Initialized;
+    f.one_initializer_fills_union = (apple_clang && t.compiler_major >= 21) ||
+                                    (t.compiler == Compiler::Clang && t.compiler_major >= 20);
+    f.unnamed_bitfields_need_initializer = gcc && t.compiler_major < 12;
+    f.const_union = t.compiler == Compiler::Msvc ? ConstUnion::Ignored
+                    : !gcc                       ? ConstUnion::NotAll
+                    : t.compiler_major >= 13     ? ConstUnion::NotAny
+                                                 : ConstUnion::NotAnyUninitialized;
 
     f.underscore_prefix = apple || (windows && t.arch == Arch::X86);
     const auto clang_before = [&](int major) { return t.compiler == Compiler::Clang && t.compiler_major < major; };
@@ -140,14 +223,12 @@ Result<AbiFacts> facts_for(const Target& t) {
     // versions from 19.20 to 19.51. Up to 19.28 it wrote a deduced result as the type it turned out to be.
     // Clang from 20 on writes the word as well when it imitates cl before 19.20 (-fms-compatibility-version): cl itself
     // was not seen doing that.
-    const bool old_cl = t.compiler == Compiler::Msvc && t.compiler_major == 19 && t.compiler_minor < 29;
+    const bool old_cl = msvc && msvc < 1929;
     f.deduced_results = clang_before(20) ? DeducedResults::Word
                         : old_cl         ? DeducedResults::Unknown
                                          : DeducedResults::AsWritten;
-    f.member_pointers_ask_offsets = t.compiler == Compiler::Msvc;
     // cl 19.42 is the last that goes by the class as well.
-    f.null_data_member_by_class = t.compiler != Compiler::Msvc || t.compiler_major < 19 ||
-                                  (t.compiler_major == 19 && t.compiler_minor < 43);
+    f.null_data_member_by_class = msvc < 1943;
     f.null_data_member_by_template = t.compiler == Compiler::Msvc;
     f.static_members_start_over = t.compiler == Compiler::Msvc;
     // Symbols that a compiler makes by itself: seen with cl from 19.20 to 19.50, GCC 5 to 16, Clang 7 to 22.
@@ -159,7 +240,6 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.temporaries_guarded = gcc && t.compiler_major >= 9;
     f.c_variables_keep_scope = gcc;
     // Apple Clang 17 is Clang 19 here; no flag for older names changes it, and which of Apple's versions does was not seen.
-    const bool apple_clang = t.compiler == Compiler::AppleClang;
     f.construction_base = clang_before(20) || (apple_clang && t.compiler_major == 17) ? ConstructionBase::InFull
                           : apple_clang                                             ? ConstructionBase::Unknown
                                                                                     : ConstructionBase::Substituted;

@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "linkrule/abi.hpp"
@@ -14,12 +15,23 @@ struct Request {
     linkrule::Abi abi;
     uint64_t seed;
     unsigned count; // how many random cases to add to the exhaustive ones
+    linkrule::Abi real; // the same as abi, but never sabotaged: what decides which code the compiler accepts
+    // One program can be split into several, for a compiler that would take too long: each of them has the same classes and
+    // asks its own share of the questions.
+    unsigned part, parts;
+
+    bool asks(size_t question) const { return question % parts == part; }
 };
 
 struct Program {
     std::string source;
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
+    unsigned miscompiled = 0; // things not asked because this compiler is known to emit broken code for the question
+    // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
+    // which it has to accept.
+    std::vector<std::pair<std::string, std::string>> refused;
+    std::string wrong;        // set when the library called something invalid that is meant to be C++: the check fails
 
     // A check whose answers are in the object file fills these in, and the program is then only compiled. The object
     // must define exactly `symbols`, each once, apart from those in `allowed` and names that start with one of

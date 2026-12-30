@@ -1,8 +1,10 @@
 #include "verify/generate.hpp"
 
-#include "verify/check.hpp"
-
+#include <algorithm>
 #include <string>
+
+#include "src/records.hpp" // has_virtual_dtor, record_of
+#include "verify/check.hpp"
 
 using namespace linkrule;
 
@@ -13,9 +15,36 @@ Special Record::*const kSpecials[] = {&Record::default_ctor, &Record::copy_ctor,
                                       &Record::copy_assign,  &Record::move_assign, &Record::dtor};
 const Special kWritten[] = {Special::Defaulted, Special::UserProvided, Special::Deleted};
 
-const Record* class_of(QualType t) {
-    while (t.type->kind == TypeKind::Array) t = t.type->element;
-    return t.type->kind == TypeKind::Record ? t.type->record : nullptr;
+// Whether `base` is somewhere in the bases of `r`, inherited virtually or not as asked.
+bool inherits(const Record& r, const Record* base, bool is_virtual) {
+    for (const Base& b : r.bases)
+        if ((b.record == base && b.is_virtual == is_virtual) || inherits(*b.record, base, is_virtual)) return true;
+    return false;
+}
+
+// Microsoft's compiler refuses a direct base that is also inherited the other way (C2584).
+bool mixes_virtual(const Record& r) {
+    for (const Base& b : r.bases)
+        if (inherits(r, b.record, !b.is_virtual)) return true;
+    return false;
+}
+// GCC says that such a class can be default constructed, and then does not compile the constructor if that needs code.
+bool holds_const_class(const Record& r) {
+    for (const Field& f : r.fields)
+        if (const Record* record = record_of(f.type))
+            if ((f.type.quals & QualConst && !f.has_initializer) || holds_const_class(*record)) return true;
+    for (const Base& b : r.bases)
+        if (holds_const_class(*b.record)) return true;
+    return false;
+}
+
+bool inherits_function(const Record& r, const std::string& name) {
+    for (const Base& b : r.bases) {
+        for (const Function* m : b.record->methods)
+            if (m->is_virtual && m->name == name) return true;
+        if (inherits_function(*b.record, name)) return true;
+    }
+    return false;
 }
 } // namespace
 
@@ -27,6 +56,11 @@ Generator::Generator(Context& context, const Abi& abi, uint64_t seed) : context_
                               TypeKind::Float,  TypeKind::Double,   TypeKind::LongDouble, TypeKind::NullPtr};
     for (TypeKind k : kinds)
         if (layout_of(abi, context.scalar(k))) scalars_.push_back(context.scalar(k));
+    for (const QualType& t : scalars_) {
+        const TypeKind k = t.type->kind;
+        if (k != TypeKind::Float && k != TypeKind::Double && k != TypeKind::LongDouble && k != TypeKind::NullPtr)
+            integers_.push_back(t);
+    }
     scalars_.push_back(context.pointer(context.scalar(TypeKind::Void)));
     FunctionType callback;
     callback.result = context.scalar(TypeKind::Int);
@@ -39,7 +73,10 @@ Generator::Generator(Context& context, const Abi& abi, uint64_t seed) : context_
         e->underlying = context.scalar(k);
         enums_.push_back(e);
         scalars_.push_back(context.enumeration(e));
+        integers_.push_back(context.enumeration(e));
     }
+    scalars_.push_back(context.vector(context.scalar(TypeKind::Float), 4));
+    scalars_.push_back(context.vector(context.scalar(TypeKind::Double), 4));
 }
 
 Record* Generator::start(Tag tag) {
@@ -57,27 +94,118 @@ void Generator::add_field(Record& r, QualType type) {
     r.fields.push_back(f);
 }
 
+void Generator::add_base(Record& r, const Record* base, bool is_virtual) {
+    Base b;
+    b.record = base;
+    b.is_virtual = is_virtual;
+    r.bases.push_back(b);
+}
+
+// One of a few functions with the same signature, so that classes often override each other's. The last is the destructor.
+Function* Generator::add_virtual(Record& r, unsigned name) {
+    Function* f = context_.new_function();
+    FunctionType type;
+    type.result = context_.scalar(TypeKind::Void);
+    f->type = context_.function(type)->function;
+    f->is_virtual = f->is_inline = true;
+    if (name == 3) f->kind = FunctionKind::Destructor;
+    else f->kind = FunctionKind::Method, f->name = "v" + std::to_string(name);
+    r.methods.push_back(f);
+    if (name == 3 && r.dtor == Special::Implicit) r.dtor = Special::UserProvided;
+    return f;
+}
+
+void Generator::finish(Record* r, bool answered) {
+    finish(r);
+    expected_.push_back(std::make_pair(r, answered));
+}
+
 bool Generator::finish(Record* r) {
+    // A destructor that is written overrides a virtual one, and may not be deleted then.
+    bool listed = false;
+    for (const Function* m : r->methods) listed |= m->kind == FunctionKind::Destructor;
+    const bool virtual_dtor = has_virtual_dtor(*r);
+    if (virtual_dtor && r->dtor == Special::Deleted) r->dtor = Special::Implicit;
+    if (virtual_dtor && r->dtor != Special::Implicit && !listed) add_virtual(*r, 3);
+    if (r->align) { // C++ forbids an alignas that asks for less than the class has without it
+        Record without = *r;
+        without.align = 0;
+        const Result<RecordLayout> natural = record_layout(abi_, without);
+        if (natural) r->align = std::max(r->align, static_cast<unsigned>(natural->align));
+    }
     Result<RecordTraits> traits = record_traits(abi_, *r);
-    if (!traits) return false;
+    if (!traits && traits.error().code == Errc::InvalidInput) {
+        // Two classes override a function of a shared virtual base. With an override of its own the class is fine.
+        forbid(*r);
+        for (unsigned name = 0; name < 3; ++name) {
+            const std::string text = "v" + std::to_string(name);
+            bool there = false;
+            for (const Function* m : r->methods) there |= m->name == text;
+            if (!there && inherits_function(*r, text)) add_virtual(*r, name);
+        }
+        traits = record_traits(abi_, *r);
+    }
+    if (!traits) return decline(traits.error());
     // A constructor or destructor written by the user needs every part to have a usable one. Whether the parts do is what
     // the compiler would decide for the same class with nothing written.
     Record plain = *r;
     for (Special Record::*s : kSpecials) plain.*s = Special::Implicit;
     plain.has_other_ctors = false;
+    // Written ones know that the class is abstract; GCC does not always know it for the others.
+    if (traits->abstract && abi_.facts.virtual_bases_of_abstract != AbstractRule::Microsoft) add_virtual(plain, 0)->is_pure = true;
     const Result<RecordTraits> parts = record_traits(abi_, plain);
     // A union's own constructor and destructor may leave its members alone.
     const bool is_union = r->tag == Tag::Union;
-    if (!is_union && parts->dtor.state != RecordTraits::Member::Usable &&
-        (r->default_ctor == Special::UserProvided || r->dtor == Special::UserProvided))
-        return false;
-    if (!is_union && parts->default_ctor.state != RecordTraits::Member::Usable && r->default_ctor == Special::UserProvided)
-        return false;
+    const bool destroy = is_union || parts->dtor.state == RecordTraits::Member::Usable;
+    const bool construct = is_union || parts->default_ctor.state == RecordTraits::Member::Usable;
+    // Without what C++ forbids the class stays, so that the compiler still says whether the parts really are unusable.
+    if (r->default_ctor == Special::UserProvided && !(construct && destroy)) r->default_ctor = Special::Implicit;
+    if (r->dtor == Special::UserProvided && !destroy) {
+        r->dtor = Special::Implicit;
+        r->methods.erase(std::remove_if(r->methods.begin(), r->methods.end(),
+                                        [](const Function* m) { return m->kind == FunctionKind::Destructor; }),
+                         r->methods.end());
+    }
+    traits = record_traits(abi_, *r);
+    // A deleted destructor cannot override one that is not deleted, nor the other way round.
+    for (const Base& b : r->bases)
+        if (has_virtual_dtor(*b.record) && record_traits(abi_, *b.record)->dtor.state != traits->dtor.state) {
+            forbid(*r);
+            return false;
+        }
+    // Clang before 11 takes the destructor of a class above such a one for one that is not deleted, and refuses it.
+    if (abi_.target.compiler == Compiler::Clang && abi_.target.compiler_major < 11 && traits->dtor.state != RecordTraits::Member::Usable)
+        for (const Base& b : r->bases)
+            if (has_virtual_dtor(*b.record)) return false;
+    // GCC 9 refuses the first virtual destructor that is deleted once a constructor needs the table with it.
+    if (abi_.target.compiler == Compiler::Gcc && abi_.target.compiler_major == 9 && has_virtual_dtor(*r) &&
+        traits->dtor.state != RecordTraits::Member::Usable && r->default_ctor == Special::UserProvided)
+        r->default_ctor = Special::Implicit;
+    const Result<RecordLayout> layout = record_layout(abi_, *r);
+    if (!layout && layout.error().code != Errc::Unsupported) return decline(layout.error());
     records_.push_back(r);
     return true;
 }
 
+void Generator::forbid(const Record& r) {
+    Record* copy = context_.new_record();
+    *copy = r;
+    forbidden_.push_back(copy);
+}
+
+bool Generator::decline(const Error& error) {
+    if (error.code == Errc::Unsupported) ++unsupported_;
+    else if (wrong_.empty()) wrong_ = error.message;
+    return false;
+}
+
 void Generator::every_small_record() {
+    for (QualType scalar : scalars_) {
+        Record* r = start(Tag::Struct);
+        add_field(*r, context_.scalar(TypeKind::Char));
+        add_field(*r, scalar);
+        finish(r);
+    }
     std::vector<QualType> types;
     const TypeKind kinds[] = {TypeKind::Char, TypeKind::Short, TypeKind::Int, TypeKind::Double, TypeKind::LongDouble};
     for (TypeKind k : kinds) types.push_back(context_.scalar(k));
@@ -131,8 +259,170 @@ void Generator::every_special_member() {
                     r->*kSpecials[i] = a;
                     r->*kSpecials[j] = b;
                     add_field(*r, integer);
-                    if (finish(r)) wrap(r);
+                    add_field(*r, context_.scalar(TypeKind::Char));
+                    if (!finish(r)) continue;
+                    wrap(r);
+                    Record* derived = start(Tag::Struct); // in the tail padding, unless the base is plain data
+                    add_base(*derived, r, false);
+                    add_field(*derived, context_.scalar(TypeKind::Char));
+                    finish(derived);
                 }
+        }
+    // A written member in a class around another: its own move may be gone while that of the part still needs code.
+    for (Special Record::*inner_special : kSpecials) {
+        Record* inner = start(Tag::Struct);
+        inner->*inner_special = Special::UserProvided;
+        add_field(*inner, integer);
+        if (!finish(inner)) continue;
+        for (Special Record::*special : kSpecials)
+            for (Special written : kWritten) {
+                Record* outer = start(Tag::Struct);
+                outer->*special = written;
+                add_field(*outer, context_.record(inner));
+                finish(outer);
+            }
+    }
+    // A virtual base that cannot be built, copied, moved or destroyed, below a class that is abstract or not. Only a class
+    // that derives from that one can show what its members are.
+    for (Special Record::*special : kSpecials)
+        for (Special written : kWritten) {
+            Record* shared = start(Tag::Struct);
+            shared->*special = written;
+            shared->has_other_ctors = special == &Record::default_ctor && written == Special::Deleted;
+            if (special != &Record::default_ctor) shared->default_ctor = Special::UserProvided;
+            add_field(*shared, integer);
+            if (!finish(shared)) continue;
+            // Plain, a destructor, a pure one, a pure function, that from another base, from one with the virtual base. And with
+            // the last three: nothing written, a destructor, a defaulted copy constructor, the special member defaulted.
+            for (int code = 0; code < 3 + 3 * 4; ++code) {
+                const int shape = code < 3 ? code : 3 + (code - 3) / 4, own = code < 3 ? 0 : (code - 3) % 4;
+                Record* pure = nullptr;
+                if (shape >= 4) {
+                    pure = start(Tag::Struct);
+                    if (shape == 5) add_base(*pure, shared, true);
+                    add_virtual(*pure, 0)->is_pure = true;
+                    if (!finish(pure)) continue;
+                }
+                Record* middle = start(Tag::Struct);
+                if (shape != 5) add_base(*middle, shared, true);
+                if (pure) add_base(*middle, pure, false);
+                if (shape == 1 || shape == 2) add_virtual(*middle, 3)->is_pure = shape == 2;
+                if (shape == 3) add_virtual(*middle, 0)->is_pure = true;
+                if (own == 1) add_virtual(*middle, 3);
+                if (own == 2) middle->copy_ctor = middle->default_ctor = Special::Defaulted;
+                if (own == 3) middle->*special = Special::Defaulted;
+                if (!finish(middle)) continue;
+                for (Special constructor : {Special::Implicit, Special::UserProvided}) {
+                    Record* whole = start(Tag::Struct);
+                    whole->default_ctor = constructor;
+                    add_base(*whole, middle, false);
+                    if (shape >= 3) add_virtual(*whole, 0);
+                    finish(whole);
+                }
+            }
+            // An abstract class that only inherits its pure function, over a virtual destructor of a base: nothing written,
+            // with members, with a pure function of its own, with a destructor. The virtual one is that of a class with the
+            // virtual base or, last, of another base. And a class above each.
+            Record* pure = start(Tag::Struct);
+            add_virtual(*pure, 0)->is_pure = true;
+            finish(pure);
+            Record* base = start(Tag::Struct);
+            add_base(*base, shared, true);
+            add_base(*base, pure, false);
+            add_virtual(*base, 3);
+            const bool usable = finish(base);
+            Record* other = start(Tag::Struct);
+            add_virtual(*other, 3);
+            finish(other);
+            for (int shape = usable ? 0 : 4; shape < 5; ++shape) {
+                Record* r = start(Tag::Struct);
+                if (shape == 4) add_base(*r, shared, true), add_base(*r, pure, false), add_base(*r, other, false);
+                else add_base(*r, base, false);
+                if (shape == 1) add_virtual(*r, 1), add_field(*r, integer);
+                if (shape == 2) add_virtual(*r, 1)->is_pure = true;
+                if (shape == 3) add_virtual(*r, 3);
+                if (!finish(r)) continue;
+                Record* above = start(Tag::Struct);
+                add_base(*above, r, false);
+                finish(above);
+            }
+            // The first virtual destructor may be a deleted one, and then so is that of every class above.
+            for (bool abstract : {false, true}) {
+                Record* below = start(Tag::Struct);
+                add_base(*below, shared, true);
+                if (abstract) add_virtual(*below, 0)->is_pure = true;
+                if (!finish(below)) continue;
+                Record* first = start(Tag::Struct);
+                first->default_ctor = Special::UserProvided;
+                add_base(*first, below, false);
+                add_virtual(*first, 3);
+                first->dtor = Special::Defaulted;
+                if (!finish(first)) continue;
+                Record* above = start(Tag::Struct);
+                add_base(*above, first, false);
+                finish(above);
+            }
+        }
+    // The same classes with alignas, seen in the tail padding.
+    for (Special Record::*special : kSpecials)
+        for (Special written : kWritten)
+            for (Special first : {Special::Implicit, Special::Defaulted}) { // or a constructor hides the default one
+                Record* r = start(Tag::Struct);
+                r->align = 16;
+                r->default_ctor = first;
+                r->*special = written;
+                add_field(*r, integer);
+                if (!finish(r)) continue;
+                Record* derived = start(Tag::Struct);
+                add_base(*derived, r, false);
+                add_field(*derived, context_.scalar(TypeKind::Char));
+                finish(derived);
+            }
+    // Const members and initializers: compilers agree on little, most of all in unions.
+    Record* simple = start(Tag::Struct);
+    add_field(*simple, integer);
+    finish(simple);
+    const QualType members[] = {integer, QualType(integer.type, QualConst), context_.record(simple),
+                                QualType(context_.record(simple), QualConst)};
+    for (Tag tag : {Tag::Struct, Tag::Union})
+    for (unsigned code = 0; code < 4 + 16 + 64; ++code) {
+        if (tag == Tag::Struct && code >= 4 + 16) continue; // members of a struct do not affect each other
+        const unsigned count = code < 4 ? 1 : code < 20 ? 2 : 3;
+        for (unsigned initialized = 0; initialized <= count; ++initialized) { // which member is, from one on
+            Record* r = start(tag);
+            unsigned rest = code - (count == 1 ? 0 : count == 2 ? 4 : 20);
+            for (unsigned i = 0; i < count; ++i, rest /= 4) add_field(*r, members[rest % 4]);
+            if (initialized) r->fields[initialized - 1].has_initializer = true;
+            if (finish(r) && count == 1) wrap(r);
+        }
+    }
+    // Which classes can be const without an initializer.
+    std::vector<const Record*> inner(1, simple);
+    for (unsigned shape = 0; shape < 9; ++shape) {
+        Record* r = start(shape < 6 ? Tag::Struct : Tag::Union);
+        if (shape == 1 || shape == 6) { // a value for the first of two members
+            add_field(*r, integer);
+            r->fields[0].has_initializer = true;
+        }
+        if (shape == 2) r->default_ctor = Special::UserProvided;
+        if (shape == 3) add_field(*r, context_.record(simple)), r->fields[0].has_initializer = true;
+        if (shape == 4) add_base(*r, inner[3], false); // the one with a written constructor
+        if (shape == 5 || shape == 8) add_field(*r, context_.record(inner[1])); // the empty one
+        if (shape == 1 || shape == 2 || shape == 6 || shape == 7) add_field(*r, integer);
+        if (finish(r)) inner.push_back(r);
+    }
+    Record* unnamed = start(Tag::Struct);
+    add_field(*unnamed, integer);
+    unnamed->fields[0].is_bitfield = true;
+    unnamed->fields[0].bit_width = 3;
+    unnamed->fields[0].name.clear();
+    if (finish(unnamed)) inner.push_back(unnamed);
+    for (const Record* record : inner)
+        for (unsigned around = 0; around < 3; ++around) {
+            Record* r = start(around ? Tag::Union : Tag::Struct);
+            add_field(*r, QualType(context_.record(record), QualConst));
+            if (around == 2) add_field(*r, integer);
+            finish(r);
         }
     // What a field alone does to them.
     const QualType types[] = {QualType(integer.type, QualConst), context_.lvalue_ref(integer), context_.rvalue_ref(integer)};
@@ -148,6 +438,1154 @@ void Generator::every_special_member() {
             }
 }
 
+void Generator::every_small_hierarchy() {
+    // One class twice, each time overriding the same function of a virtual base that is there once.
+    Record* shared = start(Tag::Struct);
+    add_virtual(*shared, 0);
+    finish(shared);
+    Record* overrider = start(Tag::Struct);
+    add_base(*overrider, shared, true);
+    add_virtual(*overrider, 0);
+    finish(overrider);
+    Record* sides[2];
+    for (Record*& side : sides) {
+        side = start(Tag::Struct);
+        add_base(*side, overrider, false);
+        add_field(*side, context_.scalar(TypeKind::Int));
+        finish(side);
+    }
+    for (bool structor : {false, true}) {
+        Record* both = start(Tag::Struct);
+        for (const Record* side : sides) add_base(*both, side, false);
+        if (structor) both->default_ctor = Special::UserProvided;
+        finish(both);
+    }
+    // The same with a class on one side that overrides it again, itself or in a base, or with a pure function.
+    std::vector<const Record*> again(1, sides[0]);
+    for (bool pure : {false, true}) {
+        Record* r = start(Tag::Struct);
+        add_base(*r, overrider, false);
+        add_virtual(*r, 0)->is_pure = pure;
+        add_field(*r, context_.scalar(TypeKind::Int));
+        if (finish(r)) again.push_back(r);
+    }
+    Record* below = start(Tag::Struct);
+    add_base(*below, again[1], false);
+    add_field(*below, context_.scalar(TypeKind::Int));
+    if (finish(below)) again.push_back(below);
+    for (const Record* first : again)
+        for (const Record* second : again)
+            for (bool is_virtual : {false, true}) {
+                if (first == second || (first == below && second == again[1]) || (first == again[1] && second == below)) continue;
+                Record* both = start(Tag::Struct);
+                add_base(*both, first, is_virtual);
+                add_base(*both, second, false);
+                finish(both);
+            }
+
+    std::vector<const Record*> leaves;
+    for (int shape = 0; shape < 5; ++shape) {
+        Record* r = start(Tag::Struct);
+        if (shape >= 3) add_virtual(*r, 0);
+        if (shape == 1 || shape == 4) add_field(*r, context_.scalar(TypeKind::Int));
+        if (shape == 2) { // not plain data, and with tail padding that a derived class may reuse
+            add_field(*r, context_.scalar(TypeKind::LongLong));
+            add_field(*r, context_.scalar(TypeKind::Char));
+            r->default_ctor = Special::UserProvided;
+        }
+        if (finish(r)) leaves.push_back(r);
+    }
+    // Two nearly empty virtual bases, one of them already the primary base of a class that is not nearly empty.
+    Record* nearly_empty[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        nearly_empty[i] = start(Tag::Struct);
+        add_virtual(*nearly_empty[i], i);
+        finish(nearly_empty[i]);
+    }
+    Record* taker = start(Tag::Struct);
+    add_base(*taker, nearly_empty[0], true);
+    add_field(*taker, context_.scalar(TypeKind::Int));
+    finish(taker);
+    for (const Record* first : {taker, nearly_empty[1]}) {
+        Record* r = start(Tag::Struct);
+        add_base(*r, first, true);
+        add_base(*r, first == taker ? nearly_empty[1] : taker, true);
+        finish(r);
+    }
+    // What the derived class adds: nothing, a field, a new virtual function, or an override.
+    const auto derive = [&](const Record* a, bool a_virtual, const Record* b, bool b_virtual, int adds) -> const Record* {
+        Record* r = start(Tag::Struct);
+        add_base(*r, a, a_virtual);
+        if (b) add_base(*r, b, b_virtual);
+        if (adds == 1) add_field(*r, context_.scalar(TypeKind::Char));
+        if (adds == 2) add_virtual(*r, 1);
+        if (adds == 3) {
+            add_virtual(*r, 0);
+            r->default_ctor = Special::UserProvided; // makes room for a vtordisp
+        }
+        return finish(r) ? r : nullptr;
+    };
+    std::vector<const Record*> middles;
+    for (const Record* a : leaves)
+        for (bool a_virtual : {false, true})
+            for (int adds = 0; adds < 4; ++adds) {
+                const Record* r = derive(a, a_virtual, nullptr, false, adds);
+                if (r && adds < 2) middles.push_back(r);
+                for (const Record* b : leaves)
+                    for (bool b_virtual : {false, true})
+                        if (a != b) derive(a, a_virtual, b, b_virtual, adds);
+            }
+    for (const Record* a : middles)
+        for (const Record* b : middles)
+            for (bool b_virtual : {false, true})
+                if (a != b) derive(a, false, b, b_virtual, b_virtual ? 1 : 3);
+    // What each special member does over a virtual base: Microsoft's vtordisp depends on it, and in an abstract class the
+    // virtual base may not count.
+    const Record* polymorphic = nullptr;
+    for (const Record* leaf : leaves)
+        if (!leaf->methods.empty()) polymorphic = leaf;
+    for (Special Record::*special : kSpecials)
+        for (Special written : kWritten) {
+            Record* r = start(Tag::Struct);
+            add_base(*r, polymorphic, true);
+            add_virtual(*r, 0);
+            r->*special = written;
+            finish(r);
+            Record* base = start(Tag::Struct);
+            add_field(*base, context_.scalar(TypeKind::Int));
+            base->*special = written;
+            if (!finish(base)) continue;
+            const Record* abstract = nullptr;
+            for (bool pure : {true, false}) { // the second overrides what the first declares
+                Record* d = start(Tag::Struct);
+                add_base(*d, pure ? base : abstract, pure);
+                add_virtual(*d, 0)->is_pure = pure;
+                if (!finish(d)) break;
+                abstract = d;
+            }
+        }
+}
+
+void Generator::every_small_packing() {
+    const bool msvc = abi_.target.compiler == Compiler::Msvc; // has no packed
+    const bool wide = abi_.facts.cxx_abi == CxxAbi::Itanium && abi_.facts.bitfields != BitFields::MicrosoftByClang;
+    const auto holder = [&](bool plain, bool packed) {
+        Record* r = start(Tag::Struct);
+        if (!plain) r->default_ctor = Special::UserProvided;
+        r->packed = packed && !msvc;
+        add_field(*r, context_.scalar(TypeKind::Int));
+        add_field(*r, context_.scalar(TypeKind::Char));
+        finish(r);
+        return r;
+    };
+    const Record* plain = holder(true, false);
+    const Record* ours = holder(false, false);
+    const Record* ours_packed = holder(false, true);
+    Record* empty = start(Tag::Struct);
+    empty->align = 4;
+    finish(empty);
+    struct Shape {
+        QualType type;
+        int width; // -1: not a bit-field
+    };
+    std::vector<Shape> shapes = {{context_.scalar(TypeKind::Char), -1}, {context_.scalar(TypeKind::Int), -1},
+                                 {context_.record(plain), -1}, {context_.record(ours), -1},
+                                 {context_.record(ours_packed), -1}, {context_.array(context_.record(ours), 2), -1},
+                                 {context_.scalar(TypeKind::Int), 5}, {context_.scalar(TypeKind::LongLong), 33}};
+    if (wide)
+        for (int width : {40, 70, 130}) shapes.push_back({context_.scalar(TypeKind::Int), width});
+    const Record* const bases[] = {nullptr, ours, empty};
+    const bool by_gcc_there = abi_.target.compiler == Compiler::Gcc && abi_.target.os == OS::Windows; // see every_small_bitfield
+    for (unsigned pack = 0; pack < 4; ++pack) // packed or not, with and without #pragma pack(2)
+        for (const Record* base : bases)
+            for (const Shape& a : shapes)
+                for (const Shape& b : shapes) {
+                    if ((msvc && pack % 2) || (base && &b != &shapes[0])) continue; // a base with the first of them only
+                    if (by_gcc_there && pack % 2 && std::max(a.width, b.width) > 33) continue; // wider than their type
+                    Record* r = start(Tag::Struct);
+                    r->packed = pack % 2 != 0;
+                    r->pack = pack / 2 * 2;
+                    if (base) add_base(*r, base, false);
+                    for (const Shape* s : {&a, &b}) {
+                        add_field(*r, s->type);
+                        r->fields.back().is_bitfield = s->width >= 0;
+                        if (s->width >= 0) r->fields.back().bit_width = static_cast<unsigned>(s->width);
+                    }
+                    finish(r);
+                }
+    // The unit of the last bit-field reaches over the virtual base.
+    Record* data = start(Tag::Struct);
+    add_field(*data, context_.scalar(TypeKind::Char));
+    finish(data);
+    Record* reaches = start(Tag::Struct);
+    reaches->pack = 1;
+    add_base(*reaches, data, true);
+    add_field(*reaches, context_.scalar(TypeKind::Char));
+    for (unsigned width : {6, 0}) {
+        add_field(*reaches, context_.scalar(TypeKind::Int));
+        reaches->fields.back().is_bitfield = true;
+        reaches->fields.back().bit_width = width;
+        if (!width) reaches->fields.back().name.clear();
+    }
+    finish(reaches);
+    if (!msvc) { // packed with a field that GCC cannot pack, in a packed class
+        Record* inner = start(Tag::Struct);
+        inner->packed = true;
+        add_field(*inner, context_.record(ours));
+        finish(inner);
+        Record* outer = start(Tag::Struct);
+        outer->packed = true;
+        add_field(*outer, context_.scalar(TypeKind::Char));
+        add_field(*outer, context_.record(inner));
+        finish(outer);
+    }
+    Record* initialized = start(Tag::Struct);
+    add_field(*initialized, context_.scalar(TypeKind::Int));
+    initialized->fields[0].has_initializer = true;
+    add_field(*initialized, context_.scalar(TypeKind::Char));
+    if (!finish(initialized)) return;
+    Record* above = start(Tag::Struct);
+    add_base(*above, initialized, false);
+    add_field(*above, context_.scalar(TypeKind::Char));
+    finish(above);
+}
+
+void Generator::every_small_overlap() {
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    Record* aligned = start(Tag::Struct);
+    aligned->align = 4;
+    finish(aligned);
+    Record* data = start(Tag::Struct); // not plain data, and with tail padding
+    data->default_ctor = Special::UserProvided;
+    add_field(*data, context_.scalar(TypeKind::Int));
+    add_field(*data, context_.scalar(TypeKind::Char));
+    finish(data);
+    const auto add = [&](Record& r, unsigned shape) {
+        const QualType types[] = {context_.record(empty), context_.scalar(TypeKind::Char), context_.scalar(TypeKind::Int),
+                                  context_.scalar(TypeKind::Int), context_.record(aligned),
+                                  context_.scalar(TypeKind::Int), context_.scalar(TypeKind::Int)};
+        add_field(r, types[shape]);
+        Field& f = r.fields.back();
+        f.no_unique_address = shape == 0 || shape == 4;
+        f.is_bitfield = shape == 3 || shape > 4;
+        if (shape == 3 || shape == 6) f.bit_width = 3;
+        if (shape > 4) f.name.clear();
+    };
+    // One that is not empty but has tail padding, where #pragma pack leaves the class without its own.
+    Record* wide = start(Tag::Struct);
+    wide->default_ctor = Special::UserProvided;
+    add_field(*wide, context_.scalar(TypeKind::LongLong));
+    add_field(*wide, context_.scalar(TypeKind::Char));
+    finish(wide);
+    for (unsigned pack : {0u, 1u, 2u, 4u})
+        for (bool more : {false, true}) {
+            Record* r = start(Tag::Struct);
+            r->pack = pack;
+            add_field(*r, context_.scalar(TypeKind::Char));
+            add_field(*r, context_.record(wide));
+            r->fields.back().no_unique_address = true;
+            if (more) add_field(*r, context_.scalar(TypeKind::Char));
+            finish(r);
+        }
+    Record* holder = start(Tag::Struct); // empty, and still a class with a field
+    add(*holder, 0);
+    finish(holder);
+    Record* above = start(Tag::Struct);
+    add_base(*above, holder, false);
+    finish(above);
+    const Record* const bases[] = {nullptr, empty, data, holder, above};
+    // An empty field that is made of others, before, after and without a field with data.
+    Record* both = start(Tag::Struct);
+    add_base(*both, empty, false);
+    add_base(*both, aligned, false);
+    finish(both);
+    // One whose empty virtual base cannot be at the start, so that it lies behind the data.
+    Record* outside = start(Tag::Struct);
+    add_base(*outside, both, false);
+    add_base(*outside, empty, true);
+    finish(outside);
+    Record* follows = start(Tag::Struct);
+    add_field(*follows, context_.record(outside));
+    follows->fields[0].no_unique_address = true;
+    add_field(*follows, context_.scalar(TypeKind::Char));
+    finish(follows);
+    // An empty field at the start, on top of a base with data. Clang moves it, too, when the vbtable pointer goes in.
+    Record* other = start(Tag::Struct);
+    add_field(*other, context_.scalar(TypeKind::Int));
+    finish(other);
+    Record* on_top = start(Tag::Struct);
+    add_base(*on_top, data, false);
+    add_base(*on_top, other, true);
+    add_field(*on_top, context_.record(empty));
+    on_top->fields[0].no_unique_address = true;
+    add_field(*on_top, context_.scalar(TypeKind::Int));
+    finish(on_top);
+    // Classes with a vtable pointer and otherwise only empty objects, some of them not at the start of theirs.
+    Record* one = start(Tag::Struct);
+    add_field(*one, context_.record(empty));
+    one->fields[0].no_unique_address = true;
+    finish(one);
+    Record* two = start(Tag::Struct);
+    add_base(*two, one, false);
+    add_field(*two, context_.record(one));
+    two->fields[0].no_unique_address = true;
+    finish(two);
+    Record* pointer = start(Tag::Struct);
+    add_virtual(*pointer, 1);
+    finish(pointer);
+    for (int shape = 0; shape < 4; ++shape) {
+        Record* nearly = start(Tag::Struct);
+        if (shape < 2) add_base(*nearly, two, false);
+        if (shape == 1) add_base(*nearly, pointer, false);
+        else add_virtual(*nearly, 0);
+        for (int i = 0; shape >= 2 && i < shape - 1; ++i) {
+            add_field(*nearly, context_.record(shape == 2 ? two : empty));
+            nearly->fields.back().no_unique_address = true;
+        }
+        if (!finish(nearly)) continue;
+        Record* r = start(Tag::Struct);
+        add_base(*r, nearly, true);
+        add_field(*r, context_.scalar(TypeKind::LongLong));
+        finish(r);
+    }
+    for (const Record* base : {static_cast<const Record*>(nullptr), static_cast<const Record*>(empty)})
+        for (unsigned shape = 0; shape < 3; ++shape) { // an array of empty objects takes room
+            Record* r = start(Tag::Struct);
+            if (base) add_base(*r, base, false);
+            if (shape == 1) add_field(*r, context_.scalar(TypeKind::Int));
+            add_field(*r, context_.array(context_.record(empty), 2));
+            r->fields.back().no_unique_address = true;
+            if (shape == 2) add_field(*r, context_.scalar(TypeKind::Int));
+            if (!finish(r) || shape) continue;
+            for (int as = 0; as < 5; ++as) { // a base alone, after another, virtual; a field like it, last and first
+                Record* below = start(Tag::Struct);
+                if (as == 1) add_base(*below, empty, false);
+                if (as < 3) add_base(*below, r, as == 2);
+                if (as < 4) add_field(*below, context_.scalar(TypeKind::Char));
+                if (as >= 3) {
+                    add_field(*below, context_.record(r));
+                    below->fields.back().no_unique_address = true;
+                }
+                if (as == 4) add_field(*below, context_.scalar(TypeKind::Char));
+                finish(below);
+            }
+        }
+    Record* nothing = start(Tag::Union);
+    finish(nothing);
+    Record* little = start(Tag::Union);
+    add(*little, 0);
+    finish(little);
+    for (const Record* base : bases)
+        for (const Record* inner : {holder, above, both, nothing, little})
+            for (unsigned shape = 0; shape < 3; ++shape) {
+                Record* r = start(Tag::Struct);
+                if (base) add_base(*r, base, false);
+                if (shape == 1) add_field(*r, context_.scalar(TypeKind::Int));
+                add_field(*r, context_.record(inner));
+                r->fields.back().no_unique_address = true;
+                if (shape == 2) add_field(*r, context_.scalar(TypeKind::Int));
+                finish(r);
+            }
+    for (const Record* base : bases)
+        for (unsigned length = 1; length <= (base ? 2u : 4u); ++length) {
+            const unsigned shapes = length < 4 ? 7 : 4; // the last three only in shorter classes
+            unsigned all = 1;
+            for (unsigned i = 0; i < length; ++i) all *= shapes;
+            for (unsigned n = 0; n < all; ++n) {
+                Record* r = start(Tag::Struct);
+                if (base) add_base(*r, base, false);
+                for (unsigned i = 0, rest = n; i < length; ++i, rest /= shapes) add(*r, rest % shapes);
+                if (!finish(r) || length > 2) continue;
+                Record* derived = start(Tag::Struct); // in the tail padding, unless the class is plain data
+                add_base(*derived, r, false);
+                add_field(*derived, context_.scalar(TypeKind::Char));
+                finish(derived);
+            }
+        }
+}
+
+void Generator::every_base_in_field() {
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    Record* above = start(Tag::Struct);
+    add_base(*above, empty, false);
+    finish(above);
+    const auto holder = [&](const Record* type, bool after_int, bool overlapping, Tag tag) {
+        Record* r = start(tag);
+        if (after_int) add_field(*r, context_.scalar(TypeKind::Int));
+        add_field(*r, context_.record(type));
+        r->fields.back().no_unique_address = overlapping;
+        return finish(r) ? r : empty;
+    };
+    std::vector<QualType> types = {context_.record(empty), context_.record(above), context_.array(context_.record(empty), 2),
+                                   context_.record(holder(above, false, false, Tag::Struct))};
+    for (unsigned shape = 0; shape < 5; ++shape) {
+        const Record* inner = holder(empty, (shape & 1) != 0, (shape & 2) != 0, shape == 4 ? Tag::Union : Tag::Struct);
+        types.push_back(context_.record(inner));
+        types.push_back(context_.record(holder(inner, false, (shape & 2) != 0, Tag::Struct)));
+        if (shape == 4) continue;
+        Record* derived = start(Tag::Struct);
+        add_base(*derived, inner, false);
+        finish(derived);
+        types.push_back(context_.record(derived));
+    }
+    every_row_of_empties(empty, above, types[4].type->record);
+    for (const Record* base : {empty, above})
+        for (const QualType& type : types) {
+            for (unsigned shape = 0; shape < 6; ++shape) { // alone, after a field, after an unnamed bit-field
+                Record* r = start(Tag::Struct);
+                add_base(*r, base, false);
+                if (shape > 1) add_field(*r, context_.scalar(TypeKind::Int));
+                if (shape > 3) {
+                    r->fields[0].is_bitfield = true;
+                    r->fields[0].bit_width = 3;
+                    r->fields[0].name.clear();
+                }
+                add_field(*r, type);
+                r->fields.back().no_unique_address = (shape & 1) && type.type->kind == TypeKind::Record;
+                finish(r);
+            }
+            const Record* other = type.type->kind == TypeKind::Record ? type.type->record : nullptr;
+            if (!other || other == base || other->tag == Tag::Union) continue;
+            Record* r = start(Tag::Struct); // in another base
+            add_base(*r, base, false);
+            add_base(*r, other, false);
+            finish(r);
+        }
+}
+
+void Generator::every_row_of_empties(const Record* empty, const Record* above, const Record* holder) {
+    const QualType types[] = {context_.record(empty),  context_.record(above), context_.record(empty),
+                              context_.record(above),  context_.record(holder), context_.record(holder),
+                              context_.array(context_.record(empty), 2), context_.scalar(TypeKind::Int)};
+    const Record* const bases[] = {nullptr, empty, above};
+    for (const Record* base : bases)
+        for (unsigned length = 2; length <= (base ? 2u : 3u); ++length)
+            for (unsigned n = 0; n < (1u << (3 * length)); ++n) {
+                Record* r = start(Tag::Struct);
+                if (base) add_base(*r, base, false);
+                bool overlapping = false;
+                for (unsigned i = 0; i < length; ++i) {
+                    const unsigned shape = n >> (3 * i) & 7;
+                    add_field(*r, types[shape]);
+                    r->fields.back().no_unique_address = shape < 2 || shape == 4;
+                    overlapping |= shape < 2 || shape == 4;
+                }
+                if (overlapping) finish(r);
+            }
+}
+
+void Generator::every_pair_of_empties() {
+    std::vector<const Record*> firsts, seconds;
+    Record* last = start(Tag::Struct); // does not end with something empty where a vector is a class
+    Record* inside = start(Tag::Struct);
+    finish(inside);
+    add_field(*last, context_.record(inside));
+    add_field(*last, context_.vector(context_.scalar(TypeKind::Float), 4));
+    finish(last);
+    firsts.push_back(last);
+    for (unsigned overlapping = 0; overlapping < 2; ++overlapping) {
+        const Record* inner[2];
+        for (const Record*& part : inner) {
+            Record* empty = start(Tag::Struct);
+            if (overlapping) {
+                Record* type = start(Tag::Struct);
+                finish(type);
+                add_field(*empty, context_.record(type));
+                empty->fields[0].no_unique_address = true;
+            }
+            finish(empty);
+            part = empty;
+        }
+        // One that is empty, one above it, and one that ends or starts with something empty.
+        for (unsigned side = 0; side < 2; ++side) {
+            std::vector<const Record*>& out = side ? seconds : firsts;
+            out.push_back(inner[side]);
+            Record* above = start(Tag::Struct);
+            add_base(*above, inner[side], false);
+            finish(above);
+            out.push_back(above);
+            Record* more = start(Tag::Struct);
+            if (side) add_base(*more, inner[side], false);
+            add_field(*more, context_.scalar(TypeKind::Int));
+            if (!side) add_field(*more, context_.record(inner[side]));
+            finish(more);
+            out.push_back(more);
+        }
+    }
+    for (const Record* first : firsts)
+        for (const Record* second : seconds)
+            for (unsigned shape = 0; shape < 16; ++shape) {
+                Record* r = start(Tag::Struct);
+                add_base(*r, first, (shape & 1) != 0);
+                add_base(*r, second, (shape & 2) != 0);
+                if (shape & 4) add_field(*r, context_.scalar(TypeKind::Char));
+                if (shape & 8) add_virtual(*r, 0);
+                finish(r);
+            }
+}
+
+void Generator::every_small_bitfield() {
+    struct Shape {
+        TypeKind kind;
+        int width; // -1: not a bit-field
+    };
+    const Shape shapes[] = {{TypeKind::Char, -1}, {TypeKind::Int, -1},    {TypeKind::Char, 3}, {TypeKind::Short, 9},
+                            {TypeKind::Int, 5},   {TypeKind::Int, 30},    {TypeKind::Int, 0},  {TypeKind::LongLong, 33},
+                            {TypeKind::Bool, 1},  {TypeKind::LongLong, 0}};
+    const auto add = [&](Record& r, const Shape& shape) {
+        add_field(r, context_.scalar(shape.kind));
+        Field& f = r.fields.back();
+        f.is_bitfield = shape.width >= 0;
+        if (f.is_bitfield) f.bit_width = static_cast<unsigned>(shape.width);
+        if (!shape.width) f.name.clear();
+    };
+    for (Tag tag : {Tag::Struct, Tag::Union})
+        for (const Shape& a : shapes)
+            for (const Shape& b : shapes) {
+                Record* two = start(tag);
+                add(*two, a);
+                add(*two, b);
+                finish(two);
+                if (tag == Tag::Union) continue;
+                Record* ours = start(tag); // not plain data: what follows may start in its last unit
+                ours->default_ctor = Special::UserProvided;
+                add(*ours, a);
+                add(*ours, b);
+                if (finish(ours))
+                    for (int as = 0; as < 3; ++as) {
+                        Record* r = start(tag);
+                        if (as == 0) add_base(*r, ours, false);
+                        else add_field(*r, context_.record(ours));
+                        if (as) r->fields.back().no_unique_address = true;
+                        add(*r, shapes[as == 2 ? 2 : 0]);
+                        finish(r);
+                    }
+                for (const Shape& c : shapes) {
+                    Record* three = start(tag);
+                    add(*three, a);
+                    add(*three, b);
+                    add(*three, c);
+                    finish(three);
+                }
+            }
+    const bool can_be_wide = abi_.facts.cxx_abi == CxxAbi::Itanium && abi_.facts.bitfields != BitFields::MicrosoftByClang;
+    // GCC for Windows: in a packed class, bit-fields wider than their type and fields with alignas after any are declined.
+    const bool by_gcc_there = abi_.target.compiler == Compiler::Gcc && abi_.target.os == OS::Windows;
+    if (abi_.facts.cxx_abi == CxxAbi::Itanium)
+        for (bool packed : {true, false})
+            for (const Shape& bits : {Shape{TypeKind::LongLong, 24}, Shape{TypeKind::UInt, 24}, Shape{TypeKind::Int, 5}})
+                for (int before : {3, 4})
+                    for (unsigned align : {0, 2, 4}) {
+                        Record* r = start(Tag::Struct);
+                        r->packed = packed;
+                        add_field(*r, context_.array(context_.scalar(TypeKind::Char), before));
+                        add(*r, bits);
+                        add_field(*r, context_.scalar(align == 2 ? TypeKind::Short : TypeKind::Int));
+                        r->fields.back().align = align;
+                        finish(r, !packed || !align || !by_gcc_there);
+                    }
+    if (can_be_wide)
+        for (bool packed : {true, false}) {
+            Record* r = start(Tag::Struct);
+            r->packed = packed;
+            for (const Shape& s : {Shape{TypeKind::ULongLong, 67}, Shape{TypeKind::UChar, 107}, Shape{TypeKind::UChar, 2}}) add(*r, s);
+            add_field(*r, context_.array(context_.scalar(TypeKind::Long), 3));
+            add(*r, Shape{TypeKind::ULong, 6});
+            finish(r, !packed || !by_gcc_there);
+        }
+    // Wider than its type, before a field with alignment of its own, at every distance from a multiple of that.
+    if (can_be_wide) {
+        Record* pair = start(Tag::Struct);
+        pair->align = 2;
+        add_field(*pair, context_.scalar(TypeKind::Char));
+        finish(pair);
+        for (const Shape& wide : {Shape{TypeKind::Char, 12}, Shape{TypeKind::Char, 20}, Shape{TypeKind::Char, 37},
+                                  Shape{TypeKind::Char, 40}, Shape{TypeKind::Int, 37}})
+            for (QualType type : {context_.scalar(TypeKind::Char), context_.scalar(TypeKind::Short), context_.record(pair)})
+                for (int before = 0; before < 4; ++before)
+                    for (int kind = 0; kind < 6; ++kind) { // alignment none, 2, 4; packed
+                        if (kind % 2 && by_gcc_there) continue;
+                        Record* r = start(Tag::Struct);
+                        r->packed = kind % 2;
+                        if (before) add_field(*r, context_.array(context_.scalar(TypeKind::Char), before));
+                        add(*r, wide);
+                        add_field(*r, type);
+                        r->fields.back().align = kind / 2 * 2;
+                        add(*r, shapes[0]);
+                        finish(r);
+                    }
+    }
+    // Wider than its type, at the end of a class that is not plain data: what follows may start in its padding.
+    if (can_be_wide)
+        for (const Shape& a : shapes)
+            for (const Shape& wide : {Shape{TypeKind::Char, 20}, Shape{TypeKind::Short, 80}, Shape{TypeKind::Int, 40},
+                                      Shape{TypeKind::LongLong, 130}})
+                for (int kind = 0; kind < 4; ++kind) { // plain, packed, #pragma pack(2), a union
+                    if (kind == 1 && by_gcc_there) continue;
+                    Record* ours = start(kind == 3 ? Tag::Union : Tag::Struct);
+                    ours->default_ctor = Special::UserProvided;
+                    ours->packed = kind == 1;
+                    ours->pack = kind == 2 ? 2 : 0;
+                    add(*ours, a);
+                    add(*ours, wide);
+                    if (!finish(ours)) continue;
+                    for (bool as_field : {false, true}) {
+                        if (kind == 3 && !as_field) continue; // a union is no base
+                        Record* r = start(Tag::Struct);
+                        if (as_field) add_field(*r, context_.record(ours));
+                        else add_base(*r, ours, false);
+                        if (as_field) r->fields.back().no_unique_address = true;
+                        add(*r, shapes[0]);
+                        finish(r);
+                    }
+                }
+    // Empty classes with alignment from alignas, their own or a base's, and from a bit-field.
+    Record* four = start(Tag::Struct);
+    four->align = 4;
+    finish(four);
+    for (bool inherited : {false, true}) {
+        Record* aligned = start(Tag::Struct);
+        if (inherited) add_base(*aligned, four, false);
+        else aligned->align = 8;
+        add(*aligned, shapes[inherited ? 9 : 6]);
+        if (!finish(aligned)) continue;
+        for (bool as_field : {false, true}) {
+            Record* r = start(Tag::Struct);
+            if (as_field) add_field(*r, context_.record(aligned));
+            else add_base(*r, aligned, false);
+            if (as_field) r->fields.back().no_unique_address = true;
+            add(*r, shapes[0]);
+            finish(r);
+        }
+    }
+    // Whether the access of an unnamed one counts, and whether it is the first field.
+    for (int width : {0, 3})
+        for (bool first : {false, true}) {
+            Record* r = start(Tag::Struct);
+            for (bool nameless : {first, !first}) {
+                add(*r, Shape{TypeKind::Int, nameless ? width : -1});
+                if (!nameless) continue;
+                r->fields.back().name.clear();
+                r->fields.back().access = Access::Private;
+            }
+            finish(r);
+        }
+    // The same for plain data: only there is the room at the end not used by the class below.
+    for (bool first : {false, true}) {
+        Record* r = start(Tag::Struct);
+        for (int part = 0; part < 3; ++part) {
+            const bool nameless = part == (first ? 0 : 2);
+            add(*r, nameless ? Shape{TypeKind::Int, 3} : Shape{part == (first ? 1 : 0) ? TypeKind::Int : TypeKind::Char, -1});
+            if (!nameless) continue;
+            r->fields.back().name.clear();
+            r->fields.back().access = Access::Private;
+        }
+        if (!finish(r)) continue;
+        Record* below = start(Tag::Struct);
+        add_base(*below, r, false);
+        add_field(*below, context_.scalar(TypeKind::Char));
+        finish(below);
+    }
+    // Which of them make a class one with fields, for a class above it.
+    std::vector<const Record*> bases;
+    const Shape unnamed = {TypeKind::Int, 3};
+    const auto add_unnamed = [&](Record& r) {
+        add(r, unnamed);
+        r.fields.back().name.clear();
+    };
+    for (int i = 0; i < 4; ++i) {
+        Record* r = start(Tag::Struct);
+        if (i == 0) add(*r, shapes[6]);
+        if (i == 1) add_unnamed(*r);
+        if (i == 2) add(*r, shapes[2]);
+        if (finish(r)) bases.push_back(r);
+    }
+    for (const Record* a : bases)
+        for (const Record* b : bases)
+            for (int own = 0; own < 4; ++own) {
+                Record* r = start(Tag::Struct);
+                add_base(*r, a, false);
+                if (a != b) add_base(*r, b, false);
+                if (own == 1) add(*r, shapes[6]);
+                if (own == 2) add_unnamed(*r);
+                if (own == 3) add(*r, shapes[1]);
+                finish(r);
+            }
+}
+
+void Generator::every_empty_base_at_end() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    const auto holding = [&](const Record* base, const Record* field, TypeKind data = TypeKind::Void) {
+        Record* r = start(Tag::Struct);
+        if (base) add_base(*r, base, false);
+        if (field) add_field(*r, context_.record(field));
+        if (data != TypeKind::Void) add_field(*r, context_.scalar(data));
+        finish(r);
+        return r;
+    };
+    const Record* empty = holding(nullptr, nullptr);
+    const Record* above = holding(empty, nullptr);
+    Record* overlapping = start(Tag::Struct);
+    add_field(*overlapping, context_.record(empty));
+    overlapping->fields[0].no_unique_address = true;
+    finish(overlapping);
+    Record* aligned = start(Tag::Struct);
+    aligned->align = 4;
+    add_base(*aligned, empty, false);
+    finish(aligned);
+    Record* row = start(Tag::Struct);
+    add_field(*row, context_.array(context_.record(empty), 2));
+    finish(row);
+    const Record* lasts[] = {empty, above, holding(above, nullptr), overlapping, holding(overlapping, nullptr), aligned};
+    const Record* firsts[] = {holding(nullptr, nullptr), above, holding(nullptr, empty), holding(empty, nullptr, TypeKind::Int),
+                              holding(nullptr, empty, TypeKind::Int), holding(nullptr, nullptr, TypeKind::Char), row};
+    for (const Record* first : firsts)
+        for (const Record* last : lasts)
+            for (int own = 0; first != last && own < 4; ++own) { // nothing, the empty class, the same as [[no_unique_address]], a char
+                Record* r = start(Tag::Struct);
+                add_base(*r, first, false);
+                add_base(*r, last, false);
+                if (own) add_field(*r, own == 3 ? context_.scalar(TypeKind::Char) : context_.record(empty));
+                if (own == 2) r->fields[0].no_unique_address = true;
+                finish(r);
+            }
+    // The same empty class in a virtual base of another base, or none of them there.
+    const Record* data_only = holding(nullptr, nullptr, TypeKind::Int); // as a field it ends its class, so no gap follows
+    for (const Record* deep : {holding(empty, data_only), holding(holding(nullptr, nullptr), data_only)}) {
+        Record* middle = start(Tag::Struct);
+        add_base(*middle, deep, true);
+        add_field(*middle, context_.scalar(TypeKind::LongLong)); // so that the last base starts where the class ends
+        finish(middle);
+        for (const Record* last : lasts)
+            for (int kind = 0; kind < 4; ++kind) { // the middle one virtual or not, with a vtable pointer or not
+                Record* r = start(Tag::Struct);
+                add_base(*r, middle, kind % 2 != 0);
+                add_base(*r, last, false);
+                if (kind / 2) add_virtual(*r, 0);
+                finish(r);
+            }
+    }
+    // An empty class that takes room has all of it as its data size, with what its alignment adds.
+    Record* twice = start(Tag::Struct);
+    for (int i = 0; i < 2; ++i) {
+        add_field(*twice, context_.record(empty));
+        twice->fields[i].no_unique_address = true;
+    }
+    finish(twice);
+    for (const Record* base : {static_cast<const Record*>(overlapping), static_cast<const Record*>(twice)})
+        for (unsigned align : {2, 4})
+            for (bool field : {false, true}) {
+                Record* r = start(Tag::Struct);
+                r->align = align;
+                add_base(*r, base, false);
+                if (field) add_field(*r, context_.record(empty));
+                if (field) r->fields[0].no_unique_address = true;
+                finish(r);
+            }
+    // Where the vbtable pointer goes when a base with a vtable pointer is moved to the front.
+    Record* dynamic = start(Tag::Struct);
+    add_virtual(*dynamic, 0);
+    add_field(*dynamic, context_.scalar(TypeKind::Int));
+    finish(dynamic);
+    const Record *shared = holding(nullptr, nullptr, TypeKind::Int), *longer = holding(nullptr, nullptr, TypeKind::LongLong);
+    for (const Record* data : {above, longer})
+        for (int order = 0; order < 3; ++order)
+            for (int kind = 0; kind < 4; ++kind) { // __declspec(empty_bases), a field
+                Record* r = start(Tag::Struct);
+                r->empty_bases = kind & 1;
+                if (order == 1) add_base(*r, shared, true);
+                add_base(*r, data, false);
+                if (order == 0) add_base(*r, shared, true);
+                add_base(*r, dynamic, false);
+                if (order == 2) add_base(*r, shared, true);
+                if (kind & 2) add_field(*r, context_.scalar(TypeKind::Char));
+                finish(r);
+            }
+}
+
+// What Microsoft's compiler lets a base say about the empty overlapping fields of a class: its bit-fields and the empty
+// classes in it, wherever they are.
+void Generator::every_overlap_above_two_bases() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    const auto overlap = [&](Record& r, const Record* type) {
+        add_field(r, context_.record(type));
+        r.fields.back().no_unique_address = true;
+    };
+    Record *a = start(Tag::Struct), *b = start(Tag::Struct), *fresh = start(Tag::Struct);
+    for (Record* r : {a, b, fresh}) finish(r);
+    Record* above_a = start(Tag::Struct);
+    add_base(*above_a, a, false);
+    finish(above_a);
+    Record* holds_a = start(Tag::Struct);
+    overlap(*holds_a, a);
+    finish(holds_a);
+    Record* data = start(Tag::Struct);
+    add_field(*data, context_.scalar(TypeKind::Int));
+    finish(data);
+    Record* table = start(Tag::Struct);
+    add_virtual(*table, 0);
+    finish(table);
+    Record* table_and_b = start(Tag::Struct);
+    add_base(*table_and_b, table, false);
+    overlap(*table_and_b, b);
+    finish(table_and_b);
+    Record* table_then_a = start(Tag::Struct);
+    add_base(*table_then_a, table, false);
+    add_base(*table_then_a, a, false);
+    finish(table_then_a);
+    struct Choice {
+        const Record* record;
+        bool with_a, with_b, has_room, has_table;
+    };
+    const Choice choices[] = {{nullptr, false, false, false, false}, {a, true, false, false, false},
+                              {b, false, true, false, false},       {above_a, true, false, false, false},
+                              {holds_a, true, false, false, false}, {data, false, false, true, false},
+                              {table, false, false, true, true},    {table_and_b, false, true, true, true},
+                              {table_then_a, true, false, true, true}};
+    enum Part { Over, Int, Empty };
+    const std::vector<Part> lists[] = {{Over}, {Over, Over}, {Over, Int}, {Int, Over, Int}, {Over, Int, Empty}};
+    const Target& target = abi_.target;
+    const unsigned cl = target.compiler == Compiler::Msvc ? target.compiler_major * 100 + target.compiler_minor : 0;
+    for (const Choice& x : choices)
+        for (const Choice& y : choices)
+            for (int kinds = 0; kinds < 4; ++kinds) {
+                const bool x_virtual = kinds % 2, y_virtual = kinds / 2;
+                if (!x.record && (y.record || kinds)) continue;
+                if (y.record ? x.record == y.record : y_virtual) continue; // C++ forbids the same base twice
+                // Microsoft's compiler refuses a direct virtual base before one that inherits it the other way (C2584).
+                if (x_virtual && y.record && inherits(*y.record, x.record, false)) continue;
+                for (const Record* type : {fresh, a, b}) {
+                    if ((type == a && !x.with_a && !y.with_a) || (type == b && !x.with_b && !y.with_b)) continue;
+                    for (const std::vector<Part>& parts : lists) {
+                        Record* r = start(Tag::Struct);
+                        if (x.record) add_base(*r, x.record, x_virtual);
+                        if (y.record) add_base(*r, y.record, y_virtual);
+                        for (Part p : parts) {
+                            if (p == Over) overlap(*r, type);
+                            else add_field(*r, p == Int ? context_.scalar(TypeKind::Int) : context_.record(type));
+                        }
+                        // Where the library stops for cl: an ordinary field after such ones, above bases that take room. And from
+                        // 19.50 on, with holds_a in a class with a table or virtual base, or such a field in a base: above a
+                        // virtual one with a table, or from the third field on. One base with nothing after such fields is how
+                        // libraries use them: that is answered.
+                        const bool follows = parts.back() != Over, holds = x.record == holds_a || y.record == holds_a;
+                        const bool dynamic = kinds || x.has_table || y.has_table;
+                        const bool room = (y.record && !kinds) || (!x_virtual && x.has_room) || (!y_virtual && y.has_room);
+                        const bool shared = (x.record == table_and_b && x_virtual) || (y.record == table_and_b && y_virtual);
+                        const bool below = holds || x.record == table_and_b || y.record == table_and_b;
+                        const bool newer = (holds && dynamic) || (follows && (shared || (below && parts.size() > 2)));
+                        if (cl >= 1943 && ((room && follows) || (cl >= 1950 && newer))) finish(r, false);
+                        else if (!y.record && !follows && (!cl || cl >= 1943)) finish(r, true);
+                        else finish(r);
+                    }
+                }
+            }
+}
+
+void Generator::every_overlap_above_a_base() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    enum Part { Empty, Other, Int, Char, Bits, NoBits, OverEmpty, OverOther };
+    const auto make = [&]() {
+        Record* r = start(Tag::Struct);
+        finish(r);
+        return r;
+    };
+    const Record *empty = make(), *other = make();
+    const auto fill = [&](Record& r, const std::vector<Part>& parts) {
+        for (Part p : parts) {
+            const bool over = p == OverEmpty || p == OverOther;
+            if (p == Empty || p == Other || over) add_field(r, context_.record(p == Empty || p == OverEmpty ? empty : other));
+            else add_field(r, context_.scalar(p == Char ? TypeKind::Char : TypeKind::Int));
+            Field& f = r.fields.back();
+            f.no_unique_address = over;
+            f.is_bitfield = p == Bits || p == NoBits;
+            if (p == Bits) f.bit_width = 3;
+            if (p == NoBits) f.name.clear();
+        }
+    };
+    const std::vector<Part> contents[] = {{Bits}, {NoBits}, {Char, Empty}, {Empty, Empty}, {OverEmpty}, {OverEmpty, OverEmpty}, {OverEmpty, NoBits}};
+    std::vector<const Record*> bases;
+    for (const std::vector<Part>& parts : contents) {
+        Record* r = start(Tag::Struct);
+        fill(*r, parts);
+        if (!finish(r)) continue;
+        bases.push_back(r);
+        if (parts.size() == 1 || parts[0] == Char)
+            for (bool is_virtual : {false, true}) {
+                Record* above = start(Tag::Struct);
+                add_base(*above, r, is_virtual);
+                if (finish(above)) bases.push_back(above);
+            }
+    }
+    const std::vector<Part> fields[] = {{}, {OverOther, Int}, {OverEmpty, Int}, {Int, OverEmpty}, {OverOther, Empty}, {OverOther, Int, Char}};
+    for (const Record* base : bases)
+        for (const std::vector<Part>& parts : fields)
+            for (bool is_virtual : {false, true}) {
+                Record* r = start(Tag::Struct);
+                add_base(*r, base, is_virtual);
+                fill(*r, parts);
+                if (parts.empty()) add_virtual(*r, 0); // the base may move inside the end
+                finish(r);
+            }
+    const Target& target = abi_.target;
+    const unsigned cl = target.compiler == Compiler::Msvc ? target.compiler_major * 100 + target.compiler_minor : 0;
+    // Above a base with data or a vtable pointer cl puts what follows such a field on top of the base. The rest is answered.
+    const std::vector<Part> above_data[] = {{OverEmpty}, {OverEmpty, OverOther}, {Int, OverEmpty}, {Int, OverEmpty, OverOther},
+                                            {OverEmpty, Int}, {Int, OverEmpty, Int}};
+    for (bool polymorphic : {false, true}) {
+        Record* base = start(Tag::Struct);
+        if (polymorphic) add_virtual(*base, 0);
+        else fill(*base, {Int});
+        finish(base);
+        for (const std::vector<Part>& parts : above_data) {
+            Record* r = start(Tag::Struct);
+            add_base(*r, base, false);
+            fill(*r, parts);
+            if (polymorphic) add_virtual(*r, 0);
+            if (cl >= 1943) finish(r, parts.size() < 2 || parts.back() != Int);
+            else finish(r);
+        }
+    }
+    // A bit-field after one that lies over an empty field and asks for more alignment: declined for cl before 19.50.
+    for (unsigned align : {0, 16}) {
+        Record* r = start(Tag::Struct);
+        fill(*r, {OverEmpty, Int, Bits});
+        r->fields[1].align = align;
+        if (cl >= 1943) finish(r, !align || cl >= 1950);
+        else finish(r);
+    }
+    // Where the library stops: an empty class with such fields, or in C++20 one above an int : 0, is answered in a plain class,
+    // and declined for cl from 19.50 on in one with virtual functions, a virtual base or #pragma pack, its own or a base's.
+    Record* overlapping = start(Tag::Struct);
+    fill(*overlapping, {OverEmpty});
+    finish(overlapping);
+    Record* zero = start(Tag::Struct);
+    add_field(*zero, context_.scalar(TypeKind::Int));
+    zero->fields[0].is_bitfield = true;
+    zero->fields[0].name.clear();
+    finish(zero);
+    Record* above_zero = start(Tag::Struct);
+    add_base(*above_zero, zero, false);
+    finish(above_zero);
+    for (const Record* holder : {overlapping, above_zero})
+        for (int shape = 0; shape < 6; ++shape) // plain, virtual function, virtual base, that and a base, pack, a packed base
+            for (int as = 0; as < 2; ++as) {    // a base, a field
+                Record* packed = nullptr;
+                if (shape == 5) {
+                    packed = start(Tag::Struct);
+                    packed->pack = 1;
+                    fill(*packed, {Int});
+                    finish(packed);
+                }
+                Record* r = start(Tag::Struct);
+                r->pack = shape == 4 ? 1 : 0;
+                if (shape == 2 || shape == 3) add_base(*r, shape == 2 && !as ? holder : other, true);
+                if (as == 0 && shape != 2) add_base(*r, holder, false);
+                if (packed) add_base(*r, packed, false);
+                if (as) add_field(*r, context_.record(holder));
+                fill(*r, {Int});
+                if (shape == 1) add_virtual(*r, 0);
+                const bool counts = holder == overlapping || target.cxx_std >= 20;
+                if (cl >= 1943) finish(r, !shape || cl < 1950 || !counts);
+                else finish(r);
+            }
+}
+
+void Generator::every_declared_empty_base() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    const auto simple = [&](int shape) { // empty, with data, empty and aligned, only a bit-field without a width
+        Record* r = start(Tag::Struct);
+        if (shape == 1) add_field(*r, context_.scalar(TypeKind::Int));
+        if (shape == 2) r->align = 4;
+        if (shape == 3) {
+            add_field(*r, context_.scalar(TypeKind::Int));
+            r->fields[0].is_bitfield = true;
+            r->fields[0].name.clear();
+        }
+        finish(r);
+        return r;
+    };
+    const Record* one = simple(0);
+    const Record* others[] = {simple(0), simple(1), simple(2), simple(3)};
+    Record* above = start(Tag::Struct);
+    add_base(*above, simple(0), false);
+    finish(above);
+    Record* two = start(Tag::Struct);
+    add_base(*two, simple(0), false);
+    add_base(*two, simple(0), false);
+    finish(two);
+    Record* tail = start(Tag::Struct); // ends with something empty
+    add_field(*tail, context_.scalar(TypeKind::Int));
+    add_field(*tail, context_.record(simple(0)));
+    finish(tail);
+    Record* overlapping = start(Tag::Struct);
+    add_field(*overlapping, context_.record(simple(0)));
+    overlapping->fields[0].no_unique_address = true;
+    finish(overlapping);
+    const Record* field = simple(0);
+    const Record* const parts[] = {one, others[0], others[1], others[2], others[3], above, two, tail, overlapping};
+    std::vector<const Record*> declared;
+    declared.push_back(overlapping);
+    declared.push_back(above);
+    for (const Record* a : parts)
+        for (const Record* b : parts)
+            for (int own = 0; own < 3; ++own) {
+                Record* r = start(Tag::Struct);
+                r->empty_bases = true;
+                add_base(*r, a, false);
+                if (a != b) add_base(*r, b, false);
+                if (own) add_field(*r, own == 1 ? context_.scalar(TypeKind::Char) : context_.record(field));
+                if (finish(r)) declared.push_back(r);
+            }
+    const Record* last = simple(0);
+    const Record* data = simple(1);
+    for (const Record* d : declared) {
+        for (int shape = 0; shape < 12; ++shape) {
+            const Record* other = shape & 1 ? data : last;
+            Record* r = start(Tag::Struct);
+            r->empty_bases = shape >= 6;
+            if (shape == 2 || shape == 3) add_base(*r, other, false);
+            add_base(*r, d, shape == 4 || shape >= 10);
+            if (shape != 2 && shape != 3) add_base(*r, other, shape == 5 || shape == 4 || shape >= 8);
+            if (shape != 6) add_field(*r, context_.scalar(TypeKind::Char));
+            finish(r);
+        }
+    }
+}
+
+void Generator::every_virtual_base_in_field() {
+    const auto derived = [&](const Record* base, bool is_virtual, bool data) {
+        Record* r = start(Tag::Struct);
+        add_base(*r, base, is_virtual);
+        if (data) add_field(*r, context_.scalar(TypeKind::Int));
+        finish(r);
+        return r;
+    };
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    Record* other = start(Tag::Struct);
+    finish(other);
+    const Record* above = derived(empty, false, false);
+    const Record* data = derived(empty, false, true);
+    Record* holder = start(Tag::Struct);
+    add_field(*holder, context_.record(empty));
+    finish(holder);
+    Record* first = start(Tag::Struct); // puts the fields elsewhere
+    add_field(*first, context_.scalar(TypeKind::Short));
+    finish(first);
+    const Record* below = derived(empty, true, false); // a virtual base at second hand
+    const Record* below_data = derived(empty, true, true);
+    for (const Record* base : {static_cast<const Record*>(empty), above, data, static_cast<const Record*>(holder), below, below_data})
+        for (const Record* type : {static_cast<const Record*>(empty), above, static_cast<const Record*>(other)})
+            for (unsigned shape = 0; shape < 32; ++shape) {
+                Record* r = start(Tag::Struct);
+                if (shape & 16) add_base(*r, first, false);
+                add_base(*r, base, base != below && base != below_data);
+                if (shape & 1) add_field(*r, context_.scalar(TypeKind::Char));
+                add_field(*r, context_.record(type));
+                r->fields.back().no_unique_address = !(shape & 8);
+                if (shape & 2) {
+                    add_field(*r, context_.record(other));
+                    r->fields.back().no_unique_address = true;
+                }
+                if (shape & 4) add_field(*r, context_.scalar(shape & 1 ? TypeKind::Char : TypeKind::Int));
+                finish(r);
+            }
+    // An empty virtual base that has to go to the end, which alignment or the unit of a bit-field moves.
+    Record* aligned = start(Tag::Struct);
+    aligned->align = 4;
+    finish(aligned);
+    Record* written = start(Tag::Struct); // no plain data
+    written->default_ctor = Special::UserProvided;
+    finish(written);
+    for (const Record* base : {static_cast<const Record*>(empty), static_cast<const Record*>(aligned), static_cast<const Record*>(written)})
+        for (int tail = 0; tail < 4; ++tail) { // nothing, a char, bit-fields, some that fill their unit
+            Record* r = start(Tag::Struct);
+            add_base(*r, base, true);
+            add_field(*r, context_.record(base));
+            r->fields.back().no_unique_address = true;
+            if (tail == 1) add_field(*r, context_.scalar(TypeKind::Char));
+            if (tail < 2) {
+                finish(r);
+                continue;
+            }
+            for (TypeKind kind : {TypeKind::Short, TypeKind::Int}) {
+                add_field(*r, context_.scalar(kind));
+                r->fields.back().is_bitfield = true;
+                r->fields.back().bit_width = kind == TypeKind::Int ? 2 : tail == 2 ? 11 : 16;
+            }
+            finish(r);
+        }
+}
+
+void Generator::every_large_alignment() {
+    for (unsigned align : {128u, 256u})
+        for (int kind = 0; kind < 4; ++kind) { // a class, one that is empty, a field, one that has more alignment by its type
+            Record* r = start(Tag::Struct);
+            if (kind < 2) r->align = align;
+            if (kind != 1) add_field(*r, context_.scalar(TypeKind::Char));
+            if (kind > 1) {
+                add_field(*r, context_.scalar(kind == 2 ? TypeKind::Char : TypeKind::Int));
+                r->fields.back().align = align;
+                add_field(*r, context_.scalar(TypeKind::Char));
+            }
+            finish(r);
+            Record* below = start(Tag::Struct);
+            add_field(*below, context_.scalar(TypeKind::Char));
+            add_field(*below, context_.record(r));
+            finish(below);
+        }
+}
+
+void Generator::every_aligned_field_after_empty() {
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    Record* other = start(Tag::Struct);
+    finish(other);
+    Record* aligned = start(Tag::Struct);
+    aligned->align = 16;
+    add_field(*aligned, context_.scalar(TypeKind::Char));
+    finish(aligned);
+    Record* wide = start(Tag::Struct); // empty, and as large as an int
+    wide->align = 4;
+    finish(wide);
+    const QualType types[] = {context_.scalar(TypeKind::Char), context_.scalar(TypeKind::Int),
+                              context_.scalar(TypeKind::LongLong), context_.record(aligned)};
+    for (const Record* base : {static_cast<const Record*>(nullptr), static_cast<const Record*>(other), static_cast<const Record*>(aligned)})
+        for (const QualType& type : types)
+            for (unsigned align : {0u, 8u, 64u}) {
+                if (align == 8 && type.type->kind == TypeKind::Record) continue; // less than it has anyway
+                for (unsigned before = 0; before < 5; ++before)
+                    for (unsigned after = 0; after < 4; ++after) {
+                        Record* r = start(Tag::Struct);
+                        if (base) add_base(*r, base, false);
+                        if (before == 2) add_field(*r, context_.scalar(TypeKind::Char));
+                        if (before) {
+                            add_field(*r, context_.record(before == 3 ? wide : empty));
+                            r->fields.back().no_unique_address = true;
+                        }
+                        if (before == 4) {
+                            add_field(*r, context_.record(wide));
+                            r->fields.back().no_unique_address = true;
+                        }
+                        add_field(*r, type);
+                        r->fields.back().align = align;
+                        if (after & 1) {
+                            add_field(*r, context_.record(other));
+                            r->fields.back().no_unique_address = true;
+                        }
+                        if (after & 2) add_field(*r, context_.scalar(TypeKind::Int));
+                        if (!finish(r) || after) continue;
+                        Record* below = start(Tag::Struct);
+                        add_base(*below, r, false);
+                        add_field(*below, context_.scalar(TypeKind::Char));
+                        finish(below);
+                    }
+            }
+}
+
 QualType Generator::random_type(unsigned depth) {
     if (depth < 2 && random_.chance(15)) {
         const QualType element = random_type(depth + 1);
@@ -157,28 +1595,91 @@ QualType Generator::random_type(unsigned depth) {
         const Record* r = random_.pick(records_);
         const Result<RecordTraits> t = record_traits(abi_, *r);
         const Result<RecordLayout> l = record_layout(abi_, *r);
+        const bool gcc = abi_.target.compiler == Compiler::Gcc;
         // Mostly classes that leave the outer one usable, and never ones that grow without end.
         const bool easy = t && t->dtor.state == RecordTraits::Member::Usable &&
                           t->default_ctor.state == RecordTraits::Member::Usable;
-        if (t && !t->abstract && l && l->size < 256 && (easy || random_.chance(10))) return context_.record(r);
+        if (t && !t->abstract && l && l->size < 256 && !(gcc && holds_const_class(*r)) &&
+            (easy || random_.chance(10)))
+            return context_.record(r);
     }
     return random_.pick(scalars_);
 }
 
 void Generator::random_record(const Features& features) {
     Record* r = start(random_.chance(15) ? Tag::Union : random_.chance(50) ? Tag::Struct : Tag::Class);
+    const bool is_union = r->tag == Tag::Union;
+    if (features.bases && !is_union && random_.chance(70)) {
+        const unsigned bases = 1 + random_.below(3);
+        for (unsigned i = 0; i < bases; ++i) {
+            // Often a recent class, so that hierarchies get deep.
+            const size_t recent = std::min<size_t>(records_.size(), 60);
+            const Record* base = random_.chance(60) ? records_[records_.size() - 1 - random_.below(static_cast<unsigned>(recent))]
+                                                    : random_.pick(records_);
+            const Result<RecordTraits> t = record_traits(abi_, *base);
+            const Result<RecordLayout> l = record_layout(abi_, *base);
+            bool fits = base->tag != Tag::Union && !base->is_final && t && t->dtor.state == RecordTraits::Member::Usable &&
+                        (t->default_ctor.state == RecordTraits::Member::Usable || random_.chance(5)) && l && l->size < 512;
+            fits &= abi_.target.compiler != Compiler::Gcc || !holds_const_class(*base);
+            for (const Base& b : r->bases) fits &= b.record != base;
+            if (!fits) continue;
+            add_base(*r, base, random_.chance(35));
+            r->bases.back().access = random_.chance(80)   ? Access::Public
+                                     : random_.chance(50) ? Access::Protected
+                                                          : Access::Private;
+            if (abi_.target.compiler == Compiler::Msvc && mixes_virtual(*r)) r->bases.pop_back();
+        }
+    }
+    if (features.bases && !is_union && abi_.facts.cxx_abi == CxxAbi::Microsoft) r->empty_bases = random_.chance(10);
+    if (features.alignment) {
+        if (random_.chance(25)) r->pack = 1u << random_.below(5);
+        if (random_.chance(15) && abi_.target.compiler != Compiler::Msvc) r->packed = true;
+    }
+    // Wider than their type. Clang refuses them where it follows Microsoft.
+    const bool wide = abi_.facts.cxx_abi == CxxAbi::Itanium && abi_.facts.bitfields != BitFields::MicrosoftByClang;
     const unsigned fields = random_.below(6);
     for (unsigned i = 0; i < fields; ++i) {
-        add_field(*r, random_type(0));
-        Field& f = r->fields.back();
-        if (features.access && r->tag != Tag::Union && random_.chance(15))
-            f.access = random_.chance(50) ? Access::Private : Access::Protected;
-        if (features.specials && r->tag != Tag::Union && !class_of(f.type) && random_.chance(5)) f.has_initializer = true;
+        if (features.bitfields && random_.chance(40)) {
+            const QualType type = random_.pick(integers_);
+            const unsigned bits = static_cast<unsigned>(layout_of(abi_, type)->size * 8);
+            add_field(*r, type);
+            Field& f = r->fields.back();
+            f.is_bitfield = true;
+            f.bit_width = random_.chance(10) ? 0 : 1 + random_.below(type.type->kind == TypeKind::Bool ? 1 : bits);
+            if (wide && random_.chance(5)) f.bit_width = bits + random_.below(100);
+            if (!f.bit_width || random_.chance(8)) f.name.clear();
+        } else {
+            add_field(*r, random_type(0));
+            Field& f = r->fields.back();
+            const Record* record = record_of(f.type);
+            // Not where the alignment is above 8: compilers write such a field with aligned stores, even in a base that
+            // #pragma pack of the class around it has misaligned.
+            if (features.specials && !is_union && !record && random_.chance(5))
+                f.has_initializer = layout_of(abi_, f.type)->align <= 8;
+            if (features.no_unique_address && record && f.type.type->kind == TypeKind::Record && random_.chance(60))
+                f.no_unique_address = true;
+            if (features.alignment && random_.chance(12))
+                f.align = static_cast<unsigned>(layout_of(abi_, f.type)->align) << random_.below(3);
+        }
+        if (features.access && !is_union && random_.chance(15))
+            r->fields.back().access = random_.chance(50) ? Access::Private : Access::Protected;
     }
+    if (features.bases && !is_union)
+        for (unsigned name = 0; name < 4; ++name)
+            if (random_.chance(15)) {
+                Function* f = add_virtual(*r, name);
+                f->is_pure = random_.chance(10);
+            }
     if (features.specials) {
         for (Special Record::*s : kSpecials)
             if (random_.chance(10)) r->*s = kWritten[random_.below(s == &Record::dtor ? 2 : 3)];
         r->has_other_ctors = random_.chance(5);
+    }
+    for (const Function* m : r->methods)
+        if (m->kind == FunctionKind::Destructor && m->is_pure) r->dtor = Special::UserProvided;
+    if (features.alignment && random_.chance(12)) {
+        const Result<RecordLayout> natural = record_layout(abi_, *r);
+        if (natural && natural->align <= 32) r->align = static_cast<unsigned>(natural->align) << random_.below(3);
     }
     finish(r);
 }

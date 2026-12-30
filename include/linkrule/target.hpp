@@ -39,7 +39,59 @@ struct SizeAlign {
 };
 
 // When a union whose members are all const can be default constructed.
-enum class ConstUnion { Always, WithInitializer, Never };
+enum class ConstUnion {
+    Ignored,            // it always can
+    NotAll,             // not when every member is const, initializer or not
+    NotAny,             // not when any is const, unless some member has an initializer
+    NotAnyUninitialized // not when any const member has no initializer
+};
+
+// An abstract class is never a whole object, so whether its virtual bases can be built, copied, moved or destroyed may not count
+// for it (CWG1658).
+enum class AbstractRule {
+    Count,
+    CountDestructor, // they count for the class's destructor, not for its constructors
+    Ignore,    // they do not count, but a destructor of theirs that is not trivial still makes the class's own not trivial
+    Microsoft, // only a pure function that the class itself declares makes it abstract here; then they do not count at all
+};
+
+// GCC and Clang decide some special members before they see that a class inherits a pure virtual function. Its virtual bases
+// count for those, whatever AbstractRule says. A class that declares one itself is known to be abstract in time.
+enum class InheritedPure {
+    UnknownToCopies,   // Clang: to copy and move constructors that are not written
+    UnknownToDefaulted // GCC: to constructors and destructors written with = default, and to a destructor that is not written
+                       // where a base has a virtual one
+};
+
+// GCC and Clang for MinGW lay out bit-fields as Microsoft does, but they do not agree on every detail.
+enum class SpannedBases {
+    NotEmpty,
+    OfTheirSize, // also empty ones; those without bases and fields have no size of their own and count up to their start
+    All,         // each with at least one byte
+};
+enum class BitFields { SystemV, MicrosoftByClang, MicrosoftByGcc };
+
+// When a const object of a class needs no initializer ([dcl.init] 7).
+enum class ConstClass {
+    Always,
+    WrittenConstructor, // only with a user-provided default constructor, the rule before CWG253
+    Initialized         // also when nothing in it is left without a value
+};
+
+// Whether an empty base counts as a class with fields for standard layout when it has some after all, such as empty
+// [[no_unique_address]] ones.
+enum class EmptyBases {
+    Count,
+    CountDirectly,      // but not the bases of a base
+    OnlyEmptinessCounts // no empty base counts and every other does, even one that only an alignas keeps from being empty
+};
+
+// Where a field that has the type of a base keeps a class from having standard layout.
+enum class BaseInField {
+    First,   // the first field, compared with the direct bases only
+    AtStart, // the first field and those of size zero, and the same of their classes: what the standard says
+    Anywhere // every field, the fields of its class and those of bases
+};
 
 // How Microsoft names write a deduced result. AsWritten: ?A_P for auto, PEA_P for auto*, and nothing for a function that
 // is not a template. Word: always ?<auto>. Unknown: no compiler of that version was seen.
@@ -63,20 +115,83 @@ struct AbiFacts {
     bool has_complex; // _Complex in C++
     bool gnu_vectors; // __attribute__((vector_size)); without it only the __m64 to __m512 types exist
     unsigned max_vector_align; // 0 for no limit
+    unsigned max_alignas; // a larger alignas is ignored, 0 for no limit
+    BitFields bitfields; // Itanium only
+    bool anonymous_bitfields_align; // an unnamed bit-field aligns the class like a named one
+    bool wide_bitfields_use_int128; // a bit-field wider than its type may take the place of an __int128
+    bool packs_every_array;         // the same for an array of such a class, even where the class alone is not moved
+    bool packs_bases;                  // packed also takes the alignment of base classes away
+    bool packs_every_field;         // packed also moves fields of a class that is not plain data
     unsigned max_register_class; // Microsoft: a class up to this size travels by value even if it has a destructor
     // Plain data for the purpose of layout (RecordTraits::abi_pod), Itanium only:
     bool pod_is_cxx11;                    // trivial and standard-layout, instead of the C++03 rule
+    bool pod_forbids_alignas_with_members; // of that: alignas on a class that declares a copy, destructor or default one
     bool pod_allows_defaulted_ctors;      // a constructor that is = default or = delete keeps it
     bool pod_allows_defaulted_members;    // the same for assignments and the destructor
     bool pod_allows_user_move_assign;     // a hand-written move assignment keeps it
     bool pod_allows_field_initializers;
+    bool pod_allows_overlapping_fields;   // [[no_unique_address]]
     // Trivially copyable: whether deleted operations are left out and one must be left (CWG1734). Otherwise a deleted one
     // counts as what it would have done.
     bool copyable_ignores_deleted;
     // A class whose part has a move that needs code is not trivial, even where its own move is deleted or was never
     // declared; the same for a deleted copy. Decides how it is passed, too.
     bool unusable_copies_count;
+    // A const member of class type makes an implicit move assignment need code, so the class is not trivially copyable.
+    bool const_members_move_by_code;
+    // Whether a class is passed by address goes by its copy constructor and destructor alone, as before C++11. A move that
+    // needs code does not count.
+    bool calls_ignore_moves;
+    // Passing, Itanium: a class with only deleted copies and moves goes by address.
+    bool deleted_copies_by_address;
+    // Of that: a copy that was never written counts as usable, unless a written move deletes it.
+    bool unwritten_copies_count_as_usable;
     ConstUnion const_union;
+    ConstClass const_class;
+    bool one_initializer_fills_union;       // of ConstClass::Initialized; otherwise every member needs a value
+    bool unnamed_bitfields_need_initializer; // of ConstClass::Initialized
+    bool overriders_compare_classes; // of a shared virtual base's function: a class overrides for every copy of its bases
+    AbstractRule virtual_bases_of_abstract;
+    InheritedPure inherited_pure; // not of AbstractRule::Microsoft
+    EmptyBases empty_bases_with_fields;
+    BaseInField base_in_field;
+    bool unnamed_bitfields_leave_empty; // a class with only unnamed bit-fields is empty, also as a base
+    bool unnamed_bitfields_are_nothing; // and for standard layout it has no fields
+    bool own_unnamed_bitfields_are_fields; // of the class itself, for its standard layout: they make it one with fields
+    bool alignas_ends_empty;            // a class that asks for an alignment above 1 is not empty
+    bool vtordisp_ignores_defaulted;    // = default is not a reason for a vtordisp, though a deleted function is
+    bool repeated_bases_are_standard;   // a class may be there twice as a base and still have standard layout
+    bool bitfields_align_empty_bases;   // an empty class aligned by its `int : 0` keeps that as a base; see
+                                        // anonymous_bitfields_align
+    bool zero_bitfields_are_fields;     // a base with nothing but `int : 0` is a class with fields for standard layout
+    bool unnamed_bitfields_have_access; // an unnamed bit-field counts for standard layout, by its access and as the first
+                                        // field
+    bool pod_asks_access_of_unnamed_bitfields; // a class with one that is not public is no plain data
+    bool packs_wide_bitfields;          // packed and #pragma pack also lower a bit-field wider than its type
+    bool bitfield_padding_aligns;       // GCC: the padding of such a bit-field aligns the class like an integer where one of
+                                        // its size would be aligned, even in a packed class
+    bool has_overlapping_fields;         // knows [[no_unique_address]], or Microsoft's attribute for it
+    bool overlapping_fields_are_unknown; // a version of Microsoft's compiler whose rules for them nobody has seen
+    bool empty_base_stays_inside;        // Microsoft since 19.51: an empty base that would start at the end of the class, its
+                                         // virtual bases aside, starts one byte earlier
+    bool nearly_empty_by_parts;          // GCC: a class is nearly empty by what it consists of, however large that makes it
+    bool overlapping_class_fields_have_size; // Clang for Microsoft's ABI: an empty class with fields of class type is not
+                                         // of size zero as a [[no_unique_address]] field
+    bool overlapping_arrays_are_nothing; // GCC 9: a class with only arrays of empty objects as such fields is empty as well
+    bool empty_fields_stand_aside;       // GCC: an empty one is placed like a base, apart from the other fields
+    bool overlapping_fields_end_at_bits; // GCC: what follows such a field starts right after its last bit-field, which one
+                                         // wider than its type ends as if it had the width of the type
+    SpannedBases overlapping_fields_span_virtual_bases; // what follows such a field starts after these virtual bases
+    bool overlapping_fields_keep_padding; // a class reaches to the end of a [[no_unique_address]] field with its padding
+    bool unpackable_field_ends_packed;  // GCC: a class with a field that packed does not reach is not packed itself
+    bool declared_empty_bases_move_vbptr; // Microsoft since 19.51: its vbtable pointer follows the last base in memory, not
+                                          // the last one declared
+    bool declared_empty_bases_hide_edges; // a class with __declspec(empty_bases) never starts or ends with something empty
+    bool member_pointers_ask_offsets;   // Microsoft ABI: several bases that all sit at offset zero count as one
+    // [[msvc::no_unique_address]] as Microsoft's compiler itself does it, which Clang only approximates.
+    bool msvc_overlapping_fields;
+    bool overlapping_fields_see_inside; // of that: an empty field also avoids its type inside other fields and those of bases
+    bool overlapping_fields_take_room;  // of that: an empty field that did not fit at the start pushes the next one
 
     // Names
     bool underscore_prefix;     // every symbol starts with one more '_'
@@ -95,7 +210,6 @@ struct AbiFacts {
     unsigned longest_name;         // a longer symbol is replaced by its hash
     bool reference_args_differ;    // a variable that a template argument refers to is $E, not $1 as for a pointer to it
     DeducedResults deduced_results;
-    bool member_pointers_ask_offsets; // several bases that all sit at offset zero count as one
     // As a template argument, a null pointer to a data member is written as 0 where one of these says so, else as -1.
     bool null_data_member_by_class;    // for a class that has virtual functions
     bool null_data_member_by_template; // for a function template, whatever the class

@@ -1345,24 +1345,27 @@ private:
         const Record *hollow_union = with({}, false, true, union_with(QualType())),
                      *hollow_twice = with({}, false, true, c_.record(hollow_union)),
                      *hollow_inside = with({}, false, true, union_with(nothing_in_it));
-        // With cl all bases of these are at offset zero, or those of a base are.
-        const Records at_zero = {with(Records{hollow_union, plain}, false), with(Records{hollow_twice, plain}, false),
-                                 with(Records{hollow_inside, plain}, false), with(Records{empty, plain}, false), with(Records{hollow, plain}, false),
-                                 with(Records{with(Records{empty, plain}, false)}, false)};
         Records all = {plain, dynamic, with(Records{plain}, false), with(Records{plain}, true), with(Records{dynamic}, true),
                        with(Records{plain, other}, false), with(Records{plain, dynamic}, false), with(Records{dynamic, plain}, false),
-                       with(Records{plain, empty}, false),
-                       with(Records{row, plain}, false), with(Records{empty}, true), with(Records{with(Records{plain}, true)}, false)};
-        if (!msvc_) all.insert(all.end(), at_zero.begin(), at_zero.end());
-        else
-            for (const Record* r : at_zero) {
-                const QualType to_function = c_.member_pointer(r, called);
-                TemplateArg null;
-                null.kind = TemplateArg::NullPointer;
-                null.type = to_function;
-                program_.refuse("a member of a class with several bases at offset zero", taking(address_of(to_function, nullptr, r->methods[0])));
-                program_.refuse("no member of a class with several bases at offset zero", taking(null));
+                       with(Records{plain, empty}, false), with(Records{empty}, true), with(Records{with(Records{plain}, true)}, false),
+                       // With cl all bases of these are at offset zero, or those of a base are.
+                       with(Records{empty, plain}, false), with(Records{with(Records{empty, plain}, false)}, false)};
+        // Where the layout is not known, neither is the form of a pointer to a member: with cl from 19.43 on that of a class
+        // that holds such a union without an address, and before that of all with such a field.
+        const bool cl = abi_.target.compiler == Compiler::Msvc;
+        const bool old_cl = cl && (abi_.target.compiler_major < 19 || (abi_.target.compiler_major == 19 && abi_.target.compiler_minor < 43));
+        for (const Record* first : {row, hollow, hollow_union, hollow_twice, hollow_inside}) {
+            const Record* r = with(Records{first, plain}, false);
+            if (!(first == hollow_twice || first == hollow_inside ? cl : old_cl)) {
+                all.push_back(r);
+                continue;
             }
+            TemplateArg null;
+            null.kind = TemplateArg::NullPointer;
+            null.type = c_.member_pointer(r, called);
+            program_.refuse("a member of a class of unknown layout", taking(address_of(null.type, nullptr, r->methods[0])));
+            program_.refuse("no member of a class of unknown layout", taking(null));
+        }
         for (const Record* r : all) {
             const QualType to_function = c_.member_pointer(r, called), to_data = c_.member_pointer(r, i);
             TemplateArg null;

@@ -28,13 +28,57 @@ bool compiler_named(const std::string& name, Compiler& out) {
     return true;
 }
 
+// Another answer to a question that has several.
+template <class Enum> void change(Enum& value, int answers) {
+    value = static_cast<Enum>((static_cast<int>(value) + 1) % answers);
+}
+
 bool sabotage(AbiFacts& f, const std::string& fact) {
-    if (fact == "char_signed") f.char_signed = !f.char_signed;
-    else if (fact == "wchar_signed") f.wchar_signed = !f.wchar_signed;
+    static const std::map<std::string, bool AbiFacts::*> flags = {
+#define FLAG(name) {#name, &AbiFacts::name}
+        FLAG(char_signed), FLAG(wchar_signed), FLAG(anonymous_bitfields_align), FLAG(wide_bitfields_use_int128),
+        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(pod_is_cxx11),
+        FLAG(pod_forbids_alignas_with_members),
+        FLAG(pod_allows_defaulted_ctors), FLAG(pod_allows_defaulted_members),
+        FLAG(pod_allows_user_move_assign), FLAG(pod_allows_field_initializers), FLAG(pod_allows_overlapping_fields),
+        FLAG(copyable_ignores_deleted), FLAG(calls_ignore_moves), FLAG(const_members_move_by_code), FLAG(deleted_copies_by_address),
+        FLAG(unwritten_copies_count_as_usable), FLAG(one_initializer_fills_union), FLAG(unnamed_bitfields_need_initializer),
+        FLAG(unusable_copies_count), FLAG(zero_bitfields_are_fields),
+        FLAG(unnamed_bitfields_are_nothing), FLAG(unnamed_bitfields_leave_empty), FLAG(overlapping_fields_end_at_bits),
+        FLAG(repeated_bases_are_standard), FLAG(bitfields_align_empty_bases), FLAG(nearly_empty_by_parts),
+        FLAG(empty_base_stays_inside), FLAG(declared_empty_bases_hide_edges), FLAG(declared_empty_bases_move_vbptr), FLAG(own_unnamed_bitfields_are_fields),
+        FLAG(alignas_ends_empty), FLAG(bitfield_padding_aligns), FLAG(has_int128), FLAG(gnu_vectors),
+        FLAG(overlapping_fields_are_unknown),
+        FLAG(vtordisp_ignores_defaulted), FLAG(unnamed_bitfields_have_access), FLAG(pod_asks_access_of_unnamed_bitfields),
+        FLAG(packs_wide_bitfields), FLAG(overlapping_fields_keep_padding), FLAG(empty_fields_stand_aside),
+        FLAG(unpackable_field_ends_packed),
+        FLAG(overriders_compare_classes),
+        FLAG(has_overlapping_fields), FLAG(overlapping_class_fields_have_size),
+        FLAG(overlapping_arrays_are_nothing),
+        FLAG(member_pointers_ask_offsets), FLAG(msvc_overlapping_fields),
+        FLAG(overlapping_fields_take_room), FLAG(overlapping_fields_see_inside),
+#undef FLAG
+    };
+    const auto flag = flags.find(fact);
+    if (flag != flags.end()) f.*flag->second = !(f.*flag->second);
+    else if (fact == "virtual_bases_of_abstract")
+        f.virtual_bases_of_abstract =
+            f.virtual_bases_of_abstract == AbstractRule::Count ? AbstractRule::Ignore : AbstractRule::Count;
+    else if (fact == "inherited_pure") change(f.inherited_pure, 2);
+    else if (fact == "const_union") change(f.const_union, 4);
+    else if (fact == "const_class") change(f.const_class, 3);
+    else if (fact == "overlapping_fields_span_virtual_bases") change(f.overlapping_fields_span_virtual_bases, 3);
+    else if (fact == "base_in_field") change(f.base_in_field, 3);
+    else if (fact == "empty_bases_with_fields") change(f.empty_bases_with_fields, 3);
+    else if (fact == "bitfields")
+        f.bitfields = f.bitfields == BitFields::SystemV ? BitFields::MicrosoftByGcc : BitFields::SystemV;
+    else if (fact == "max_register_class") f.max_register_class /= 2;
     else if (fact == "wchar_size") f.wchar_size = 6 - f.wchar_size;
     else if (fact == "long_size") f.long_size = 12 - f.long_size;
     else if (fact == "long_double") f.long_double.size += 4;
     else if (fact == "align_8byte_scalar") f.align_8byte_scalar = 12 - f.align_8byte_scalar;
+    else if (fact == "max_vector_align") f.max_vector_align = 16 - f.max_vector_align;
+    else if (fact == "max_alignas") f.max_alignas = 128 - f.max_alignas;
     else if (fact == "pointer_size") f.pointer_size = 12 - f.pointer_size;
     else if (fact == "underscore_prefix") f.underscore_prefix = !f.underscore_prefix;
     else if (fact == "noexcept_in_names") f.noexcept_in_names = !f.noexcept_in_names;
@@ -53,7 +97,6 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "null_data_member_by_class") f.null_data_member_by_class = !f.null_data_member_by_class;
     else if (fact == "null_data_member_by_template") f.null_data_member_by_template = !f.null_data_member_by_template;
     else if (fact == "auto_is_component") f.auto_is_component = !f.auto_is_component;
-    else if (fact == "member_pointers_ask_offsets") f.member_pointers_ask_offsets = !f.member_pointers_ask_offsets;
     else if (fact == "converted_args_written") f.converted_args_written = !f.converted_args_written;
     else if (fact == "reference_args_differ") f.reference_args_differ = !f.reference_args_differ;
     else if (fact == "thread_locals_emulated") f.thread_locals_emulated = !f.thread_locals_emulated;
@@ -99,7 +142,7 @@ int main(int argc, char** argv) {
     };
     if (argc < 2 || !checks.count(argv[1])) return fail("the first argument must name a check");
 
-    std::map<std::string, std::string> options = {{"--seed", "1"}, {"--count", "0"}, {"--std", "17"}};
+    std::map<std::string, std::string> options = {{"--seed", "1"}, {"--count", "0"}, {"--std", "17"}, {"--part", "0"}, {"--parts", "1"}};
     for (int i = 2; i < argc; i += 2) {
         if (i + 1 >= argc) return fail(std::string("no value for ") + argv[i]);
         options[argv[i]] = argv[i + 1];
@@ -116,16 +159,31 @@ int main(int argc, char** argv) {
 
     Result<Abi> abi = make_abi(*target);
     if (!abi) return fail(abi.error().message);
+    const Abi real = *abi;
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
-                               static_cast<unsigned>(std::atoi(options["--count"].c_str()))};
+                               static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
+                               static_cast<unsigned>(std::atoi(options["--part"].c_str())),
+                               static_cast<unsigned>(std::atoi(options["--parts"].c_str()))};
+    if (request.part >= request.parts) return fail("--part must be below --parts");
     const verify::Program program = checks.at(argv[1])(request);
 
-    std::ofstream out(options["--out"].c_str(), std::ios::binary);
-    out << program.source;
-    out.close();
-    if (!out) return fail("cannot write --out");
-    std::printf("{\"cases\":%u,\"unsupported\":%u", program.cases, program.unsupported);
+    if (!program.wrong.empty()) return fail("the library is wrong about " + program.wrong);
+
+    const auto write = [](const std::string& path, const std::string& text) {
+        std::ofstream out(path.c_str(), std::ios::binary);
+        out << text;
+        out.close();
+        return static_cast<bool>(out);
+    };
+    if (!write(options["--out"], program.source)) return fail("cannot write --out");
+    for (size_t i = 0; i < program.refused.size(); ++i) {
+        const std::string stem = options["--out"] + "." + std::to_string(i);
+        if (!write(stem + ".refused.cpp", program.refused[i].first) || !write(stem + ".parts.cpp", program.refused[i].second))
+            return fail("cannot write beside --out");
+    }
+    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u", program.cases, program.unsupported,
+                static_cast<unsigned>(program.refused.size()), program.miscompiled);
     if (!program.symbols.empty())
         std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json_list(program.symbols).c_str(),
                     json_list(program.other_symbols).c_str(), json_list(program.allowed).c_str());

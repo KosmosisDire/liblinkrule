@@ -49,6 +49,15 @@ Program check_scalars(const Request& request) {
     sign("char", abi.facts.char_signed);
     sign("wchar_t", abi.facts.wchar_signed);
 
+    // Not a question to the compiler: the library declines Apple's Clang for the systems of others.
+    for (const char* name : {"x86_64-linux-gnu", "aarch64-windows-msvc", "x86_64-windows-gnu", "x86_64-android", "aarch64-macos"}) {
+        Target target = *parse_target(name);
+        target.compiler = Compiler::AppleClang;
+        target.compiler_major = 21;
+        const Result<AbiFacts> facts = facts_for(target);
+        const bool declined = !facts && facts.error().code == Errc::Unsupported;
+        if (declined != (target.os != OS::MacOS)) program.wrong = std::string("Apple's Clang for ") + name;
+    }
     program.source = prelude() + "\nint main() {\n" + body + "    return lr_failures != 0;\n}\n";
     return program;
 }

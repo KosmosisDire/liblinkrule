@@ -1,9 +1,16 @@
 // Size and alignment of every type, and the layout of classes.
-#include "records.hpp"
-
 #include <algorithm>
 
+#include "records.hpp"
+
 namespace linkrule {
+
+void collect_virtual_bases(const Record& r, std::vector<const Record*>& out) {
+    for (const Base& b : r.bases) {
+        collect_virtual_bases(*b.record, out);
+        if (b.is_virtual && std::find(out.begin(), out.end(), b.record) == out.end()) out.push_back(b.record);
+    }
+}
 
 Result<Abi> make_abi(const Target& target) {
     Result<AbiFacts> facts = facts_for(target);
@@ -23,14 +30,12 @@ bool exists(const AbiFacts& f, const Type* type) {
     return true;
 }
 
-uint64_t round_up(uint64_t n, uint64_t align) { return (n + align - 1) / align * align; }
-
 } // namespace
 
 bool has_virtual_bases(const Record& r) {
-    for (const Base& b : r.bases)
-        if (b.is_virtual || has_virtual_bases(*b.record)) return true;
-    return false;
+    std::vector<const Record*> all;
+    collect_virtual_bases(r, all);
+    return !all.empty();
 }
 
 bool has_virtual_functions(const Record& r) {
@@ -59,11 +64,35 @@ Inheritance inheritance_of(const Record& r) {
 }
 
 namespace {
-SizeAlign member_pointer(const AbiFacts& f, const Type& type) {
+// Microsoft's compiler does not count the bases: what matters is that none is away from offset zero, so an empty class in
+// front of another base changes nothing. A base that was moved inside its class (since 19.51) counts where it was before.
+bool bases_at_zero(Records& all, const Record& r) {
+    const Result<ClassLayout>& l = all.layout(r);
+    if (l->base_moved_inside) return false;
+    for (size_t i = 0; i < r.bases.size(); ++i)
+        if (l->base_offsets[i] || !bases_at_zero(all, *r.bases[i].record)) return false;
+    return true;
+}
+
+} // namespace
+
+Result<Inheritance> member_pointer_form(Records& all, const Record& of) {
+    const Inheritance kind = inheritance_of(of);
+    if (kind != Inheritance::Multiple || !all.facts().member_pointers_ask_offsets) return kind;
+    // Fails for a class that holds such a pointer to itself, too: its offsets are not known yet.
+    if (!all.layout(of)) return unsupported("a member pointer into a class whose layout is not known");
+    return bases_at_zero(all, of) ? Inheritance::Single : kind;
+}
+
+namespace {
+Result<SizeAlign> member_pointer(Records& all, const Type& type) {
+    const AbiFacts& f = all.facts();
     const bool function = type.element.type->kind == TypeKind::FunctionProto;
     // Itanium C++ ABI 2.3: an offset, or an address and an adjustment.
     if (f.cxx_abi == CxxAbi::Itanium) return SizeAlign{f.pointer_size * (function ? 2u : 1u), f.pointer_size};
-    const Inheritance kind = inheritance_of(*type.member_of);
+    const Result<Inheritance> form = member_pointer_form(all, *type.member_of);
+    if (!form) return form.error();
+    const Inheritance kind = *form;
     if (!function) {
         const uint64_t offsets = kind == Inheritance::Virtual ? 2 : kind == Inheritance::Unknown ? 3 : 1;
         return SizeAlign{offsets * 4, 4};
@@ -122,7 +151,7 @@ Result<SizeAlign> Records::size_of(QualType type) {
         return SizeAlign{element->size * type.type->count, element->align};
     }
     case TypeKind::Record: {
-        const Result<RecordLayout>& r = layout(*type.type->record);
+        const Result<ClassLayout>& r = layout(*type.type->record);
         if (!r) return r.error();
         return SizeAlign{r->size, r->align};
     }
@@ -136,7 +165,7 @@ Result<SizeAlign> Records::size_of(QualType type) {
         if (!element) return element;
         return vector(f, *element, type.type->count);
     }
-    case TypeKind::MemberPointer: return member_pointer(f, *type.type);
+    case TypeKind::MemberPointer: return member_pointer(*this, *type.type);
     case TypeKind::Void:
     case TypeKind::FunctionProto:
     case TypeKind::TemplateParam:
@@ -147,44 +176,48 @@ Result<SizeAlign> Records::size_of(QualType type) {
     return invalid("this type has no size");
 }
 
-const Result<RecordLayout>& Records::layout(const Record& r) {
-    std::unique_ptr<Result<RecordLayout>>& slot = layouts_[&r];
+const Result<ClassLayout>& Records::layout(const Record& r) {
+    std::unique_ptr<Result<ClassLayout>>& slot = layouts_[&r];
     if (!slot) {
         // Replaced below; a class that contains itself finds this error.
-        slot.reset(new Result<RecordLayout>(invalid("class '" + r.name + "' contains itself")));
-        const Result<RecordLayout> done = work_out_layout(r);
+        slot.reset(new Result<ClassLayout>(invalid("class '" + r.name + "' contains itself")));
+        const Result<ClassLayout> done = work_out_layout(r);
         *slot = done;
     }
     return *slot;
 }
 
-Result<RecordLayout> Records::work_out_layout(const Record& r) {
+Result<ClassLayout> Records::work_out_layout(const Record& r) {
+    const bool microsoft = facts_.cxx_abi == CxxAbi::Microsoft;
+    if (!r.complete) return invalid("class '" + r.name + "' is incomplete");
+    if (r.align & (r.align - 1) || r.pack & (r.pack - 1)) return invalid("an alignment is not a power of two");
+    if (r.tag == Tag::Union && !r.bases.empty()) return invalid("a union has no bases");
     const Result<RecordTraits>& t = traits(r);
     if (!t) return t.error();
-    if (!r.bases.empty() || t->dynamic) return unsupported("layout of classes with bases or virtual functions");
-    if (r.packed || r.pack || r.align) return unsupported("layout of packed or over-aligned classes");
-
-    RecordLayout l;
-    uint64_t end = 0;
+    for (const Base& b : r.bases) {
+        const Result<ClassLayout>& base = layout(*b.record);
+        if (!base) return base.error();
+    }
     for (const Field& f : r.fields) {
-        if (f.is_bitfield) return unsupported("layout of bit-fields");
-        if (f.align || f.no_unique_address) return unsupported("layout of fields with attributes");
         const Result<SizeAlign> field = size_of(f.type);
         if (!field) return field.error();
-        const uint64_t offset = r.tag == Tag::Union ? 0 : round_up(end, field->align);
-        l.field_bit_offsets.push_back(offset * 8);
-        end = std::max(end, offset + field->size);
-        l.align = std::max(l.align, field->align);
+        if (f.align & (f.align - 1)) return invalid("an alignment is not a power of two");
+        if (!f.is_bitfield) continue;
+        if (f.align) return unsupported("bit-fields with an alignment of their own"); // alignas may not be used there
+        if (microsoft && f.bit_width > field->size * 8) return invalid("a bit-field is wider than its type");
+        if (!f.bit_width && !f.name.empty()) return invalid("a bit-field without width cannot have a name");
     }
-    l.is_empty = t->empty;
-    l.size = round_up(std::max<uint64_t>(end, 1), l.align); // two objects never share an address
-    // Itanium C++ ABI 2.2: the tail padding of plain data is never reused.
-    l.nv_size = l.data_size = t->abi_pod ? l.size : end;
-    l.nv_align = l.align;
-    return l;
+    if (microsoft) return microsoft_layout(*this, r);
+    return itanium_layout(*this, r);
 }
 
 Result<SizeAlign> layout_of(const Abi& abi, QualType type) { return Records(abi).size_of(type); }
-Result<RecordLayout> record_layout(const Abi& abi, const Record& record) { return Records(abi).layout(record); }
+
+Result<RecordLayout> record_layout(const Abi& abi, const Record& record) {
+    Records all(abi);
+    const Result<ClassLayout>& layout = all.layout(record);
+    if (!layout) return layout.error();
+    return RecordLayout(*layout);
+}
 
 } // namespace linkrule

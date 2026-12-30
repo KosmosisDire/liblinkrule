@@ -24,10 +24,10 @@ Result<SizeAlign> layout_of(const Abi& abi, QualType type);
 struct RecordLayout {
     uint64_t size = 0;
     uint64_t align = 1;
-    uint64_t nv_size = 0; // without virtual bases: what a derived class reserves for this base
-    uint64_t nv_align = 1;
-    uint64_t data_size = 0;                  // where a derived class or the next field may start reusing tail padding
-    bool is_empty = false;                   // std::is_empty
+    // How many bytes a [[no_unique_address]] field of this class keeps from the next field, which may start there if its
+    // alignment allows: 0 for an empty class, and `size` where the compiler reuses nothing. Not what a derived class
+    // reserves: ask for the layout of that one.
+    uint64_t data_size = 0;
     std::vector<uint64_t> field_bit_offsets; // one per Record::fields, from the start of the object
     std::vector<uint64_t> base_offsets;      // one per Record::bases, in bytes; a virtual base's is for a complete object
     struct VirtualBase {
@@ -57,7 +57,8 @@ struct RecordTraits {
     bool standard_layout = false;    // std::is_standard_layout
     bool trivially_copyable = false; // std::is_trivially_copyable, as this compiler answers it
     // The older, stricter idea of plain data that the binary interface kept. Itanium: "POD for the purpose of layout",
-    // whose tail padding is never reused. Microsoft: may be returned in a register.
+    // whose tail padding is never reused. Microsoft: may be returned in a register, which for Clang there also
+    // needs a usable copy or move constructor.
     bool abi_pod = false;
     bool trivial_for_calls = false;  // passed like a C struct: in registers or copied by its bytes, never by address
 };
