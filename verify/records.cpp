@@ -502,10 +502,12 @@ Program check_records(const Request& request) {
             }
         }
         const Result<RecordLayout> layout = record_layout(abi, *r);
-        Record told = *r; // only for a mistake: a copy is not the class that others call a friend
+        const Record as_written = *r;
+        Record& told = const_cast<Record&>(*r); // itself: a copy is not the class that others call a friend
         if (request.mistake == "volatile_unsaid")
             for (Field& f : told.fields) f.type.quals &= ~unsigned(QualVolatile);
-        const Result<RecordTraits> traits = record_traits(abi, request.mistake.empty() ? *r : told);
+        const Result<RecordTraits> traits = record_traits(abi, told);
+        told = as_written;
         definitions += define(*r);
         if (!request.asks(question++)) continue;
         const auto wrong = [](const Error& error) { return error.code != Errc::Unsupported; };
