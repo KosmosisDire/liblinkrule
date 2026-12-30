@@ -1,12 +1,12 @@
 # Backlog
 
 ## Working now
-- Record layout: what its last review asked for; then the final check on all machines, and into main
-- Call plans: in its fourth review; two wrong answers for `...` with older GCC and Clang; merges after Record layout
-- Virtual tables: what is in them and where, and how to call and override through them
+- Call plans: takes over the finished class layout; then all versions, all machines, and into main
+- Virtual tables: in review, and on GitHub with all versions and machines; Clang 7 for Windows with virtual bases gets declined
+- Type info objects: what a language must write so that `dynamic_cast` and `catch` work with its classes
 
 ## Next
-- Type info objects: what a language must write so that `dynamic_cast` and `catch` work with its classes
+- Symbol names: refuse the one that is known to be wrong (below) instead of only listing it
 - Constructors, destructors and member pointers: hidden parameters, who calls what, how a member pointer is stored
 - LLVM view of a call plan (types and attributes), compared with Clang's output
 - Evidence table: unverified answers become errors
