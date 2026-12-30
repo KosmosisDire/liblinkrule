@@ -72,7 +72,8 @@ inline bool is_harmless_and_new(clang::attr::Kind kind) {
     case clang::attr::NonAllocating:
     case clang::attr::NonBlocking:
     case clang::attr::SizedBy:
-    case clang::attr::SizedByOrNull: return true;
+    case clang::attr::SizedByOrNull:
+    case clang::attr::VTablePointerAuthentication: return true; // Clang gives it to std::type_info itself; only arm64e, which nobody can ask for here, signs pointers
     default: return false;
     }
 #else
