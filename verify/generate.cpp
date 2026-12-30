@@ -2717,12 +2717,13 @@ void Generator::random_vtordisps(unsigned count) {
     with_tables_ = true;
     while (count) {
         std::vector<const Record*> family;
-        for (unsigned size = 3 + random_.below(5); size && count; --size, --count) {
+        const bool deep = random_.chance(50); // more classes, and nearly all bases virtual
+        for (unsigned size = (deep ? 6 : 3) + random_.below(deep ? 6 : 5); size && count; --size, --count) {
             Record* r = start(Tag::Struct);
             std::vector<const Record*> left = family;
-            for (unsigned bases = family.empty() ? 0 : random_.below(4); bases && !left.empty(); --bases) {
+            for (unsigned bases = family.empty() ? 0 : random_.below(deep ? 5 : 4); bases && !left.empty(); --bases) {
                 const size_t which = random_.chance(40) ? left.size() - 1 : random_.below(static_cast<unsigned>(left.size()));
-                add_base(*r, left[which], random_.chance(60));
+                add_base(*r, left[which], random_.chance(deep ? 85 : 60));
                 left.erase(left.begin() + static_cast<std::ptrdiff_t>(which));
                 if (mixes_virtual(*r) || results_for(*r).empty()) r->bases.pop_back();
             }
