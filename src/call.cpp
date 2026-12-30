@@ -204,12 +204,12 @@ bool unnamed_is_integer(const AbiFacts& f, const Record& r, const Field& field) 
 }
 
 // Clang's idea of an empty class: a member of an empty class type is data after all, unless it may share its address.
-bool is_empty(const Record& r) {
+bool is_empty(const Records& all, const Record& r) {
     for (const Base& b : r.bases)
-        if (!is_empty(*b.record)) return false;
+        if (!is_empty(all, *b.record)) return false;
     for (const Field& f : r.fields) {
-        const bool shares = f.no_unique_address && f.type.type->kind == TypeKind::Record && is_empty(*f.type.type->record);
-        if (!shares && !(f.is_bitfield && f.name.empty())) return false;
+        const Record* shared = all.overlapping_class(f);
+        if (!(shared && is_empty(all, *shared)) && !(f.is_bitfield && f.name.empty())) return false;
     }
     return true;
 }
@@ -231,7 +231,7 @@ void add_leaves(Records& records, const Type& t, uint64_t at, std::vector<Leaf>&
     const Result<ClassLayout>& l = records.layout(r);
     const AbiFacts& f = records.facts();
     // Clang skips a class of nothing else, as it does an empty one.
-    const bool wide_counts = f.homogeneous_counts_unnamed && !is_empty(r);
+    const bool wide_counts = f.homogeneous_counts_unnamed && !is_empty(records, r);
     for (size_t i = 0; i < r.bases.size(); ++i)
         add_leaves(records, class_type(*r.bases[i].record), at + l->base_offsets[i] * 8, out);
     for (size_t i = 0; i < r.fields.size(); ++i) {
@@ -250,11 +250,11 @@ uint64_t natural_align(Records& records, const Type& t) {
     uint64_t align = 1;
     const AbiFacts& facts = records.facts();
     for (const Base& b : r.bases)
-        if (is_empty(*b.record) ? facts.empty_bases_align_args : facts.bases_align_args)
+        if (is_empty(records, *b.record) ? facts.empty_bases_align_args : facts.bases_align_args)
             align = std::max(align, records.layout(*b.record)->nv_align);
     for (const Field& f : r.fields) {
-        const bool is_class = f.type.type->kind == TypeKind::Record;
-        if (!facts.empty_fields_align_args && records.overlaps(f) && is_class && is_empty(*f.type.type->record)) continue;
+        const Record* shared = records.overlapping_class(f);
+        if (!facts.empty_fields_align_args && shared && is_empty(records, *shared)) continue;
         uint64_t own = r.packed ? 1 : records.size_of(f.type)->align;
         if (r.pack) own = std::min<uint64_t>(own, r.pack);
         align = std::max(align, std::max<uint64_t>(own, f.align));
@@ -277,18 +277,19 @@ bool has_data(const Type& t, const AbiFacts* facts = nullptr) {
 
 // Whether an empty class inside keeps it from being homogeneous. As a member of a struct one takes room, so only bases,
 // [[no_unique_address]] members and members of unions are left to ask about.
-bool empty_part_counts(const AbiFacts& f, const Record& r) {
+bool empty_part_counts(const Records& all, const Record& r) {
+    const AbiFacts& f = all.facts();
     for (const Field& field : r.fields) {
         const Type* t = field.type.type;
         while (t->kind == TypeKind::Array) t = t->element.type;
         if (t->kind != TypeKind::Record) continue;
         if (!has_data(*t) && ((r.tag == Tag::Union && f.homogeneous_counts_empty) ||
-                              (field.no_unique_address && f.homogeneous_counts_empty_fields)))
+                              (all.overlaps(field) && f.homogeneous_counts_empty_fields)))
             return true;
-        if (empty_part_counts(f, *t->record)) return true;
+        if (empty_part_counts(all, *t->record)) return true;
     }
     for (const Base& b : r.bases)
-        if ((f.homogeneous_counts_empty_bases && !has_data(class_type(*b.record))) || empty_part_counts(f, *b.record)) return true;
+        if ((f.homogeneous_counts_empty_bases && !has_data(class_type(*b.record))) || empty_part_counts(all, *b.record)) return true;
     return false;
 }
 
@@ -324,8 +325,9 @@ const Type* lone_value(const Type& t) {
 }
 
 // AAPCS64 5.9.5: one to four floating-point or vector members of one size and nothing else, not even padding.
-bool add_homogeneous(const AbiFacts& f, const Type& t, const std::vector<Leaf>& leaves, Shape& s) {
-    if (t.kind == TypeKind::Record && empty_part_counts(f, *t.record)) {
+bool add_homogeneous(const Records& records, const Type& t, const std::vector<Leaf>& leaves, Shape& s) {
+    const AbiFacts& f = records.facts();
+    if (t.kind == TypeKind::Record && empty_part_counts(records, *t.record)) {
         const Type* lone = f.homogeneous_lone_vectors ? lone_value(t) : nullptr;
         if (!lone || lone->kind != TypeKind::Vector) return false;
     }
@@ -344,9 +346,9 @@ bool add_homogeneous(const AbiFacts& f, const Type& t, const std::vector<Leaf>& 
 }
 
 // A "homogeneous vector aggregate" of __vectorcall. An 8-byte vector is no vector type for it.
-bool add_vectorcall_class(const AbiFacts& f, const Type& t, const std::vector<Leaf>& leaves, Shape& s) {
+bool add_vectorcall_class(const Records& records, const Type& t, const std::vector<Leaf>& leaves, Shape& s) {
     if (!is_aggregate(t) || (!leaves.empty() && leaves[0].kind == Leaf::Vector && leaves[0].bits == 64)) return false;
-    s.placed_last = add_homogeneous(f, t, leaves, s);
+    s.placed_last = add_homogeneous(records, t, leaves, s);
     return s.placed_last;
 }
 
@@ -357,9 +359,10 @@ bool small_vector_by_address(const AbiFacts& f, const Type& t, uint64_t size) {
            (t.element.type->kind == TypeKind::Float && f.win64_float_pairs_by_address);
 }
 
-void classify_win64(const AbiFacts& f, const Rules& rules, const Type& t, const std::vector<Leaf>& leaves, bool result,
+void classify_win64(const Records& records, const Rules& rules, const Type& t, const std::vector<Leaf>& leaves, bool result,
                     Shape& s) {
-    if (rules.vectorcall && add_vectorcall_class(f, t, leaves, s)) return;
+    const AbiFacts& f = records.facts();
+    if (rules.vectorcall && add_vectorcall_class(records, t, leaves, s)) return;
     if (result && f.win64_empty_args_skip_stack && !has_data(t)) {
         s.how = Shape::Nothing; // whatever its size, and without a return slot
         return;
@@ -522,13 +525,13 @@ void classify_aapcs64(Records& records, const Type& t, const std::vector<Leaf>& 
     const bool result = use == Use::Result;
     const AbiFacts& f = records.facts();
     const bool aggregate = is_aggregate(t);
-    const bool empty = t.kind == TypeKind::Record && is_empty(*t.record);
+    const bool empty = t.kind == TypeKind::Record && is_empty(records, *t.record);
     if (empty && (result ? f.empty_results_ignored : f.empty_args_ignored)) {
         s.how = Shape::Nothing;
     } else if (empty && !result && f.empty_args_are_a_byte) {
         s.size = s.align = 1;
         s.pieces.push_back(Piece{RegClass::Int, 0, 1});
-    } else if (add_homogeneous(f, t, leaves, s)) {
+    } else if (add_homogeneous(records, t, leaves, s)) {
         const uint64_t natural = natural_align(records, t), element = s.pieces[0].size, whole = s.align;
         s.align = f.homogeneous_align == HomogeneousAlign::Elements ? element
                   : f.homogeneous_align == HomogeneousAlign::Larger ? std::max(natural, element)
@@ -623,9 +626,9 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     const bool empty_array = t->kind == TypeKind::Record && holds_empty_array(*t->record);
     if (empty_array && rules.vectorcall) {
         Shape homogeneous = s;
-        if (leaves.empty() || add_vectorcall_class(f, *t, leaves, homogeneous)) return unsupported(kEmptyArray);
+        if (leaves.empty() || add_vectorcall_class(records, *t, leaves, homogeneous)) return unsupported(kEmptyArray);
     }
-    if (rules.vectorcall && result && f.vectorcall_returns_any_class && add_vectorcall_class(f, *t, leaves, s)) return s;
+    if (rules.vectorcall && result && f.vectorcall_returns_any_class && add_vectorcall_class(records, *t, leaves, s)) return s;
 
     if (t->kind == TypeKind::Record) {
         const Result<RecordTraits>& traits = records.traits(*t->record);
@@ -647,9 +650,9 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
         if (!by_bytes) {
             // Of a homogeneous class only the copy counts, not the destructor. Seen in MSVC 19.43, 19.44, 19.50 and Clang 20.
             if (rules.vectorcall && !result && traits->copy_ctor.state == RecordTraits::Member::Usable && calls->copy &&
-                add_vectorcall_class(f, *t, leaves, s))
+                add_vectorcall_class(records, *t, leaves, s))
                 return s;
-            if (rules.vectorcall && !result && !f.vectorcall_heeds_copies && add_vectorcall_class(f, *t, leaves, s))
+            if (rules.vectorcall && !result && !f.vectorcall_heeds_copies && add_vectorcall_class(records, *t, leaves, s))
                 return unsupported("this compiler copies the bytes of a homogeneous class, whatever its copy constructor");
             s.how = Shape::Address;
             return s;
@@ -682,7 +685,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     }
 
     if (use == Use::Variadic && rules.document == CallRules::Aapcs64 && f.empty_args_are_a_byte && s.size > 8 &&
-        t->kind == TypeKind::Record && is_empty(*t->record))
+        t->kind == TypeKind::Record && is_empty(records, *t->record))
         return unsupported("this compiler passes an empty class for `...` as one byte, but va_arg skips its size");
 
     const bool extended = rules.document != CallRules::Win64 &&
@@ -693,7 +696,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
 
     switch (rules.document) {
     case CallRules::Win64:
-        classify_win64(f, rules, *t, leaves, result, s);
+        classify_win64(records, rules, *t, leaves, result, s);
         s.never_on_stack = !has_data(*t) && s.how == Shape::Registers && f.win64_empty_args_skip_stack;
         break;
     case CallRules::SysV64:

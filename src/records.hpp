@@ -88,8 +88,15 @@ public:
 
     const AbiFacts& facts() const { return facts_; }
 
-    // Whether a field may share its room with others. A compiler that does not know the attribute ignores it.
-    bool overlaps(const Field& f) const { return f.no_unique_address && facts_.has_overlapping_fields; }
+    // Whether a field has [[no_unique_address]]. A compiler that does not know the attribute ignores it, and so does GCC on a
+    // bit-field, where the others refuse it. What it does to the room of a field is overlapping_class().
+    bool overlaps(const Field& f) const { return f.no_unique_address && !f.is_bitfield && facts_.has_overlapping_fields; }
+    // The class of a field that may share its room with others. Null for every other field: a number, an enumeration, a pointer,
+    // a vector or an array, also one of classes, takes the same room with the attribute as without. What the attribute still does
+    // there asks overlaps(): Empties::find_place() for empty classes in an array, and plain data for GCC.
+    const Record* overlapping_class(const Field& f) const {
+        return overlaps(f) && f.type.type->kind == TypeKind::Record ? f.type.type->record : nullptr;
+    }
 
     // What an alignas asks for, 0 if nothing.
     unsigned asked_align(unsigned written) const {

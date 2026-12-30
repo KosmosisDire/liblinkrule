@@ -97,6 +97,10 @@ public:
     void every_small_packing();
     // Every order of up to four fields of which some are empty and [[no_unique_address]]; shorter ones with a base, too.
     void every_small_overlap();
+    // [[no_unique_address]] on every kind of type, most of them no classes: alone, between others, twice, beside empty classes and
+    // bases, and in unions; classes below those and with a field of them, which show whether the tail padding is free. With `few`
+    // only what a call can take apart: alone, twice and after another field.
+    void every_overlapping_type(bool few);
     // Every pair of bases of which the first may end and the second may start with something empty.
     void every_pair_of_empties();
     // Every base from a short list with every way to have a field of its type, at the start and further in,

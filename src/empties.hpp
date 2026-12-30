@@ -33,8 +33,8 @@ public:
 
     // A field that takes no room of its own.
     bool is_overlapping_empty(const Field& f) const {
-        if (!all_.overlaps(f) || f.type.type->kind != TypeKind::Record) return false;
-        return all_.layout(*f.type.type->record)->no_data;
+        const Record* record = all_.overlapping_class(f);
+        return record && all_.layout(*record)->no_data;
     }
 
     // A field that leaves its class empty.
@@ -59,7 +59,8 @@ public:
     }
 
     // Finds the first offset, from `offset` on by way of `next`, where no empty class in the object (a Subobject or the
-    // type of a field) meets another of its type, and remembers the empty classes there.
+    // type of a field) meets another of its type, and remembers the empty classes there: with `may_overlap_later` all of them, as
+    // Clang does for any field with [[no_unique_address]], also an array.
     template <class Object>
     uint64_t find_place(const Object& object, uint64_t offset, const std::function<uint64_t(uint64_t)>& next,
                         bool may_overlap_later) {
