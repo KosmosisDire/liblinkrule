@@ -7,8 +7,6 @@
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
   whichever compiler built the generator
-- A wrong thunk name with Microsoft's compiler: a function that returns another class, in a class with several virtual bases, got a
-  name that cl does not write. Found with seed 2, so the other checks now run with more seeds, too
 
 ## Next
 - Headers module: see PLAN.md, step 5; starts when all of the above are in

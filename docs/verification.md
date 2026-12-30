@@ -355,6 +355,38 @@ struct B : A { R1* w(); };                       // two slots in both
 struct C : B { R1* w(); virtual void last(); };  // `last` is the third function with cl, the fourth with Clang
 ```
 
+**What cl leaves out of a thunk.** While a base with a vtordisp is under construction, only the object knows how far it is from the
+function's class. So a thunk has to take the vtordisp off (`$4` in its name) and, to get to another virtual base, go through the
+vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, and the tables are answered as it writes them
+(`vtordisp_thunks_are_partial`, `adjust_this` in `src/vtables_microsoft.cpp`):
+
+- It goes through the vbtable only if two classes are virtual bases: that of the function, by name, so of two copies it takes the virtual one;
+  and the one that declared the function first. It looks for that one step by step (`origin_by_steps`): in each class it takes those
+  functions of the bases that no other one there overrides, and of these the one with the lowest `this`. Otherwise the distance is
+  a constant.
+- It does without the vtordisp in a slot that the class adds for its own converted result, and in an entry that comes from a base without
+  that vtordisp (`forgets_vtordisp`): the first base that has the table still has the virtual base's own function there, and a
+  later one overrides it. Below that class the entry is as it should be, if a base has the vtordisp by then.
+
+These are bugs of cl: the function gets a wrong `this` if a constructor lets it be called while the two bases are not as far apart as in
+the complete object. Seen in a program with both versions, where Clang 20 is right:
+
+```cpp
+struct A { virtual void f(); virtual void g(); int i; }; struct P { virtual void p(); char c[40]; };
+struct L : virtual A { void f(); int l; };
+struct T : virtual A, virtual L { T() { ((A*)this)->f(); } void g(); int t; };  // ?f@L@@W..., no vtordisp
+struct U : virtual A, virtual P, virtual T { U(); };                            // L::f gets a wrong `this` in T()
+
+struct B { virtual void h(); int i; }; struct C { virtual void h(); int i; };
+struct M : virtual B, C { M(); void h(); };
+struct N : virtual M { void h(); int n; };                      // N::h, from M::h, from C::h: C is no virtual base
+struct X : virtual N { X() { ((B*)this)->h(); } ~X(); int x; }; // ?h@N@@$4..., no vbtable
+struct Y : virtual B, virtual P, virtual X { Y(); };            // N::h gets a wrong `this` in X()
+```
+
+`tables` finds this, no program of `vtables` does: it calls functions of complete objects, where every vtordisp is 0 and all ways
+lead to the same place. The shapes above are in `every_vtordisp()`, and `random_vtordisps()` makes families of them.
+
 **Bugs of Clang for Windows, not rules.** Behind a pure or deleted function that would need a thunk, Clang (20) leaves out the
 thunks of the functions after it as well. That table is only in use while the class is being constructed. The library gives the
 entries that would be right, as cl has them; `tables` does not compare them for Clang, and `vtables` leaves out classes with deleted functions:
@@ -375,7 +407,7 @@ struct D : virtual V { D(); virtual ~D(); int d; };  // ((I*)&d)->f(): right wit
 
 **Declined as well:** with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some of them
 converts its result (one on all of them, such as the last of a diamond, is answered; Clang refuses some of these
-classes itself), and everywhere an assignment operator nobody wrote that overrides a virtual one.
+classes itself). That counts for the functions of every class between the one that brings the pointer and the last. And everywhere an assignment operator nobody wrote that overrides a virtual one.
 
 ## Type info
 Two checks again, on every way to inherit from up to two classes that share a base (`every_small_inheritance()`), and on random

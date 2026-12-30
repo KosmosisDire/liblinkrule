@@ -160,12 +160,28 @@ std::vector<const Function*> table_order(TableContext& context, const Record& r)
 }
 
 // Where the `this` that a function wants is in the object: at the first of the classes that declared what it overrides.
-struct Wanted {
-    int64_t offset;
-    const Record* record; // that class
-};
-// The class that cl takes for that one when it decides whether the way to `this` starts in a virtual base. It goes there one override
-// at a time: in each class to those functions in its bases that no other one there overrides, and on from the lowest `this`.
+int64_t wanted_this(TableContext& context, const Record& r, int64_t offset, const Function& f) {
+    std::set<const Record*> origins;
+    find_origins(r, f, origins);
+    if (origins.count(&r)) return offset;
+    const PlacedSubobjects own(context, r, offset, r);
+    int64_t best = 0;
+    bool first = true;
+    for (size_t n = 1; n < own.nodes.size(); ++n) {
+        if (!origins.count(&own.record(n))) continue;
+        // `own` counts from the start of the class, and has its virtual bases where they are without anything derived from it.
+        const size_t around = own.virtual_around(n);
+        int64_t at = around ? offset + own.offsets[n] : own.offsets[n];
+        // A destructor gets its class, or the virtual base.
+        if (f.kind == FunctionKind::Destructor) at = around && own.offsets[around] ? offset + own.offsets[around] : offset;
+        if (first || at < best) best = at;
+        first = false;
+    }
+    return best;
+}
+
+// The class that cl takes for the one that first declared a function, when it asks whether that is a virtual base. It goes there one
+// override at a time: in each class to those functions in its bases that no other one there overrides, and on from the lowest `this`.
 const Record* origin_by_steps(TableContext& context, const Record& r, const Function& f) {
     const PlacedSubobjects own(context, r, 0, r);
     std::vector<size_t> overridden;
@@ -181,25 +197,6 @@ const Record* origin_by_steps(TableContext& context, const Record& r, const Func
                 best = origin;
                 at = own.offsets[n];
             }
-    }
-    return best;
-}
-Wanted wanted_this(TableContext& context, const Record& r, int64_t offset, const Function& f) {
-    std::set<const Record*> origins;
-    find_origins(r, f, origins);
-    if (origins.count(&r)) return Wanted{offset, &r};
-    const PlacedSubobjects own(context, r, offset, r);
-    Wanted best = {0, nullptr};
-    bool first = true;
-    for (size_t n = 1; n < own.nodes.size(); ++n) {
-        if (!origins.count(&own.record(n))) continue;
-        // `own` counts from the start of the class, and has its virtual bases where they are without anything derived from it.
-        const size_t around = own.virtual_around(n);
-        int64_t at = around ? offset + own.offsets[n] : own.offsets[n];
-        // A destructor gets its class, or the virtual base.
-        if (f.kind == FunctionKind::Destructor) at = around && own.offsets[around] ? offset + own.offsets[around] : offset;
-        if (first || at < best.offset) best = Wanted{at, &own.record(n)};
-        first = false;
     }
     return best;
 }
@@ -276,7 +273,7 @@ private:
     void add_function(size_t node, const Function& f, const std::vector<const Record*>& visited) {
         const Record& r = all_.record(node);
         const Overrider o = all_.overrider(c_, node, f);
-        const Wanted wanted = wanted_this(c_, all_.record(o.node), all_.offsets[o.node], *o.function);
+        const int64_t wanted = wanted_this(c_, all_.record(o.node), all_.offsets[o.node], *o.function);
         const Function* overridden = nullptr;
         for (size_t i = visited.size(); i-- && !overridden;) overridden = c_.same_in(*visited[i], f);
         bool extra = false, converts = false;
@@ -292,7 +289,7 @@ private:
                 return;
             }
             old->second.shadowed = true;
-            converts = &f != o.function || wanted.offset != at_;
+            converts = &f != o.function || wanted != at_;
         } else {
             std::set<const Record*> origins;
             find_origins(r, f, origins);
@@ -359,9 +356,9 @@ private:
         return false;
     }
 
-    void adjust_this(VtableEntry& e, size_t node, const Function& f, const Overrider& o, const Wanted& wanted, bool extra) {
+    void adjust_this(VtableEntry& e, size_t node, const Function& f, const Overrider& o, int64_t wanted, bool extra) {
         const ClassLayout& layout = c_.layout(all_.record(0));
-        int64_t offset = wanted.offset - at_;
+        int64_t offset = wanted - at_;
         const size_t base = all_.virtual_around(o.node);
         // Within one virtual base nothing moves.
         const bool careful = !c_.facts().vtordisp_thunks_are_partial;
@@ -384,7 +381,7 @@ private:
                 e.symbol.vbtable_offset = vbtable_offset(c_, all_.record(0), through);
                 append(e.this_way, -e.symbol.vbptr_offset);
                 e.this_way.push_back(add_loaded(e.symbol.vbtable_offset, static_cast<unsigned>(kVbTableEntry)));
-                offset = wanted.offset - all_.offsets[o.node];
+                offset = wanted - all_.offsets[o.node];
             }
         }
         append(e.this_way, offset);
@@ -469,7 +466,7 @@ VirtualCall microsoft_call(TableContext& context, const PlacedSubobjects& all, s
     }
     append(call.to_vptr, offset + best_offset);
     call.to_this = call.to_vptr;
-    call.this_in_class = wanted_this(context, r, 0, function).offset;
+    call.this_in_class = wanted_this(context, r, 0, function);
     if (function.kind == FunctionKind::Destructor)
         call.flags = variant == StructorVariant::Complete ? 0 : variant == StructorVariant::Deleting ? 1 : 3;
     return call;

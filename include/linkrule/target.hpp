@@ -250,7 +250,8 @@ struct AbiFacts {
     bool constructions_keep_own_slots = false;
     bool converting_slots_follow_their_class = false; // GCC: and in a slot whose result is converted, by the class it is from
     // cl leaves out what a thunk needs while an object is being constructed: all of it in a slot that the class adds for
-    // its own converted result, and the way over the vbtable unless both classes that count are virtual bases.
+    // its own converted result or takes from a base without the vtordisp, and the way over the vbtable unless both classes
+    // that count are virtual bases (docs/verification.md).
     bool vtordisp_thunks_are_partial = false;
     // Microsoft: once an override has got a slot of its own because its result needs converting, each one below gets another.
     // Without this only one whose result is another type.
