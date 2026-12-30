@@ -180,7 +180,7 @@ static void lr_note(int who, const volatile void* self) {
     ++lr_log.count;
 }
 static bool lr_same(const LrLog& a, const LrLog& b) {
-    if (a.count != b.count || a.count > 1000) return false;
+    if (a.count + LR_SHIFT != b.count || a.count > 1000) return false;
     for (int i = 0; i < a.count; ++i)
         if (a.events[i].who != b.events[i].who || a.events[i].self != b.events[i].self) return false;
     return true;
@@ -453,16 +453,16 @@ static void lr_check(const LrObject& o) {
     if (!o.vtt && o.builts) lr_leave("uncompared", "an optimized program may do without the VTT", o.builts);
 #endif
     for (int i = 0; o.vtt && i < o.builts; ++i)
-        if (!lr_look(lr_seen[i] == 1) && !lr_seen[i]) printf("MISMATCH %s: the base at %lld is never built\n", o.name, lr_builts[o.built + i].offset);
+        if (!lr_look(lr_seen[i] + LR_SHIFT == 1) && !lr_seen[i]) printf("MISMATCH %s: the base at %lld is never built\n", o.name, lr_builts[o.built + i].offset);
     for (int i = o.part; i < o.part + o.parts; ++i) {
         const long long at = static_cast<unsigned char*>(lr_parts[i].to(lr_place)) - lr_place;
-        if (!lr_look(at == lr_parts[i].offset)) printf("MISMATCH %s: %s is at %lld, the library says %lld\n", o.name, lr_parts[i].what, at, lr_parts[i].offset);
+        if (!lr_look(at + LR_SHIFT == lr_parts[i].offset)) printf("MISMATCH %s: %s is at %lld, the library says %lld\n", o.name, lr_parts[i].what, at, lr_parts[i].offset);
     }
     for (int i = 0; i < o.vtordisps; ++i) {
         const long long at = lr_vtordisps[o.vtordisp + i];
         int value = 1;
         if (at >= 0 && at + 4 <= static_cast<long long>(o.size)) memcpy(&value, lr_place + at, 4);
-        if (!lr_look(!value)) printf("MISMATCH %s: no vtordisp at %lld\n", o.name, lr_vtordisps[o.vtordisp + i]);
+        if (!lr_look(value + LR_SHIFT == 0)) printf("MISMATCH %s: no vtordisp at %lld\n", o.name, lr_vtordisps[o.vtordisp + i]);
     }
     for (int b = o.base; b < o.base + o.bases; ++b) {
         const LrBase& base = lr_bases[b];

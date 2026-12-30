@@ -514,7 +514,7 @@ static void lr_wrong(const char* what, const char* name, long long found, long l
     if (lr_failures < 40) printf("MISMATCH %s, %s %s%s: %lld, the compiler's own gives %lld\n", lr_now->name, what, name, lr_part_now, found, wanted);
 }
 static void lr_same(const char* what, const char* name, long long found, long long wanted) {
-    if (!lr_look(found == wanted)) lr_wrong(what, name, found, wanted);
+    if (!lr_look(found + LR_SHIFT == wanted)) lr_wrong(what, name, found, wanted);
 }
 static long long lr_place(const void* found, const void* object) { // or that there is nothing
     return found ? static_cast<const char*>(found) - static_cast<const char*>(object) : -1;

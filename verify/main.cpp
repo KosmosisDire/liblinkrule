@@ -180,6 +180,13 @@ void lose(std::vector<std::string>& items, const std::string& mistake) {
     size_t kept = 0;
     for (size_t i = 0; mistake == "half_dropped" && i < items.size(); i += 2) items[kept++] = items[i];
     if (mistake == "half_dropped") items.resize(kept);
+    for (std::string& item : items) { // a symbol, or the last word of an entry in a table
+        const size_t value = item.rfind(' ') + 1;
+        if (mistake != "always_wrong" || item.compare(value, 8, "unknown:") == 0) continue;
+        const size_t end = value ? std::min(item.find('~', value), item.size()) : 0; // of a number, with the bits behind it that may differ
+        const bool number = end > value && item.find_first_not_of("-0123456789", value) >= end;
+        item = number ? item.substr(0, value) + std::to_string(std::strtoll(item.c_str() + value, nullptr, 10) + 1) + item.substr(end) : item + "_not";
+    }
 }
 } // namespace
 
@@ -222,7 +229,7 @@ int main(int argc, char** argv) {
     const Abi real = *abi;
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     const std::set<std::string> mistakes = {"last_result_piece", "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
-                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined", "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved"};
+                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined", "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
@@ -238,6 +245,7 @@ int main(int argc, char** argv) {
         std::replace(reason.begin(), reason.end(), '_', ' ');
         if (!reason.empty()) ++program.may_leave[reason];
     }
+    if (mistake == "only_a_comment") program.source += "// nothing\n";
     const bool of_object = !program.symbols.empty(), of_tables = !program.tables.empty();
     lose(program.symbols, mistake);
     lose(program.tables, mistake);
@@ -274,6 +282,9 @@ int main(int argc, char** argv) {
     if (program.planned)
         std::printf(",\"planned\":%llu,\"uncompared\":%llu,\"may_leave\":%s", static_cast<unsigned long long>(program.planned),
                     static_cast<unsigned long long>(program.uncompared), json(program.may_leave).c_str());
+    std::map<std::string, unsigned> allowed; // how many names of each kind
+    for (const auto& names : program.allowed) allowed[names.first] = static_cast<unsigned>(names.second.size());
+    std::printf(",\"may_write\":%s", json(allowed).c_str());
     if (of_object)
         std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json(program.symbols).c_str(),
                     json(program.other_symbols).c_str(), json(program.allowed).c_str());

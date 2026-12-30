@@ -238,14 +238,14 @@ template <size_t at> struct LrBits<at, 1> {
         lr_equal(what, 1, LrBits<0, sizeof(T)>::are(room, first, count));                    \
     } while (0)
 #define lr_pointer_at(what, offset) /* the name must be that of a table; to Clang before 12 it may be null */ \
-    const LrAnswer<void*> LR_JOINED(lr_answer_, __LINE__)(__LINE__, *reinterpret_cast<void**>(lr_room + offset))
+    const LrAnswer<void*> LR_JOINED(lr_answer_, __LINE__)(__LINE__, LR_SHIFT ? nullptr : *reinterpret_cast<void**>(lr_room + offset))
 #define lr_same_traits(what, library, compiler) lr_equal(what, library, compiler)
 // A function writes the register that holds the address of its parameter. By address that is where the first argument came in,
 // for a value it had to be worked out, and goes to another one.
 template <class T, int line, int library> __attribute__((noinline, used)) void lr_received(T value) {
     __asm__ volatile("# LR_BY_ADDRESS %0 %1 %2 ." : : "i"(line), "i"(library), "r"(&reinterpret_cast<char&>(value)));
 }
-#define LR_BY_ADDRESS(what, library, T) (void)&lr_received<T, __LINE__, library>
+#define LR_BY_ADDRESS(what, library, T) (void)&lr_received<T, __LINE__, library + LR_SHIFT>
 #else
 // The first bit that is set and how many are.
 static void lr_bits(const char* what, size_t size, unsigned long long first, unsigned long long count) {
@@ -254,7 +254,7 @@ static void lr_bits(const char* what, size_t size, unsigned long long first, uns
         if (lr_room[i / 8] >> i % 8 & 1) {
             if (!set++) found = i;
         }
-    if (!lr_look(first == found && count == set))
+    if (!lr_look(first == found + LR_SHIFT && count == set))
         printf("MISMATCH %s: the library says %llu from %llu, the compiler says %llu from %llu\n", what, count, first, set, found);
 }
 #define LR_BITS(what, T, field, ones, first, count) \
@@ -265,7 +265,7 @@ static void lr_pointer_at(const char* what, long long offset) {
     lr_equal(what, 1, p != nullptr);
 }
 static void lr_same_traits(const char* what, unsigned library, unsigned compiler) {
-    if (lr_look(library == compiler)) return;
+    if (lr_look(library == compiler + LR_SHIFT)) return;
     for (unsigned i = 0; i < 17; ++i)
         if ((library ^ compiler) >> i & 1) printf("MISMATCH %s of %s: the library says %u\n", lr_trait_names[i], what, library >> i & 1);
 }

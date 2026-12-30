@@ -56,7 +56,7 @@ struct Program {
     // `other_symbols`: what the compiler adds and no rule here describes yet.
     std::vector<std::string> symbols;
     std::vector<std::string> other_symbols;
-    // The library's names of what some compilers define here and others do not, by what it is: run.py says which of these no compiler writes.
+    // The library's names of what some compilers define here and others do not, by what it is. A compiler has to write some of each kind, or nobody knows whether they are right.
     std::map<std::string, std::vector<std::string>> allowed;
 
     // A check of tables in the assembly: "symbol offset value" for each entry, where the value is a number or another

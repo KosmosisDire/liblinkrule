@@ -362,6 +362,10 @@ inline void operator delete(void*, LrPlace) noexcept {}
 namespace { template <int> struct LrProbe; } // a friend of every generated class
 template <class T> struct Show; // an incomplete type: naming Show<X> in an error prints X
 
+// With 1 everything that the compiler answers is off by one. Then every comparison has to fail: one that does not is none.
+#ifndef LR_SHIFT
+#define LR_SHIFT 0
+#endif
 #ifdef LR_STATIC
 // For a target whose programs cannot run here: Clang's optimizer works out every comparison, and each writes a comment with
 // its line and its answer into the assembly, which is all that is made. An answer is the number 0 or 1, for a pointer 0 or the
@@ -380,7 +384,7 @@ template <class T> struct LrAnswer {
 #define LR_JOIN(a, b) a##b
 #define LR_JOINED(a, b) LR_JOIN(a, b)
 #define lr_equal(what, library, ...) /* the compiler's answer may have commas */ \
-    const LrAnswer<int> LR_JOINED(lr_answer_, __LINE__)(__LINE__, static_cast<unsigned long long>(__VA_ARGS__) == (library))
+    const LrAnswer<int> LR_JOINED(lr_answer_, __LINE__)(__LINE__, static_cast<unsigned long long>(__VA_ARGS__) + LR_SHIFT == (library))
 #else
 static int lr_failures = 0;
 static unsigned long long lr_compared = 0;
@@ -391,7 +395,7 @@ static bool lr_look(bool same) {
     return same;
 }
 static void lr_equal(const char* what, unsigned long long library, unsigned long long compiler) {
-    if (!lr_look(library == compiler)) printf("MISMATCH %s: the library says %llu, the compiler says %llu\n", what, library, compiler);
+    if (!lr_look(library == compiler + LR_SHIFT)) printf("MISMATCH %s: the library says %llu, the compiler says %llu\n", what, library, compiler);
 }
 // Comparisons that were planned and cannot be made: "uncompared", or "miscompiled" where the compiler's own code is wrong.
 static struct LrLeft { const char *field, *reason; unsigned long long count; } lr_left[8];
@@ -407,7 +411,7 @@ static void lr_leave(const char* field, const char* reason, unsigned long long c
 }
 // The last line of every program.
 static int lr_finish() {
-    printf("{\"compared\":%llu", lr_compared);
+    printf("{\"compared\":%llu,\"failed\":%llu", lr_compared, static_cast<unsigned long long>(lr_failures));
     static const char* const fields[] = {"uncompared", "miscompiled"};
     for (int f = 0; f < 2; ++f) {
         const char* between = "";

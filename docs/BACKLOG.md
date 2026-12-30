@@ -17,7 +17,6 @@
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
   refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
   commit: those have to be recorded again
-  The same run tells which labels of `allowed` names no compiler ever writes: those are deleted then.
   It also replaces what is too old: all 354 rows of `verify/covered.txt` with `scalars`, `records`, `vtables`, `tables`, `typeinfo`,
   `casts`, `names` or `special` are of commits before these checks counted what they compare. Until then they stay, unless
   counting shows that a check passed over something a row claims; so far it has not.
