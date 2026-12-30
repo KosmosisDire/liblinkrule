@@ -349,6 +349,32 @@ repeated bases, results that need converting, pure and deleted functions.
   the right `this` and result. It also compares where the tables say each base is, the vtordisps, and which entries of
   the VTT each constructor finds in the object (unoptimized only: an optimizer does without the VTT).
 
+**The order of the slots.** Itanium's is that of the declarations. Microsoft's puts all functions of one name together, the last declared
+one first, where the name is first in the class, whatever has it there: a function that is not virtual, a function template, a
+`using`, a nested class or enumeration, also one that is only declared (`Record::earlier_names`). Friends, templates of conversions
+and what is in an anonymous union do not count. cl 19.43 and 19.50 and Clang 20 for Windows agree but in two cases, each a fact:
+
+```cpp
+struct A { template <class T> void f(T); virtual void g(); virtual void f(int); };  // f, g
+struct B { struct f *p; virtual void g(); virtual void f(int); };                   // cl: g, f. Clang: f, g (mentioned_classes_move_slots)
+struct C { struct t {}; };
+struct D : C { using C::t; virtual void g(); virtual void t(int); };                // Clang: t, g. cl loses t, which cannot even be called:
+                                                                                    // no answer about its tables (used_types_hide_functions)
+```
+
+For cl every question about the tables of `D` is declined, also a call of `g`, and so are those of classes below it; its layout and its functions'
+names are answered as ever.
+
+A virtual `operator<=>(const T&) const = default` brings a virtual `operator==` if the class declares none. cl and Clang, for Itanium as well,
+put it behind all others, GCC 11 in front of all other new functions (`implicit_equality_is_first`). `every_earlier_name()` and
+`every_implicit_equality()` make such classes, the second only for `tables`: nothing in the body of that function could say who it is. The
+mistake `earlier_names_unsaid` leaves out what the caller has to say.
+
+```cpp
+struct W { int a; virtual void y(); virtual std::strong_ordering operator<=>(const W&) const = default; virtual void z(); };
+// cl, Clang: y, <=>, z, ==. GCC 11: ==, y, <=>, z
+```
+
 What only tells how a compiler fills slots that nobody calls, or how it names a thunk, no program can see: those facts are in
 the self-test of `tables` alone.
 

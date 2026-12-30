@@ -141,6 +141,7 @@ struct Function {
     bool is_deleted = false; // for a destructor Record::dtor says it, too
     bool is_final = false;
     bool is_inline = false;
+    bool is_implicit = false; // the `operator==` that a virtual `operator<=>(const T&) const = default` brings, see Record::methods
     bool is_template = false; // a specialization: template_args and pattern are set
     std::vector<TemplateArg> template_args;
     // The signature as the template declares it, with TemplateParam types. Null when the model cannot express it (an
@@ -218,11 +219,26 @@ enum class MemberPointersNeeded {
     BeforeClass, // below `struct C;`, as in a field of another class, or /vmg
 };
 
+// Something in a class that is no function of it, and has the name of a virtual function that is declared later: a function
+// template, a `using`, a nested class or enumeration, also one that is only declared. For Microsoft's ABI the function then stands
+// where that name is. Friends, templates of conversions and what is in an anonymous union do not count.
+struct EarlierName {
+    enum What {
+        Declared,
+        Mentioned, // `struct f *p;`, a field that is the first to say that there is a class f, which is then none of this class
+        UsedType,  // `using B::t;` where t is a type
+    };
+    const Function* function = nullptr; // the first virtual one of that name
+    size_t before = 0;                  // the name stands in front of methods[before]; methods.size() is the end
+    What what = Declared;
+};
+
 struct Record {
     std::string name; // empty for an unnamed record
     const Scope* scope = nullptr;
     Tag tag = Tag::Struct;
-    bool complete = false; // it is defined, and `bases`, `fields` and `methods` say all that it has: answers rely on that
+    bool complete = false; // it is defined, and `bases`, `fields` `methods` and
+                           // `earlier_names` say all that it has: answers rely on that
     bool is_template = false;
     std::vector<TemplateArg> template_args;
     std::vector<std::string> abi_tags;
@@ -231,8 +247,11 @@ struct Record {
     std::vector<Field> fields;
     // In declaration order: the vtable order comes from it. A virtual destructor is listed too, unless nobody wrote it.
     // Microsoft's order also depends on where a name is declared first, so a function that is not virtual belongs here if a
-    // later virtual one has its name.
+    // later virtual one has its name; and what is no function at all belongs in `earlier_names`.
+    // A virtual `operator<=>(const T&) const = default` brings a virtual `operator==`, unless the class declares any operator== of its
+    // own. List that one, too: as the last one for every compiler, and with `is_implicit`.
     std::vector<const Function*> methods;
+    std::vector<EarlierName> earlier_names; // in the order of the source. Only Microsoft's ABI asks
 
     Special default_ctor = Special::Implicit;
     Special copy_ctor = Special::Implicit;

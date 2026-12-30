@@ -61,8 +61,14 @@ Result<VirtualTables> whole_tables(const Abi& abi, const Record& record) {
 }
 
 namespace {
+// Request::mistake: a class whose earlier names nobody told the library about. For a class that is written out already.
+void forget_names(const Request& request, const Record& r) {
+    if (request.mistake == "earlier_names_unsaid") const_cast<Record&>(r).earlier_names.clear();
+}
+
 void generate(Generator& generator, const Request& request) {
     generator.every_small_table();
+    generator.every_earlier_name();
     generator.every_small_hierarchy();
     Features features;
     features.bases = features.overriding = true;
@@ -157,9 +163,27 @@ Program check_tables(const Request& request) {
     Context context;
     Generator generator(context, request.real, request.seed);
     generate(generator, request);
+    generator.every_implicit_equality(); // not where programs run: nothing of its body could say who it is
     Program program;
     program.wrong = generator.wrong();
     program.source = prelude();
+    if (request.real.target.cxx_std >= 20) program.source += R"(
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <compare> // cl takes nothing else
+#else
+namespace std { // not every target has it here, and libc++ puts it in a namespace of its own
+struct strong_ordering {
+    signed char value;
+    static const strong_ordering less, equal, equivalent, greater;
+    friend constexpr bool operator==(strong_ordering a, int) { return a.value == 0; }
+    friend constexpr bool operator!=(strong_ordering a, int) { return a.value != 0; }
+    friend constexpr bool operator<(strong_ordering a, int) { return a.value < 0; }
+    friend constexpr bool operator>(strong_ordering a, int) { return a.value > 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::equivalent{0}, strong_ordering::greater{1};
+}
+#endif
+)";
     for (const Enum* e : generator.enums()) program.source += define(*e);
     if (request.part == 0) program.unsupported = generator.unsupported(); // whole classes; add() counts the entries
     Tables tables(request.abi, program);
@@ -167,6 +191,7 @@ Program check_tables(const Request& request) {
     size_t question = 0;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
+        forget_names(request, *r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (!traits || !traits->dynamic) continue;
         const bool kept = r->bases.empty() && r->dtor == Special::Deleted && has_virtual_dtor(*r);
@@ -768,7 +793,7 @@ private:
         const std::string self = "((" + from.name + "*)(" + r.name + "*)p)", number = std::to_string(calls_++);
         const std::string deletes = !destructor || variant == StructorVariant::Complete ? "" : variant == StructorVariant::Deleting ? "delete" : "delete[]";
         const std::string value = destructor ? "" : value_of(*f);
-        const std::string what = destructor ? (deletes.empty() ? "->~" + from.name + "()" : "") : "->" + f->name + (!value.empty() ? "(lr_value<" + value + ">())" : takes ? "((" + spell(f->type->params[0]) + ")0)" : "()");
+        const std::string what = destructor ? (deletes.empty() ? "->~" + from.name + "()" : "") : "->" + called(*f) + (!value.empty() ? "(lr_value<" + value + ">())" : takes ? "((" + spell(f->type->params[0]) + ")0)" : "()");
         if (!value.empty()) code_ += "LR_NOINLINE static void* lr_native" + number + "(void* p) { return lr_sum(" + self + what + "); }\n";
         else code_ += "LR_NOINLINE static void* lr_native" + number + "(void* p) { " + (returns && !destructor ? "return (void*)" : deletes + " ") + (deletes == "delete[]" ? "lr_some(" + self + ")" : self) + what +
                  "; " + (returns && !destructor ? "" : "return nullptr; ") + "}\n";
@@ -828,6 +853,7 @@ Program check_vtables(const Request& request) {
     size_t question = 0;
     for (const Record* r : generator.records()) {
         classes += calls.define(*r);
+        forget_names(request, *r);
         if (has_broken_tables(request.real, *r)) continue;
         if (!can_be_built(request.real, *r) || record_traits(request.real, *r)->abstract || !request.asks(question++)) continue;
         calls.add(*r);

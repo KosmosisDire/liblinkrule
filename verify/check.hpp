@@ -82,6 +82,7 @@ std::string spell_head(const linkrule::FunctionType& type, const std::string& na
 // How C++ declares a function, up to its body or semicolon. Definition and Instantiation go inside in_namespaces().
 enum class Spelling { InClass, Definition, Instantiation };
 std::string declare(const linkrule::Function& function, Spelling how);
+std::string called(const linkrule::Function& function); // its name in a call: `f`, `operator+`, `~C`
 // `template <class T0, int T1> ` for a template with such arguments. A template parameter that is a template itself is
 // taken to have one type parameter.
 std::string template_header(const std::vector<linkrule::TemplateArg>& args);

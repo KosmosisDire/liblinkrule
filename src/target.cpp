@@ -262,6 +262,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.constructions_have_vcall_offsets = !gcc;
     f.vtordisp_thunks_are_partial = f.covariant_ways_are_mixed_up = msvc != 0;
     f.covariant_slots_repeat = f.cxx_abi == CxxAbi::Microsoft && !msvc;
+    f.mentioned_classes_move_slots = f.cxx_abi == CxxAbi::Microsoft && !msvc; // seen in Clang 20
+    f.used_types_hide_functions = t.compiler == Compiler::Msvc; // seen in 19.43 and 19.50
+    f.implicit_equality_is_first = gcc; // seen in 11
     f.tables_have_scalar_destructors = f.covariant_slots_repeat && t.compiler_major < 22; // seen in 20, 21 and 22
     const bool clang_for_microsoft = t.compiler == Compiler::Clang && f.cxx_abi == CxxAbi::Microsoft;
     f.vector_arrays_lose_alignment = clang_for_microsoft && t.compiler_major < 11; // seen in 7 to 12 and 16

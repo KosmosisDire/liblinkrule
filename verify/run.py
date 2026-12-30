@@ -71,7 +71,7 @@ MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
 MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
             "lost_slot",  # only where cl calls a wrong slot itself
             "own_empty_arrays_declined",  # those of which only the address is passed
-            "part_copies_unsaid"]
+            "part_copies_unsaid", "earlier_names_unsaid"]
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -170,7 +170,8 @@ CHECKS = {
         "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
     }},
     "vtables": {"optimized": True, "facts": {
-        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC,
+        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC, "earlier_names_unsaid": MICROSOFT,
+        "mentioned_classes_move_slots": MICROSOFT,
     }},
     # The constants: of every target but cl, which makes most of them when the program starts. The programs: made, converted, compared and used, by C++ and as the library says.
     "member_constants": {"tables": True, "others": r"_?lr_mp", "targets": "^(?!.* msvc )",
@@ -185,7 +186,9 @@ CHECKS = {
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets"], ITANIUM),
-        **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors"], MICROSOFT),
+        **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors",
+                         "earlier_names_unsaid", "mentioned_classes_move_slots"], MICROSOFT),
+        "implicit_equality_is_first": ITANIUM,
         "covariant_ways_are_mixed_up": "^x86_64-windows-msvc clang",  # for cl no class is made that is declined because of it
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
@@ -327,6 +330,8 @@ SILENT = {
     "empty_results_ignored": (GCC, "nobody writes to the slot of a class without data; Clang shows it"),
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
+# The self-test runs in C++17. What only later standards have shows there.
+SELF_TEST_STANDARD = {"implicit_equality_is_first": 20}
 UNOPTIMIZED = {"lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
 # work out, or which leaves no answer, is never taken for one that holds. --self-test puts one of each into the program.
@@ -1560,8 +1565,8 @@ def check_all(args, found, missing):
             if re.search(CHECKS[c].get("targets", ""), str(t))
             for o in optimizations(c, t.object_only)]
     if args.self_test:
-        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in CHECKS[c]["facts"].items()
-                if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
+        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs for fact, who in CHECKS[c]["facts"].items()
+                if s == SELF_TEST_STANDARD.get(fact, 17) and re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)
     failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()

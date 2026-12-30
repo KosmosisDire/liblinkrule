@@ -138,6 +138,11 @@ public:
     // Virtual tables: the order of overloads, results that have to be converted on the way back, through one or more bases,
     // and functions that are pure, deleted or that nobody wrote.
     void every_small_table();
+    // The same order where something that is no function has the name first (Record::earlier_names): each kind, before one or
+    // two names and overloads, in a class, in one below and in both. The first letter of a name says what the kind is, see emit.cpp.
+    void every_earlier_name();
+    // The operator== that a virtual defaulted <=> brings, among other functions, below a base and beside a virtual destructor.
+    void every_implicit_equality();
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
     void every_small_inheritance();

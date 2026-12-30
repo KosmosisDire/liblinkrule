@@ -2642,6 +2642,125 @@ void Generator::every_own_empty_array() {
     }
 }
 
+void Generator::every_earlier_name() {
+    with_tables_ = true;
+    const QualType integer = context_.scalar(TypeKind::Int);
+    // Template, static template, class, class only declared, enum, enum class, using a function, operator template, a field that
+    // mentions a class, using a type.
+    for (char kind : {'t', 's', 'n', 'i', 'e', 'c', 'u', '+', 'm', 'y'}) {
+        const bool used = kind == 'u' || kind == 'y';
+        for (unsigned shape = 0; shape < 8; ++shape) {
+            if ((shape > 5 && used) || (shape > 4 && kind == 'm')) continue;
+            const std::string id = std::to_string(names_);
+            const auto named = [&](Record& r, const char* more, bool overload) { // a virtual function that something has the name of
+                Function* f = add_virtual(r, overload ? 4 : 0);
+                f->name = kind + id + more;
+                if (kind != '+') return f;
+                f->name.clear(), f->op = *more ? Operator::Minus : Operator::Plus;
+                return f;
+            };
+            const auto earlier = [&](Record& r, const Function* f, size_t before) {
+                EarlierName e;
+                e.function = f, e.before = before;
+                e.what = kind == 'm' ? EarlierName::Mentioned : kind == 'y' ? EarlierName::UsedType : EarlierName::Declared;
+                r.earlier_names.push_back(e);
+            };
+            Record* const base = used ? start(Tag::Struct) : nullptr;
+            Record* const r = start(Tag::Struct);
+            if (base) add_base(*r, base, false);
+            if (kind == 'm') {
+                Record* const only_named = context_.new_record();
+                only_named->name = kind + id;
+                add_field(*r, context_.pointer(context_.record(only_named)));
+            }
+            add_field(*r, integer);
+            // 0: name, v1, f, v2. 1: v1, name, v2, f. 2: two overloads. 3: one overload in front of the name. 4: v1, f, name, v2,
+            // which changes nothing. 5: only below. 6: two names, turned. 7: in both classes.
+            add_virtual(*r, 1);
+            Function* f = nullptr;
+            if (shape == 1 || shape == 5) add_virtual(*r, 2);
+            if (shape != 5) f = named(*r, "", false);
+            if (shape == 2 || shape == 3) named(*r, "", true);
+            Function* const second = shape == 6 ? named(*r, "b", false) : nullptr;
+            if (shape != 1 && shape != 5) add_virtual(*r, 2);
+            if (shape == 6) earlier(*r, second, 0), earlier(*r, f, 0);
+            else if (f) earlier(*r, f, shape == 0 || shape == 2 || shape == 7 ? 0 : shape == 1 ? 1 : 2);
+            if (base) {
+                if (!f) f = named(*r, "", false), earlier(*r, f, 0);
+                if (kind == 'u') { // void f(int*), or the name of a class
+                    Function* hidden = context_.new_function();
+                    *hidden = *f;
+                    FunctionType type = *f->type;
+                    type.params.push_back(context_.pointer(integer));
+                    hidden->type = context_.function(type)->function;
+                    hidden->scope = context_.scope_of(base);
+                    hidden->is_virtual = false;
+                    base->methods.push_back(hidden);
+                } else {
+                    EarlierName type;
+                    type.function = f;
+                    base->earlier_names.push_back(type);
+                }
+                if (!finish(base)) continue;
+            }
+            if (!finish(r)) continue;
+            Record* const below = start(Tag::Struct);
+            add_base(*below, r, false);
+            add_virtual(*below, 0);
+            add_virtual(*below, 2);
+            if (!used && kind != 'm') {
+                if (shape == 7 || shape == 5) {
+                    Function* const again = named(*below, shape == 7 ? "" : "b", true);
+                    earlier(*below, again, 0);
+                }
+                if (f) named(*below, "", false);
+            }
+            finish(below);
+        }
+    }
+}
+
+void Generator::every_implicit_equality() {
+    if (abi_.target.cxx_std < 20) return;
+    with_tables_ = true;
+    Scope* const space = context_.new_scope();
+    space->name = "std";
+    Record* const ordering = context_.new_record();
+    ordering->name = "strong_ordering";
+    ordering->scope = space;
+    const auto compared = [&](Record& r, unsigned before, unsigned behind, bool destructor) {
+        for (unsigned name = 0; name < before; ++name) add_virtual(r, name);
+        const auto add = [&](Operator op, QualType result) {
+            Function* const f = add_virtual(r, 0);
+            f->name.clear();
+            f->op = op;
+            FunctionType type;
+            type.result = result;
+            type.this_quals = QualConst;
+            type.params.push_back(context_.lvalue_ref(QualType(context_.record(&r), QualConst)));
+            f->type = context_.function(type)->function;
+            return f;
+        };
+        add(Operator::Spaceship, context_.record(ordering));
+        if (destructor) add_virtual(r, 3);
+        for (unsigned name = before; name < before + behind; ++name) add_virtual(r, name);
+        add(Operator::EqualEqual, context_.scalar(TypeKind::Bool))->is_implicit = true;
+        add_field(r, context_.scalar(TypeKind::Int));
+    };
+    for (unsigned before = 0; before < 3; ++before)
+        for (unsigned behind = 0; behind + before < 3; ++behind)
+            for (bool destructor : {false, true}) {
+                Record* const r = start(Tag::Struct);
+                compared(*r, before, behind, destructor);
+                if (!finish(r)) continue;
+                Record* const below = start(Tag::Struct);
+                add_base(*below, r, false);
+                add_virtual(*below, 0);
+                add_virtual(*below, 2);
+                finish(below);
+            }
+}
+
 void Generator::every_small_table() {
     with_tables_ = true;
     // The order in one class, with a name that a function that is not virtual had first, and below it.
@@ -3190,6 +3309,15 @@ void Generator::random_record(const Features& features) {
                 Function* f = add_virtual(*r, name);
                 f->is_pure = random_.chance(10);
             }
+    if (features.overriding && !is_union && r->methods.size() > 1 && random_.chance(20)) { // a function template
+        const Function* const of = random_.pick(r->methods);
+        const size_t before = random_.below(static_cast<unsigned>(r->methods.size()));
+        if (of->kind == FunctionKind::Method) {
+            EarlierName earlier;
+            earlier.function = of, earlier.before = before;
+            r->earlier_names.push_back(earlier);
+        }
+    }
     if (features.overriding && !is_union) {
         if (random_.chance(15)) add_virtual(*r, 4);
         if (random_.chance(25)) {

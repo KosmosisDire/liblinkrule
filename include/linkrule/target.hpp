@@ -282,6 +282,10 @@ struct AbiFacts {
     // Microsoft: once an override has got a slot of its own because its result needs converting, each one below gets another.
     // Without this only one whose result is another type.
     bool covariant_slots_repeat = false;
+    // The order of a virtual table, see Record::earlier_names.
+    bool mentioned_classes_move_slots = false; // `struct f *p;` counts like a declaration of f in the class
+    bool used_types_hide_functions = false;    // after `using B::t;` of a type a virtual function t cannot be called and has no slot
+    bool implicit_equality_is_first = false;   // of the new functions of a class, not the last one
     // Clang for Windows: the types of vectors have their alignment from an attribute, as __m128 does, and #pragma pack does not
     // lower that. An array of them loses it before 11. Before 8 a single one can, too, depending on how the type is written.
     bool vector_arrays_lose_alignment = false;

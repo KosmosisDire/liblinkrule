@@ -140,7 +140,8 @@ void append_virtual_base(TableContext& context, const Record& r, const Record* b
     way.push_back(add_loaded(vbtable_offset(context, r, base), static_cast<unsigned>(kVbTableEntry)));
 }
 
-// Overloads stand together where the first function of that name is, the last declared one first.
+// Overloads stand together where their name is first, as a function of the class or in Record::earlier_names, the last declared one
+// first.
 std::vector<const Function*> table_order(TableContext& context, const Record& r) {
     std::vector<std::vector<const Function*>> groups;
     std::vector<const Function*> names, all = r.methods;
@@ -152,14 +153,31 @@ std::vector<const Function*> table_order(TableContext& context, const Record& r)
         const bool destructor = a.kind == FunctionKind::Destructor;
         return destructor == (b.kind == FunctionKind::Destructor) && (destructor || (a.op == b.op && a.name == b.name));
     };
-    for (const Function* f : all) {
+    const auto place_of = [&](const Function* f) {
         size_t i = 0;
         while (i < names.size() && !same_name(*names[i], *f)) ++i;
         if (i == names.size()) {
             names.push_back(f);
             groups.push_back(std::vector<const Function*>());
         }
-        if (f->is_virtual) groups[i].push_back(f);
+        return i;
+    };
+    size_t next = 0;
+    for (size_t m = 0; m <= all.size(); ++m) {
+        for (; next < r.earlier_names.size() && (r.earlier_names[next].before <= m || m == all.size()); ++next) {
+            const EarlierName& earlier = r.earlier_names[next];
+            if (!earlier.function) {
+                context.fail(invalid("an earlier name of '" + r.name + "' is of no function"));
+                continue;
+            }
+            const bool in_class = std::find(all.begin(), all.end(), earlier.function) != all.end(); // or only below it
+            if (earlier.what == EarlierName::UsedType && in_class && context.facts().used_types_hide_functions)
+                context.fail(unsupported("the virtual tables of a class with a virtual function named like a type that a using-declaration brings: this compiler loses the function"));
+            if (earlier.what != EarlierName::Mentioned || context.facts().mentioned_classes_move_slots) place_of(earlier.function);
+        }
+        if (m == all.size()) break;
+        const size_t place = place_of(all[m]);
+        if (all[m]->is_virtual) groups[place].push_back(all[m]);
     }
     std::vector<const Function*> order;
     for (const std::vector<const Function*>& g : groups) order.insert(order.end(), g.rbegin(), g.rend());

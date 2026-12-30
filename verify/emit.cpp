@@ -225,6 +225,8 @@ std::string attributes(const std::vector<std::string>& abi_tags) {
     return s.empty() ? s : "LR_ABI_TAG(" + s + ") ";
 }
 
+std::string called(const Function& f) { return function_name(f, f.type->result); }
+
 std::string declare(const Function& f, Spelling how) {
     FunctionType type = f.is_template && how != Spelling::Instantiation ? *f.pattern : *f.type;
     if (f.deduced_result) type.result = f.pattern->result;
@@ -273,7 +275,25 @@ std::string body_text(const Function& f, const BodyOf& body, const char* usual) 
     return text.empty() ? usual : text;
 }
 
+// What Generator::every_earlier_name() calls by its name: the first letter says what stands there.
+std::string earlier_text(const Record& r, const EarlierName& e) {
+    const std::string& n = e.function->name;
+    if (e.what == EarlierName::Mentioned) return "    struct " + n + "* " + r.fields[0].name + ";\n";
+    if (e.function->op != Operator::None) return "    template <class T> void operator" + std::string(operator_text(e.function->op)) + "(T);\n";
+    switch (e.what == EarlierName::UsedType ? 'u' : n[0]) {
+    case 'u': return "    using " + r.bases[0].record->name + "::" + n + ";\n";
+    case 'n': case 'y': return "    struct " + n + " {};\n";
+    case 'i': return "    struct " + n + ";\n";
+    case 'e': return "    enum " + n + " { one_" + n + " };\n";
+    case 'c': return "    enum class " + n + " { one };\n";
+    case 's': return "    template <class T> static void " + n + "(T*);\n";
+    default: return "    template <class T> void " + n + "(T*);\n";
+    }
+}
+
 std::string method_text(const Function& f, const BodyOf& body) {
+    if (f.is_implicit) return "";
+    if (f.op == Operator::Spaceship) return "    " + declare(f, Spelling::InClass) + " = default;\n";
     const std::string s = "    " + declare(f, Spelling::InClass) + (f.is_final ? " final" : "");
     if (f.is_pure || f.is_deleted) return s + (f.is_pure ? " = 0;\n" : " = delete;\n");
     const std::string text = body_text(f, body, f.is_inline ? "{ for (;;) {} }" : "");
@@ -360,7 +380,17 @@ std::string define(const Record& r, const BodyOf& body) {
     if (r.has_other_ctors && r.other_ctors == OtherCtors::DeletedTemplates) s += "    template <class T> " + other + "(T*) = delete;\n";
     else if (r.has_other_ctors) s += "    " + other + "(struct LrOther*)" + (r.other_ctors == OtherCtors::Deleted ? " = delete;\n" : ";\n");
     bool dtor_listed = false;
-    for (const Function* m : r.methods) {
+    size_t earlier = 0;
+    bool first_is_there = false; // the field that mentions a name
+    const auto names_before = [&](size_t method) {
+        for (; earlier < r.earlier_names.size() && r.earlier_names[earlier].before <= method; ++earlier) {
+            s += earlier_text(r, r.earlier_names[earlier]);
+            first_is_there |= r.earlier_names[earlier].what == EarlierName::Mentioned;
+        }
+    };
+    for (size_t i = 0; i < r.methods.size(); ++i) {
+        names_before(i);
+        const Function* m = r.methods[i];
         if (m->kind == FunctionKind::Destructor) {
             dtor_listed = true;
             s += special_text(r.dtor, std::string(m->is_virtual ? "virtual ~" : "~") + n + "()" + (m->is_pure ? " = 0" : ""),
@@ -369,6 +399,7 @@ std::string define(const Record& r, const BodyOf& body) {
             s += method_text(*m, body);
         }
     }
+    names_before(r.methods.size());
     if (!dtor_listed) {
         Function dtor;
         dtor.kind = FunctionKind::Destructor;
@@ -379,6 +410,7 @@ std::string define(const Record& r, const BodyOf& body) {
             if (inner->scope && inner->scope->kind == ScopeKind::Record && inner->scope->record == &r) s += define(*inner, body);
     Access access = Access::Public;
     for (const Field& f : r.fields) {
+        if (first_is_there && &f == &r.fields[0]) continue;
         if (f.access != access) s += std::string(access_text(f.access)) + ":\n";
         access = f.access;
         s += field_text(f);

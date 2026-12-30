@@ -39,7 +39,9 @@ const std::vector<const Function*>& TableContext::functions(const Record& r) {
     for (const Function* f : r.methods) {
         if (f->kind == FunctionKind::Destructor) destructor = true;
         assigns |= is_assignment(*f);
-        if (f->is_virtual) all.push_back(f);
+        if (!f->is_virtual) continue;
+        if (f->is_implicit && facts().implicit_equality_is_first) all.insert(all.begin(), f);
+        else all.push_back(f);
     }
     for (const Base& b : r.bases)
         if (!assigns && overrides_assignment(r, *b.record))
