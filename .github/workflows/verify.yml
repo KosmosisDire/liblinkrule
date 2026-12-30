@@ -42,7 +42,7 @@ jobs:
           - {os: windows-latest, run: --self-test --count 0 --share 4/5}
           - {os: windows-latest, run: --self-test --count 0 --share 5/5}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60 # a slow machine takes three times as long as its twin
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
