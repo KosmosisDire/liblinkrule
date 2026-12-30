@@ -349,6 +349,7 @@ LIMITS = {
     "casts": [
         ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.0017),
         ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0024),
+        ("only_ran", "libstdc++ crashes in this cast in any program", "linux", 0.00022),
         ("skipped", "a cast to a base does not look at the object", MICROSOFT, 0.14),
         ("skipped", "a cast to a base does not look at the object", ITANIUM, 0.38),
         ("skipped", "a class that C++ cannot copy cannot be thrown or caught by value", MSVC, 0.028),
@@ -400,8 +401,15 @@ LIMITS = {
         ("declined", "this compiler's va_start miscounts a named class without data when the registers are full", GCC, 0.00034),
         ("skipped", "no program can make, pass and destroy a value of this class", "", 0.013),
     ],
-    "llvm": [],
-    "lifetime": [],
+    "llvm": [
+        ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "-msvc clang", 0.13),
+        ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", ITANIUM, 0.40),
+        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.0065),
+        ("skipped", "the calls check counts what the library has no plan for", "", 0.0094),
+    ],
+    "lifetime": [
+        ("skipped", "a delete through a base needs a virtual destructor there", "", 0.11),
+    ],
 }
 # What Clang calls the targets here.
 TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu": "x86_64-w64-mingw32",
