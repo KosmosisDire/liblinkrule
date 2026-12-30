@@ -72,7 +72,7 @@ struct FunctionType {
     bool variadic = false;
     bool is_noexcept = false;
     CallConv conv = CallConv::Default;
-    unsigned this_quals = QualNone; // of a member function: const, volatile
+    unsigned this_quals = QualNone; // of a member function: const, volatile, restrict (`void f() __restrict`)
     RefQual ref_qual = RefQual::None;
 };
 

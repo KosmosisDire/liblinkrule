@@ -353,6 +353,7 @@ struct AbiFacts {
     bool noexcept_in_names;     // of function types: part of the type since C++17
     bool convs_in_names;        // ms_abi and sysv_abi are written where they are not the default
     bool win64_is_default_conv; // which of ms_abi and sysv_abi is the ordinary convention
+    bool restrict_in_function_types; // void (C::*)() __restrict has the word in its name. Others lose it, or not everywhere
     bool windows_entry_points;  // wmain, WinMain, wWinMain and DllMain are C names, as main is everywhere
     bool thread_locals_emulated; // perhaps: then the symbol of one is __emutls_v.NAME, but only the system's version or how
                                  // the compiler was built tells

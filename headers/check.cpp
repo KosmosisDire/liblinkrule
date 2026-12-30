@@ -62,6 +62,9 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
              r.packed = false;
              return any;
          }},
+        {"lost_alignment_that_is_natural", [&](Record& r) {
+             return microsoft && r.pack && each_field(r, [](Field& f) { return f.align == 4 && f.type.type->kind == TypeKind::Int && (f.align = 0, true); });
+         }},
         {"lost_bit_width", [](Record& r) {
              bool any = false;
              for (Field& f : r.fields) any |= f.is_bitfield, f.is_bitfield = false;
@@ -116,6 +119,11 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
         {"lost_const", [](Function& f) {
              if (!f.type->this_quals) return false;
              const_cast<FunctionType*>(f.type)->this_quals = 0;
+             return true;
+         }},
+        {"lost_restrict", [&](Function& f) {
+             if (!microsoft || !(f.type->this_quals & QualRestrict)) return false;
+             const_cast<FunctionType*>(f.type)->this_quals &= ~unsigned(QualRestrict);
              return true;
          }},
         {"lost_scope", [](Function& f) { return f.scope && !f.extern_c && (f.scope = nullptr, true); }},

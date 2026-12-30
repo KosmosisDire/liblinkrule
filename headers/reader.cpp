@@ -66,6 +66,7 @@ public:
         : context_(context), said_(said), out_(out), sema_(out.sema), ast_(out.sema.Context) {}
 
     void all() {
+        if (microsoft() && !by_clang()) FromAligned(*this).TraverseDecl(ast_.getTranslationUnitDecl());
         // What the headers declare first. Saying it can make Clang fill in more templates, which come behind it.
         size_t said = 0;
         for (may_complete_ = true;; may_complete_ = false) {
@@ -102,6 +103,7 @@ private:
     std::map<const clang::Decl*, const Scope*> namespaces_, function_scopes_;
     std::map<const clang::Type*, const Record*> dependent_; // Box<T> in the signature of a template
     std::vector<std::pair<Record*, const clang::ClassTemplateDecl*>> friend_templates_;
+    std::set<const clang::Decl*> made_from_aligned_;
     std::set<const clang::Decl*> seen_;
     std::set<const clang::Decl*> walked_; // what was looked into this time: a friend can lead back to where it is declared
     std::vector<std::pair<Declaration::Kind, const clang::NamedDecl*>> found_; // everything to say, in order
@@ -327,7 +329,7 @@ private:
         out.is_noexcept = spec != clang::EST_NoThrow && !clang::isUnresolvedExceptionSpec(spec) && spec != clang::EST_DependentNoexcept && f.isNothrow();
         const clang::Qualifiers q = f.getMethodQuals();
         if (q.hasAddressSpace() || q.hasUnaligned()) return unsupported("a member function with a qualifier that the model does not have");
-        out.this_quals = (q.hasConst() ? QualConst : 0) | (q.hasVolatile() ? QualVolatile : 0); // __restrict is in no type
+        out.this_quals = (q.hasConst() ? QualConst : 0) | (q.hasVolatile() ? QualVolatile : 0) | (q.hasRestrict() ? QualRestrict : 0);
         out.ref_qual = f.getRefQualifier() == clang::RQ_LValue ? RefQual::LValue : f.getRefQualifier() == clang::RQ_RValue ? RefQual::RValue : RefQual::None;
         return out;
     }
@@ -390,6 +392,13 @@ private:
         return d.getName().str();
     }
 
+    // `using X = struct {...};`: X names it for others with a typedef only. GCC goes by that, and then nothing that has it in its name
+    // can be linked with; Clang and cl take X as well.
+    bool only_an_alias(const clang::TagDecl& d) const {
+        return cxx() && out_.target.compiler == Compiler::Gcc && clang::isa_and_nonnull<clang::TypeAliasDecl>(d.getTypedefNameForAnonDecl());
+    }
+    static constexpr const char* kOnlyAnAlias = "a class or enumeration that only `using` names, which GCC keeps to this file";
+
     // Then Clang takes the word of the first declaration for what is not made yet, and cl that of the definition it would be made from.
     static bool of_both_tags(const clang::ClassTemplateDecl& t) {
         const clang::CXXRecordDecl& first = *t.getTemplatedDecl();
@@ -430,6 +439,10 @@ private:
             return c;
         }
         c.record->scope = *scope;
+        if (only_an_alias(d)) {
+            cannot(unsupported(kOnlyAnAlias));
+            return c;
+        }
         if (made) {
             if (both && !d.getDefinition()) cannot(unsupported("a class of a template that is never defined, once declared as class and once as struct"));
             c.record->is_template = true;
@@ -447,6 +460,7 @@ private:
         const clang::EnumDecl& def = d.getDefinition() ? *d.getDefinition() : d;
         if (def.getIntegerType().isNull()) return answer(invalid("the enumeration '" + name_of(d) + "' is not defined"));
         if (def.getMaxAlignment()) return answer(unsupported("an enumeration with an alignment of its own"));
+        if (only_an_alias(d)) return answer(unsupported(kOnlyAnAlias));
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) return answer(scope.error());
         // Nothing written: always int for cl, also in a template, where Clang picks the type by the values.
@@ -713,24 +727,55 @@ private:
 
     // ---- What is in a class ----------------------------------------------------------------------------------------------
 
-    // The alignment that a typedef on the way to this type asks for, in bytes; 0 for none.
-    unsigned typedef_align(clang::QualType t) const {
-        unsigned most = 0;
+    // What typedefs on the way to a type ask for, in bytes; 0 for nothing. Asked of cl 19.43, Clang 20 and GCC 11, see "aligned" in odd.py.
+    struct Aligned {
+        unsigned outermost = 0; // which counts for Clang and GCC
+        unsigned largest = 0;   // which counts for cl, but decltype ends the way
+        bool elements = false;  // the outermost is one of the elements of an array
+        bool decltypes = false; // it was found behind a decltype
+    };
+    Aligned typedef_align(clang::QualType t) const {
+        Aligned out;
+        bool array_seen = false, decltype_seen = false;
         for (;;) {
-            if (const auto* named = clang::dyn_cast<clang::TypedefType>(t.getTypePtr())) most = most ? most : named->getDecl()->getMaxAlignment() / 8;
+            const auto* named = clang::dyn_cast<clang::TypedefType>(t.getTypePtr());
+            if (const unsigned asked = named ? named->getDecl()->getMaxAlignment() / 8 : 0) {
+                if (!out.outermost) out.outermost = asked, out.elements = array_seen;
+                if (!decltype_seen) out.largest = std::max(out.largest, asked);
+                out.decltypes |= decltype_seen;
+            }
+            decltype_seen |= clang::isa<clang::DecltypeType>(t.getTypePtr());
             clang::QualType next = clang::QualType(t.getTypePtr(), 0).getSingleStepDesugaredType(ast_);
             if (next.getTypePtr() == t.getTypePtr()) {
                 const auto* array = clang::dyn_cast<clang::ArrayType>(t.getTypePtr());
-                if (!array) return most;
+                if (!array) return out;
                 next = array->getElementType();
+                array_seen = true;
             }
             t = next;
         }
     }
-    // The same if it is another than the type has anyway.
-    unsigned odd_align(clang::QualType t) const {
-        const unsigned asked = typedef_align(t);
-        return asked && asked != ast_.getTypeAlign(t.getCanonicalType()) / 8 ? asked : 0;
+    unsigned natural_align(clang::QualType t) const { return ast_.getTypeAlign(t.getCanonicalType()) / 8; }
+    // Whether a value of the type is aligned in another way than its type without the typedefs.
+    bool odd_align(clang::QualType t) const {
+        const Aligned a = typedef_align(t);
+        return a.outermost && (a.outermost != natural_align(t) || a.largest != a.outermost);
+    }
+    // What a field gets from its typedefs, for Field::align. All that is written is passed on where the core can tell what it means.
+    Result<unsigned> field_align(clang::QualType t, bool packed) const {
+        const Aligned a = typedef_align(t);
+        if (!a.outermost) return 0u;
+        if (a.decltypes && !by_clang()) return unsupported("a typedef with an alignment behind decltype, which cl forgets");
+        const bool lowers = a.outermost < natural_align(t);
+        if (microsoft()) {
+            // Also the alignment that the type has anyway: #pragma pack does not lower one that is written.
+            if (!by_clang() && a.largest != a.outermost) return unsupported("typedefs of typedefs with alignments, of which cl takes the largest and Clang the last");
+            if (lowers && a.elements) return unsupported("an array of a typedef that lowers the alignment, which cl does not do");
+            return a.outermost;
+        }
+        if (packed) return 0u; // it is the alignment of the type, which packed takes away
+        if (lowers) return unsupported("a typedef that lowers the alignment");
+        return a.outermost != natural_align(t) ? a.outermost : 0u;
     }
 
     // `template <class T> using A __attribute__((aligned(16))) = T;`: Clang takes A<int> for int, GCC does not.
@@ -779,6 +824,7 @@ private:
         if (def.hasAttr<clang::LayoutVersionAttr>()) return unsupported("__declspec(layout_version)");
         if (def.hasAttr<clang::RandomizeLayoutAttr>()) return unsupported("randomize_layout");
         if (def.hasAttr<clang::AlignMac68kAttr>()) return unsupported("#pragma options align=mac68k");
+        if (made_from_aligned_.count(def.getCanonicalDecl())) return unsupported("a class of a template with an aligned typedef as an argument, whose alignment cl keeps");
         if (def.hasFlexibleArrayMember() && def.field_empty()) return unsupported("an array without a size alone in a class");
         if (!by_clang() && packed_inside(def)) return unsupported("#pragma pack between the braces of a class, which each compiler takes in another way");
         if (microsoft() && !by_clang())
@@ -827,9 +873,9 @@ private:
         out.is_bitfield = f.isBitField();
         if (out.is_bitfield) out.bit_width = bit_width_of(f);
         if (aligned_alias(f.getType())) return cannot(unsupported("an alias template with an alignment"));
-        const unsigned odd = odd_align(f.getType());
-        if (odd && odd < ast_.getTypeAlign(f.getType().getCanonicalType()) / 8) return cannot(unsupported("a typedef that lowers the alignment"));
-        out.align = std::max(f.getMaxAlignment() / 8, odd);
+        const Result<unsigned> by_typedefs = field_align(f.getType(), r.packed);
+        if (!by_typedefs) return cannot(by_typedefs.error());
+        out.align = std::max(f.getMaxAlignment() / 8, *by_typedefs);
         out.no_unique_address = f.hasAttr<clang::NoUniqueAddressAttr>();
         out.has_initializer = f.hasInClassInitializer();
         r.fields.push_back(out);
@@ -1065,6 +1111,23 @@ private:
         return tag && tag->isFirstDecl() && !tag->isThisDeclarationADefinition() ? tag : nullptr;
     }
 
+    // Finds Box<A> where A is a typedef with an alignment. Clang makes the same class from the type alone; cl keeps the alignment, and
+    // Box<int> is then what was made first.
+    class FromAligned : public clang::RecursiveASTVisitor<FromAligned> {
+    public:
+        explicit FromAligned(Reader& reader) : reader_(reader) {}
+        bool VisitTemplateSpecializationType(clang::TemplateSpecializationType* t) {
+            if (t->isDependentType()) return true;
+            for (const clang::TemplateArgument& a : t->template_arguments())
+                if (a.getKind() == clang::TemplateArgument::Type && reader_.typedef_align(a.getAsType()).outermost)
+                    if (const clang::CXXRecordDecl* c = t->getAsCXXRecordDecl()) reader_.made_from_aligned_.insert(c->getCanonicalDecl());
+            return true;
+        }
+
+    private:
+        Reader& reader_;
+    };
+
     // Microsoft's `struct X abstract`, with no function that says so.
     static bool abstract_by_word(const clang::CXXRecordDecl& def) {
         if (!def.isAbstract()) return false;
@@ -1237,7 +1300,8 @@ private:
         const Result<QualType> known = type(t);
         if (!known) return known.error();
         if (const Error* why = by_value(t)) return because(t, *why);
-        if (odd_align(t) || aligned_alias(t)) return unsupported("a typedef with an alignment of its own");
+        // For Microsoft's ABI also one that the type has anyway: it counts under #pragma pack, which the type alone does not say.
+        if (odd_align(t) || aligned_alias(t) || (microsoft() && typedef_align(t).outermost)) return unsupported("a typedef with an alignment of its own");
         Declaration::Model m;
         m.type = *known;
         return m;

@@ -14,6 +14,16 @@ EVERY = (MICROSOFT, GNU, CLANG)
 Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called", defaults=(17, {}, (), None, None, (), None, ()))
 
 ASSIGNS = "a virtual assignment operator that is overridden by one that nobody wrote"
+# Fields with every kind of typedef that has an alignment.
+def aligned(typedef, own, kinds):
+    names = [(f"T{i}", base, n) for i, (base, n) in enumerate(kinds)]
+    return ("struct C { int a; }; " + " ".join(typedef.format(base=base, n=n, name=name) for name, base, n in names) + " typedef T0 Arr[2]; "
+            + " ".join(f"struct S{name} {{ char c; {name} x; }}; struct Sa{name} {{ char c; {own.format(16)} {name} x; }}; union Su{name} {{ char c; {name} x; }};" for name, _, _ in names)
+            + " struct Sarr { char c; Arr x; const T0 y; volatile T1 z; };")
+
+
+ALIGNED = {MICROSOFT: aligned("typedef __declspec(align({n})) {base} {name};", "__declspec(align({}))", [("int", 4), ("int", 8), ("int", 32), ("int", 2), ("double", 4), ("C", 4), ("C", 16), ("C", 2), ("int*", 8)]),
+           GNU: aligned("typedef {base} {name} __attribute__((aligned({n})));", "__attribute__((aligned({})))", [("int", 4), ("int", 8), ("int", 32), ("C", 4), ("C", 16), ("int*", 8)])}
 TABLE_ORDER = (pathlib.Path(__file__).parent / "table_order.hpp").read_text(encoding="utf-8")
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
 ODD = [
@@ -60,6 +70,17 @@ ODD = [
     Odd("copies in an anonymous union", EVERY, "struct M { M(M&&); M& operator=(M&&); int i; }; struct A { union { M m; int j; }; A(); ~A(); }; struct B { union U { M m; int j; U(); ~U(); } u; };"),
 
     Odd("vtordisp, every pragma", MICROSOFT, "struct A { virtual void f(); int a; }; struct N : virtual A { int n; };\n#pragma vtordisp(push, 2)\nstruct T : virtual A { int t; }; template <class X> struct M : virtual A { X x; };\n#pragma vtordisp(pop)\n#pragma vtordisp(push, 0)\nstruct Z : virtual A { Z(); void f(); int z; };\n#pragma vtordisp(pop)\nstruct Y : virtual A { Y(); void f(); int y; }; template struct M<int>; struct L : T { L(); void f(); };"),
+
+    # An alignment that is written counts under #pragma pack for Microsoft's ABI, also one that the type has anyway.
+    *(Odd(f"aligned typedefs, {pack or 'no'} pack", places, (f"#pragma pack({pack})\n" if pack else "") + ALIGNED[places[0]], reasons=dict.fromkeys(places, ("a typedef with an alignment of its own",)))
+      for pack in ("", 1, 2, 4, 8, 16) for places in ((MICROSOFT,), (GNU, CLANG))),
+    Odd("aligned typedefs, packed", (GNU, CLANG), ALIGNED[GNU].replace("struct S", "struct __attribute__((packed)) S"), reasons=dict.fromkeys((GNU, CLANG), ("a typedef with an alignment of its own",))),
+    Odd("aligned typedefs of aligned typedefs", MICROSOFT, "typedef __declspec(align(32)) int A; typedef __declspec(align(8)) A B; typedef B C; struct S { char c; B b; }; struct T { char c; C b[1]; };", reasons={MICROSOFT: ("typedefs of typedefs with alignments", "a typedef with an alignment of its own")}),
+    Odd("aligned typedefs behind decltype", MICROSOFT, "typedef __declspec(align(8)) int A; extern A a; struct S { char c; decltype(a) x; };", reasons={MICROSOFT: ("a typedef with an alignment behind decltype", "a typedef with an alignment of its own")}),
+    Odd("aligned typedefs in a template", MICROSOFT, "typedef __declspec(align(32)) int A; template <class T> struct Has { T t; }; struct S { Has<A> h; }; struct U { Has<int> *p; }; struct V { Has<char> h; };", reasons={MICROSOFT: ("a class of a template with an aligned typedef", "a typedef with an alignment of its own")}),
+    Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),
+    Odd("__restrict in a type", EVERY, "struct S; void f(void (S::*)() __restrict); void g(void (S::*)() const __restrict);", reasons={p: ("a type of a member function, or a template of one, with __restrict",) if p == MICROSOFT else ("a type of a member function with __restrict",) for p in BOTH}),
+    Odd("a class that only using names", EVERY, "using X = struct { int a; }; void f(X*); using E = enum { e }; void g(E); typedef struct { int a; } Y; void h(Y*); struct O { using I = struct { int b; }; void m(I*); };", reasons={GNU: ("a class or enumeration that only `using` names",)}),
 
     # Clang writes noescape into the names of types, but not for the parameters of the function that is named.
     Odd("noescape, parameters of functions", (GNU, CLANG), "void f(int *p __attribute__((noescape))); extern \"C\" void g(int *p __attribute__((noescape))); struct S { virtual void m(int *p __attribute__((noescape))); static void s(int *p __attribute__((noescape))); }; template <class T> void t(T *p __attribute__((noescape))) {} template void t<int>(int *p __attribute__((noescape))); template <void (*)(int*)> struct A { int a; }; void h(A<&g>);"),
@@ -156,7 +177,7 @@ union u { int i; double d; }; enum e { one, two }; typedef int (*cb)(const char*
 int f(struct s*, t, enum e); void g(cb, int[4]); extern int v; extern s w;
 """
 SMALL = [
-    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;"),
+    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct Re { void r() __restrict; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;"),
     Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th;'),
     Odd("small", BOTH, _C, "c"),
 ]

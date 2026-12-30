@@ -173,7 +173,7 @@ std::string Types::function(const FunctionType& ours, const clang::FunctionProto
     const std::string conv = clang::FunctionType::getNameForCallConv(theirs.getCallConv()).str();
     if (ours.conv == CallConv::Default ? theirs.getCallConv() != usual : conv != name_of(ours.conv))
         return "called as " + std::string(name_of(ours.conv)) + " instead of " + conv;
-    if (ours.this_quals != (quals_of(theirs.getMethodQuals()) & ~unsigned(QualRestrict))) return "other qualifiers behind the parameters";
+    if (ours.this_quals != quals_of(theirs.getMethodQuals())) return "other qualifiers behind the parameters";
     const RefQual ref = theirs.getRefQualifier() == clang::RQ_LValue ? RefQual::LValue : theirs.getRefQualifier() == clang::RQ_RValue ? RefQual::RValue : RefQual::None;
     return ours.ref_qual == ref ? "" : "another & behind the parameters";
 }
