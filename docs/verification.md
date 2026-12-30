@@ -789,6 +789,15 @@ With a reason unless the target is Clang, because Clang understands it in anothe
 braces of a class; an alignment on a declaration in front of the class (cl forgets it); an alias template with an alignment (GCC keeps
 it); a template that is declared once as `class` and once as `struct`, as a template
 argument for cl.
+Alignments of typedefs: cl takes the largest on the way through typedefs of typedefs, arrays and `const`; Clang and GCC the last one. For cl and Clang
+for Windows, one that is written counts under `#pragma pack` even if the type has it anyway, so the reader passes all of them on as
+`Field::align`; for GCC and Clang elsewhere it is the alignment of the type, which `packed` takes away and `#pragma pack` limits. With a reason
+where cl and Clang part: typedefs of typedefs whose last alignment is not the largest, one behind `decltype` (cl forgets it), an array of a
+typedef that lowers it, and `Box<A>` with such a typedef (cl keeps the alignment, and what was made first decides for `Box<int>`).
+`using X = struct {...};` has no name for GCC that others can link with.
+
+`void f() __restrict;`: cl and Clang for Windows write it into the name of the function; Itanium names never do. In types of member functions
+only Clang does it everywhere, so the core declines those for cl and GCC, and for cl also templates of member functions.
 
 Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
 - `__declspec(novtable)`: constructors do not set the table.
