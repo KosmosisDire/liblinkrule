@@ -5,6 +5,8 @@
     python verify/run.py --self-test             breaks one fact at a time: every check must notice
     python verify/run.py --share 1/3             a third of it; 1/3, 2/3 and 3/3 on three computers are the whole run
     python verify/run.py --list                  the toolchains found here, and the ones that are missing
+    python verify/run.py --record SHA LOG...     keeps what these runs of that commit covered in verify/covered.txt: files
+                                                 with their output, or folders of them
     python verify/run.py --all-versions          also every Linux compiler of verify/images.json, in Docker; downloads them
 
 Each case: linkrule-gen writes a C++ program holding the library's answers, the real compiler compiles it, and it runs.
@@ -13,6 +15,7 @@ check also uses compilers for systems that are not here. So does the records che
 comparisons ("compiled" in the name of the row), and the row fails if there is one that it cannot work out. The llvm check
 compares places in LLVM's own code there instead, by the same rule.
 The program and, after a failure, everything it printed stay in out/.
+Before all that, what the library says was confirmed (src/evidence.cpp) is compared with verify/covered.txt.
 A toolchain that is missing is listed as missing, never counted as passed. Prints JSON lines for `atrium run --live`.
 """
 import argparse
@@ -28,9 +31,12 @@ import pathlib
 import re
 import shlex
 import shutil
+import statistics
 import subprocess
 import sys
 import threading
+import time
+import traceback
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -41,7 +47,7 @@ IMAGES = json.loads((ROOT / "verify" / "images.json").read_text())
 # The ones a run uses without --all-versions: the oldest and the newest, and GCC for arm64. Clang under emulation takes
 # minutes for one program, and CI has a real arm64 machine.
 FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64"), ("silkeh/clang:22", "amd64"),
-              ("gcc:16", "arm64")}
+              ("gcc:16", "arm64"), ("frolvlad/alpine-gxx:14", "amd64")}
 # Every check: the facts it must notice being wrong (--self-test), each with the targets and compilers it matters to as
 # a pattern for "x86_64-linux-gnu gcc 12.5", with " compiled" behind it where the programs cannot run; whether an object file
 # is enough to judge the check, or the virtual tables in the assembly (tables), or Clang's optimizer (static); whether to compile its programs with optimization, too, because
@@ -58,7 +64,7 @@ NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 # pieces swapped, and half of every integer of 8 bytes left out.
 MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integers"]
 CHECKS = {
-    "scalars": {"facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
+    "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
     "calls": {"optimized": True, "some_unused": True, "facts": dict.fromkeys([
         "char_signed", "wchar_signed", "wchar_size", "long_size", "long_double", "call_rules", "args_extended_to_int",
@@ -121,7 +127,7 @@ CHECKS = {
         "pod_forbids_alignas_with_members": "^aarch64-macos",
         "overlapping_fields_keep_padding": "^x86_64-linux-gnu clang|" + GCC,
         "max_vector_align": GCC + "|^aarch64-macos|^x86_64-linux-gnu clang",
-        "calls_ignore_moves": GCC + "|" + APPLE,
+        "calls_ignore_moves": GCC + "|" + APPLE + "|^(?!.*-msvc).* clang .*compiled",  # there by LR_BY_ADDRESS alone
         # These are about classes that are declined before 19.43, so nothing can show them to be wrong there. Without the
         # last one 19.29 agrees with the answers for all always-made classes.
         **dict.fromkeys(["unnamed_bitfields_are_nothing", "empty_bases_with_fields", "has_overlapping_fields",
@@ -199,7 +205,9 @@ DECLINED = {
     "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", "", 0.0005)],
     # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
     # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
-    "names": [("", " gcc [56][.]", 0.25), ("", GCC, 0.0075),
+    # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
+    # 11890 with GCC 13 for Windows); the limit was 0.0075 until _Float16 joined the random types, which drew more of the first.
+    "names": [("", " gcc [56][.]", 0.25), ("", GCC, 0.0082),
               ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
     "calls": [
         ("a base with only unnamed bit-fields, by Apple's Clang", "-macos appleclang ", 8),
@@ -212,8 +220,6 @@ DECLINED = {
         ("this compiler passes a homogeneous class for `...` at 8 bytes, but va_arg looks for it at 16", "^aarch64-macos ", 56),
         ("this compiler passes an empty class for `...` as one byte, but va_arg skips its size", "^aarch64-.* clang ([7-9]|1[0-9]|2[01])[.]", 8),
         ("this compiler's va_start forgets the room before a named class aligned to more than 16 bytes", "^aarch64-.* gcc ", 2),
-        ("the compiler has no __float128 for this target", "", 1),
-        ("the compiler has no such type for this target", "-msvc msvc ", 2),
         ("this compiler's callers and callees disagree about a vector as sixth argument next to a temporary with a destructor",
          "-msvc msvc ", 1),
         ("Clang cannot compile larger member pointers in sysv_abi functions with the Microsoft C++ ABI, or tears them apart",
@@ -256,8 +262,10 @@ DECLINED = {
 # What Clang calls the targets here.
 TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu": "x86_64-w64-mingw32",
            "x86_64-linux-gnu": "x86_64-linux-gnu", "aarch64-linux-gnu": "aarch64-linux-gnu",
+           "x86_64-linux-musl": "x86_64-linux-musl", "aarch64-linux-musl": "aarch64-linux-musl",
            "x86_64-macos": "x86_64-apple-macos12", "aarch64-macos": "arm64-apple-macos12",
-           "aarch64-windows-msvc": "aarch64-pc-windows-msvc", "x86_64-android": "x86_64-linux-android24"}
+           "aarch64-windows-msvc": "aarch64-pc-windows-msvc", "x86_64-android": "x86_64-linux-android24",
+           "aarch64-android": "aarch64-linux-android24", "aarch64-ios": "arm64-apple-ios15"}
 OLDEST_LLVM = 15  # pointers without a type
 # What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
 MISCOMPILED = {"casts": 0.0003}
@@ -285,6 +293,20 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 """
 # What the parts of a check are added up in.
 COUNTS = ["cases", "unsupported", "refused", "miscompiled", "not_built", "undecided", "planned", "compared", "uncompared", "tolerated"]
+# Which checks an answer needs before the library may say it was confirmed, by the name question_name() has for it: those that
+# look at what the compiler wrote, and those of which at least one has to run a program as well.
+ANSWERS = {
+    "built-in types": {"compiled": ["scalars"], "ran": ["scalars"]},
+    "class layout": {"compiled": ["records"], "ran": ["records"]},
+    "function calls": {"ran": ["calls"]},
+    "LLVM views": {"compiled": ["llvm"], "ran": ["llvm"]},
+    "symbol names": {"compiled": ["names"]},
+    "names of compiler-made symbols": {"compiled": ["special"]},
+    "virtual tables": {"compiled": ["tables"], "ran": ["tables", "vtables"]},
+    "calls of virtual functions": {"ran": ["tables", "vtables"]},
+    "type info": {"compiled": ["typeinfo"], "ran": ["typeinfo", "casts"]},
+}
+COVERED = ROOT / "verify" / "covered.txt"
 WINDOWS = os.name == "nt"
 # How many cases at once. No more than ten: a compiler can take 1 GB for the thousands of classes of one program. On GitHub
 # nobody else needs the processors.
@@ -306,6 +328,22 @@ def output_of(command, timeout=TIMEOUT, **kw):
         return done.returncode, done.stdout + done.stderr
     except (OSError, subprocess.TimeoutExpired) as error:
         return -1, str(error)
+
+
+def delete(files):
+    """Windows holds a program that crashed for a moment longer. A file that stays is only mentioned: it decides no row, and a
+    compiler that cannot write it again fails."""
+    until = time.monotonic() + 5
+    for file in files:
+        while True:
+            try:
+                file.unlink(missing_ok=True)
+                break
+            except OSError as why:
+                if time.monotonic() > until:
+                    print(f"left behind: {why}", file=sys.stderr)
+                    break
+                time.sleep(0.1)
 
 
 class Here:
@@ -374,17 +412,22 @@ class Container(Elsewhere):
             ["docker", "run", "--rm", "--interactive", "--pull", "never", "--platform", f"linux/{self.arch}", "--network", "none",
              "--memory", f"{MEMORY}g", "--memory-swap", f"{MEMORY}g", "--name", self.name,
              "--label", "linkrule-verify", "--volume", f"{OUT}:/out", "--workdir", "/tmp", *user, self.image, "sh"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        self.docker.stdin.reconfigure(newline="\n")  # on Windows the shell would take the rest of a \r\n for a command
         # Writing has a lock of its own: it can block when nobody reads, and giving up must still be possible then.
         self.waiting, self.writing = {}, threading.Lock()
         threading.Thread(target=self.listen, args=(self.docker, self.waiting), daemon=True).start()
 
     def listen(self, docker, waiting):
+        """Reads everything the shell and docker say: with a full pipe that nobody reads, docker would stop without a word."""
+        said = ""
         for line in docker.stdout:
-            number, code = line.split()
-            if answer := waiting.pop(int(number), None):
-                answer.set_result(int(code))
-        self.lose(docker, waiting, "the container ended: " + docker.stderr.read().strip()[:300])
+            if done := re.fullmatch(r"(\d+) (\d+)", line.strip()):
+                if answer := waiting.pop(int(done[1]), None):
+                    answer.set_result(int(done[2]))
+            else:
+                said = (said + line)[-300:]
+        self.lose(docker, waiting, "the container ended: " + said.strip())
 
     def lose(self, docker, waiting, why):
         """Everything that waits for this container fails. Whether it was still the one in use."""
@@ -406,7 +449,7 @@ class Container(Elsewhere):
             waiting[number] = answer
         log = f".docker-{name}-{number}"
         with writing, contextlib.suppress(OSError):  # then listen() is about to find out, too
-            docker.stdin.write(f"{{ timeout {TIMEOUT} {shlex.join(command)} </dev/null >/out/{log} 2>&1; echo {number} $?; }} & #\n")  # Windows adds a \r, which is no command
+            docker.stdin.write(f"{{ timeout {TIMEOUT} {shlex.join(command)} </dev/null >/out/{log} 2>&1; echo {number} $?; }} &\n")
         limit = TIMEOUT + GRACE
         try:
             code = answer.result(limit)
@@ -415,8 +458,8 @@ class Container(Elsewhere):
                 self.remove(docker, name)
             code = answer.result()
         text = (OUT / log).read_text(errors="replace")
-        (OUT / log).unlink()
-        return code, f"stopped after {TIMEOUT} s: {text}" if code == 124 else text  # what `timeout` says
+        delete([OUT / log])
+        return code, text
 
     def path(self, file):
         return "/out/" + pathlib.Path(file).resolve().relative_to(OUT).as_posix()
@@ -493,7 +536,7 @@ def gnu_compile(target, driver, *extra):
              "tables": ["-w", "-S", "-DLR_STATIC"],
              # Without the limit a constructor with several callers is called, and then what it writes is not known.
              "static": ["-Wno-everything", "-DLR_STATIC", "-O2", "-mllvm", "-inline-threshold=100000", "-fno-exceptions", "-S"]}
-    return lambda src, out, std, kind: [*driver, *instructions(target), f"-std=gnu++{std}", *kinds[kind], src, "-o", out]
+    return lambda src, out, std, kind: [*driver, *instructions(target), f"-std=gnu++{'2b' if std == 23 else std}", *kinds[kind], src, "-o", out]
 
 
 def cl_compile(cl):
@@ -503,7 +546,7 @@ def cl_compile(cl):
             return [cl.replace("cl.exe", "ml64.exe"), "/nologo", "/c", f"/Fo{out}", src]
         kinds = {"object": ["/c", f"/Fo{out}"], "tables": ["/c", "/FA", f"/Fa{out}", f"/Fo{out}.obj"],
                  "program": [f"/Fe{out}", f"/Fo{out}.obj"]}
-        return [cl, "/nologo", "/w", "/EHsc", "/bigobj", f"/std:c++{max(std, 14)}", src, *kinds[kind]]
+        return [cl, "/nologo", "/w", "/EHsc", "/bigobj", "/std:c++latest" if std == 23 else f"/std:c++{max(std, 14)}", src, *kinds[kind]]
     return command
 
 
@@ -693,7 +736,7 @@ def judge_places(code, expected):
     return wrong + [f"UNDECIDED {many} like {kind}" for kind, many in unknown.most_common()], compared, sum(unknown.values())
 
 
-COMPARISON = re.compile(r'    (lr_equal|lr_pointer_at|lr_same_traits|LR_BITS)\("')
+COMPARISON = re.compile(r'    (LR_BY_ADDRESS|lr_equal|lr_pointer_at|lr_same_traits|LR_BITS)\("')
 
 
 def judge_comparisons(lines, made):
@@ -706,6 +749,12 @@ def judge_comparisons(lines, made):
         answers[int(line)].add("1" if is_table else answer.lstrip("$#"))
     if made.count("LR_ANSWER") != sum(map(len, re.findall(r"LR_ANSWER [$#]?\d+ \S+ ([.])", made))):
         return ["LOST: an answer that cannot be read"], 0
+    # Where the first argument comes in, when a class goes by its address: see LR_BY_ADDRESS in records.cpp.
+    travels = re.findall(r"LR_BY_ADDRESS [$#]?(\d+) [$#]?(\d+) %?(\w+) [.]", made)
+    if made.count("LR_BY_ADDRESS") != len(travels) or len(travels) != sum(line.startswith("    LR_BY_ADDRESS(") for line in lines):
+        return ["LOST: how a class travels"], 0
+    for line, library, register in travels:
+        answers[int(line)].add(str(int(int(library) == (register in ("rdi", "rcx", "x0")))))
     wanted, block = set(), 0
     for n, line in enumerate(lines, 1):
         if line.startswith("    if ("):
@@ -785,8 +834,9 @@ def read_tables(text):
 
 
 def judge_tables(text, expected, unused, others, allowed):
-    """What is wrong with the tables in a compiler's assembly, as lines, and how many entries differ in bits that may: 5~4 is
-    5 where nothing depends on the 4."""
+    """What is wrong with the tables in a compiler's assembly, as lines; how many entries were compared; how many were not, because
+    the compiler left out a table in `unused` or the library says "?"; and how many differ in bits that may: 5~4 is 5 where nothing
+    depends on the 4."""
     found, names = read_tables(text)
     wanted = collections.defaultdict(dict)
     for line in expected:
@@ -794,14 +844,19 @@ def judge_tables(text, expected, unused, others, allowed):
         wanted[table][offset if offset == "linking" else int(offset)] = value
     # A complete destructor may stand for the base one, and the other way round, where nothing tells them apart.
     alike = lambda value: re.sub(r"D2(?=E)", "D1", value)
-    lines, seen, tolerated = [], set(), 0
+    lines, seen, compared, uncompared, tolerated = [], set(), 0, 0, 0
     for table, entries in wanted.items():
         symbol, shift = names.get(table, (table, 0))
         seen.add(symbol)
+        known = sum(value != "?" for value in entries.values())
         if symbol not in found:
-            if table not in unused:
+            if table in unused:
+                uncompared += len(entries)
+            else:
                 lines.append(f"MISMATCH {table}: the compiler has no such table")
             continue
+        compared += known
+        uncompared += len(entries) - known
         has = {at - shift: value for at, value in found[symbol].items() if at != "linking"}
         if "linking" in entries:
             has["linking"] = found[symbol]["linking"]
@@ -819,13 +874,13 @@ def judge_tables(text, expected, unused, others, allowed):
     for table in [*found, *names]:
         if re.match(others, table) and "LrUse" not in table and table not in wanted and table not in seen and table not in allowed:
             lines.append(f"MISMATCH {table}: only the compiler has this table")
-    return lines, tolerated
+    return lines, compared, uncompared, tolerated
 
 
 def standards(compiler, version):
     """The standards a GCC or Clang has, not counting those whose support had only begun."""
     major = int(version.split(".")[0])
-    first = {17: 7, 20: 10} if compiler == "gcc" else {17: 5, 20: 10}
+    first = {17: 7, 20: 10, 23: 11} if compiler == "gcc" else {17: 5, 20: 10, 23: 13}
     return [11, 14] + [std for std, since in first.items() if major >= since]
 
 
@@ -834,17 +889,19 @@ def containers(only, every):
     wanted = []
     for tag, digests in IMAGES.items():
         compiler, number = tag.split("/")[-1].split(":")
+        musl = compiler == "alpine-gxx"  # Alpine's own image has no compiler, and a container cannot download one
+        compiler = "gcc" if musl else compiler
         for arch, digest in digests.items():
-            name = f"docker-linux-{'x64' if arch == 'amd64' else arch}-{compiler}-{number}"
+            name = f"docker-linux-{'x64' if arch == 'amd64' else arch}-{compiler}-{number}{'-musl' if musl else ''}"
             if any(only in n for n in (name, f"{name}-for-windows", f"{name}-for-mingw")) and (every or (tag, arch) in FEW_IMAGES):
-                wanted.append((name, arch, compiler, f"{tag.split(':')[0]}@{digest}"))
+                wanted.append((name, arch, "musl" if musl else "gnu", compiler, f"{tag.split(':')[0]}@{digest}"))
     if not wanted:
         return []
     running = output_of(["docker", "version"])[0] == 0
 
     def start(item):
-        name, arch, compiler, image = item
-        target = {"amd64": "x86_64", "arm64": "aarch64"}[arch] + "-linux-gnu"
+        name, arch, libc, compiler, image = item
+        target = {"amd64": "x86_64", "arm64": "aarch64"}[arch] + f"-linux-{libc}"
         place, why = None, "Docker is not running"
         if running:
             here = output_of(["docker", "image", "inspect", image])[0] == 0
@@ -899,7 +956,7 @@ def discover(only="", every=False):
         msvc = [m for m in msvc if m[2]]
         for cl, version, env in msvc:
             found.append(Toolchain(f"windows-x64-msvc-{version}", "x86_64-windows-msvc", "msvc", version,
-                                   [14, 17, 20], cl_compile(cl), here, env=env))
+                                   [14, 17, 20] + [23] * (version >= "19.43"), cl_compile(cl), here, env=env))
         if not msvc:
             missing.append("windows-x64-msvc")
         add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"],
@@ -921,9 +978,9 @@ def discover(only="", every=False):
     mac = sys.platform == "darwin"
     clang = "appleclang" if mac else "clang"
     for target, triple in TRIPLES.items():
-        if target == "x86_64-windows-msvc":  # its programs run, or there is no Windows to ask
+        if target == "x86_64-windows-msvc" or target.endswith("musl"):  # its programs run, or it is not here to ask
             continue
-        if mac and not target.endswith("macos"):
+        if mac and not target.endswith(("macos", "ios")):
             continue
         add(f"object-{target}-{clang}", target, clang, ["clang++", f"--target={triple}"], object_only=True)
     for name, target, compiler, driver, place, why in containers(only, every):
@@ -944,11 +1001,13 @@ def discover(only="", every=False):
 
 def why_not(code, text):
     """What a compiler said when it failed, shortened to its reasons: GCC's notes can be thousands of lines before them."""
+    if code in (124, 143):  # what `timeout` of GNU and of BusyBox answers
+        return "out of time"
     lines = text.strip().splitlines()
     reasons = [line for line in lines if re.search(r"\berror\b|\bKilled\b|\bterminated\b|out of memory|undefined reference", line)]
     if len(reasons) == 1 and re.search(r"\bld returned \d+ exit status|linker command failed with exit code", reasons[0]):
         reasons = [line for line in lines if re.match(r"(.*[/\\])?ld(\.\w+)*: ", line)][:3] + reasons  # the linker's own words
-    return "\n".join(line[:300] for line in reasons[:4] or lines[-4:]) or f"exit code {code}" + (", out of time" if code == 124 else "")
+    return "\n".join(line[:300] for line in reasons[:4] or lines[-4:]) or f"exit code {code}"
 
 
 def first_of_each(text):
@@ -984,18 +1043,14 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
         src = OUT / f"{check}-{tool.name}-{std}{'-opt' if optimize else ''}-{seed}{'-' + broken if broken else ''}-fixed.cpp"
         code, text = output_of([*generator(gen, check, tool, std, 1, 0, broken), "--out", str(src)])
         answer = json.loads(text) if code == 0 else {"declined": {}, "cases": 0}
-        for file in OUT.glob(src.name + "*"):
-            file.unlink()
+        delete(OUT.glob(src.name + "*"))
         too_much = declined_too_much(check, tool, answer["declined"], answer["cases"])
         if too_much:
             return {**start_row(check, tool, std, optimize, broken), "result": "passed" if broken else "failed", "detail": too_much}
     total, unnoticed = {}, False
     parts = PARTS if check in ("records", "vtables", "casts") else 1
     for part in range(parts):
-        try:
-            row = run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts)
-        except Unreachable as why:
-            return {**start_row(check, tool, std, optimize, broken), "result": "failed", "detail": str(why)}
+        row = run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts)
         for key in COUNTS:
             if key in row:
                 row[key] += total.get(key, 0)
@@ -1014,15 +1069,25 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
 
 def start_row(check, tool, std, optimize, broken):
     compiled = tool.object_only and CHECKS[check].get("static")
+    only_compiled = compiled or CHECKS[check].get("object") or CHECKS[check].get("tables")
     return {"row": f"{check} {tool.name} C++{std}{' optimized' if optimize else ''}{' compiled' if compiled else ''}"
                    f"{' without ' + broken if broken else ''}",
-            "check": check, "toolchain": tool.name, "std": std, **({"fact": broken} if broken else {})}
+            "check": check, "toolchain": tool.name, "target": tool.target, "compiler": tool.compiler, "version": tool.version,
+            "std": std, "optimized": optimize, "seen": "compiled" if only_compiled else "ran", **({"fact": broken} if broken else {})}
 
 
 def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
-    kind = next((k for k in ("object", "tables") if CHECKS[check].get(k)), "static" if tool.object_only else "program")
+    """Keeps its files in out/ only if it failed: those of a whole run are many GB."""
     stem = OUT / (f"{check}-{tool.name}-{std}{'-opt' if optimize else ''}-{seed}{'-' + broken if broken else ''}"
                   f"{f'-{part}' if parts > 1 else ''}")
+    row = judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts, stem)
+    if row["result"] != "failed":
+        delete(OUT.glob(stem.name + ".*"))
+    return row
+
+
+def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts, stem):
+    kind = next((k for k in ("object", "tables") if CHECKS[check].get(k)), "static" if tool.object_only else "program")
     src, exe = f"{stem}.cpp", f"{stem}.exe"
     row = start_row(check, tool, std, optimize, broken)
     code, text = output_of([*generator(gen, check, tool, std, seed, count, broken), "--out", src, "--part", str(part),
@@ -1065,6 +1130,8 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
             flags.append("-mno-sse")
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
+    if check == "casts" and std == 23 and tool.target == "x86_64-windows-gnu":
+        flags.append("-Wl,--allow-multiple-definition")  # GCC 13.2's typeinfo has an operator== for C++23 that its library has, too
     if check in ("calls", "llvm"):
         if tool.compiler == "gcc" and tool.target.startswith("x86_64"):
             if not optimize:  # or GCC forgets the room it made for an ms_abi call, if the caller holds something aligned above 16
@@ -1092,14 +1159,16 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
         code, text = int(bool(wrong)), "\n".join(wrong)
     elif kind == "tables":
         text = pathlib.Path(result).read_text(encoding="utf-8", errors="replace")
-        wrong, tolerated = judge_tables(text, tables, set(unused), CHECKS[check]["others"], set(allowed))
+        wrong, row["compared"], row["uncompared"], tolerated = judge_tables(text, tables, set(unused), CHECKS[check]["others"], set(allowed))
+        row["planned"] = len(tables)
+        if not row["compared"] or row["compared"] + row["uncompared"] != row["planned"]:
+            wrong.append(f"LOST: {row['compared']} entries compared and {row['uncompared']} that need not be, of {row['planned']}")
         if tolerated:
             row["tolerated"] = tolerated
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
         code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
     elif kind == "static":
         lines = pathlib.Path(src).read_text(encoding="utf-8").splitlines()
-        row["cases"] -= sum(line.startswith("    LR_BY_ADDRESS(") for line in lines)  # these need a real call
         made = pathlib.Path(result).read_text(encoding="utf-8")
         wrong, row["undecided"] = judge_comparisons(lines, made)
         code, text = int(bool(wrong)), "\n".join(wrong)
@@ -1125,6 +1194,165 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
             **({} if good else {"detail": first_of_each(text) or f"exit code {code}"})}
 
 
+def read_covered():
+    """verify/covered.txt as {(target, compiler, version, check, standard): ("ran" or "compiled", commit)}."""
+    covered = {}
+    for line in COVERED.read_text().splitlines() if COVERED.exists() else []:
+        if line.startswith("#"):
+            continue
+        tool, stds, ran, compiled, commit = (part.strip() for part in line.split("|"))
+        for seen, *checks in (ran.split(), compiled.split()):
+            for check in checks:
+                for std in stds.split():
+                    covered[(*tool.split(), check, int(std))] = (seen, commit)
+    return covered
+
+
+PLANNED = "planned rows: {}"  # what a run says before its first row, for record() to see whether its log is whole
+
+
+def compared(row):
+    """How much a row looked at: what the generator asked, without what the compiler gave no answer to."""
+    return row.get("compared", row.get("cases", 0)) - row.get("undecided", 0) - row.get("miscompiled", 0)
+
+
+def kind_of(row):
+    """Of rows that compare about the same number of things."""
+    return row["check"], bool(re.search(MICROSOFT, row["target"] + " ")), row["seen"]
+
+
+def record(commit, logs, thin=()):
+    """Adds what the runs in these logs covered. Where they asked again, only the new answer counts, also when it is a failure
+    or when nothing was compared; but that programs ran is not forgotten because a later run only compiled. Refuses a log that
+    has not all rows it planned, where a failure may be missing, and rows that compared less than half of what the same check
+    did elsewhere with that ABI, if they are not named in `thin`. Then the exit code is 1; the rest is recorded."""
+    files = [f for log in map(pathlib.Path, logs) for f in (sorted(log.glob("*.txt")) if log.is_dir() else [log])]
+    rows, refused = [], 0
+    for file in files:
+        log = file.read_text(encoding="utf-8", errors="replace")
+        there = [row for row in map(json.loads, re.findall(r"\{\"row\": .*\}", log)) if row["check"] in CHECKS]
+        planned = [int(n) for n in re.findall(PLANNED.format(r"(\d+)"), log)]
+        if planned and len(there) != sum(planned):
+            print(f"refused, not complete, {len(there)} of {sum(planned)} planned rows: {file}", file=sys.stderr)
+            refused += 1
+            continue
+        if not planned:
+            print(f"does not say how many rows it planned: {file}", file=sys.stderr)
+        rows += [row for row in there if "fact" not in row]
+    neighbours = collections.defaultdict(list)
+    for row in rows:
+        if row["result"] == "passed":
+            neighbours[kind_of(row)].append(compared(row))
+    asked = collections.defaultdict(lambda: collections.defaultdict(set))
+    for row in rows:
+        good = row["result"] == "passed" and compared(row) > 0
+        usual = statistics.median(neighbours[kind_of(row)]) if good else 0
+        if good and compared(row) < usual / 2 and row["row"] not in thin:
+            print(f"refused, only {compared(row)} compared, {usual:.0f} is usual: {row['row']}", file=sys.stderr)
+            refused += 1
+            continue
+        asked[(row["target"], row["compiler"], row["version"], row["check"], row["std"])][row["seen"]].add((row["optimized"], good))
+    covered = read_covered()
+    failed = add_answers(covered, asked, commit)
+    lines = collections.defaultdict(lambda: collections.defaultdict(lambda: {"ran": [], "compiled": []}))
+    for (*tool, check, std), (seen, at) in sorted(covered.items()):
+        lines[(*tool, at)][std][seen].append(check)
+    text = []
+    for (target, compiler, version, at), stds in lines.items():
+        alike = collections.defaultdict(list)
+        for std, checks in stds.items():
+            alike[" | ".join(" ".join([seen, *names]) for seen, names in checks.items())].append(str(std))
+        text += [((target, compiler, [int(n) for n in version.split(".")]), f"{target} {compiler} {version} | {' '.join(s)} | {checks} | {at}")
+                 for checks, s in alike.items()]
+    COVERED.write_text("# Written by run.py --record; do not edit. What passed: target, compiler and version | standards | checks whose\n"
+                       "# programs ran | checks that looked at what the compiler wrote | the commit that was checked\n"
+                       + "".join(line + "\n" for _, line in sorted(text)), newline="\n")
+    print(f"{len(asked)} answers in {len(files)} logs, {failed} of them failures or empty; {len(covered)} covered in all", file=sys.stderr)
+    return 2 if not asked else 1 if refused else 0
+
+
+def add_answers(covered, asked, commit):
+    """Changes `covered`, and counts the failures. A failure is one of the whole release, whichever minor versions passed: that is
+    what not_covered() counts in."""
+    def of_release(key):
+        return (*key[:2], release(*key[1:3]), *key[3:])
+
+    failures = [key for key, ways in asked.items() if any(not passed for rows in ways.values() for _, passed in rows)]
+    wrong = set(map(of_release, failures))
+    for key in [key for key in covered if of_release(key) in wrong]:
+        del covered[key]
+    for key, ways in asked.items():
+        before = covered.pop(key, None)
+        whole = {(optimized, True) for optimized in ([False, True] if CHECKS[key[3]].get("optimized") else [False])}
+        seen = next((s for s in ("ran", "compiled") if ways.get(s) == whole), None)
+        if seen and of_release(key) not in wrong:
+            covered[key] = before if before and before[0] == "ran" and seen == "compiled" else (seen, commit)
+    return len(failures)
+
+
+def release(compiler, version):
+    """What src/evidence.cpp counts versions in: the major one, for cl 1944 for 19.44."""
+    major, _, minor = version.partition(".")
+    return int(major) * 100 + int(minor) if compiler == "msvc" else int(major)
+
+
+def not_covered(claims, covered):
+    """What the library says was confirmed and no run covered, and how much was covered that it does not say, as lines."""
+    seen = collections.defaultdict(set)
+    for (target, compiler, version, check, std), (how, _) in covered.items():
+        seen[(target, compiler, release(compiler, version), std)].add((check, how))
+    missing, claimed = [], set()
+    for claim in claims:
+        for number in range(claim["first"], claim["last"] + 1):
+            for std in claim["standards"]:
+                key = (claim["target"], claim["compiler"], number, std)
+                for how in ("ran", "compiled"):
+                    for question in claim[how]:
+                        claimed.add((key, question, how))
+                        if not is_covered(seen[key], question, how):
+                            missing.append(f"{' '.join(map(str, key[:3]))} C++{std}: {question}, {how}")
+    unsaid = [f"{' '.join(map(str, key[:3]))} C++{key[3]}: {question}, {how}" for key in sorted(seen) for question, ways in ANSWERS.items()
+              for how in [next((h for h in ("ran", "compiled") if h in ways and is_covered(seen[key], question, h)), None)]
+              if how and (key, question, how) not in claimed]
+    return missing, unsaid
+
+
+def is_covered(seen, question, how):
+    checks = ANSWERS[question].get(how, [])
+    return bool(checks) and all({(c, "ran"), (c, "compiled")} & seen for c in checks) and (how == "compiled" or any((c, "ran") in seen for c in checks))
+
+
+def check_evidence(gen, self_test):
+    """Whether everything the library says was confirmed is in verify/covered.txt, and whether it refuses the rest. As a
+    self-test: whether each row of its table that claimed one release or standard more would be noticed, and whether a failure
+    with another minor version takes an answer away."""
+    code, text = output_of([str(gen), "evidence"])
+    claims = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    wrong = [line for line in text.splitlines() if not line.startswith("{")]
+    covered = read_covered()
+    missing, unsaid = not_covered(claims, covered)
+    if unsaid:
+        print(f"covered, but not in src/evidence.cpp: {len(unsaid)}, such as {unsaid[0]}", file=sys.stderr)
+    if self_test and not missing:
+        for i, claim in enumerate(claims):
+            for more in ({"last": claim["last"] + 1}, {"first": claim["first"] - 1}, {"standards": [*claim["standards"], 98]},
+                         {"compiled": [*claim["compiled"], "function calls"]}):
+                others = {(c["target"], c["compiler"], n) for c in claims for n in range(c["first"], c["last"] + 1)}
+                at = more.get("last", more.get("first"))
+                if at and (claim["target"], claim["compiler"], at) in others:
+                    continue  # seen, only not with the same standards
+                if not not_covered([*claims[:i], {**claim, **more}, *claims[i + 1:]], covered)[0]:
+                    wrong.append(f"not noticed: {claim['target']} {claim['compiler']} with {more}")
+        left = dict(covered)
+        add_answers(left, {(target, compiler, version if compiler == "msvc" else f"{release(compiler, version)}.99", check, std):
+                           {"ran": {(False, False)}} for target, compiler, version, check, std in covered}, "")
+        wrong += [f"not noticed: a failure of {' '.join(map(str, key))}" for key in left]
+    detail = wrong + [f"never seen: {line}" for line in missing]
+    good = code == 0 and claims and not detail
+    return {"row": "evidence" + (" with a claim too many" if self_test else ""), "check": "evidence", "cases": len(claims),
+            "result": "passed" if good else "failed", **({} if good else {"detail": "\n".join(detail[:12]) or f"exit code {code}"})}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="append", choices=CHECKS)
@@ -1140,7 +1368,11 @@ def main():
                         help="only the I-th of N shares, to spread a run over computers; together they are the whole run")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--all-versions", action="store_true", help="every compiler version there is an image of")
+    parser.add_argument("--record", nargs="+", metavar=("SHA", "LOG"), help="keep in verify/covered.txt what runs of a commit covered")
+    parser.add_argument("--thin", action="append", default=[], metavar="ROW", help="record this row although it compared little")
     args = parser.parse_args()
+    if args.record:
+        return record(args.record[0], args.record[1:], args.thin)
 
     OUT.mkdir(exist_ok=True)
     found, missing = discover(args.only, args.all_versions)
@@ -1181,6 +1413,8 @@ def check_all(args, found, missing):
         return 0
     gens = [pathlib.Path(args.gen).resolve()] if args.gen else sorted(ROOT.glob("build*/**/linkrule-gen*"), key=os.path.getmtime)
     gens = [g for g in gens if pathlib.Path(g).suffix in ("", ".exe") and pathlib.Path(g).is_file()]
+    evidence = check_evidence(gens[-1], args.self_test) if gens else {"result": "failed"}
+    print(json.dumps(evidence), flush=True)
     if not gens or not found:
         print("no linkrule-gen built" if not gens else "no toolchain matches", file=sys.stderr)
         return 2
@@ -1193,19 +1427,28 @@ def check_all(args, found, missing):
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == bool(CHECKS[c].get("optimized") and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)
-    failed, unused, noticed = 0, set(), set()
+    failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()
+    print(PLANNED.format(len(jobs)), flush=True)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        cases = [pool.submit(run_case, gens[-1], c, t, s, o, args.seed, args.count, b) for c, t, s, o, b in jobs]
+        cases = {pool.submit(run_case, gens[-1], c, t, s, o, args.seed, args.count, b): (c, t, s, o, b) for c, t, s, o, b in jobs}
         for case in concurrent.futures.as_completed(cases):
-            row = case.result()
+            try:
+                row = case.result()
+            except Exception as why:  # fails this row, and the others still run
+                row = {**start_row(*cases[case]), "result": "failed", "detail": str(why)}
+                if not isinstance(why, Unreachable):  # a mistake in here
+                    row["detail"] = "".join(traceback.format_exception_only(why)).strip().splitlines()[-1]
+                    traceback.print_exception(why)
+            answered += 1
             failed += row["result"] == "failed"
             if "fact" in row:
                 (unused if row["result"] == "unused" else noticed).add((row["check"], row["fact"]))
             print(json.dumps(row), flush=True)
     for check, fact in sorted(unused - noticed):
         print(f"not tested here: {check} without {fact}, no toolchain on this machine can show it", file=sys.stderr)
-    print(f"{len(jobs) - failed} of {len(jobs)} {'did not fail' if args.self_test else 'passed'}", file=sys.stderr)
-    return 1 if failed or not jobs else 0
+    print(f"{len(jobs) + 1 - failed} of {len(jobs) + 1} {'did not fail' if args.self_test else 'passed'}", file=sys.stderr)
+    print(f"{answered} of {len(jobs)} planned rows have a result", file=sys.stderr)
+    return 1 if failed or not jobs or answered != len(jobs) else 0
 
 
 if __name__ == "__main__":

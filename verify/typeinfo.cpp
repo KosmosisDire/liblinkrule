@@ -101,8 +101,7 @@ public:
         const QualType i = scalar(TypeKind::Int), nothing = scalar(TypeKind::Void);
         for (int kind = 0; kind <= static_cast<int>(TypeKind::LastScalar); ++kind) {
             const TypeKind k = static_cast<TypeKind>(kind);
-            const bool wide = k == TypeKind::Int128 || k == TypeKind::UInt128;
-            if (k == TypeKind::Float16 || k == TypeKind::Float128 || (wide && !has_int128(abi_.target)) || (k == TypeKind::Char8 && abi_.target.cxx_std < 20)) continue;
+            if (!has_scalar(abi_.target, k) || (k == TypeKind::Float16 && abi_.facts.cxx_abi == CxxAbi::Microsoft)) continue; // its name is declined
             around(scalar(k), nullptr, k == TypeKind::Void);
         }
         const Scope* hidden = add_scope(nullptr, "");

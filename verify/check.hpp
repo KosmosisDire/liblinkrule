@@ -64,8 +64,9 @@ struct Program {
     }
 };
 
-// Whether the target's compiler has 128-bit integers. Not asked from the facts: a wrong one would hide itself.
-bool has_int128(const linkrule::Target& target);
+// Whether the target's compiler has this built-in type. Not asked from the facts: a wrong one would hide itself.
+bool has_scalar(const linkrule::Target& target, linkrule::TypeKind kind);
+inline bool is_apple(const linkrule::Target& t) { return t.os == linkrule::OS::MacOS || t.os == linkrule::OS::IOS; }
 // How C++ spells a type. Every use can put a name straight after it, because wrapped types go through the alias
 // template Id: Id<int(char)>* is a pointer to function. Aliases are transparent, so they change no symbol.
 std::string spell(linkrule::QualType type);
@@ -98,6 +99,10 @@ bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
 
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
 void add_stubs(const linkrule::Abi& abi, Program& program);
+
+// Asks every public question where it was seen, where it was not, and with rows of the table left out. What is wrong with that
+// on the standard error, and the table as JSON for run.py on the standard output.
+int check_evidence();
 
 // Adds the functions in LLVM IR for case `id` to the program, and what C++ has to know about them. All but the first
 // `fixed_args` of the plan are for `...`.

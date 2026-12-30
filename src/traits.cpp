@@ -1,4 +1,5 @@
 // Class traits, worked out from the declared special members, the bases and the fields.
+#include "evidence.hpp"
 #include "overriders.hpp"
 
 #include <set>
@@ -552,6 +553,7 @@ Result<CallTraits> Records::work_out_calls(const Record& r) {
 }
 
 Result<RecordTraits> record_traits(const Abi& abi, const Record& r) {
+    if (!may_answer(abi, Question::Layout)) return unverified(abi.target, Question::Layout);
     Records all(abi);
     const Result<CallTraits>& calls = all.calls(r);
     if (!calls) return calls.error();

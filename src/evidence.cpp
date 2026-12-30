@@ -1,0 +1,249 @@
+#include "evidence.hpp"
+
+#include <algorithm>
+#include <map>
+
+namespace linkrule {
+
+namespace {
+std::string compiler_text(Compiler c) {
+    switch (c) {
+    case Compiler::Msvc: return "MSVC";
+    case Compiler::Clang: return "Clang";
+    case Compiler::Gcc: return "GCC";
+    case Compiler::AppleClang: return "Apple's Clang";
+    }
+    return "";
+}
+
+// A release is a major version, for MSVC a minor one.
+int release_of(const Target& t) {
+    return t.compiler == Compiler::Msvc ? t.compiler_major * 100 + t.compiler_minor : t.compiler_major;
+}
+std::string release_text(Compiler c, int release) {
+    if (c != Compiler::Msvc) return std::to_string(release);
+    return std::to_string(release / 100) + "." + (release % 100 < 10 ? "0" : "") + std::to_string(release % 100);
+}
+
+std::string listed(const std::vector<std::string>& items) {
+    std::string s;
+    for (size_t i = 0; i < items.size(); ++i) s += (!i ? "" : i + 1 < items.size() ? ", " : " and ") + items[i];
+    return s;
+}
+
+template <class T> bool has(const std::vector<T>& all, const T& one) { return std::find(all.begin(), all.end(), one) != all.end(); }
+bool answers(const Confirmed& row, Question q) { return has(row.ran, q) || has(row.compiled, q); }
+
+// "5 to 9, 11 and 12"
+std::string releases(Compiler c, std::vector<std::pair<int, int>> ranges) {
+    std::sort(ranges.begin(), ranges.end());
+    std::vector<std::pair<int, int>> joined;
+    for (const std::pair<int, int>& r : ranges) {
+        if (!joined.empty() && r.first <= joined.back().second + 1) joined.back().second = std::max(joined.back().second, r.second);
+        else joined.push_back(r);
+    }
+    std::vector<std::string> texts;
+    for (const std::pair<int, int>& r : joined)
+        texts.push_back(release_text(c, r.first) +
+                        (r.first == r.second ? "" : (r.second == r.first + 1 ? " and " : " to ") + release_text(c, r.second)));
+    return listed(texts);
+}
+} // namespace
+
+// Every release and every standard in a row was seen; what was not is in no row. The rows are checked against what the runs
+// covered (verify/covered.txt), and a row that claims more fails.
+const std::vector<Confirmed>& confirmed() {
+    // What each kind of answer needs from the checks is `ANSWERS` in verify/run.py.
+    const std::vector<Question> kNothing;
+    const std::vector<Question> kPrograms = {Question::Scalars,      Question::Layout,   Question::Calls, Question::VirtualTables,
+                                             Question::VirtualCalls, Question::TypeInfo};
+    const std::vector<Question> kSymbols = {Question::Names, Question::SpecialNames}; // nothing about them could run
+    // Of a target whose programs run nowhere here.
+    const std::vector<Question> kCompiled = {Question::Scalars,      Question::Layout,        Question::Names,
+                                             Question::SpecialNames, Question::VirtualTables, Question::TypeInfo};
+    // The same where only an older check of layouts ran, which did not ask everything.
+    const std::vector<Question> kCompiledNoLayout = {Question::Scalars, Question::Names, Question::SpecialNames, Question::VirtualTables,
+                                                     Question::TypeInfo};
+    const std::vector<Question> kLlvm = {Question::LlvmViews}; // in rows of its own: it needs LLVM as well as the compiler
+    static const std::vector<Confirmed> table = {
+        {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kPrograms, kSymbols},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-windows-msvc", Compiler::Clang, 7, 7, {11, 14}, kNothing, kCompiledNoLayout},
+        {"x86_64-windows-msvc", Compiler::Clang, 7, 7, {17}, kNothing, kCompiled},
+        {"x86_64-windows-msvc", Compiler::Clang, 8, 9, {11, 14, 17}, kNothing, kCompiledNoLayout},
+        {"x86_64-windows-msvc", Compiler::Clang, 10, 19, {11, 14, 17, 20}, kNothing, kCompiledNoLayout},
+        {"x86_64-windows-msvc", Compiler::Clang, 13, 19, {23}, kNothing, kCompiled},
+        {"x86_64-windows-msvc", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-windows-msvc", Compiler::Clang, 21, 21, {11, 14, 17, 20}, kNothing, kCompiledNoLayout},
+        {"x86_64-windows-msvc", Compiler::Clang, 21, 21, {23}, kNothing, kCompiled},
+        {"x86_64-windows-msvc", Compiler::Clang, 22, 22, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-windows-gnu", Compiler::Gcc, 13, 13, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-windows-gnu", Compiler::Gcc, 15, 15, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-windows-gnu", Compiler::Clang, 7, 7, {11, 14}, kNothing, kCompiledNoLayout},
+        {"x86_64-windows-gnu", Compiler::Clang, 7, 7, {17}, kNothing, kCompiled},
+        {"x86_64-windows-gnu", Compiler::Clang, 8, 9, {11, 14, 17}, kNothing, kCompiledNoLayout},
+        {"x86_64-windows-gnu", Compiler::Clang, 10, 17, {11, 14, 17, 20}, kNothing, kCompiledNoLayout},
+        {"x86_64-windows-gnu", Compiler::Clang, 13, 17, {23}, kNothing, kCompiled},
+        {"x86_64-windows-gnu", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"x86_64-windows-gnu", Compiler::Clang, 19, 19, {11, 14, 17, 20}, kNothing, kCompiledNoLayout},
+        {"x86_64-windows-gnu", Compiler::Clang, 19, 19, {23}, kNothing, kCompiled},
+        {"x86_64-windows-gnu", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-windows-gnu", Compiler::Clang, 21, 21, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"x86_64-windows-gnu", Compiler::Clang, 22, 22, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-linux-gnu", Compiler::Gcc, 5, 6, {11, 14}, kPrograms, kSymbols},
+        {"x86_64-linux-gnu", Compiler::Gcc, 7, 9, {11, 14, 17}, kPrograms, kSymbols},
+        {"x86_64-linux-gnu", Compiler::Gcc, 10, 10, {11, 14, 17, 20}, kPrograms, kSymbols},
+        {"x86_64-linux-gnu", Compiler::Gcc, 11, 16, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-linux-gnu", Compiler::Clang, 7, 9, {11, 14, 17}, kPrograms, kSymbols},
+        {"x86_64-linux-gnu", Compiler::Clang, 10, 12, {11, 14, 17, 20}, kPrograms, kSymbols},
+        {"x86_64-linux-gnu", Compiler::Clang, 13, 22, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"aarch64-linux-gnu", Compiler::Gcc, 7, 9, {11, 14, 17}, kPrograms, kSymbols},
+        {"aarch64-linux-gnu", Compiler::Gcc, 10, 10, {11, 14, 17, 20}, kPrograms, kSymbols},
+        {"aarch64-linux-gnu", Compiler::Gcc, 11, 16, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"aarch64-linux-gnu", Compiler::Clang, 11, 12, {11, 14, 17, 20}, kPrograms, kSymbols},
+        {"aarch64-linux-gnu", Compiler::Clang, 13, 22, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"aarch64-macos", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-macos", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-macos", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-macos", Compiler::AppleClang, 21, 21, {11, 14, 17, 20}, {Question::Layout, Question::Calls, Question::VirtualTables, Question::VirtualCalls}, {Question::SpecialNames}},
+        {"x86_64-macos", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"x86_64-macos", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"x86_64-macos", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"x86_64-macos", Compiler::AppleClang, 21, 21, {11, 14, 17, 20}, kNothing, {Question::SpecialNames, Question::VirtualTables}},
+        {"aarch64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-android", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-ios", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-ios", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-ios", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kPrograms, kSymbols},
+        {"aarch64-windows-msvc", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"aarch64-windows-msvc", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"x86_64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"x86_64-android", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kCompiled},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-windows-msvc", Compiler::Clang, 7, 9, {11, 14, 17}, kNothing, kLlvm},
+        {"x86_64-windows-msvc", Compiler::Clang, 10, 10, {11, 14, 17, 20}, kNothing, kLlvm},
+        {"x86_64-windows-msvc", Compiler::Clang, 11, 11, {11, 14}, kNothing, kLlvm},
+        {"x86_64-windows-msvc", Compiler::Clang, 15, 19, {11, 14, 17, 20}, kNothing, kLlvm},
+        {"x86_64-windows-msvc", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-windows-msvc", Compiler::Clang, 21, 21, {11, 14, 17, 20}, kNothing, kLlvm},
+        {"x86_64-windows-msvc", Compiler::Clang, 22, 22, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-windows-gnu", Compiler::Gcc, 13, 13, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-windows-gnu", Compiler::Gcc, 15, 15, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-windows-gnu", Compiler::Clang, 7, 9, {11, 14, 17}, kNothing, kLlvm},
+        {"x86_64-windows-gnu", Compiler::Clang, 10, 10, {11, 14, 17, 20}, kNothing, kLlvm},
+        {"x86_64-windows-gnu", Compiler::Clang, 15, 17, {11, 14, 17, 20}, kNothing, kLlvm},
+        {"x86_64-windows-gnu", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"x86_64-windows-gnu", Compiler::Clang, 19, 19, {11, 14, 17, 20}, kNothing, kLlvm},
+        {"x86_64-windows-gnu", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-windows-gnu", Compiler::Clang, 21, 21, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"x86_64-windows-gnu", Compiler::Clang, 22, 22, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 5, 6, {11, 14}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 7, 9, {11, 14, 17}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 10, 10, {11, 14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 11, 13, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 14, 14, {11, 14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Gcc, 15, 15, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 7, 9, {11, 14, 17}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 10, 11, {11, 14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 15, 20, {11, 14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 18, 18, {23}, kNothing, kLlvm},
+        {"x86_64-linux-gnu", Compiler::Clang, 20, 20, {23}, kNothing, kLlvm},
+        {"x86_64-linux-gnu", Compiler::Clang, 21, 21, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 22, 22, {11, 14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-linux-gnu", Compiler::Clang, 22, 22, {23}, kNothing, kLlvm},
+        {"aarch64-linux-gnu", Compiler::Gcc, 7, 9, {11, 14, 17}, kLlvm, kNothing},
+        {"aarch64-linux-gnu", Compiler::Gcc, 10, 10, {11, 14, 17, 20}, kLlvm, kNothing},
+        {"aarch64-linux-gnu", Compiler::Gcc, 11, 16, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"aarch64-linux-gnu", Compiler::Clang, 11, 12, {11, 14, 17, 20}, kLlvm, kNothing},
+        {"aarch64-linux-gnu", Compiler::Clang, 13, 22, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"aarch64-macos", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"aarch64-macos", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"aarch64-macos", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"aarch64-macos", Compiler::AppleClang, 21, 21, {11, 14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-macos", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"x86_64-macos", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"x86_64-macos", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-macos", Compiler::AppleClang, 21, 21, {11, 14, 17, 20}, kNothing, kLlvm},
+        {"aarch64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"aarch64-android", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"aarch64-ios", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"aarch64-ios", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"aarch64-ios", Compiler::AppleClang, 17, 17, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"aarch64-linux-musl", Compiler::Gcc, 14, 14, {11, 14, 17, 20, 23}, kLlvm, kNothing},
+        {"x86_64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+        {"x86_64-android", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kLlvm},
+    };
+    return table;
+}
+
+const char* question_name(Question question) {
+    switch (question) {
+    case Question::Scalars: return "built-in types";
+    case Question::Layout: return "class layout";
+    case Question::Calls: return "function calls";
+    case Question::LlvmViews: return "LLVM views";
+    case Question::Names: return "symbol names";
+    case Question::SpecialNames: return "names of compiler-made symbols";
+    case Question::VirtualTables: return "virtual tables";
+    case Question::VirtualCalls: return "calls of virtual functions";
+    case Question::TypeInfo: return "type info";
+    }
+    return "";
+}
+
+Seen how_seen(const std::vector<Confirmed>& table, const Target& target, Question question) {
+    const std::string name = target_name(target);
+    const int release = release_of(target);
+    for (const Confirmed& row : table)
+        if (row.compiler == target.compiler && row.first <= release && release <= row.last && has(row.standards, target.cxx_std) &&
+            answers(row, question) && name == row.target)
+            return has(row.ran, question) ? Seen::Ran : Seen::Compiled;
+    return Seen::Never;
+}
+Seen how_seen(const Target& target, Question question) { return how_seen(confirmed(), target, question); }
+
+Error unverified(const Target& t, Question question) {
+    const std::string name = target_name(t);
+    const int release = release_of(t);
+    std::map<int, bool> standards; // in order
+    std::map<Compiler, std::vector<std::pair<int, int>>> here, here_so; // in any standard, and in this one
+    std::vector<std::string> elsewhere;
+    for (const Confirmed& row : confirmed()) {
+        if (!answers(row, question)) continue;
+        if (name != row.target) {
+            if (row.compiler == t.compiler && !has(elsewhere, std::string(row.target))) elsewhere.push_back(row.target);
+            continue;
+        }
+        here[row.compiler].push_back(std::make_pair(row.first, row.last));
+        if (has(row.standards, t.cxx_std)) here_so[row.compiler].push_back(std::make_pair(row.first, row.last));
+        if (row.compiler == t.compiler && row.first <= release && release <= row.last)
+            for (int std : row.standards) standards[std] = true;
+    }
+    std::vector<std::string> seen;
+    if (!standards.empty()) {
+        for (const std::pair<const int, bool>& s : standards) seen.push_back(std::to_string(s.first));
+        seen = {"in C++" + listed(seen)};
+    } else if (here.count(t.compiler)) {
+        const bool so = here_so.count(t.compiler) != 0;
+        seen = {"with " + releases(t.compiler, (so ? here_so : here)[t.compiler]) + (so ? "" : " in other standards")};
+    } else if (!here.empty()) {
+        for (const std::pair<const Compiler, std::vector<std::pair<int, int>>>& c : here)
+            seen.push_back("with " + compiler_text(c.first) + " " + releases(c.first, c.second));
+    } else if (!elsewhere.empty()) {
+        seen = {"on " + listed(elsewhere)};
+    }
+    return Error{Errc::Unverified, std::string(question_name(question)) + " for " + compiler_text(t.compiler) + " " +
+                                       release_text(t.compiler, release) + " on " + name + " in C++" + std::to_string(t.cxx_std) +
+                                       " were never confirmed: " + (seen.empty() ? "no compiler was asked" : "seen " + listed(seen)) +
+                                       " (Target::accept_unverified skips this check)"};
+}
+
+} // namespace linkrule

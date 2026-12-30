@@ -1,6 +1,7 @@
 // Size and alignment of every type, and the layout of classes.
 #include <algorithm>
 
+#include "evidence.hpp"
 #include "records.hpp"
 
 namespace linkrule {
@@ -18,6 +19,7 @@ Result<Abi> make_abi(const Target& target) {
     Abi abi;
     abi.target = target;
     abi.facts = *facts;
+    for (int q = 0; q < kQuestions; ++q) abi.seen[q] = how_seen(target, static_cast<Question>(q));
     return abi;
 }
 
@@ -26,8 +28,10 @@ namespace {
 bool exists(const AbiFacts& f, const Type* type) {
     for (; type && type->element.type; type = type->element.type)
         if (type->kind == TypeKind::Complex && !f.has_complex) return false;
-    if (type && (type->kind == TypeKind::Int128 || type->kind == TypeKind::UInt128)) return f.has_int128;
-    return true;
+    if (!type) return true;
+    if (type->kind == TypeKind::Int128 || type->kind == TypeKind::UInt128) return f.has_int128;
+    if (type->kind == TypeKind::Float16) return f.has_float16;
+    return type->kind != TypeKind::Float128 || f.has_float128;
 }
 
 } // namespace
@@ -211,9 +215,16 @@ Result<ClassLayout> Records::work_out_layout(const Record& r) {
     return itanium_layout(*this, r);
 }
 
-Result<SizeAlign> layout_of(const Abi& abi, QualType type) { return Records(abi).size_of(type); }
+Result<SizeAlign> layout_of(const Abi& abi, QualType type) {
+    const Type* t = type.type;
+    while (t && t->kind == TypeKind::Array) t = t->element.type;
+    const Question question = !t || t->kind == TypeKind::Pointer || t->kind <= TypeKind::LastScalar ? Question::Scalars : Question::Layout;
+    if (!may_answer(abi, question)) return unverified(abi.target, question);
+    return Records(abi).size_of(type);
+}
 
 Result<RecordLayout> record_layout(const Abi& abi, const Record& record) {
+    if (!may_answer(abi, Question::Layout)) return unverified(abi.target, Question::Layout);
     Records all(abi);
     const Result<ClassLayout>& layout = all.layout(record);
     if (!layout) return layout.error();

@@ -1,7 +1,8 @@
 // Type info: what typeid, dynamic_cast and catch read. Itanium 2.9.5, and Microsoft's descriptors as cl writes them. Places
-// come from the layouts and tables, names from symbol_name(); here is only what the objects consist of.
+// come from the layouts and tables, names from name_of(); here is only what the objects consist of.
 #include <algorithm>
 
+#include "evidence.hpp"
 #include "names.hpp"
 #include "vtables.hpp"
 
@@ -14,7 +15,7 @@ public:
 
     Result<TypeInfo> build(QualType type) {
         SpecialSymbol self = symbol_of(type);
-        const Result<std::string> name = symbol_name(abi_, self); // says no to what has no type info
+        const Result<std::string> name = name_of(abi_, self); // says no to what has no type info
         if (!name) return name.error();
         self.type = typeid_type(abi_, type, c_.made_types());
         const Files files = files_with(abi_, self.type);
@@ -222,7 +223,7 @@ private:
         out_.objects.push_back(array);
         std::set<std::string> written; // one that comes twice has one symbol
         for (const TypeInfoObject& d : descriptors) {
-            const Result<std::string> symbol = symbol_name(abi_, d.symbol);
+            const Result<std::string> symbol = name_of(abi_, d.symbol);
             if (!symbol) return c_.fail(symbol.error());
             if (written.insert(*symbol).second) out_.objects.push_back(d);
         }
@@ -303,6 +304,7 @@ private:
 } // namespace
 
 Result<TypeInfo> type_info_of(const Abi& abi, QualType type) {
+    if (!may_answer(abi, Question::TypeInfo)) return unverified(abi.target, Question::TypeInfo);
     if (abi.facts.pointer_size != 8) return unsupported("type info on a target that is not 64-bit");
     if (!type.type) return invalid("a type is missing");
     return Builder(abi).build(type);

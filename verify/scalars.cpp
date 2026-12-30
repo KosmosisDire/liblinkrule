@@ -26,10 +26,7 @@ Program check_scalars(const Request& request) {
 
     for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k) {
         const TypeKind kind = static_cast<TypeKind>(k);
-        if (kind == TypeKind::Char8 && abi.target.cxx_std < 20) continue;
-        if ((kind == TypeKind::Int128 || kind == TypeKind::UInt128) && !has_int128(abi.target)) continue;
-        // Extensions that not every compiler accepts in C++ on every target; checked with the records that use them.
-        if (kind == TypeKind::Float16 || kind == TypeKind::Float128) continue;
+        if (!has_scalar(abi.target, kind)) continue;
         const Type* scalar = context.scalar(kind);
         check(scalar);
         check(context.pointer(scalar));
@@ -50,13 +47,13 @@ Program check_scalars(const Request& request) {
     sign("wchar_t", abi.facts.wchar_signed);
 
     // Not a question to the compiler: the library declines Apple's Clang for the systems of others.
-    for (const char* name : {"x86_64-linux-gnu", "aarch64-windows-msvc", "x86_64-windows-gnu", "x86_64-android", "aarch64-macos"}) {
+    for (const char* name : {"x86_64-linux-gnu", "aarch64-windows-msvc", "x86_64-windows-gnu", "x86_64-android", "aarch64-macos", "aarch64-ios"}) {
         Target target = *parse_target(name);
         target.compiler = Compiler::AppleClang;
         target.compiler_major = 21;
         const Result<AbiFacts> facts = facts_for(target);
         const bool declined = !facts && facts.error().code == Errc::Unsupported;
-        if (declined != (target.os != OS::MacOS)) program.wrong = std::string("Apple's Clang for ") + name;
+        if (declined != !is_apple(target)) program.wrong = std::string("Apple's Clang for ") + name;
     }
     program.source = prelude() + "\nint main() {\n" + body + "    return lr_failures != 0;\n}\n";
     return program;

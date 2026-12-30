@@ -1,10 +1,12 @@
-// The questions the library answers. All of them take an Abi: a target with its facts worked out once.
+// The questions the library answers. All of them take an Abi: a target with its facts worked out once. Where no compiler has
+// confirmed answers of that kind, they return Errc::Unverified (see evidence.hpp).
 #pragma once
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "linkrule/evidence.hpp"
 #include "linkrule/model.hpp"
 #include "linkrule/result.hpp"
 #include "linkrule/target.hpp"
@@ -14,6 +16,7 @@ namespace linkrule {
 struct Abi {
     Target target;
     AbiFacts facts;
+    Seen seen[kQuestions] = {}; // how_seen() for each Question
 };
 
 Result<Abi> make_abi(const Target& target);

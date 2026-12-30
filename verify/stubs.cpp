@@ -137,7 +137,7 @@ std::string arm64_invoke() {
 void add_stubs(const Abi& abi, Program& program) {
     program.source += kFrame;
     const bool arm64 = abi.target.arch == Arch::AArch64;
-    const bool mach_o = abi.target.os == OS::MacOS || abi.target.os == OS::IOS;
+    const bool mach_o = is_apple(abi.target);
     const std::string prefix = mach_o ? "_" : "";
     const std::string on_capture = prefix + "lr_on_capture";
     const std::string capture = arm64 ? arm64_capture(on_capture) : x64_capture(on_capture);

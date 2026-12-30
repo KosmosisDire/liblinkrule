@@ -1,7 +1,6 @@
 # Backlog
 
 ## Working now
-- Evidence: the library only answers where a compiler confirmed that kind of answer (design in PLAN.md, first list below)
 - Constructors, destructors and arrays: hidden parameters, who destroys what, array cookies, which `operator new` and `delete`
 - Member pointers: how one is stored, made, compared, converted and called through
 
@@ -12,13 +11,26 @@
   whichever compiler built the generator. Starts when Evidence is in, which changes the same places
 - Headers module: see PLAN.md, step 5; starts when all of the above are in
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
+- Last full run of everything on one commit of main: empty `verify/covered.txt` first and `--record` all of it, so that no answer is
+  older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
+  refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
+  commit: those have to be recorded again
 
-## Answered, but never seen by a check
-Until Evidence is in, the library also answers for these: iOS, musl,
-  Android on arm64 (on x64 only compiled), riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's
-  systems, LLVM's own Clang for macOS beyond 20, function calls with Clang for MinGW or for Windows other
-  than 20 and 22, MinGW GCC other than 13 and 15, cl before 19.29, 19.30 to 19.42, 19.45 to 19.49 and 19.51, GCC before 5, Clang
-  before 7, Apple's Clang other than 17 on Intel and 21 on arm64, every newer version, C++23 and C++26
+## Refused by default, because no compiler was seen
+`python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
+what counts (`linkrule-gen evidence`):
+- Function calls and calls of virtual functions wherever programs did not run: iOS, Android, Windows on arm64, Clang for macOS,
+  Clang for Windows and MinGW other than 20 and 22, Apple's Clang 21 on x64 and 17 on arm64
+- Class layout up to C++20 with Clang for Windows and MinGW other than 20 and 22 (MinGW has 18 and 21, too; both have 7 in C++17):
+  the runs were before the check asked there whether a class is passed by its address
+- Apple's Clang 21: built-in types, symbol names and type info, on x64 class layout, too, for the same reason; and C++23
+- LLVM views: Windows on arm64; on x64 Linux GCC 16 and Clang 12 to 14, and in C++23 GCC 14 and Clang 15 to 17 and 19; with Clang for
+  Windows 11 (C++17 and 20), 12 to 14, and in C++23 15 to 19 and 21; with Clang for MinGW 11 to 14, and in C++23 15 to 17 and 19
+- C++23 with cl 19.29, C++11 with cl, C++26
+- Whole targets: riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's systems, Clang with musl
+- Versions: MinGW GCC other than 13 and 15, cl other than 19.29, 19.43, 19.44, 19.50 and 19.52, GCC before 5 (7 on arm64), Clang
+  before 7 (11 on arm64), GCC for musl other than 14, Clang other than 18 and 20 to 22 for macOS, iOS, Android and Windows on arm64,
+  Apple's Clang other than 17 and 21 (for iOS other than 17), everything newer
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
@@ -61,8 +73,8 @@ Until Evidence is in, the library also answers for these: iOS, musl,
   empty class made of several empty ones, or with MSVC before 19.43 (19.29 agrees with the answers for all always-made classes, random ones were not tried); classes above one with only unnamed
   bit-fields with Apple's Clang, whose code contradicts its own layout; with GCC for Windows, packed
   classes with a bit-field wider than its type or with an `alignas` field after a bit-field
-- Record layout, unconfirmed: GCC on macOS, 32 bits, MSVC 19.30 to 19.42 and 19.51, MinGW GCC before 13, and every compiler
-  newer than those seen (cl 19.52, GCC 16, Clang 22, Apple's 21), which gets the answers of the newest one
+- Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
+  constructor uses
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, -fpack-struct, -fshort-enums...) as part of Target

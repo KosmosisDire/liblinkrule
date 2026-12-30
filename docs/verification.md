@@ -23,22 +23,37 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    Declining is held to account as well: `DECLINED` in `run.py` lists what each check may decline, for which compiler
    and versions, and how often. One reason more, or one too often, and the check fails.
 5. **Real libraries.** Used end to end from the library's answers alone.
-6. **Nothing unverified is answered by default.** A rule with no passing check for a target returns
-   `Errc::Unverified`. (Planned; until then every answer is for development only.)
+6. **Nothing unverified is answered by default.** A question that no passing check has asked for a target returns
+   `Errc::Unverified`, unless the caller sets `Target::accept_unverified`. See below.
 
-## What has confirmed the call plans
+## What was confirmed
+`src/evidence.cpp` has it, in one row for each compiler, its versions and its standards; `linkrule-gen evidence` prints it. A caller
+asks with `how_seen()`. The rows are checked, not trusted:
 
-The library does not say this in its answers yet (point 6), so it is written here. "Run" means that the calls check
-passed as a real program on such a machine.
+- `run.py` says in every row of its output what was asked. `python verify/run.py --record SHA LOG...` keeps what passed in
+  `verify/covered.txt`, with the commit that was checked. New answers replace old ones (not those of programs that ran, if now they were only compiled), and a failure takes them away for the whole release, whichever minor versions passed. The logs may be
+  those of GitHub as they are, or folders of them.
+- A row counts only if it compared something. `--record` leaves out one that compared nothing, and refuses one with less than half of
+  what is usual for the check unless `--thin ROW` names it. Compiled rows with tables (`tables`, `typeinfo`) say it themselves: `planned` entries are `compared` plus
+  `uncompared`, or the row fails. `uncompared` are only those in tables that the generator lists by name as ones a compiler may leave
+  out (`unused_tables`), if it did, and those the library gives as `?`. Any other table that is missing fails the row. The list
+  holds the tables of classes that no object can be made of (abstract, or without a usable constructor or destructor): 21 % of the
+  planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 %.
+- A run says how many rows it planned before the first and how many have a result after the last; a difference fails, and `--record`
+  refuses a log that has not all of them. An exception in `run.py` itself fails only its row.
+- Every run of `run.py` begins by comparing the two. A row that claims a version, a standard or a kind of answer that is not in
+  `covered.txt` fails (`ANSWERS` in `run.py` says which checks each kind needs). What was covered and has no row is only mentioned.
+- The same step asks every public question for every row, once as it is and once without that row: then it must refuse, under its own name.
 
-| Target | Evidence |
-|---|---|
-| Windows x64 | Run: MSVC 19.43, 19.44 and 19.50, Clang 20 and 22, MinGW GCC 13 and 15, Clang 22 with MinGW 13 |
-| Linux x64 | Run on GitHub at aecf04e, with and without `-O2`: GCC 5 to 16 and Clang 7 to 22 |
-| macOS x64 | Run on GitHub at 481e34f: Apple Clang 17 |
-| Linux arm64 | The same versions on GitHub's arm64 machines at aecf04e |
-| macOS arm64 | Run on GitHub at 481e34f: Apple Clang 21 on Apple Silicon. iOS shares the rules but was never run |
-| Everything else | Declined, or never run |
+**A range of versions has no gaps:** every release in it was seen, a release being a major version of GCC and Clang and a minor one of cl.
+Neighbours do differ (cl 19.50 and 19.52, Clang 17 and 18, 21 and 22), so what lies between two seen versions is not known. A minor
+version of GCC or Clang, such as 13.3, counts as seen with its major one: no check has found two that differ, and `facts_for` tells none apart.
+
+Calls need programs that ran. The other answers may be confirmed by what a compiler wrote, for systems whose programs cannot run here.
+So may LLVM views: they say how LLVM puts a plan's places into code, and that code can be read. The plan is a question of its own, so
+on a system where nothing ran there is a view only for a caller who accepts unverified plans.
+
+## Function calls: what compilers get wrong
 
 **Another bug of GCC.** On arm64 with `-O2`, `va_arg` of a class of two to four vectors gives wrong bytes (GCC 7 to 16);
 `-O1` and `-fno-strict-aliasing` are right. The callers follow the plan, so the library answers, and the calls check turns
@@ -191,7 +206,8 @@ and what an unwinder needs.
 **Targets that cannot run here** (`object-...` toolchains, `compiled` in the rows) are checked with Clang alone. It needs no headers or
 linker: its optimizer works out each comparison, and each leaves its line and its answer in the assembly: 1, 0, the name of
 the table a pointer holds, or a register if the optimizer could not work it out (`undecided`). Not one may be undecided or
-without an answer, or the row fails, and the self-test puts one of each into the program (`every_answer`). This confirms Clang's layout for the target, not that of another compiler there.
+without an answer, or the row fails, and the self-test puts one of each into the program (`every_answer`). How a class travels shows in the register that holds the
+address of a parameter: the one it came in, or another (`LR_BY_ADDRESS`). This confirms Clang's layout for the target, not that of another compiler there.
 
 **Apple's Clang** has its own version numbers and keeps to rules of Clang 4. The library answers for it on Apple's systems
 only: nobody builds for others with it (LLVM's own Clang does that, also in the Android NDK). A Clang of the same LLVM
@@ -274,7 +290,7 @@ The `special` check does this for what compilers make by themselves. It puts one
 base, into many namespaces, templates and classes. The tables of each class, their paths and the offsets of
 their thunks come from `virtual_tables`, those of base descriptors from `type_info_of`.
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
-Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`.
+Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`; only a failed row keeps its files.
 
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
@@ -431,16 +447,16 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   path that Clang finds them through. It is only listed when a small program of it builds and runs.
 - Each Clang image for x64 is asked about Windows, too, in every check that needs no running program: for MinGW
   (`docker-linux-x64-clang-N-for-mingw`) and for Microsoft's ABI (`...-for-windows`). For MinGW, bit-fields follow
-  System V up to version 10, and Microsoft's rule from 11 on. What was seen for Microsoft's ABI, by version:
+  System V up to version 10, and Microsoft's rule from 11 on. What differs for Microsoft's ABI, by version:
 
-  | What | Versions compared |
+  | What | Versions |
   |---|---|
-  | Everything, with `vtables` running its programs | 20 here; 22, compiled in its container, `vtables` alone |
-  | `tables`, `records`, `names`, `special` | 7 to 22 with `--all-versions`, 7 and 22 in every run |
   | An array of vectors loses its alignment | up to 10; not from 11 on |
   | A single vector may lose it: declined | 7; not from 8 on |
   | Every empty base at 0 under `empty_bases` | up to 17; not from 18 on |
   | Destructors for arrays in tables, and `delete[]` through them | from 22 on; not in 20 and 21 |
+- C++23 is `gnu++2b` from GCC 11 and Clang 13 on, and `/std:c++latest` from cl 19.43 on: in 19.29 that was still an unfinished C++20.
+- musl is GCC 14 in an image made from Alpine (`...-musl`): Alpine's own has no compiler, and our containers have no network.
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that
   `docker buildx imagetools inspect --raw gcc:17` lists for `amd64` and `arm64`.

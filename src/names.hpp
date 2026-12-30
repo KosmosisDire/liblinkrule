@@ -60,6 +60,9 @@ private:
 
 // The finished symbol: "_Z" or "?" in front, the platform's prefix, and the hashed form of a long Microsoft name.
 Result<std::string> symbol_of(const Abi& abi, const std::vector<NamePiece>& pieces);
+// What symbol_name() answers, for rules that need the name themselves.
+Result<std::string> name_of(const Abi& abi, const Function& function, StructorVariant variant);
+Result<std::string> name_of(const Abi& abi, const SpecialSymbol& symbol);
 std::string microsoft_hash(const std::string& name); // that form
 
 // What stands behind it, one per ABI, without anything in front.

@@ -3,6 +3,7 @@
 // there it declines: an answer is never a guess about where LLVM will put something.
 #include <algorithm>
 
+#include "evidence.hpp"
 #include "records.hpp" // round_up
 
 namespace linkrule {
@@ -280,6 +281,7 @@ bool add_result(const ArgPlan& plan, CallRules rules, std::vector<LlvmValue>& ou
 } // namespace
 
 Result<LlvmCall> llvm_call(const Abi& abi, const FunctionType& type, const CallPlan& plan) {
+    if (!may_answer(abi, Question::LlvmViews)) return unverified(abi.target, Question::LlvmViews);
     const AbiFacts& f = abi.facts;
     CallRules rules = f.call_rules;
     if (type.conv == CallConv::SysV64) rules = CallRules::SysV64;

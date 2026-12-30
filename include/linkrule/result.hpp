@@ -7,7 +7,7 @@ namespace linkrule {
 
 enum class Errc {
     Unsupported,  // the rule is not implemented, or the target has no such thing
-    Unverified,   // implemented, but no test against the real compiler backs it for this target
+    Unverified,   // implemented, but no compiler has confirmed it for this target: see evidence.hpp
     InvalidInput, // the description itself is wrong (incomplete type, bad bit width...)
 };
 

@@ -487,7 +487,7 @@ std::vector<QualType> plain_types(const Abi& abi, Calls& calls, const std::vecto
     Context& c = calls.context();
     std::vector<QualType> types;
     for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k)
-        if (static_cast<TypeKind>(k) != TypeKind::Char8 || abi.target.cxx_std >= 20) types.push_back(c.scalar(static_cast<TypeKind>(k)));
+        if (has_scalar(abi.target, static_cast<TypeKind>(k))) types.push_back(c.scalar(static_cast<TypeKind>(k)));
     types.push_back(c.pointer(c.scalar(TypeKind::Void)));
     types.push_back(c.lvalue_ref(c.scalar(TypeKind::Int)));
     types.push_back(c.rvalue_ref(c.scalar(TypeKind::Double)));
