@@ -1,0 +1,989 @@
+// What Clang understood, said again with model.hpp. Nothing here knows a rule of the binary interface: what matters to one and has no
+// place in the model is a reason, never left out.
+#include <map>
+#include <memory>
+#include <set>
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/Attr.h>
+#include <clang/AST/DeclCXX.h>
+#include <clang/AST/DeclFriend.h>
+#include <clang/AST/DeclTemplate.h>
+#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/Basic/SourceManager.h>
+#include <clang/Basic/TargetInfo.h>
+#include <clang/Sema/Sema.h>
+
+#include "headers/reader.hpp"
+
+namespace linkrule {
+
+namespace {
+
+const char* const kThisFileOnly = "only the source file that includes it has it: no other can link with it";
+
+Operator operator_of(clang::OverloadedOperatorKind kind) {
+    switch (kind) {
+    case clang::OO_Array_New: return Operator::NewArray;
+    case clang::OO_Array_Delete: return Operator::DeleteArray;
+#define SAME(X) case clang::OO_##X: return Operator::X;
+    SAME(New) SAME(Delete) SAME(Plus) SAME(Minus) SAME(Star) SAME(Slash) SAME(Percent) SAME(Caret) SAME(Amp) SAME(Pipe) SAME(Tilde)
+    SAME(Exclaim) SAME(Equal) SAME(Less) SAME(Greater) SAME(PlusEqual) SAME(MinusEqual) SAME(StarEqual) SAME(SlashEqual)
+    SAME(PercentEqual) SAME(CaretEqual) SAME(AmpEqual) SAME(PipeEqual) SAME(LessLess) SAME(GreaterGreater) SAME(LessLessEqual)
+    SAME(GreaterGreaterEqual) SAME(EqualEqual) SAME(ExclaimEqual) SAME(LessEqual) SAME(GreaterEqual) SAME(Spaceship) SAME(AmpAmp)
+    SAME(PipePipe) SAME(PlusPlus) SAME(MinusMinus) SAME(Comma) SAME(ArrowStar) SAME(Arrow) SAME(Call) SAME(Subscript) SAME(Coawait)
+#undef SAME
+    default: return Operator::None;
+    }
+}
+
+Access access_of(clang::AccessSpecifier a) {
+    return a == clang::AS_private ? Access::Private : a == clang::AS_protected ? Access::Protected : Access::Public;
+}
+
+Tag tag_of(const clang::TagDecl& d) { return d.isUnion() ? Tag::Union : d.isClass() ? Tag::Class : Tag::Struct; }
+
+// From this declaration or any other of the same thing.
+std::vector<std::string> abi_tags(const clang::Decl& d) {
+    std::set<std::string> all;
+    for (const clang::Decl* one : d.redecls())
+        if (const auto* a = one->getAttr<clang::AbiTagAttr>())
+            for (llvm::StringRef tag : a->tags()) all.insert(tag.str());
+    return std::vector<std::string>(all.begin(), all.end());
+}
+
+template <class T> bool failed(const Result<T>& r) { return !r; }
+
+class Reader {
+public:
+    Reader(Context& context, const Target& target, const std::function<unsigned()>& errors, Parsed& out)
+        : context_(context), target_(target), errors_(errors), out_(out), sema_(out.sema), ast_(out.sema.Context) {}
+
+    void all() {
+        // Working out one thing can make Clang fill in a template that nothing had needed.
+        size_t before;
+        do {
+            before = seen_.size();
+            walked_.clear();
+            visit(ast_.getTranslationUnitDecl());
+        } while (seen_.size() != before);
+    }
+
+private:
+    Context& context_;
+    const Target& target_;
+    const std::function<unsigned()>& errors_;
+    Parsed& out_;
+    clang::Sema& sema_;
+    clang::ASTContext& ast_;
+
+    struct Class {
+        Record* record = nullptr;
+        std::unique_ptr<Error> unnamed; // its name or a template argument: nothing that mentions it can be said
+        std::unique_ptr<Error> unknown; // what is in it: nothing that has it by value can be said
+        bool filled = false;
+    };
+    std::map<const clang::Decl*, Class> classes_;
+    std::map<const clang::Decl*, Result<const Enum*>> enums_;
+    std::map<const clang::Decl*, Result<const Function*>> functions_;
+    std::map<const clang::Decl*, Result<const Variable*>> variables_;
+    std::map<const clang::Decl*, const Scope*> namespaces_, function_scopes_;
+    std::map<const clang::Type*, const Record*> dependent_; // Box<T> in the signature of a template
+    std::set<const clang::Decl*> seen_;
+    std::set<const clang::Decl*> walked_; // what was looked into this time: a friend can lead back to where it is declared
+    // The template whose signature is being read: its parameters are allowed then.
+    bool in_pattern_ = false;
+
+    bool microsoft() const { return ast_.getTargetInfo().getCXXABI().isMicrosoft(); }
+    bool cxx() const { return ast_.getLangOpts().CPlusPlus; }
+
+    // Lets Clang work something out, which may turn out to be a mistake in the headers that nobody had met.
+    template <class Ask> bool asked(Ask ask) {
+        const unsigned before = errors_();
+        ask();
+        return errors_() == before;
+    }
+
+    // ---- Types --------------------------------------------------------------------------------------------------
+
+    static TypeKind scalar(clang::BuiltinType::Kind kind) {
+        switch (kind) {
+        case clang::BuiltinType::Void: return TypeKind::Void;
+        case clang::BuiltinType::Bool: return TypeKind::Bool;
+        case clang::BuiltinType::Char_S:
+        case clang::BuiltinType::Char_U: return TypeKind::Char;
+        case clang::BuiltinType::SChar: return TypeKind::SChar;
+        case clang::BuiltinType::UChar: return TypeKind::UChar;
+        case clang::BuiltinType::WChar_S:
+        case clang::BuiltinType::WChar_U: return TypeKind::WChar;
+        case clang::BuiltinType::Char8: return TypeKind::Char8;
+        case clang::BuiltinType::Char16: return TypeKind::Char16;
+        case clang::BuiltinType::Char32: return TypeKind::Char32;
+        case clang::BuiltinType::Short: return TypeKind::Short;
+        case clang::BuiltinType::UShort: return TypeKind::UShort;
+        case clang::BuiltinType::Int: return TypeKind::Int;
+        case clang::BuiltinType::UInt: return TypeKind::UInt;
+        case clang::BuiltinType::Long: return TypeKind::Long;
+        case clang::BuiltinType::ULong: return TypeKind::ULong;
+        case clang::BuiltinType::LongLong: return TypeKind::LongLong;
+        case clang::BuiltinType::ULongLong: return TypeKind::ULongLong;
+        case clang::BuiltinType::Int128: return TypeKind::Int128;
+        case clang::BuiltinType::UInt128: return TypeKind::UInt128;
+        case clang::BuiltinType::Float16: return TypeKind::Float16;
+        case clang::BuiltinType::Float: return TypeKind::Float;
+        case clang::BuiltinType::Double: return TypeKind::Double;
+        case clang::BuiltinType::LongDouble: return TypeKind::LongDouble;
+        case clang::BuiltinType::Float128: return TypeKind::Float128;
+        case clang::BuiltinType::NullPtr: return TypeKind::NullPtr;
+        default: return TypeKind::Record; // none of them
+        }
+    }
+
+    Error cannot_say(clang::QualType t) const { return unsupported("the model has no type like '" + t.getAsString(ast_.getPrintingPolicy()) + "'"); }
+
+    // The same type without typedefs and the like around it, and the qualifiers that they had.
+    Result<QualType> qualifiers(clang::QualType& t) const {
+        unsigned quals = 0;
+        for (;;) {
+            const clang::Qualifiers q = t.getQualifiers();
+            if (q.hasAddressSpace() || q.hasUnaligned() || q.hasObjCLifetime() || q.hasObjCGCAttr()) return cannot_say(t);
+            quals |= (q.hasConst() ? QualConst : 0) | (q.hasVolatile() ? QualVolatile : 0) | (q.hasRestrict() ? QualRestrict : 0);
+            const clang::QualType bare(t.getTypePtr(), 0), next = bare.getSingleStepDesugaredType(ast_);
+            t = next;
+            if (next == bare) return QualType(nullptr, quals);
+        }
+    }
+
+    template <class Make> Result<QualType> around(clang::QualType element, unsigned quals, Make make) {
+        const Result<QualType> inner = type(element);
+        if (!inner) return inner;
+        return QualType(make(*inner), quals);
+    }
+
+    Result<QualType> type(clang::QualType t) {
+        const clang::QualType whole = t;
+        const Result<QualType> found = qualifiers(t);
+        if (!found) return found;
+        const unsigned quals = found->quals;
+        const clang::Type* const bare = t.getTypePtr();
+        if (const auto* b = clang::dyn_cast<clang::BuiltinType>(bare)) {
+            const TypeKind kind = scalar(b->getKind());
+            return kind == TypeKind::Record ? Result<QualType>(cannot_say(whole)) : QualType(context_.scalar(kind), quals);
+        }
+        if (const auto* p = clang::dyn_cast<clang::PointerType>(bare))
+            return around(p->getPointeeType(), quals, [&](QualType e) { return context_.pointer(e); });
+        if (const auto* p = clang::dyn_cast<clang::LValueReferenceType>(bare))
+            return around(p->getPointeeType(), quals, [&](QualType e) { return context_.lvalue_ref(e); });
+        if (const auto* p = clang::dyn_cast<clang::RValueReferenceType>(bare))
+            return around(p->getPointeeType(), quals, [&](QualType e) { return context_.rvalue_ref(e); });
+        if (const auto* a = clang::dyn_cast<clang::ConstantArrayType>(bare))
+            return around(a->getElementType(), quals, [&](QualType e) { return context_.array(e, a->getSize().getZExtValue()); });
+        if (const auto* a = clang::dyn_cast<clang::IncompleteArrayType>(bare))
+            return around(a->getElementType(), quals, [&](QualType e) { return context_.unsized_array(e); });
+        if (const auto* c = clang::dyn_cast<clang::ComplexType>(bare))
+            return around(c->getElementType(), quals, [&](QualType e) { return context_.complex(e); });
+        if (const auto* v = clang::dyn_cast<clang::VectorType>(bare)) {
+            if (v->getVectorKind() != clang::VectorKind::Generic) return cannot_say(whole); // NEON's have names of their own
+            return around(v->getElementType(), quals, [&](QualType e) { return context_.vector(e, v->getNumElements()); });
+        }
+        if (const auto* f = clang::dyn_cast<clang::FunctionProtoType>(bare)) {
+            const Result<FunctionType> s = signature(*f, false);
+            if (!s) return s.error();
+            return QualType(context_.function(*s), quals);
+        }
+        if (const auto* m = clang::dyn_cast<clang::MemberPointerType>(bare)) {
+            const clang::CXXRecordDecl* const of = m->isDependentType() ? nullptr : m->getMostRecentCXXRecordDecl();
+            if (!of) return cannot_say(whole);
+            const Class& c = class_of(*of);
+            if (c.unnamed) return *c.unnamed;
+            const auto make = [&](QualType e) { return context_.member_pointer(c.record, e); };
+            const auto* f = m->getPointeeType()->getAs<clang::FunctionProtoType>();
+            if (!f) return around(m->getPointeeType(), quals, make);
+            const Result<FunctionType> s = signature(*f, true);
+            if (!s) return s.error();
+            return QualType(make(context_.function(*s)), quals);
+        }
+        if (const auto* r = clang::dyn_cast<clang::RecordType>(bare)) {
+            const Class& c = class_of(*r->getDecl());
+            if (c.unnamed) return *c.unnamed;
+            return QualType(context_.record(c.record), quals);
+        }
+        if (const auto* e = clang::dyn_cast<clang::EnumType>(bare)) {
+            const Result<const Enum*> known = enum_of(*e->getDecl());
+            if (!known) return known.error();
+            return QualType(context_.enumeration(*known), quals);
+        }
+        if (in_pattern_) return pattern_type(whole, bare, quals);
+        return cannot_say(whole);
+    }
+
+    // What only the signature of a function template has, or a deduced result.
+    Result<QualType> pattern_type(clang::QualType whole, const clang::Type* bare, unsigned quals) {
+        if (const auto* p = clang::dyn_cast<clang::TemplateTypeParmType>(bare)) {
+            if (p->getDepth()) return cannot_say(whole);
+            return QualType(context_.template_param(p->getIndex()), quals);
+        }
+        if (const auto* p = clang::dyn_cast<clang::PackExpansionType>(bare))
+            return around(p->getPattern(), quals, [&](QualType e) { return context_.pack_expansion(e); });
+        if (const auto* a = clang::dyn_cast<clang::AutoType>(bare)) {
+            if (a->isConstrained() || a->isGNUAutoType()) return cannot_say(whole);
+            return QualType(context_.scalar(a->isDecltypeAuto() ? TypeKind::DecltypeAuto : TypeKind::Auto), quals);
+        }
+        clang::QualType same(bare, 0);
+        if (const auto* i = clang::dyn_cast<clang::InjectedClassNameType>(bare)) same = i->getInjectedSpecializationType();
+        const auto* s = clang::dyn_cast<clang::TemplateSpecializationType>(ast_.getCanonicalType(same).getTypePtr());
+        const auto* made = s ? clang::dyn_cast_or_null<clang::ClassTemplateDecl>(s->getTemplateName().getAsTemplateDecl()) : nullptr;
+        if (!made) return cannot_say(whole);
+        const auto known = dependent_.find(s);
+        if (known != dependent_.end()) return QualType(context_.record(known->second), quals);
+        const clang::CXXRecordDecl& d = *made->getTemplatedDecl();
+        const Result<const Scope*> scope = scope_of(*made->getDeclContext(), d);
+        if (!scope) return scope.error();
+        const Result<std::vector<TemplateArg>> args = arguments(s->template_arguments(), *made->getTemplateParameters());
+        if (!args) return args.error();
+        Record* const r = context_.new_record();
+        r->name = made->getName().str();
+        r->scope = *scope;
+        r->tag = tag_of(d);
+        r->abi_tags = abi_tags(d);
+        r->is_template = true;
+        r->template_args = *args;
+        dependent_[s] = r;
+        return QualType(context_.record(r), quals);
+    }
+
+    Result<CallConv> convention(clang::CallingConv c, bool member) const {
+        switch (c) {
+        case clang::CC_C: return CallConv::Default;
+        case clang::CC_X86StdCall: return CallConv::Stdcall;
+        case clang::CC_X86FastCall: return CallConv::Fastcall;
+        case clang::CC_X86ThisCall: return member && microsoft() ? CallConv::Default : CallConv::Thiscall;
+        case clang::CC_X86VectorCall: return CallConv::Vectorcall;
+        case clang::CC_X86_64SysV: return CallConv::SysV64;
+        case clang::CC_Win64: return CallConv::Win64;
+        default: return unsupported("the calling convention " + clang::FunctionType::getNameForCallConv(c).str());
+        }
+    }
+
+    Result<FunctionType> signature(const clang::FunctionProtoType& f, bool member) { return signature(f, member, f.getReturnType()); }
+    Result<FunctionType> signature(const clang::FunctionProtoType& f, bool member, clang::QualType returns) {
+        FunctionType out;
+        const Result<CallConv> conv = convention(f.getCallConv(), member);
+        if (!conv) return conv.error();
+        out.conv = *conv;
+        if (f.getHasRegParm()) return unsupported("a function with regparm");
+        if (f.getExtInfo().getProducesResult() || f.getExtInfo().getCmseNSCall()) return unsupported("a function type with an attribute that the model does not have");
+        if (f.hasExtParameterInfos())
+            for (const auto& info : f.getExtParameterInfos())
+                if (info != clang::FunctionProtoType::ExtParameterInfo())
+                    return unsupported("a parameter with an attribute that changes how it is passed, such as pass_object_size");
+        const Result<QualType> result = type(returns);
+        if (!result) return result.error();
+        out.result = *result;
+        for (clang::QualType p : f.param_types()) {
+            const Result<QualType> param = type(p);
+            if (!param) return param.error();
+            out.params.push_back(*param);
+            const auto* decayed = p->getAs<clang::DecayedType>();
+            if (decayed && decayed->getOriginalType()->isArrayType()) out.params.back().quals |= QualConst;
+        }
+        out.variadic = f.isVariadic();
+        const clang::ExceptionSpecificationType spec = f.getExceptionSpecType();
+        // Where it depends on parameters of the template, no name has it but that of a function type inside a signature.
+        out.is_noexcept = spec != clang::EST_NoThrow && !clang::isUnresolvedExceptionSpec(spec) && spec != clang::EST_DependentNoexcept && f.isNothrow();
+        const clang::Qualifiers q = f.getMethodQuals();
+        if (q.hasAddressSpace() || q.hasUnaligned()) return unsupported("a member function with a qualifier that the model does not have");
+        out.this_quals = (q.hasConst() ? QualConst : 0) | (q.hasVolatile() ? QualVolatile : 0); // __restrict is in no type
+        out.ref_qual = f.getRefQualifier() == clang::RQ_LValue ? RefQual::LValue : f.getRefQualifier() == clang::RQ_RValue ? RefQual::RValue : RefQual::None;
+        return out;
+    }
+
+    // ---- Scopes, classes and enumerations -------------------------------------------------------------------------
+
+    // Where `of` is declared.
+    Result<const Scope*> scope_of(const clang::DeclContext& declared_in, const clang::Decl& of) {
+        const clang::DeclContext* const dc = declared_in.getRedeclContext();
+        if (!cxx() || dc->isTranslationUnit()) return static_cast<const Scope*>(nullptr);
+        if (const auto* n = clang::dyn_cast<clang::NamespaceDecl>(dc)) {
+            const Scope*& slot = namespaces_[n->getCanonicalDecl()];
+            if (slot) return slot;
+            const Result<const Scope*> parent = scope_of(*n->getDeclContext(), *n);
+            if (!parent) return parent;
+            Scope* const s = context_.new_scope();
+            s->kind = n->isInline() ? ScopeKind::InlineNamespace : ScopeKind::Namespace;
+            s->parent = *parent;
+            s->name = n->getName().str();
+            s->abi_tags = abi_tags(*n);
+            return namespaces_[n->getCanonicalDecl()] = s;
+        }
+        if (const auto* r = clang::dyn_cast<clang::RecordDecl>(dc)) {
+            const Class& c = class_of(*r);
+            if (c.unnamed) return *c.unnamed;
+            return context_.scope_of(c.record);
+        }
+        if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(dc)) {
+            const auto* named = clang::dyn_cast<clang::NamedDecl>(&of);
+            if (!is_outermost(*f, of) || !named || ast_.getManglingNumber(named) > 1)
+                return unsupported("something in a block inside of a function, or not the first of its name there");
+            const Result<const Function*> function = function_of(*f);
+            if (!function) return function.error();
+            const Scope*& slot = function_scopes_[f->getCanonicalDecl()];
+            if (!slot) {
+                Scope* const s = context_.new_scope();
+                s->kind = ScopeKind::Function;
+                s->parent = (*function)->scope;
+                s->function = *function;
+                slot = s;
+            }
+            return slot;
+        }
+        return unsupported("something declared inside of a " + std::string(dc->getDeclKindName()));
+    }
+
+    static bool is_outermost(const clang::FunctionDecl& f, const clang::Decl& of) {
+        const auto* body = clang::dyn_cast_or_null<clang::CompoundStmt>(f.getBody());
+        if (!body) return false;
+        for (const clang::Stmt* s : body->body())
+            if (const auto* ds = clang::dyn_cast<clang::DeclStmt>(s))
+                for (const clang::Decl* d : ds->decls())
+                    if (d->getCanonicalDecl() == of.getCanonicalDecl()) return true;
+        return false;
+    }
+
+    // `typedef struct {...} X;` gives the class this name for linking, too.
+    static std::string name_of(const clang::TagDecl& d) {
+        if (const clang::TypedefNameDecl* t = d.getTypedefNameForAnonDecl()) return t->getName().str();
+        return d.getName().str();
+    }
+
+    Class& class_of(const clang::RecordDecl& d) {
+        const auto place = classes_.emplace(d.getCanonicalDecl(), Class());
+        Class& c = place.first->second;
+        if (!place.second) return c;
+        c.record = context_.new_record();
+        c.record->tag = tag_of(d);
+        c.record->name = name_of(d);
+        c.record->abi_tags = abi_tags(d);
+        const auto cannot = [&](const Error& e) { c.unnamed.reset(new Error(e)); };
+        const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
+        if (!scope) {
+            cannot(scope.error());
+            return c;
+        }
+        c.record->scope = *scope;
+        if (const auto* s = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&d)) {
+            c.record->is_template = true;
+            const Result<std::vector<TemplateArg>> args = arguments(s->getTemplateArgs().asArray(), *s->getSpecializedTemplate()->getTemplateParameters());
+            if (args) c.record->template_args = *args;
+            else cannot(args.error());
+        }
+        return c;
+    }
+
+    Result<const Enum*> enum_of(const clang::EnumDecl& d) {
+        const auto known = enums_.find(d.getCanonicalDecl());
+        if (known != enums_.end()) return known->second;
+        const auto answer = [&](const Result<const Enum*>& r) { return enums_.emplace(d.getCanonicalDecl(), r).first->second; };
+        const clang::EnumDecl& def = d.getDefinition() ? *d.getDefinition() : d;
+        if (def.getIntegerType().isNull()) return answer(invalid("the enumeration '" + name_of(d) + "' is not defined"));
+        if (def.getMaxAlignment()) return answer(unsupported("an enumeration with an alignment of its own"));
+        const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
+        if (!scope) return answer(scope.error());
+        const Result<QualType> underlying = type(def.getIntegerType());
+        if (!underlying) return answer(underlying.error());
+        Enum* const e = context_.new_enum();
+        e->name = name_of(d);
+        e->scope = *scope;
+        e->scoped = d.isScoped();
+        e->underlying = QualType(underlying->type);
+        e->abi_tags = abi_tags(d);
+        return answer(static_cast<const Enum*>(e));
+    }
+
+    // ---- Template arguments -----------------------------------------------------------------------------------------
+
+    Result<std::vector<TemplateArg>> arguments(llvm::ArrayRef<clang::TemplateArgument> args, const clang::TemplateParameterList& params) {
+        std::vector<TemplateArg> out;
+        for (size_t i = 0; i < args.size(); ++i) {
+            const clang::NamedDecl* const param = params.size() ? params.getParam(static_cast<unsigned>(std::min<size_t>(i, params.size() - 1))) : nullptr;
+            const Result<TemplateArg> a = argument(args[i], param);
+            if (!a) return a.error();
+            out.push_back(*a);
+        }
+        return out;
+    }
+
+    Result<TemplateArg> with_type(TemplateArg a, clang::QualType t) {
+        const Result<QualType> known = type(t);
+        if (!known) return known.error();
+        a.type = *known;
+        return a;
+    }
+
+    Result<TemplateArg> argument(const clang::TemplateArgument& a, const clang::NamedDecl* param) {
+        TemplateArg out;
+        const auto* value = clang::dyn_cast_or_null<clang::NonTypeTemplateParmDecl>(param);
+        out.deduced_type = value && (value->getType()->isDependentType() || value->getType()->getContainedDeducedType());
+        switch (a.getKind()) {
+        case clang::TemplateArgument::Type: return with_type(out, a.getAsType());
+        case clang::TemplateArgument::Integral: {
+            const llvm::APSInt n = a.getAsIntegral();
+            if (n.isUnsigned() ? n.getActiveBits() > 64 : n.getSignificantBits() > 64) return unsupported("a template argument of more than 64 bits");
+            out.kind = TemplateArg::Integral;
+            out.value = n.isUnsigned() ? static_cast<int64_t>(n.getZExtValue()) : n.getSExtValue();
+            return with_type(out, a.getIntegralType());
+        }
+        case clang::TemplateArgument::NullPtr:
+            out.kind = TemplateArg::NullPointer;
+            return with_type(out, a.getNullPtrType());
+        case clang::TemplateArgument::Declaration: {
+            const clang::ValueDecl& d = *a.getAsDecl();
+            if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) {
+                const Result<const Function*> known = function_of(*f);
+                if (!known) return known.error();
+                out.kind = TemplateArg::FunctionAddress;
+                out.function = *known;
+            } else if (clang::isa<clang::VarDecl>(d) || clang::isa<clang::FieldDecl>(d)) {
+                const Result<const Variable*> known = variable_of(d);
+                if (!known) return known.error();
+                out.kind = TemplateArg::VariableAddress;
+                out.variable = *known;
+            } else {
+                return unsupported("a template argument that is the value of a class");
+            }
+            return with_type(out, a.getParamTypeForDecl());
+        }
+        case clang::TemplateArgument::Template: {
+            const clang::TemplateDecl* const t = a.getAsTemplate().getAsTemplateDecl();
+            const auto* made = clang::dyn_cast_or_null<clang::ClassTemplateDecl>(t);
+            if (!made) return unsupported("a template argument that is a template, but not of classes");
+            const Result<const Scope*> scope = scope_of(*made->getDeclContext(), *made);
+            if (!scope) return scope.error();
+            out.kind = TemplateArg::Template;
+            out.name = made->getName().str();
+            out.scope = *scope;
+            out.tag = tag_of(*made->getTemplatedDecl());
+            out.abi_tags = abi_tags(*made->getTemplatedDecl());
+            return out;
+        }
+        case clang::TemplateArgument::Pack: {
+            out.kind = TemplateArg::Pack;
+            if (value && !out.deduced_type) {
+                const auto* expansion = value->getType()->getAs<clang::PackExpansionType>();
+                const Result<QualType> of = type(expansion ? expansion->getPattern() : value->getType());
+                if (!of) return of.error();
+                out.type = *of;
+            }
+            for (const clang::TemplateArgument& p : a.pack_elements()) {
+                const Result<TemplateArg> known = argument(p, param);
+                if (!known) return known;
+                out.pack.push_back(*known);
+            }
+            out.deduced_type = false; // its elements say it
+            return out;
+        }
+        case clang::TemplateArgument::Expression: {
+            const auto* name = clang::dyn_cast<clang::DeclRefExpr>(a.getAsExpr()->IgnoreParenImpCasts());
+            const auto* n = in_pattern_ && name ? clang::dyn_cast<clang::NonTypeTemplateParmDecl>(name->getDecl()) : nullptr;
+            if (!n || n->getDepth() || n->isParameterPack()) return unsupported("a template argument that is worked out from a parameter of the function");
+            out.kind = TemplateArg::ParamValue;
+            out.value = n->getIndex();
+            return out;
+        }
+        default: return unsupported("a template argument that is a class, a floating-point number or a part of something");
+        }
+    }
+
+    // ---- Functions and variables --------------------------------------------------------------------------------------
+
+    Result<const Function*> function_of(const clang::FunctionDecl& any) {
+        const clang::FunctionDecl& d = *any.getCanonicalDecl();
+        const auto known = functions_.find(&d);
+        if (known != functions_.end()) return known->second;
+        Function* const f = context_.new_function();
+        functions_.emplace(&d, static_cast<const Function*>(f)); // a class in it can lead back here
+        const Result<const Function*> made = fill(*f, d);
+        functions_.erase(&d);
+        return functions_.emplace(&d, made).first->second;
+    }
+
+    static std::string label(const clang::Decl& d) {
+        for (const clang::Decl* one : d.redecls())
+            if (const auto* a = one->getAttr<clang::AsmLabelAttr>()) return a->getLabel().str();
+        return "";
+    }
+
+    Result<const Function*> fill(Function& f, const clang::FunctionDecl& d) {
+        const clang::FunctionDecl& last = *d.getMostRecentDecl(); // has the attributes of all
+        if (last.isInvalidDecl()) return invalid("Clang found a mistake in it");
+        const auto* method = clang::dyn_cast<clang::CXXMethodDecl>(&d);
+        if (d.hasCXXExplicitFunctionObjectParameter()) return unsupported("a function whose object is a parameter (`this Self self`)");
+        if (last.isMultiVersion()) return unsupported("a function in several versions for different processors");
+        if (last.hasAttr<clang::EnableIfAttr>()) return unsupported("a function with enable_if, which is in its name");
+        if (!cxx() && last.hasAttr<clang::OverloadableAttr>()) return unsupported("a C function with overloads");
+        if (d.getTrailingRequiresClause()) return unsupported("a function with a `requires` of its own, which some compilers have in its name");
+        const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
+        if (!scope) return scope.error();
+        f.scope = *scope;
+        f.access = access_of(d.getAccess());
+        f.abi_tags = abi_tags(d);
+        f.link_name = label(d);
+        f.extern_c = !cxx() || d.isExternC();
+        f.is_inline = last.isInlined();
+        f.is_deleted = d.isDeleted();
+        f.op = operator_of(d.getOverloadedOperator());
+        if (clang::isa<clang::CXXConstructorDecl>(d)) f.kind = FunctionKind::Constructor;
+        else if (clang::isa<clang::CXXDestructorDecl>(d)) f.kind = FunctionKind::Destructor;
+        else if (clang::isa<clang::CXXConversionDecl>(d)) f.kind = FunctionKind::Conversion;
+        else if (const clang::IdentifierInfo* suffix = d.getLiteralIdentifier()) {
+            f.kind = FunctionKind::Literal;
+            f.name = suffix->getName().str();
+        } else {
+            f.kind = !method ? FunctionKind::Free : method->isStatic() ? FunctionKind::StaticMethod : FunctionKind::Method;
+            if (d.getDeclName().isIdentifier()) f.name = d.getName().str();
+        }
+        if (method) {
+            f.is_virtual = method->isVirtual();
+            f.is_pure = method->isPureVirtual();
+            f.is_final = method->hasAttr<clang::FinalAttr>();
+        }
+
+        if (d.getReturnType()->isUndeducedType() &&
+            !asked([&] { sema_.DeduceReturnType(const_cast<clang::FunctionDecl*>(&last), last.getLocation(), false); }))
+            return invalid("Clang finds a mistake when it works out the result");
+        const auto* proto = last.getType()->getAs<clang::FunctionProtoType>();
+        if (!proto) return unsupported("a C function declared without its parameters, `f()` for any");
+        if (clang::isUnresolvedExceptionSpec(proto->getExceptionSpecType()) &&
+            !asked([&] { proto = sema_.ResolveExceptionSpec(last.getLocation(), proto); }))
+            return invalid("Clang finds a mistake when it works out its noexcept");
+        if (!proto || d.getMostRecentDecl()->getReturnType()->isUndeducedType()) return unsupported("a deduced result of a function without a body");
+        const Result<FunctionType> s = signature(*proto, method && !method->isStatic());
+        if (!s) return s.error();
+        f.type = context_.function(*s)->function;
+
+        const clang::FunctionTemplateDecl* const primary = d.getPrimaryTemplate();
+        f.deduced_result = d.getDeclaredReturnType()->getContainedDeducedType() != nullptr;
+        if (primary) {
+            f.is_template = true;
+            const Result<std::vector<TemplateArg>> args = arguments(d.getTemplateSpecializationArgs()->asArray(), *primary->getTemplateParameters());
+            if (!args) return args.error();
+            f.template_args = *args;
+        }
+        if (primary || f.deduced_result) f.pattern = pattern(primary ? *primary->getTemplatedDecl() : d, primary);
+        return static_cast<const Function*>(&f);
+    }
+
+    // The signature as it is written, or null.
+    const FunctionType* pattern(const clang::FunctionDecl& written, const clang::FunctionTemplateDecl* made) {
+        if (made && made->hasAssociatedConstraints()) return nullptr;
+        const auto* proto = written.getType()->getAs<clang::FunctionProtoType>();
+        if (!proto) return nullptr;
+        const bool before = in_pattern_;
+        in_pattern_ = true;
+        const auto* method = clang::dyn_cast<clang::CXXMethodDecl>(&written);
+        const Result<FunctionType> s = signature(*proto, method && !method->isStatic(), written.getDeclaredReturnType());
+        in_pattern_ = before;
+        return s ? context_.function(*s)->function : nullptr;
+    }
+
+    // Also of a field, as a template argument names one: &S::x.
+    Result<const Variable*> variable_of(const clang::ValueDecl& any) {
+        const auto& d = *clang::cast<clang::ValueDecl>(any.getCanonicalDecl());
+        const auto known = variables_.find(&d);
+        if (known != variables_.end()) return known->second;
+        const Result<const Variable*> made = new_variable(d);
+        return variables_.emplace(&d, made).first->second;
+    }
+
+    Result<const Variable*> new_variable(const clang::ValueDecl& d) {
+        const auto* v = clang::dyn_cast<clang::VarDecl>(&d);
+        if (d.getMostRecentDecl()->isInvalidDecl()) return invalid("Clang found a mistake in it");
+        if (clang::isa<clang::VarTemplateSpecializationDecl>(d)) return unsupported("a variable made from a template");
+        const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
+        if (!scope) return scope.error();
+        const Result<QualType> t = type(d.getType());
+        if (!t) return t.error();
+        Variable* const out = context_.new_variable();
+        out->name = d.getName().str();
+        out->scope = *scope;
+        out->type = *t;
+        out->extern_c = !cxx() || (v && v->isExternC());
+        out->access = access_of(d.getAccess());
+        out->is_thread_local = v && v->getTLSKind() != clang::VarDecl::TLS_None;
+        out->abi_tags = abi_tags(d);
+        out->link_name = label(d);
+        return static_cast<const Variable*>(out);
+    }
+
+    // ---- What is in a class ----------------------------------------------------------------------------------------------
+
+    // The alignment that a typedef on the way to this type asks for, in bytes; 0 for none.
+    unsigned typedef_align(clang::QualType t) const {
+        unsigned most = 0;
+        for (;;) {
+            if (const auto* named = clang::dyn_cast<clang::TypedefType>(t.getTypePtr())) most = most ? most : named->getDecl()->getMaxAlignment() / 8;
+            clang::QualType next = clang::QualType(t.getTypePtr(), 0).getSingleStepDesugaredType(ast_);
+            if (next.getTypePtr() == t.getTypePtr()) {
+                const auto* array = clang::dyn_cast<clang::ArrayType>(t.getTypePtr());
+                if (!array) return most;
+                next = array->getElementType();
+            }
+            t = next;
+        }
+    }
+    // The same if it is another than the type has anyway.
+    unsigned odd_align(clang::QualType t) const {
+        const unsigned asked = typedef_align(t);
+        return asked && asked != ast_.getTypeAlign(t.getCanonicalType()) / 8 ? asked : 0;
+    }
+
+    // Why something that has this type by value cannot be said; null if it can.
+    const Error* by_value(clang::QualType t) {
+        t = ast_.getBaseElementType(t);
+        const auto* r = t->getAs<clang::RecordType>();
+        if (!r) return nullptr;
+        // Nothing had needed it so far, as for the parameters of a function that is only declared.
+        if (!r->getDecl()->getDefinition()) asked([&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
+        Class& c = class_of(*r->getDecl());
+        fill(c, *r->getDecl());
+        return c.unknown.get();
+    }
+    static Error because(const clang::QualType& t, const Error& why) {
+        return Error{why.code, why.message.find("by value: ") != std::string::npos ? why.message : "it has '" + t.getAsString() + "' by value: " + why.message};
+    }
+
+    void fill(Class& c, const clang::RecordDecl& d) {
+        if (c.filled) return;
+        const clang::RecordDecl* const def = d.getDefinition();
+        if (!def) return; // perhaps later
+        c.filled = true;
+        const Result<bool> done = fill(*c.record, *def);
+        if (!done) c.unknown.reset(new Error(done.error()));
+        c.record->complete = bool(done);
+    }
+
+    Result<bool> fill(Record& r, const clang::RecordDecl& def) {
+        if (def.isInvalidDecl()) return invalid("Clang found a mistake in it");
+        if (def.hasAttr<clang::MSStructAttr>()) return unsupported("ms_struct");
+        if (def.hasAttr<clang::LayoutVersionAttr>()) return unsupported("__declspec(layout_version)");
+        if (def.hasAttr<clang::RandomizeLayoutAttr>()) return unsupported("randomize_layout");
+        if (def.hasAttr<clang::AlignMac68kAttr>()) return unsupported("#pragma options align=mac68k");
+        if (def.hasFlexibleArrayMember() && def.field_empty()) return unsupported("an array without a size alone in a class");
+        r.packed = def.hasAttr<clang::PackedAttr>();
+        r.pack = ast_.getLangOpts().PackStruct;
+        if (const auto* a = def.getAttr<clang::MaxFieldAlignmentAttr>()) r.pack = a->getAlignment() / 8;
+        r.align = def.getMaxAlignment() / 8;
+        r.is_final = def.hasAttr<clang::FinalAttr>();
+        r.empty_bases = def.hasAttr<clang::EmptyBasesAttr>();
+        r.trivial_abi = def.hasAttr<clang::TrivialABIAttr>();
+        if (const auto* cxx_class = clang::dyn_cast<clang::CXXRecordDecl>(&def)) {
+            const Result<bool> done = fill_cxx(r, *cxx_class);
+            if (!done) return done;
+        } else if (def.field_empty()) {
+            return unsupported("a C struct without fields, which has no size there");
+        }
+        for (const clang::FieldDecl* f : def.fields()) {
+            const Result<bool> done = add_field(r, *f);
+            if (!done) return done;
+        }
+        return true;
+    }
+
+    Result<bool> add_field(Record& r, const clang::FieldDecl& f) {
+        const auto cannot = [&](const Error& e) { return Error{e.code, "field '" + f.getNameAsString() + "': " + e.message}; };
+        if (f.isInvalidDecl()) return cannot(invalid("Clang found a mistake in it"));
+        if (f.hasAttr<clang::PackedAttr>() && !r.packed) return cannot(unsupported("packed on a field alone"));
+        const Result<QualType> t = type(f.getType());
+        if (!t) return cannot(t.error());
+        if (const Error* why = by_value(f.getType())) return cannot(because(f.getType(), *why));
+        Field out;
+        out.name = f.getName().str();
+        out.type = *t;
+        out.access = access_of(f.getAccess());
+        out.is_bitfield = f.isBitField();
+        if (out.is_bitfield) out.bit_width = f.getBitWidthValue(ast_);
+        const unsigned odd = odd_align(f.getType());
+        if (odd && odd < ast_.getTypeAlign(f.getType().getCanonicalType()) / 8) return cannot(unsupported("a typedef that lowers the alignment"));
+        out.align = std::max(f.getMaxAlignment() / 8, odd);
+        out.no_unique_address = f.hasAttr<clang::NoUniqueAddressAttr>();
+        out.has_initializer = f.hasInClassInitializer();
+        r.fields.push_back(out);
+        return true;
+    }
+
+    static Special written(const clang::CXXMethodDecl& d) {
+        if (d.isUserProvided()) return Special::UserProvided;
+        return d.isDeletedAsWritten() ? Special::Deleted : Special::Defaulted;
+    }
+    // A class can have several of one kind: X(X&) and X(const X&).
+    static bool add(Special& all, const clang::CXXMethodDecl& d) {
+        const Special one = written(d);
+        const bool fits = all == Special::Implicit || all == one;
+        all = one;
+        return fits;
+    }
+
+    Result<bool> fill_cxx(Record& r, const clang::CXXRecordDecl& def) {
+        if (microsoft() && def.getNumVBases())
+            if (const auto* a = def.getAttr<clang::MSVtorDispAttr>())
+                if (a->getVtorDispMode() != clang::MSVtorDispMode::ForVBaseOverride) return unsupported("#pragma vtordisp");
+        for (const clang::CXXBaseSpecifier& b : def.bases()) {
+            const clang::CXXRecordDecl* const of = b.getType()->getAsCXXRecordDecl();
+            if (!of) return unsupported("a base that is no class");
+            if (const Error* why = by_value(b.getType())) return because(b.getType(), *why);
+            const Class& c = class_of(*of);
+            if (c.unnamed) return *c.unnamed;
+            Base out;
+            out.record = c.record;
+            out.is_virtual = b.isVirtual();
+            out.access = access_of(b.getAccessSpecifier());
+            r.bases.push_back(out);
+        }
+        std::set<clang::DeclarationName> virtuals;
+        for (const clang::CXXMethodDecl* m : def.methods())
+            if (m->isVirtual()) virtuals.insert(m->getDeclName());
+        for (const clang::Decl* one : def.decls()) {
+            if (const auto* t = clang::dyn_cast<clang::FunctionTemplateDecl>(one)) {
+                r.has_other_ctors |= clang::isa<clang::CXXConstructorDecl>(t->getTemplatedDecl());
+                continue;
+            }
+            const auto* m = clang::dyn_cast<clang::CXXMethodDecl>(one);
+            if (!m || m->isImplicit() || m->isIneligibleOrNotSelected()) continue;
+            bool fits = true;
+            if (const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m)) {
+                if (made->isDefaultConstructor()) fits = add(r.default_ctor, *m);
+                else if (made->isCopyConstructor()) fits = add(r.copy_ctor, *m);
+                else if (made->isMoveConstructor()) fits = add(r.move_ctor, *m);
+                else r.has_other_ctors = true;
+            } else if (clang::isa<clang::CXXDestructorDecl>(m)) {
+                fits = add(r.dtor, *m);
+            } else if (m->isCopyAssignmentOperator()) {
+                fits = add(r.copy_assign, *m);
+            } else if (m->isMoveAssignmentOperator()) {
+                fits = add(r.move_assign, *m);
+            }
+            if (!fits) return unsupported("two constructors or assignments that copy it, or move it, and are not written the same way");
+            if (clang::isa<clang::CXXConstructorDecl>(m) || (clang::isa<clang::CXXDestructorDecl>(m) && !m->isVirtual())) continue;
+            const Result<const Function*> f = function_of(*m);
+            if (f) r.methods.push_back(*f);
+            // One that is not virtual is only here for the order of those that are.
+            else if (virtuals.count(m->getDeclName())) return Error{f.error().code, "its virtual function '" + m->getNameAsString() + "': " + f.error().message};
+        }
+        if (r.trivial_abi)
+            for (const clang::CXXConstructorDecl* made : def.ctors())
+                if (made->isCopyOrMoveConstructor() && made->getDefinition() && made->getDefinition()->isOutOfLine())
+                    return unsupported("trivial_abi with a copy written behind the class, whose place decides how others are passed");
+        if (microsoft()) r.member_pointers_needed = member_pointers_needed(def);
+        return true;
+    }
+
+    // ---- Pointers to members -------------------------------------------------------------------------------------------
+
+    // Looks for what needs the size between the braces, as docs/verification.md lists it for cl.
+    class Inside : public clang::RecursiveASTVisitor<Inside> {
+    public:
+        Inside(clang::ASTContext& ast, const clang::CXXRecordDecl& of) : ast_(ast), of_(of) {}
+        bool found = false;
+
+        bool shouldVisitTemplateInstantiations() const { return true; }
+        bool TraverseFunctionDecl(clang::FunctionDecl* f) { return signature(*f); }
+        bool TraverseCXXMethodDecl(clang::CXXMethodDecl* f) { return signature(*f); }
+        bool TraverseCXXConstructorDecl(clang::CXXConstructorDecl* f) { return signature(*f); }
+        bool TraverseCXXDestructorDecl(clang::CXXDestructorDecl*) { return true; }
+        bool TraverseCXXConversionDecl(clang::CXXConversionDecl* f) { return signature(*f); }
+        bool TraverseClassTemplateDecl(clang::ClassTemplateDecl*) { return true; }
+        bool TraverseFunctionTemplateDecl(clang::FunctionTemplateDecl*) { return true; }
+        bool VisitUnaryExprOrTypeTraitExpr(clang::UnaryExprOrTypeTraitExpr* e) {
+            if (e->getKind() == clang::UETT_SizeOf) found |= is_pointer(e->getTypeOfArgument(), false);
+            return true;
+        }
+        bool VisitVarDecl(clang::VarDecl* v) {
+            found |= is_pointer(v->getType(), !(v->hasInit() || v->isInline()));
+            return true;
+        }
+        bool VisitTypedefNameDecl(clang::TypedefNameDecl* t) {
+            found |= is_pointer(t->getUnderlyingType(), true);
+            const auto* made = clang::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(t->getUnderlyingType()->getAsCXXRecordDecl());
+            if (made)
+                for (const clang::TemplateArgument& a : made->getTemplateArgs().asArray()) {
+                    if (a.getKind() == clang::TemplateArgument::NullPtr) found |= is_pointer(a.getNullPtrType(), false);
+                    if (a.getKind() == clang::TemplateArgument::Declaration) found |= is_pointer(a.getParamTypeForDecl(), false);
+                }
+            return true;
+        }
+
+    private:
+        clang::ASTContext& ast_;
+        const clang::CXXRecordDecl& of_;
+
+        bool signature(clang::FunctionDecl& f) {
+            for (const clang::ParmVarDecl* p : f.parameters()) found |= is_pointer(p->getOriginalType(), true);
+            return true;
+        }
+        bool is_pointer(clang::QualType t, bool only_array) {
+            if (t->isDependentType() || (only_array && !ast_.getAsConstantArrayType(t))) return false;
+            const auto* m = ast_.getBaseElementType(t)->getAs<clang::MemberPointerType>();
+            return m && m->getMostRecentCXXRecordDecl()->getCanonicalDecl() == of_.getCanonicalDecl();
+        }
+    };
+
+    MemberPointersNeeded member_pointers_needed(const clang::CXXRecordDecl& def) {
+        const auto* form = def.getAttr<clang::MSInheritanceAttr>();
+        // Clang fixes the form where the size is needed first, and in front of the class it can only be this one.
+        if (form && form->getInheritanceModel() == clang::MSInheritanceModel::Unspecified) return MemberPointersNeeded::BeforeClass;
+        Inside inside(ast_, def);
+        for (clang::Decl* d : def.decls())
+            if (!d->isImplicit()) inside.TraverseDecl(d);
+        return inside.found ? MemberPointersNeeded::InsideClass : MemberPointersNeeded::AfterClass;
+    }
+
+    // ---- The list ----------------------------------------------------------------------------------------------------------
+
+    bool first(const clang::Decl& d) { return seen_.insert(d.getCanonicalDecl()).second; }
+
+    void add(Declaration::Kind kind, const clang::NamedDecl& d, const Result<Declaration::Model>& model) {
+        Declaration out{kind, "", "", 0, model};
+        llvm::raw_string_ostream name(out.name);
+        d.getNameForDiagnostic(name, ast_.getPrintingPolicy(), true);
+        name.flush();
+        const clang::PresumedLoc at = ast_.getSourceManager().getPresumedLoc(ast_.getSourceManager().getExpansionLoc(d.getLocation()));
+        if (at.isValid()) {
+            out.file = at.getFilename();
+            out.line = at.getLine();
+        }
+        out_.declarations.push_back(out);
+        out_.from.push_back(&d);
+    }
+
+    Result<Declaration::Model> class_model(const clang::RecordDecl& d) {
+        Class& c = class_of(d);
+        if (c.unnamed) return *c.unnamed;
+        fill(c, d);
+        if (c.unknown) return *c.unknown;
+        Declaration::Model m;
+        m.record = c.record;
+        m.type = context_.record(c.record);
+        return m;
+    }
+
+    Result<Declaration::Model> function_model(const clang::FunctionDecl& d) {
+        const Result<const Function*> f = function_of(d);
+        if (!f) return f.error();
+        if (!d.isExternallyVisible()) return unsupported(kThisFileOnly);
+        if (d.isConsteval()) return unsupported("a consteval function, which only exists while compiling");
+        std::vector<clang::QualType> values(1, d.getReturnType());
+        for (const clang::ParmVarDecl* p : d.parameters()) values.push_back(p->getType());
+        for (clang::QualType t : values) {
+            if (const Error* why = by_value(t)) return because(t, *why);
+            if (odd_align(t)) return unsupported("a value passed as '" + t.getAsString() + "', a typedef with an alignment of its own");
+        }
+        Declaration::Model m;
+        m.function = *f;
+        return m;
+    }
+
+    Result<Declaration::Model> variable_model(const clang::VarDecl& d) {
+        const Result<const Variable*> v = variable_of(d);
+        if (!v) return v.error();
+        if (!d.isExternallyVisible()) return unsupported(kThisFileOnly);
+        if (const Error* why = by_value(d.getType())) return because(d.getType(), *why);
+        Declaration::Model m;
+        m.variable = *v;
+        return m;
+    }
+
+    Result<Declaration::Model> typedef_model(const clang::TypedefNameDecl& d) {
+        if (d.isInvalidDecl()) return invalid("Clang found a mistake in it");
+        const clang::QualType t = ast_.getTypedefType(&d);
+        const Result<QualType> known = type(t);
+        if (!known) return known.error();
+        if (const Error* why = by_value(t)) return because(t, *why);
+        if (odd_align(t)) return unsupported("a typedef with an alignment of its own");
+        Declaration::Model m;
+        m.type = *known;
+        return m;
+    }
+
+    void visit(const clang::DeclContext* dc) {
+        // By hand: working something out can add declarations behind the one that is looked at.
+        for (const clang::Decl* d = dc->decls_begin() == dc->decls_end() ? nullptr : *dc->decls_begin(); d; d = d->getNextDeclInContext()) visit(*d);
+    }
+
+    // What a template was used for so far.
+    template <class Template, class Visit> void each_made(const Template& t, Visit visit) {
+        typedef typename std::remove_reference<decltype(**t.spec_begin())>::type Made;
+        std::vector<const Made*> all;
+        for (const Made* one : const_cast<Template&>(t).specializations()) all.push_back(one);
+        for (const Made* one : all) visit(*one);
+    }
+
+    void visit(const clang::Decl& d) {
+        if (const auto* f = clang::dyn_cast<clang::FriendDecl>(&d)) {
+            if (f->getFriendDecl()) visit(*f->getFriendDecl());
+            return;
+        }
+        if (clang::isa<clang::NamespaceDecl>(d) || clang::isa<clang::LinkageSpecDecl>(d) || clang::isa<clang::ExportDecl>(d))
+            return visit(clang::dyn_cast<clang::DeclContext>(&d));
+        if (d.isImplicit()) return; // Clang's own
+        const auto* named = clang::dyn_cast<clang::NamedDecl>(&d);
+        if (const auto* t = clang::dyn_cast<clang::TemplateDecl>(&d)) {
+            if (d.getDeclContext()->isDependentContext()) return;
+            if (clang::isa<clang::FunctionTemplateDecl>(d) && clang::isa<clang::CXXDeductionGuideDecl>(t->getTemplatedDecl())) return;
+            if (first(d)) add(Declaration::Template, *t, unsupported("a template: only what is made from it can be linked with"));
+            const auto* canonical = d.getCanonicalDecl();
+            if (!walked_.insert(canonical).second) return;
+            if (const auto* c = clang::dyn_cast<clang::ClassTemplateDecl>(canonical)) each_made(*c, [&](const clang::Decl& made) { visit(made); });
+            if (const auto* f = clang::dyn_cast<clang::FunctionTemplateDecl>(canonical)) each_made(*f, [&](const clang::Decl& made) { visit(made); });
+            if (const auto* v = clang::dyn_cast<clang::VarTemplateDecl>(canonical)) each_made(*v, [&](const clang::Decl& made) { visit(made); });
+            return;
+        }
+        if (clang::isa<clang::ClassTemplatePartialSpecializationDecl>(d) || clang::isa<clang::VarTemplatePartialSpecializationDecl>(d)) {
+            if (!d.getDeclContext()->isDependentContext() && first(d))
+                add(Declaration::Template, *named, unsupported("a template: only what is made from it can be linked with"));
+            return;
+        }
+        if (const auto* r = clang::dyn_cast<clang::RecordDecl>(&d)) {
+            if (r->isDependentContext()) return;
+            if (first(d)) add(Declaration::Class, *r, class_model(*r));
+            if (r->isThisDeclarationADefinition() && walked_.insert(r).second) visit(static_cast<const clang::DeclContext*>(r));
+            return;
+        }
+        if (d.getDeclContext()->isDependentContext() || d.getLexicalDeclContext()->isDependentContext()) return;
+        if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d)) {
+            if (!first(d)) return;
+            const Result<const Enum*> known = enum_of(*e);
+            Declaration::Model m;
+            if (known) {
+                m.enumeration = *known;
+                m.type = context_.enumeration(*known);
+            }
+            return add(Declaration::Enumeration, *e, known ? Result<Declaration::Model>(m) : known.error());
+        }
+        if (const auto* t = clang::dyn_cast<clang::TypedefNameDecl>(&d)) {
+            if (first(d)) add(Declaration::Typedef, *t, typedef_model(*t));
+            return;
+        }
+        if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) {
+            if (!clang::isa<clang::CXXDeductionGuideDecl>(d) && !f->isDependentContext() && first(d)) add(Declaration::Function, *f, function_model(*f));
+            return;
+        }
+        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
+            if (clang::isa<clang::DecompositionDecl>(d)) {
+                if (first(d)) add(Declaration::Other, *v, unsupported("a structured binding"));
+            } else if (first(d)) {
+                add(Declaration::Variable, *v, variable_model(*v));
+            }
+            return;
+        }
+        if (clang::isa<clang::MSPropertyDecl>(d) && first(d)) add(Declaration::Other, *named, unsupported("a __declspec(property), which is a pair of functions"));
+        // The rest declares nothing of its own: fields and enumerators belong to their class, `using`, static_assert, `public:`...
+    }
+};
+
+} // namespace
+
+void read_declarations(Context& context, const Target& target, const std::function<unsigned()>& errors, Parsed& parsed) {
+    Reader(context, target, errors, parsed).all();
+}
+
+} // namespace linkrule

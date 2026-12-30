@@ -1,0 +1,79 @@
+// C and C++ headers in, the declarations of model.hpp out. Optional: it needs Clang's libraries (CMake: LINKRULE_HEADERS), and nothing
+// in the core knows of it. It only says what is declared. Sizes, places and names are questions for abi.hpp.
+#pragma once
+#include <string>
+#include <vector>
+
+#include "linkrule/model.hpp"
+#include "linkrule/result.hpp"
+#include "linkrule/target.hpp"
+
+namespace linkrule {
+
+struct HeaderRequest {
+    // Who compiled the library. The headers are read as for this system, compiler version and standard.
+    Target target;
+    bool c = false; // read them as C
+    // As behind #include: "SDL.h" or "vector" are searched for like <vector>. Included in this order, in one file.
+    std::vector<std::string> headers;
+    // C or C++ behind the headers. What a template makes is only there if something asks for it:
+    // "template class std::vector<int>;" or "typedef std::vector<int> Ints;".
+    std::string code;
+
+    // Nothing is taken from the computer this runs on: the folders of the C and C++ library have to be named, too.
+    std::vector<std::string> include_paths;        // -I
+    std::vector<std::string> cxx_library_paths;    // of the C++ standard library, if it has folders of its own
+    std::vector<std::string> system_include_paths; // of the C library and the system, for Microsoft's also its C++ library
+    std::vector<std::string> defines;              // "NAME" or "NAME=value"
+    std::vector<std::string> flags;                // anything else that clang++ understands, such as "-fpack-struct=1"
+    std::string clang_headers; // the folder with Clang's own `include` (stddef.h...). Empty: where it was when this was built
+};
+
+struct Declaration {
+    enum Kind {
+        Class, // also struct and union
+        Enumeration,
+        Typedef,
+        Function,
+        Variable,
+        Template, // itself nothing to link with, so always with a reason. What it was used for follows as declarations of their own
+        Other,    // always with a reason
+    };
+    // What the core understands, for the kind above. The others are null.
+    struct Model {
+        const linkrule::Record* record = nullptr; // `complete` is false if the headers do not define it
+        const linkrule::Enum* enumeration = nullptr;
+        const linkrule::Function* function = nullptr;
+        const linkrule::Variable* variable = nullptr;
+        QualType type; // Typedef: what it stands for. Class and Enumeration: the type itself
+    };
+    Kind kind;
+    std::string name; // as C++ writes it, with everything around it. Only to be read by people
+    std::string file;
+    unsigned line;
+    // Or why the model cannot say it. Then nothing that needs it by value has an answer, either.
+    // InvalidInput: Clang found a mistake in it. Unsupported: everything else.
+    Result<Model> model;
+};
+
+struct Message {
+    bool is_error; // or a warning
+    std::string text; // "file:line:column: what Clang says"
+};
+
+struct Headers {
+    std::vector<Declaration> declarations; // each once, in the order of the source, but what a template makes behind the template
+    // With errors the declarations are what Clang understood in spite of them: do not rely on them.
+    std::vector<Message> messages;
+    bool has_errors() const {
+        for (const Message& m : messages)
+            if (m.is_error) return true;
+        return false;
+    }
+};
+
+// `context` owns what the declarations point to and has to live as long. An error: nothing could be read at all, as for a target or
+// flag that Clang does not know, or flags that contradict the target (-funsigned-char).
+Result<Headers> read_headers(Context& context, const HeaderRequest& request);
+
+} // namespace linkrule
