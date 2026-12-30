@@ -639,12 +639,21 @@ python headers/check.py --self-test    # one planted mistake in the reader at a 
 LLVM's own archive for Windows (`clang+llvm-20.1.8-x86_64-pc-windows-msvc`) works; it needs `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` and a
 Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 
-- **Clang** gives size, alignment, places of fields and bases, traits and symbol names. The core is asked as this Clang for that, since
-  it is Clang that is compared with.
-- **cl and GCC themselves** are then asked about every complete class that a program can name, and every function it can take the address
-  of, with the core answering for that compiler. The numbers are read from the object file; nothing of a library is run. Where the target
-  is cl, only this part says something about cl.
-- **Nothing goes missing:** `check.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
+- **Clang** says what is declared: every type level by level, qualifiers, `noexcept`, conventions, access, deleted, virtual, pure, final, inline,
+  special members, bit widths, what a typedef stands for, what is under an enumeration, `thread_local`. And what follows from it: size,
+  alignment, places of fields and bases, traits, symbol names, the name of the type info, the size of a pointer to a member, and the
+  virtual tables entry by entry with their thunks. The walk through Clang's side (`check_clang.cpp`, `check_types.cpp`) is written a second time
+  and shares nothing with the reader. The core is asked as this Clang for that, since it is Clang that is compared with.
+- **cl and GCC themselves** are then asked, with the core answering for that compiler, about what a program can name: classes (with the types of their
+  fields), enumerations, typedefs, functions whose address it can take, and pointers to virtual functions, which hold the place in the
+  table (cl: the name of what they point to). In C as well. The numbers are read from the object file; nothing of a library is run. Where the
+  target is cl, only this part says something about cl.
+- **Row `odd`** (`headers/odd.py`): small headers with everything that once came out wrong. Each has to be right, or be declined for exactly the
+  reason that is written there. Row `surroundings`: with every variable set that Clang's libraries ask the environment for, and a header in the
+  current folder, nothing of that is read.
+- **Planted mistakes** (`--self-test`): each is made in everything the reader said about a small header with something of everything. The comparison
+  with Clang has to notice it; the real compilers are asked with the mistake, too, and the run says which part noticed.
+- **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
   reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
   fails, and so do a difference, a row that compared nothing, and a real compiler that refuses more than a fifth of the questions.
 - **Known to differ**, until the core is repaired. These are counted apart, and the compiler has to disagree about each:
@@ -653,7 +662,6 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
     never does, and cl does not where assigning calls a template.
   - Clang alone: a class with an anonymous union whose member has copy or move functions of its own is not trivially copyable, although
     its own are deleted. With a named union it is, and for the core with both.
-  - A union with an array that has no size, or size 0, for cl: it counts as one element there.
 - **DLLs:** `Declaration::dll_import` says what is reached through `__imp_`. A program that knows only the symbols and this bool is linked with a
   DLL made for it (the row `dll`): every address has to be the one the DLL gives, a function also works by its own symbol, and a variable must
   not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.
@@ -670,11 +678,24 @@ depends on others, in a function's pattern; template arguments that are alias te
 than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; `#pragma vtordisp`;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
-`_Atomic`, address spaces and other types the model lacks; `regparm`, `pass_object_size`; C functions without a prototype.
+`_Atomic`, vectors of `bool`, address spaces and other types the model lacks; `regparm`, `pass_object_size`; C functions without a prototype;
+Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
+(`pointers_to_members`, `__virtual_inheritance`), and the classes behind such a pragma; `noexcept` that depends on a parameter, in a function type
+inside of a signature; for Microsoft, a virtual function whose name the class first declares as a template, by `using` or as a nested
+class or enumeration: cl puts it into the table where that name is first, and `Record::methods` has no place for it.
+
+With a reason unless the target is Clang, because Clang understands it in another way than the compiler of the library: `#pragma pack` between the
+braces of a class; an alignment on a declaration in front of the class (cl forgets it); an alias template with an alignment (GCC keeps
+it); a virtual defaulted `<=>`, whose `operator==` GCC puts elsewhere; a template that is declared once as `class` and once as `struct`, as a template
+argument for cl.
 
 Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
 - `__declspec(novtable)`: constructors do not set the table.
 - `mutable`.
+- `__attribute__((visibility("hidden")))`: the function has the symbol, but the library does not export it.
+- An alignment on a variable itself (`alignas(64) extern int x;`): `Variable` has none.
+- Enumerators and their values: `Enum` has what is under it, not what is in it.
+- The initial value of a constant.
 
 ### What the model can say and Clang does not show
 

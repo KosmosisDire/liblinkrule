@@ -1136,6 +1136,9 @@ private:
             plain.scope = inside(*f);
             reject("a thread wrapper of a variable in a function", of(kind, &plain));
             plain.scope = nullptr;
+            plain.no_thread_wrapper = true;
+            reject("a thread wrapper of a __thread variable", of(kind, &plain));
+            plain.no_thread_wrapper = false;
         }
     }
 
