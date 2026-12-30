@@ -760,12 +760,11 @@ private:
             const bool is_static = chance(25);
             FunctionType type = function_type(2, !is_static);
             type.conv = CallConv::Default;
-            type.this_quals &= ~unsigned(QualRestrict);
+            const bool restricted = !is_static && chance(15);
+            type.this_quals = (type.this_quals & ~unsigned(QualRestrict)) | (restricted ? unsigned(QualRestrict) : 0u);
             Function* f = method(r, is_static ? FunctionKind::StaticMethod : FunctionKind::Method, type);
             f->access = access();
             f->abi_tags = some_tags();
-            const bool restricted = !is_static && chance(15);
-            if (restricted) const_cast<FunctionType*>(f->type)->this_quals |= QualRestrict;
             if (!(restricted && msvc_) && chance(25)) make_template(f, !is_static); // the library declines a template of one for cl
             else f->is_virtual = !is_static && can_be_virtual && chance(25);
             if (f->type->conv != CallConv::Default) continue;
