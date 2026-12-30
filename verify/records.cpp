@@ -446,7 +446,6 @@ Program check_records(const Request& request) {
     std::string definitions;
     std::vector<std::string> runs;
     for (const Enum* e : generator.enums()) definitions += define(*e);
-    const char* const kTwice = "C++ cannot name a base that is there twice";
     unsigned index = 0;
     FunctionType method;
     method.result = context.scalar(TypeKind::Void);

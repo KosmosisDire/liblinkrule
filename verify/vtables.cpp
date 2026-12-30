@@ -25,6 +25,12 @@ bool can_be_built(const Abi& abi, const Record& r) {
     return t && t->dynamic && t->default_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
 }
 
+const char* why_no_object(const Abi& abi, const Record& r) {
+    const Result<RecordTraits> t = record_traits(abi, r);
+    if (t && t->abstract) return "an abstract class has no object of its own";
+    return can_be_built(abi, r) ? nullptr : "no object can be made of this class";
+}
+
 namespace {
 void generate(Generator& generator, const Request& request) {
     generator.every_small_table();
@@ -41,12 +47,22 @@ public:
 
     // Of a class that is `asked` for the compiler has to have every table that an object of it needs.
     void add(const Record& r, bool abstract, bool asked) {
+        Asking asking(program_, "the tables of " + r.name);
         const Result<VirtualTables> tables = virtual_tables(abi_, r);
-        if (!tables) {
-            if (tables.error().code != Errc::Unsupported) add_word(r.name, 0, "<" + tables.error().message + ">");
-            return;
-        }
+        if (!tables) return asking.declined(tables.error());
+        const size_t before = program_.tables.size();
         counts_ = asked;
+        add(r, *tables, abstract, asked);
+        asking.compare("", static_cast<unsigned>(program_.tables.size() - before));
+    }
+
+private:
+    const Abi& abi_;
+    Program& program_;
+    bool counts_ = true;
+
+    void add(const Record& r, const VirtualTables& answer, bool abstract, bool asked) {
+        const VirtualTables* const tables = &answer;
         for (const VbTable& t : tables->vbtables)
             if (!asked || abstract) unused(t.symbol); // only a whole object uses these
         for (const Vtable& t : tables->vtables)
@@ -72,12 +88,6 @@ public:
         }
         if (!asked || abstract) unused(vtt);
     }
-
-private:
-    const Abi& abi_;
-    Program& program_;
-    bool counts_ = true;
-
     static std::string name(const Result<std::string>& n) { return n ? *n : "<" + n.error().message + ">"; }
     void add_word(const std::string& table, int64_t offset, const std::string& value) {
         std::string line = table + "\t" + std::to_string(offset) + "\t" + value;
@@ -96,7 +106,7 @@ private:
                 // A bug of Clang: behind a pure or deleted function whose thunk it leaves out, it forgets the other thunks.
                 stopped |= abi_.facts.cxx_abi == CxxAbi::Microsoft && abi_.target.compiler == Compiler::Clang &&
                            (e.kind == VtableEntry::Pure || e.kind == VtableEntry::Deleted);
-                if (stopped && e.symbol.function) value = "?";
+                if (stopped && e.symbol.function) value = "unknown:Clang forgets the thunks behind a pure or deleted function";
                 add_word(table, static_cast<int64_t>(t.address_point) + e.offset, value);
             }
         }
@@ -118,6 +128,7 @@ Program check_tables(const Request& request) {
     for (const Record* r : generator.records()) {
         program.source += define(*r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
+        if (!traits) Asking(program, r->name).declined(traits.error());
         if (!traits || !traits->dynamic) continue;
         const bool kept = r->bases.empty() && r->dtor == Special::Deleted && has_virtual_dtor(*r);
         const bool asked = (kept || can_be_built(request.real, *r)) && request.asks(question++);
@@ -316,7 +327,6 @@ static void lr_crashed(int) {
     _Exit(1);
 }
 static void lr_wrong(const char* how, const LrLog& wanted, const LrLog& got, const void* object) {
-    ++lr_failures;
     const LrEvent none = {0, object};
     int i = 0;
     while (i < wanted.count && i < got.count && i < 999 && wanted.events[i].who == got.events[i].who && wanted.events[i].self == got.events[i].self) ++i;
@@ -338,10 +348,9 @@ static void lr_in_constructor(int who, const void* self) {
         if (b.who != who || lr_place + b.offset != self) continue;
         const void* pointer;
         memcpy(&pointer, lr_place + b.vptr, sizeof pointer);
-        lr_seen[i] = 1;
-        if (pointer == lr_watched->vtt[b.entry]) continue;
-        ++lr_failures;
-        printf("MISMATCH %s: entry %d of the VTT is not the pointer at %lld in the constructor of the base at %lld\n", lr_watched->name, b.entry, b.vptr, b.offset);
+        const bool same = pointer == lr_watched->vtt[b.entry];
+        lr_seen[i] = same ? 1 : 2;
+        if (!same) printf("MISMATCH %s: entry %d of the VTT is not the pointer at %lld in the constructor of the base at %lld\n", lr_watched->name, b.entry, b.vptr, b.offset);
     }
 }
 LR_NOINLINE static void lr_make(const LrObject& o) {
@@ -360,7 +369,6 @@ template <class T> LR_NOINLINE T* lr_some(T* p) {
     if (!count) memcpy(at, &one, 4);
     return p;
 }
-static int lr_miscompiled;
 // cl can call the slot of another result (docs/verification.md). Only believed where the function itself is what was called:
 // what it returns needs no conversion then, the library's call gives that and C++'s own does not.
 static bool lr_is_lost(const LrCall& call, void* result, void* got) {
@@ -424,17 +432,18 @@ static void lr_check(const LrObject& o) {
     lr_watched = o.vtt ? &o : nullptr;
     lr_make(o);
     lr_watched = nullptr;
+    if (!o.vtt && o.builts) lr_leave("uncompared", "an optimized program may do without the VTT", o.builts);
     for (int i = 0; o.vtt && i < o.builts; ++i)
-        if (!lr_seen[i]) ++lr_failures, printf("MISMATCH %s: the base at %lld is never built\n", o.name, lr_builts[o.built + i].offset);
+        if (!lr_look(lr_seen[i] == 1) && !lr_seen[i]) printf("MISMATCH %s: the base at %lld is never built\n", o.name, lr_builts[o.built + i].offset);
     for (int i = o.part; i < o.part + o.parts; ++i) {
         const long long at = static_cast<unsigned char*>(lr_parts[i].to(lr_place)) - lr_place;
-        if (at != lr_parts[i].offset) ++lr_failures, printf("MISMATCH %s: %s is at %lld, the library says %lld\n", o.name, lr_parts[i].what, at, lr_parts[i].offset);
+        if (!lr_look(at == lr_parts[i].offset)) printf("MISMATCH %s: %s is at %lld, the library says %lld\n", o.name, lr_parts[i].what, at, lr_parts[i].offset);
     }
     for (int i = 0; i < o.vtordisps; ++i) {
         const long long at = lr_vtordisps[o.vtordisp + i];
         int value = 1;
         if (at >= 0 && at + 4 <= static_cast<long long>(o.size)) memcpy(&value, lr_place + at, 4);
-        if (value) ++lr_failures, printf("MISMATCH %s: no vtordisp at %lld\n", o.name, lr_vtordisps[o.vtordisp + i]);
+        if (!lr_look(!value)) printf("MISMATCH %s: no vtordisp at %lld\n", o.name, lr_vtordisps[o.vtordisp + i]);
     }
     for (int b = o.base; b < o.base + o.bases; ++b) {
         const LrBase& base = lr_bases[b];
@@ -454,16 +463,18 @@ static void lr_check(const LrObject& o) {
             lr_make(o);
             lr_log.count = 0;
             void* const got = lr_call_as_said(call, q);
-            if (!lr_same(wanted, lr_log)) lr_wrong("as the library says", wanted, lr_log, lr_place);
-            else if (!destructor && result != got && lr_is_lost(call, result, got)) ++lr_miscompiled;
-            else if (!destructor && call.native && result != got && result) ++lr_failures, printf("MISMATCH %s, %s: another result\n", o.name, call.what);
+            const bool called = lr_same(wanted, lr_log), other = !destructor && call.native && result != got && result;
+            if (called && other && lr_is_lost(call, result, got)) lr_leave("miscompiled", "cl calls the slot of another result", 1);
+            else if (lr_look(called && !other)) {}
+            else if (!called) lr_wrong("as the library says", wanted, lr_log, lr_place);
+            else printf("MISMATCH %s, %s: another result\n", o.name, call.what);
 
             lr_step_now = "through the library's tables";
             lr_make(o);
             lr_put_tables(o);
             void* const through = base.to(lr_place);
             if (through != q) {
-                ++lr_failures;
+                lr_look(false);
                 printf("MISMATCH %s, %s: the base is elsewhere with the library's tables\n", o.name, call.what);
                 continue;
             }
@@ -473,9 +484,11 @@ static void lr_check(const LrObject& o) {
             }
             lr_log.count = lr_entered = 0;
             void* const last = call.native(q);
-            if (lr_entered != 1) ++lr_failures, printf("MISMATCH %s, %s: did not go through the library's tables\n", o.name, call.what);
-            else if (!lr_same(wanted, lr_log)) lr_wrong("through the library's tables", wanted, lr_log, lr_place);
-            else if (!destructor && result != last) ++lr_failures, printf("MISMATCH %s, %s: another result through the library's tables\n", o.name, call.what);
+            const bool through_them = lr_same(wanted, lr_log), another = !destructor && result != last;
+            if (lr_look(lr_entered == 1 && through_them && !another)) continue;
+            if (lr_entered != 1) printf("MISMATCH %s, %s: did not go through the library's tables\n", o.name, call.what);
+            else if (!through_them) lr_wrong("through the library's tables", wanted, lr_log, lr_place);
+            else printf("MISMATCH %s, %s: another result through the library's tables\n", o.name, call.what);
         }
     }
 }
@@ -512,12 +525,10 @@ public:
     }
 
     void add(const Record& r) {
+        Asking asking(program_, "an object of " + r.name);
         const Result<VirtualTables> tables = virtual_tables(abi_, r);
         const Result<RecordLayout> layout = record_layout(real_, r);
-        if (!tables || !layout) {
-            ++program_.unsupported;
-            return;
-        }
+        if (!tables || !layout) return asking.declined(tables ? layout.error() : tables.error());
         const int64_t pointer = abi_.facts.pointer_size;
         std::string words, rows, vtordisps;
         int slots = 0, word = words_, count = 0;
@@ -534,7 +545,8 @@ public:
             word += static_cast<int>(t.entries.size());
             ++count;
         }
-        if (slots > kSlots || word - words_ > kWords || layout->size > kSize) return; // a table larger than the program's
+        if (slots > kSlots || word - words_ > kWords || layout->size > kSize)
+            return program_.is_wrong(r.name + ", or the program is too small for its tables: raise kSlots, kWords or kSize");
         const Subobjects all(r); // its order, and not that of the map: a seed always gives the same program
         const std::map<const Record*, unsigned> times = all.copies();
         const std::string& n = r.name;
@@ -543,21 +555,31 @@ public:
         for (const Subobjects::Node& node : all.nodes) {
             const Record& base = *node.record;
             const Result<RecordTraits> traits = record_traits(real_, base);
-            if (times.at(&base) != 1 || !traits || !traits->dynamic) continue;
+            if (!traits) return asking.declined(traits.error());
+            if (!traits->dynamic) continue;
+            if (times.at(&base) != 1) {
+                asking.skipped(kTwice);
+                continue;
+            }
             const int c = class_of(base);
-            if (c < 0) continue;
+            if (c < 0) {
+                asking.skipped("a base without a virtual function that can be called");
+                continue;
+            }
             ++found;
+            asking.compare("", 2 * counts_[c]);
             program_.cases += 2 * counts_[c];
             bases += "    {" + std::to_string(c) + ", " + conversion(r, base) + "},\n";
         }
-        if (!found) return;
+        if (!found) return asking.skipped("no function to call through the tables");
         for (const VtorDisp& v : tables->vtordisps) vtordisps += std::to_string(v.offset) + ", ";
         code_ += "static void lr_make_" + n + "(void* p) { new (LrPlace{p}) " + n + "; }\n";
         const Result<VirtualCall> destructor = virtual_call(abi_, r, nullptr, StructorVariant::Complete);
-        const std::string parts = parts_of(r, *tables, times), builts = builts_of(*tables);
+        const std::string parts = parts_of(r, *tables, times, asking), builts = builts_of(*tables, asking);
         const int part_count = static_cast<int>(std::count(parts.begin(), parts.end(), '\n')), built_count = static_cast<int>(std::count(builts.begin(), builts.end(), '\n'));
         std::string vtt = "nullptr";
-        if (built_count && built_count <= kBuilts) {
+        if (built_count > kBuilts) program_.is_wrong(r.name + ", or the program is too small for its VTT: raise kBuilts");
+        if (built_count) {
             SpecialSymbol s;
             s.kind = SpecialKind::Vtt;
             s.record = &r;
@@ -566,11 +588,12 @@ public:
             vtt = "LR_VTT_OF(lr_vtt_" + n + ")";
         }
         program_.cases += static_cast<unsigned>(part_count + built_count);
+        asking.compare("", static_cast<unsigned>(part_count + built_count) + static_cast<unsigned>(tables->vtordisps.size()));
         objects_ += "    {\"" + n + "\", " + std::to_string(layout->size) + ", lr_make_" + n + ", " + std::to_string(bases_) + ", " + std::to_string(found) +
                     ", " + std::to_string(tables_) + ", " + std::to_string(count) + ", " + std::to_string(destructor ? destructor->this_in_class : 0) + ", " +
                     std::to_string(vtordisps_) + ", " + std::to_string(tables->vtordisps.size()) + ", " + std::to_string(parts_) + ", " + std::to_string(part_count) + ", " +
                     std::to_string(builts_) + ", " + std::to_string(built_count) + ", " + vtt + "},\n";
-        ++objects_count_;
+        runs_.push_back("    lr_check(lr_objects[" + std::to_string(runs_.size()) + "]);\n");
         parts_text_ += parts;
         builts_text_ += builts;
         parts_ += part_count;
@@ -596,7 +619,7 @@ public:
         return text.replace(at, empty.size(), "    " + r.name + "() { lr_in_constructor(" + std::to_string(id) + ", this); }\n");
     }
 
-    std::string finish(const std::string& classes) const {
+    std::string finish(const Request& request, const std::string& classes) const {
         const auto table = [](const std::string& type, const std::string& name, const std::string& rows, const std::string& last) {
             return "const " + type + " " + name + "[] = {\n" + rows + "    " + last + "};\n";
         };
@@ -608,9 +631,7 @@ public:
                table("LrWord", "lr_words", words_text_, "{}") + table("LrTable", "lr_tables", tables_text_, "{}") +
                table("long long", "lr_vtordisps", vtordisps_text_, "0") + table("LrFunction", "lr_functions", functions_, "{}") +
                table("LrPart", "lr_parts", parts_text_, "{}") + table("LrBuilt", "lr_builts", builts_text_, "{}") +
-               "static " + table("LrObject", "lr_objects", objects_, "{}") +
-               "int main() {\n    signal(SIGSEGV, lr_crashed);\n    signal(SIGILL, lr_crashed);\n    for (int i = 0; i < " + std::to_string(objects_count_) +
-               "; ++i) lr_check(lr_objects[i]);\n    if (lr_miscompiled) printf(\"{\\\"miscompiled\\\":%d}\\n\", lr_miscompiled);\n    return lr_failures != 0;\n}\n";
+               "static " + table("LrObject", "lr_objects", objects_, "{}") + run_all(request, runs_, "    signal(SIGSEGV, lr_crashed);\n    signal(SIGILL, lr_crashed);\n");
     }
 
 private:
@@ -622,8 +643,9 @@ private:
     std::set<std::string> conversions_;
     std::map<const Record*, int> known_; // in lr_classes; -1 for one with nothing to call
     std::vector<unsigned> counts_;
+    std::vector<std::string> runs_; // one for each object
     std::map<std::string, int> ways_;
-    int steps_ = 0, calls_ = 0, bases_ = 0, words_ = 0, tables_ = 0, vtordisps_ = 0, objects_count_ = 0, parts_ = 0, builts_ = 0;
+    int steps_ = 0, calls_ = 0, bases_ = 0, words_ = 0, tables_ = 0, vtordisps_ = 0, parts_ = 0, builts_ = 0;
     std::string value_, code_, functions_, steps_text_, calls_text_, classes_text_, bases_text_, words_text_, tables_text_, vtordisps_text_, objects_, parts_text_, builts_text_;
 
     std::string conversion(const Record& r, const Record& base) {
@@ -632,10 +654,11 @@ private:
         return name;
     }
     // Every base that the tables name, with its place as they give it. C++ cannot reach one that is there several times.
-    std::string parts_of(const Record& r, const VirtualTables& tables, const std::map<const Record*, unsigned>& times) {
+    std::string parts_of(const Record& r, const VirtualTables& tables, const std::map<const Record*, unsigned>& times, Asking& asking) {
         std::string rows;
         const auto part = [&](const char* what, const Record* base, int64_t offset) {
-            if (base != &r && times.at(base) == 1)
+            if (base != &r && times.at(base) != 1) asking.skipped(kTwice);
+            else if (base != &r)
                 rows += "    {\"" + std::string(what) + " " + base->name + "\", " + std::to_string(offset) + ", " + conversion(r, *base) + "},\n";
         };
         for (const Vtable& t : tables.vtables)
@@ -650,11 +673,12 @@ private:
         return rows;
     }
     // Which entries of the VTT a constructor finds in the object: the first of its own part, and one for each pointer.
-    std::string builts_of(const VirtualTables& tables) {
+    std::string builts_of(const VirtualTables& tables, Asking& asking) {
         std::string rows;
         const auto built = [&](const Record* base, uint64_t offset, uint64_t vptr, size_t entry) {
             const auto id = constructors_.find(base);
-            if (id != constructors_.end())
+            if (id == constructors_.end()) asking.skipped("nobody can look into a constructor that the compiler writes");
+            else
                 rows += "    {" + std::to_string(id->second) + ", " + std::to_string(offset) + ", " + std::to_string(vptr) + ", " + std::to_string(entry) + "},\n";
         };
         for (const SubVtt& s : tables.sub_vtts) built(s.base, s.offset, s.offset, s.first);
@@ -689,11 +713,7 @@ private:
 
     void add_call(const Record& r, const Record& from, const Function* f, StructorVariant variant) {
         const Result<VirtualCall> call = virtual_call(abi_, r, f, variant);
-        if (!call) {
-            if (call.error().code == Errc::Unsupported) ++program_.unsupported;
-            else program_.wrong = "a call of a function of " + r.name + ": " + call.error().message;
-            return;
-        }
+        if (!call) return Asking(program_, "a call of a function of " + r.name).declined(call.error());
         const bool destructor = !f || f->kind == FunctionKind::Destructor, returns = f && f->type->result.type->kind == TypeKind::Pointer;
         const bool takes = !destructor && !f->type->params.empty();
         const std::string self = "((" + from.name + "*)(" + r.name + "*)p)", number = std::to_string(calls_++);
@@ -710,8 +730,8 @@ private:
 
     void add_deletes(const Record& r, const Record& from, const Function* f) {
         add_call(r, from, f, StructorVariant::Deleting);
-        // Only cl calls a virtual function for delete[].
-        if (virtual_call(abi_, r, f, StructorVariant::VectorDeleting)) add_call(r, from, f, StructorVariant::VectorDeleting);
+        // Only cl calls a virtual function for delete[]. Not asked from `abi_`: a wrong fact there would only leave this out.
+        if (real_.facts.cxx_abi == CxxAbi::Microsoft && !real_.facts.tables_have_scalar_destructors) add_call(r, from, f, StructorVariant::VectorDeleting);
     }
 
     // Every call of a virtual function of the class and its bases, from a pointer to the class.
@@ -763,11 +783,22 @@ Program check_vtables(const Request& request) {
         for (const Function* f : r->methods) deleted |= f->is_deleted;
         for (const Base& b : r->bases) deleted |= deletes.count(b.record) != 0;
         if (deleted) deletes.insert(r);
-        if (deleted && request.real.facts.cxx_abi == CxxAbi::Microsoft && request.real.target.compiler == Compiler::Clang) continue;
-        if (!can_be_built(request.real, *r) || record_traits(request.real, *r)->abstract || !request.asks(question++)) continue;
+        const Result<RecordTraits> traits = record_traits(request.real, *r);
+        if (traits && !traits->dynamic) continue; // has no tables
+        const char* const why = deleted && request.real.facts.cxx_abi == CxxAbi::Microsoft && request.real.target.compiler == Compiler::Clang
+                                    ? "Clang makes broken tables for Windows for a class with a deleted function"
+                                    : why_no_object(request.real, *r);
+        if (why || !traits) { // once for all parts
+            if (request.part) continue;
+            Asking asking(program, r->name);
+            if (why) asking.skipped(why);
+            else asking.declined(traits.error());
+            continue;
+        }
+        if (!request.asks(question++)) continue;
         calls.add(*r);
     }
-    program.source = calls.finish(classes);
+    program.source = calls.finish(request, classes);
     return program;
 }
 

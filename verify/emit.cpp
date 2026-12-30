@@ -417,11 +417,11 @@ static int lr_finish() {
 )";
 }
 
-std::string run_all(const Request& request, const std::vector<std::string>& runs) {
+std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first) {
     const size_t step = request.mistake == "half_dropped" ? 2 : 1;
     std::string text;
     for (size_t i = 0; i < runs.size() && request.mistake != "nothing_compared"; i += step) text += runs[i];
-    return "static void lr_run() {\n" + text + "}\nint main() {\n    lr_run();\n    return lr_finish();\n}\n";
+    return "static void lr_run() {\n" + text + "}\nint main() {\n" + first + "    lr_run();\n    return lr_finish();\n}\n";
 }
 
 std::string declaration_prelude() {

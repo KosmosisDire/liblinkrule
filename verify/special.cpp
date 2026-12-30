@@ -53,6 +53,7 @@ public:
         const std::set<std::string> once(program_.symbols.begin(), program_.symbols.end());
         program_.symbols.assign(once.begin(), once.end());
         program_.cases = static_cast<unsigned>(once.size());
+        program_.planned = once.size();
         return program_;
     }
 
@@ -94,13 +95,19 @@ private:
     void must(const Result<std::string>& name) {
         program_.symbols.push_back(name ? *name : "<" + name.error().message + ">");
     }
-    void may(const Result<std::string>& name) {
-        if (name) program_.allowed.push_back(*name);
+    void may(const std::string& what, const Result<std::string>& name) {
+        Asking asking(program_, what);
+        if (!name) return asking.declined(name.error());
+        program_.allowed[what].push_back(*name);
+        asking.shared();
     }
     // Ordinary functions belong to the names check. Not all variants of them are always made.
     void may(const Function& f) {
-        for (StructorVariant v : {StructorVariant::Complete, StructorVariant::Base, StructorVariant::Deleting, StructorVariant::VectorDeleting})
-            may(symbol_name(abi_, f, v));
+        const bool constructor = f.kind == FunctionKind::Constructor, destructor = f.kind == FunctionKind::Destructor;
+        may(constructor ? "a constructor" : destructor ? "a destructor" : "a function", symbol_name(abi_, f, StructorVariant::Complete));
+        if (constructor || destructor) may("a constructor or destructor of a base", symbol_name(abi_, f, StructorVariant::Base));
+        if (destructor) may("a deleting destructor", symbol_name(abi_, f, StructorVariant::Deleting));
+        if (destructor && !itanium_) may("a destructor for delete[]", symbol_name(abi_, f, StructorVariant::VectorDeleting));
     }
     Result<std::string> name(const SpecialSymbol& s) const { return symbol_name(abi_, s); }
 
@@ -207,7 +214,7 @@ private:
             for (const Vtable& t : c.tables) table(t);
         const Result<std::string> vtt = name(of(SpecialKind::Vtt, r));
         if (tables->vtt.empty()) return;
-        if (internal) may(vtt); // GCC leaves out those that nothing uses
+        if (internal) may("a VTT that nothing uses", vtt); // GCC leaves out those that nothing uses
         else must(vtt);
     }
     void table(const Vtable& t) {
@@ -221,12 +228,12 @@ private:
             SpecialSymbol s = e.symbol;
             if (!itanium_ && (s.offset || s.vtordisp_offset)) {
                 s.adjusted_result = QualType();
-                may(name(s));
+                may("a thunk that adjusts only `this`", name(s));
                 s = e.symbol;
             }
             s.offset = s.vcall_offset = s.vtordisp_offset = 0;
             s.vbptr_offset = -1;
-            may(name(s));
+            may("a thunk that adjusts only the result", name(s));
         }
     }
     // Its own objects. Those of the types it refers to may be there as well.
@@ -235,7 +242,7 @@ private:
         if (!info) return must(info.error());
         for (const TypeInfoObject& o : info->objects) {
             if (written && o.linking != Linking::Runtime) must(name(o.symbol));
-            else may(name(o.symbol));
+            else may("type info that nothing here needs, or that the C++ runtime has", name(o.symbol));
             for (const TypeInfoField& f : o.fields)
                 if (f.form == TypeInfoField::Address && f.symbol.kind == SpecialKind::TypeInfo) objects_of(f.symbol.type, false);
         }
@@ -376,7 +383,7 @@ private:
         v->extern_c = extern_c;
         const Result<std::string> symbol = symbol_name(abi_, *v);
         if (is_thread_local && emulates_thread_locals()) program_.refuse("a thread_local variable that may be emulated", symbol);
-        else may(symbol);
+        else may("a variable", symbol);
         return v;
     }
     // In braces: after `extern "C" inline int v = 1;` cl 19.52 takes later templates for a part of the linkage specification.
@@ -502,7 +509,7 @@ private:
                 const Result<std::string> wrapper = name(of(SpecialKind::ThreadWrapper, t)), init = name(of(SpecialKind::ThreadInit, t));
                 if (itanium_) {
                     must(wrapper);
-                    if (p.internal) may(init);
+                    if (p.internal) may("the initialization of a thread_local variable that only this file has", init);
                     else must(init);
                 } else program_.refuse("a thread wrapper", wrapper);
             }
@@ -697,7 +704,7 @@ private:
                     continue;
                 }
                 must(guard);
-                may(symbol_name(abi_, *kept));
+                may("a variable", symbol_name(abi_, *kept));
                 may(*f);
                 may(*thunk.function);
                 may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", plain_type()));
@@ -726,7 +733,7 @@ private:
             v->scope = inside(f);
             v->type = scalar(TypeKind::Int);
             v->is_thread_local = true;
-            if (!emulates_thread_locals()) may(symbol_name(abi_, *v));
+            if (!emulates_thread_locals()) may("a variable", symbol_name(abi_, *v));
         };
         // Variables that need no guard, or have another kind, between those that do.
         const auto numbered = [&](const Function& f, bool in_every_file) {

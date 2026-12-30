@@ -51,7 +51,8 @@ struct Program {
     // `other_symbols`: what the compiler adds and no rule here describes yet.
     std::vector<std::string> symbols;
     std::vector<std::string> other_symbols;
-    std::vector<std::string> allowed; // the library's names of what some compilers define here and others do not
+    // The library's names of what some compilers define here and others do not, by what it is: run.py says which of these no compiler writes.
+    std::map<std::string, std::vector<std::string>> allowed;
 
     // A check of tables in the assembly: "symbol offset value" for each entry, where the value is a number or another
     // symbol with or without "+offset". Those of `unused_tables` may be missing: this compiler sees that nothing needs them.
@@ -100,10 +101,12 @@ public:
         if (error.code == linkrule::Errc::Unsupported) program_.decline(error.message);
         else program_.is_wrong(what_ + ": " + error.message);
     }
-    void skipped(const std::string& reason) {
+    void skipped(const std::string& reason, unsigned times = 1) {
         ended_ = true;
-        ++program_.skipped[reason];
+        if (times) program_.skipped[reason] += times;
     }
+    // Its comparisons are those of something that others ask for, too, and were counted there.
+    void shared() { ended_ = true; }
     // The compiler is known to emit broken code for so many comparisons.
     void miscompiled(const std::string& reason, unsigned comparisons = 1) {
         compare("", comparisons);
@@ -146,11 +149,16 @@ std::string define(const linkrule::Enum& enumeration);
 std::string prelude();
 std::string declaration_prelude();
 // The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
-std::string run_all(const Request& request, const std::vector<std::string>& runs);
+// `first` comes before them.
+std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first = "");
 // Enough of std::type_info for a typeid in a program that has no headers.
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
+// Why a program cannot make an object of just this class, or null.
+const char* why_no_object(const linkrule::Abi& abi, const linkrule::Record& record);
+// Why a check skips a base.
+const char* const kTwice = "C++ cannot name a base that is there twice";
 
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
 void add_stubs(const linkrule::Abi& abi, Program& program);

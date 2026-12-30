@@ -168,6 +168,18 @@ std::string json_list(const std::vector<std::string>& items) {
     for (const std::string& item : items) s += (s.empty() ? "\"" : ", \"") + item + "\"";
     return "[" + s + "]";
 }
+std::string json_lists(const std::map<std::string, std::vector<std::string>>& lists) {
+    std::string s;
+    for (const auto& one : lists) s += (s.empty() ? "\"" : ", \"") + one.first + "\": " + json_list(one.second);
+    return "{" + s + "}";
+}
+// A mistake of the judge: it loses these, though they are planned.
+void lose(std::vector<std::string>& items, const std::string& mistake) {
+    if (mistake == "nothing_compared") items.clear();
+    size_t kept = 0;
+    for (size_t i = 0; mistake == "half_dropped" && i < items.size(); i += 2) items[kept++] = items[i];
+    if (mistake == "half_dropped") items.resize(kept);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -209,7 +221,7 @@ int main(int argc, char** argv) {
     const Abi real = *abi;
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     const std::set<std::string> mistakes = {"last_result_piece", "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
-                                            "objects_never_made"};
+                                            "objects_never_made", "templates_dropped", "allowed_misnamed"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
@@ -217,7 +229,13 @@ int main(int argc, char** argv) {
                                static_cast<unsigned>(std::atoi(options["--part"].c_str())),
                                static_cast<unsigned>(std::atoi(options["--parts"].c_str())), mistake};
     if (request.part >= request.parts) return fail("--part must be below --parts");
-    const verify::Program program = checks.at(argv[1])(request);
+    verify::Program program = checks.at(argv[1])(request);
+    const bool of_object = !program.symbols.empty(), of_tables = !program.tables.empty();
+    lose(program.symbols, mistake);
+    lose(program.tables, mistake);
+    if (mistake == "allowed_misnamed")
+        for (auto& names : program.allowed)
+            for (std::string& name : names.second) name += "_not";
     verify::Request honest = request;
     honest.abi = real;
     honest.mistake.clear();
@@ -248,12 +266,12 @@ int main(int argc, char** argv) {
     if (program.planned)
         std::printf(",\"planned\":%llu,\"uncompared\":%llu", static_cast<unsigned long long>(program.planned),
                     static_cast<unsigned long long>(program.uncompared));
-    if (!program.symbols.empty())
+    if (of_object)
         std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json_list(program.symbols).c_str(),
-                    json_list(program.other_symbols).c_str(), json_list(program.allowed).c_str());
-    if (!program.tables.empty())
+                    json_list(program.other_symbols).c_str(), json_lists(program.allowed).c_str());
+    if (of_tables)
         std::printf(",\"tables\":%s,\"unused_tables\":%s,\"allowed\":%s", json_list(program.tables).c_str(),
-                    json_list(program.unused_tables).c_str(), json_list(program.allowed).c_str());
+                    json_list(program.unused_tables).c_str(), json_lists(program.allowed).c_str());
     std::printf("}\n");
     return 0;
 }

@@ -64,8 +64,8 @@ NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 # pieces swapped, and half of every integer of 8 bytes left out.
 MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integers"]
 # Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first two; the others belong to one.
-LOSSES = ["nothing_compared", "half_dropped", "objects_never_made"]
-UNCOUNTED = ["calls", "llvm", "names", "vtables", "tables", "typeinfo", "casts", "special"]  # until their programs count, too
+LOSSES = ["nothing_compared", "half_dropped", "objects_never_made", "templates_dropped", "allowed_misnamed"]
+UNCOUNTED = ["calls", "llvm"]  # until their programs count, too
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -140,6 +140,7 @@ CHECKS = {
         **dict.fromkeys(["overlapping_fields_take_room", "overlapping_fields_see_inside"], NOT_OLD_CL + ".*" + MSVC),
     }},
     "names": {"object": True, "facts": {
+        "templates_dropped": "", "allowed_misnamed": MICROSOFT,
         **dict.fromkeys(["underscore_prefix", "noexcept_in_names"], ""),
         **dict.fromkeys(["restrict_tells_params", "array_quals_in_variables", "c_scopes_are_plain",
                          "static_members_start_over", "deduced_results", "null_data_member_by_class",
@@ -183,6 +184,7 @@ CHECKS = {
         "type_info_marks_shared": "^aarch64-macos",  # Linux on arm64 ignores the bit in an address
     }},
     "special": {"object": True, "facts": {
+        "allowed_misnamed": "",
         "underscore_prefix": "", "thread_locals_emulated": "",
         **dict.fromkeys(["compiler_names_counted", "guards_follow_linkage", "covariant_thunks_are_public", "type_info_keeps_array_quals"], MICROSOFT),
         "temporaries_counted_by_file": "",
@@ -195,20 +197,7 @@ CHECKS = {
 # among the cases made with --count 0 --seed 1.
 # TODO: becomes part of LIMITS, check by check.
 DECLINED = {
-    "special": [],
     "llvm": [],
-    # Classes whose layout is declined, and results that the names of thunks are not known for.
-    "vtables": [("", "", 0.01)],
-    "tables": [("", "", 0.01)],
-    # Incomplete template specializations with GCC, classes in templates, and classes whose tables are declined.
-    "typeinfo": [("", GCC, 0.006), ("", "", 0.005)],
-    "casts": [("", "", 0.005)],
-    # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
-    # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
-    # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
-    # 11890 with GCC 13 for Windows); the limit was 0.0075 until _Float16 joined the random types, which drew more of the first.
-    "names": [("", " gcc [56][.]", 0.25), ("", GCC, 0.0082),
-              ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
     "calls": [
         ("a base with only unnamed bit-fields, by Apple's Clang", "-macos appleclang ", 8),
         ("passing _Float16 is not confirmed by a compiler yet", "", 1),
@@ -266,6 +255,12 @@ DECLINED = {
 LIMITS = {
     "scalars": [],
     "records": [],
+    "vtables": [],
+    "tables": [],
+    "typeinfo": [],
+    "casts": [],
+    "names": [],
+    "special": [],
 }
 # What Clang calls the targets here.
 TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu": "x86_64-w64-mingw32",
@@ -275,8 +270,6 @@ TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu"
            "aarch64-windows-msvc": "aarch64-pc-windows-msvc", "x86_64-android": "x86_64-linux-android24",
            "aarch64-android": "aarch64-linux-android24", "aarch64-ios": "arm64-apple-ios15"}
 OLDEST_LLVM = 15  # pointers without a type
-# What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
-MISCOMPILED = {"casts": 0.0003}
 # Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),
@@ -619,15 +612,23 @@ def find_nm():
 NM = find_nm()
 
 
-def judge_object(obj, symbols, others, allowed=()):
+def tell_written(allowed, found):
+    """The names in `allowed`, and changes it to how many of each kind the compiler has written."""
+    names = set(itertools.chain(*allowed.values()))
+    for what in allowed:
+        allowed[what] = sum(name in found for name in set(allowed[what]))
+    return names
+
+
+def judge_object(obj, symbols, others, allowed):
     """What is wrong with the symbols an object file defines, as lines; none when they are exactly `symbols`, with or without
-    those in `allowed`."""
+    those in `allowed`, which has lists of names by what they are. And how many of `symbols` are there."""
     if not NM:
-        return ["cannot read object files: no llvm-nm or nm"]
+        return ["cannot read object files: no llvm-nm or nm"], 0
     # -a: llvm-nm takes the static functions of MinGW GCC 15 for sections and leaves them out otherwise.
     code, text = output_of([NM, "-a", "-P", obj])
     if code != 0:
-        return [f"{NM}: {text.strip()[:300]}"]
+        return [f"{NM}: {text.strip()[:300]}"], 0
     found = collections.Counter()
     for line in text.splitlines():
         name, kind = (line.split() + ["", ""])[:2]
@@ -637,11 +638,12 @@ def judge_object(obj, symbols, others, allowed=()):
             continue
         found[name] += 1
     expected = collections.Counter(symbols)
-    allowed = set(allowed)
+    compared = sum((expected & found).values())
+    allowed = tell_written(allowed, found)
     missing = sorted((expected - found).elements())
     extra = sorted(n for n in (found - expected).elements() if n not in allowed)
     if not missing and not extra:
-        return []
+        return [], compared
     # Two names of one declaration contain the same generated names, such as f1148.
     of_same = collections.defaultdict(list)
     for n in extra:
@@ -656,7 +658,7 @@ def judge_object(obj, symbols, others, allowed=()):
     others = [f"  only the compiler {n}" for left in of_same.values() for n in left]
     # The start of it is all that a report shows, so it has some of each.
     lines = sum(pairs[:3], []) + alone[:2] + others[:2] + sum(pairs[3:], []) + alone[2:] + others[2:]
-    return [f"MISMATCH {len(missing)} missing, {len(extra)} extra of {len(symbols)}", *lines]
+    return [f"MISMATCH {len(missing)} missing, {len(extra)} extra of {len(symbols)}", *lines], compared
 
 
 # x86-64 registers that are no numbers, by their hardware number, without the letters around them that tell the size.
@@ -847,8 +849,8 @@ def read_tables(text):
 
 
 def judge_tables(text, expected, unused, others, allowed):
-    """What is wrong with the tables in a compiler's assembly, as lines; how many entries were compared; how many were not, because
-    the compiler left out a table in `unused` or the library says "?"; and how many differ in bits that may: 5~4 is 5 where nothing
+    """What is wrong with the tables in a compiler's assembly, as lines; how many entries were compared; how many were not, by
+    reason: the compiler left out a table in `unused`, or the check says "unknown:" and why; and how many differ in bits that may: 5~4 is 5 where nothing
     depends on the 4."""
     found, names = read_tables(text)
     wanted = collections.defaultdict(dict)
@@ -857,19 +859,19 @@ def judge_tables(text, expected, unused, others, allowed):
         wanted[table][offset if offset == "linking" else int(offset)] = value
     # A complete destructor may stand for the base one, and the other way round, where nothing tells them apart.
     alike = lambda value: re.sub(r"D2(?=E)", "D1", value)
-    lines, seen, compared, uncompared, tolerated = [], set(), 0, 0, 0
+    lines, seen, compared, uncompared, tolerated = [], set(), 0, collections.Counter(), 0
     for table, entries in wanted.items():
         symbol, shift = names.get(table, (table, 0))
         seen.add(symbol)
-        known = sum(value != "?" for value in entries.values())
+        unknown = collections.Counter(value.partition(":")[2].replace("_", " ") for value in entries.values() if value.startswith("unknown:"))
         if symbol not in found:
             if table in unused:
-                uncompared += len(entries)
+                uncompared["the compiler leaves out a table that nothing needs"] += len(entries)
             else:
                 lines.append(f"MISMATCH {table}: the compiler has no such table")
             continue
-        compared += known
-        uncompared += len(entries) - known
+        compared += len(entries) - sum(unknown.values())
+        uncompared += unknown
         has = {at - shift: value for at, value in found[symbol].items() if at != "linking"}
         if "linking" in entries:
             has["linking"] = found[symbol]["linking"]
@@ -880,14 +882,15 @@ def judge_tables(text, expected, unused, others, allowed):
             if free and at in has and (int(value) ^ int(has[at])) | int(free) == int(free):
                 tolerated += value != has[at]
                 has[at] = entries[at]
-        wrong = [at for at in sorted({*entries, *has}, key=str) if entries.get(at) != "?" and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
+        wrong = [at for at in sorted({*entries, *has}, key=str) if not entries.get(at, "").startswith("unknown:") and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
         if wrong:
             lines += [f"MISMATCH {table}: {len(wrong)} entries",
                       *(f"  at {at}: the library says {entries.get(at)}, the compiler {has.get(at)}" for at in wrong[:4])]
+    allowed = tell_written(allowed, {*found, *names})
     for table in [*found, *names]:
         if re.match(others, table) and "LrUse" not in table and table not in wanted and table not in seen and table not in allowed:
             lines.append(f"MISMATCH {table}: only the compiler has this table")
-    return lines, compared, uncompared, tolerated
+    return lines, compared, dict(uncompared), tolerated
 
 
 def standards(compiler, version):
@@ -1107,8 +1110,6 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
         too_much = declined_too_much(check, tool, {"": total.get("unsupported", 0)}, total.get("cases", 0))
         if too_much:
             total.update(result="passed" if broken else "failed", detail=too_much)
-    if not broken and total["result"] == "passed" and total.get("miscompiled", 0) > total["cases"] * MISCOMPILED.get(check, 1):
-        total.update(result="failed", detail=f"too much is skipped as miscompiled: {total['miscompiled']} of {total['cases']} cases")
     return total
 
 
@@ -1144,7 +1145,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         program = pathlib.Path(src).read_text(encoding="utf-8")
         pathlib.Path(src).write_text(program.replace("void lr_run() {\n", "void lr_run() {\n" + EVERY_ANSWER), encoding="utf-8")
     answer = json.loads(text)
-    symbols, others, allowed = (answer.pop(key, []) for key in ("symbols", "other_symbols", "allowed"))
+    symbols, others, row["allowed"] = answer.pop("symbols", []), answer.pop("other_symbols", []), answer.pop("allowed", {})
     tables, unused = (answer.pop(key, []) for key in ("tables", "unused_tables"))
     same, known_broken = answer.pop("same", False), answer.pop("known_broken")
     if check not in UNCOUNTED:
@@ -1197,7 +1198,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     if code != 0:
         return {**row, "result": "failed", "detail": "does not compile: " + why_not(code, text)}
     if kind == "object":
-        wrong = judge_object(result, symbols, others, allowed)
+        wrong, row["compared"] = judge_object(result, symbols, others, row["allowed"])
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
         code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
     elif kind == "static" and CHECKS[check].get("ir"):
@@ -1208,10 +1209,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         code, text = int(bool(wrong)), "\n".join(wrong)
     elif kind == "tables":
         text = pathlib.Path(result).read_text(encoding="utf-8", errors="replace")
-        wrong, row["compared"], row["uncompared"], tolerated = judge_tables(text, tables, set(unused), CHECKS[check]["others"], set(allowed))
-        row["planned"] = len(tables)
-        if not row["compared"] or row["compared"] + row["uncompared"] != row["planned"]:
-            wrong.append(f"LOST: {row['compared']} entries compared and {row['uncompared']} that need not be, of {row['planned']}")
+        wrong, row["compared"], row["uncompared"], tolerated = judge_tables(text, tables, set(unused), CHECKS[check]["others"], row["allowed"])
         if tolerated:
             row["tolerated"] = tolerated
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
@@ -1236,6 +1234,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         noticed = code != 0 and ("MISMATCH" in text or broken in MISTAKES and "UNDECIDED" in text or broken in LOSSES and "LOST" in text)
         if broken == "every_answer":
             noticed = "UNDECIDED 1 like lr_equal(\"open\"" in text and "lr_equal(\"lost\"" in text and "MISMATCH" not in text
+        if broken == "allowed_misnamed" and not noticed and not any(row["allowed"].values()):
+            return {**row, "result": "unused", "detail": "this compiler writes none of these names"}
         who, why = SILENT.get(broken, ("", "")) if CHECKS[check].get("some_unused") else ("", "")
         if why and not noticed and re.search(who, str(tool)):
             return {**row, "result": "unused", "detail": why}
@@ -1487,6 +1487,7 @@ def check_all(args, found, missing):
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == bool(CHECKS[c].get("optimized") and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)
+    written = collections.Counter()
     failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()
     print(PLANNED.format(len(jobs)), flush=True)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
@@ -1501,9 +1502,14 @@ def check_all(args, found, missing):
                     traceback.print_exception(why)
             answered += 1
             failed += row["result"] == "failed"
+            for what, times in row.get("allowed", {}).items() if "fact" not in row else ():
+                written[row["check"], what] += times
             if "fact" in row:
                 (unused if row["result"] == "unused" else noticed).add((row["check"], row["fact"]))
             print(json.dumps(row), flush=True)
+    for (check, what), times in sorted(written.items()):
+        if not times:
+            print(f"allowed, but written by no toolchain here: {check}, {what}", file=sys.stderr)
     for check, fact in sorted(unused - noticed):
         print(f"not tested here: {check} without {fact}, no toolchain on this machine can show it", file=sys.stderr)
     print(f"{len(jobs) + 1 - failed} of {len(jobs) + 1} {'did not fail' if args.self_test else 'passed'}", file=sys.stderr)
