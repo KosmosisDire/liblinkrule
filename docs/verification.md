@@ -645,8 +645,11 @@ python headers/check.py --self-test    # one planted mistake in the reader at a 
   reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
   fails, and so do a difference and a row that compared nothing.
 - **Known to differ:** a class whose base or field has a deleted `operator=` and assigns through a template, as Microsoft's
-  `std::pair` does. `Record::copy_assign` can only say Deleted, so the core calls it trivially copyable; cl and Clang do not. These are
+  `std::pair` does. `Record::copy_assign` can only say Deleted, so the core calls it trivially copyable; cl and Clang do not, GCC does. These are
   counted apart, and the compiler has to disagree for each.
+- **What a user misses:** of what is declined, the run lists apart what a library can have a symbol for: `dllimport`, `extern template`, or
+  no body in the headers, also not in the template it was made from. Microsoft's headers are read as with `/MD`; otherwise they do not say
+  what their library exports.
 
 ### What Clang shows and the model cannot say
 

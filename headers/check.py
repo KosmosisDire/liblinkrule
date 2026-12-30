@@ -130,7 +130,8 @@ def rows():
     places = {}  # name of the standard library -> where
     for _, version, env in run.msvc_toolchains() if run.WINDOWS else []:
         if env and version < "19.50":  # Microsoft's library from there on refuses Clang 18
-            paths = [a for p in env["INCLUDE"].split(";") if p for a in ("--system", p)]
+            # As with /MD, or the headers do not say what the library exports.
+            paths = [*(a for p in env["INCLUDE"].split(";") if p for a in ("--system", p)), "--define", "_DLL", "--define", "_MT"]
             places[f"microsoft-{version}"] = ("x86_64-windows-msvc", "msvc", version, paths)
         elif env:
             missing.append(f"microsoft-{version} (its library needs a newer Clang than the one this is built with)")
@@ -190,7 +191,7 @@ def real_compiler(row):
     folders = [p for flag, p in zip(row.paths, row.paths[1:]) if flag == "--include"]
     if row.compiler == "msvc":
         cl, env = next((cl, env) for cl, version, env in run.msvc_toolchains() if version == row.version)
-        command = [cl, "/nologo", "/c", "/w", "/EHsc", "/bigobj", f"/std:c++{row.std}", *(f"/I{p}" for p in folders)]
+        command = [cl, "/nologo", "/c", "/w", "/MD", "/EHsc", "/bigobj", f"/std:c++{row.std}", *(f"/I{p}" for p in folders)]
         return lambda source, out: run.output_of([*command, f"/Fo{out}", str(source)], env=env)
     if row.compiler == "gcc":
         place = run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()
@@ -349,6 +350,7 @@ def main():
     tool = options.tool or next(iter(glob.glob(str(ROOT / "build*" / "**" / "linkrule-headers-check*"), recursive=True)), None)
     if not tool:
         sys.exit("build linkrule-headers-check first: cmake with -DLINKRULE_HEADERS=ON")
+    tool = pathlib.Path(tool).resolve()
     found, missing = rows()
     wanted = [row for row in found if options.only in row.name and not (options.skip and options.skip in row.name)]
     if not wanted:
@@ -358,6 +360,7 @@ def main():
     failed, total = 0, {kind: collections.Counter() for kind in ("classes", "functions", "variables")}
     real = {"classes": collections.Counter(), "functions": collections.Counter()}
     reasons, examples = collections.defaultdict(collections.Counter), {}
+    missed, known = collections.defaultdict(set), collections.defaultdict(set)  # names, as a library is read more than once
 
     def numbers(kind, c):
         return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers{', ' + str(c['known']) + ' known to differ' if c['known'] else ''}), {c['declined']} declined, "
@@ -371,10 +374,12 @@ def main():
             for kind in total if answer else ():
                 c = answer[kind]
                 total[kind].update({k: n for k, n in c.items() if isinstance(n, int)})
+                known[row.name.split()[0]].update(c["known_names"])
                 print("       " + numbers(kind, c))
                 for reason, n in sorted(c["reasons"].items(), key=lambda r: -r[1]):
                     print(f"           {n:6} {reason}")
                     reasons[row.name.split()[0]][reason] += n
+                    missed[row.name.split()[0], reason].update(c["missed"].get(reason, ()))
                     examples.setdefault((row.name.split()[0], reason), c["examples"][reason])
             if answer and "sample" in answer:
                 sample = answer["sample"]
@@ -391,6 +396,15 @@ def main():
         print(f"declined in {library}, all rows together:")
         for reason, n in all_of_it.most_common():
             print(f"    {n:6} {reason}   e.g. {examples[library, reason][:200]}")
+    print("of these, what a library can have a symbol for (dllimport, extern template, or no body in the headers):")
+    for (library, reason), names in sorted(missed.items()):
+        if names:
+            print(f"    {len(names):6} {library}: {reason}")
+            for name in sorted(names)[:options.problems]:
+                print(f"               {name[:260]}")
+    for library, names in known.items():
+        if names:
+            print(f"known to differ in {library}: " + "; ".join(sorted(names)))
     for kind, c in total.items():
         print("all " + numbers(kind, c))
     for kind, c in real.items():

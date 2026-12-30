@@ -37,6 +37,8 @@ struct Count {
     unsigned answers = 0;  // single numbers and names that were compared
     std::map<std::string, unsigned> reasons;
     std::map<std::string, std::string> examples; // one for each reason
+    std::map<std::string, std::vector<std::string>> missed; // by reason, the declined ones that a library can have a symbol for
+    std::vector<std::string> known_names;
     std::vector<std::string> differences; // the first ones, all are counted
 };
 
@@ -99,11 +101,11 @@ public:
                 else compare(d, *def);
             } else if (d.kind == Declaration::Function) {
                 known_.insert(from->getCanonicalDecl());
-                if (!d.model) decline(functions, d, d.model.error());
+                if (!d.model) decline(functions, d, d.model.error(), from);
                 else compare(d, labelled(*clang::cast<clang::FunctionDecl>(from)));
             } else if (d.kind == Declaration::Variable) {
                 known_.insert(from->getCanonicalDecl());
-                if (!d.model) decline(variables, d, d.model.error());
+                if (!d.model) decline(variables, d, d.model.error(), from);
                 else compare(d, labelled(*clang::cast<clang::VarDecl>(from)));
             }
         }
@@ -167,13 +169,33 @@ private:
         }
     }
 
-    static void decline(Count& c, const Declaration& d, const Error& why) {
+    // How a library can have the symbol of a function or variable, as not every file that uses it makes its own; else null.
+    static const char* in_a_library(const clang::Decl& d) {
+        if (d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>()) return "dllimport";
+        if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) {
+            if (f->isDeleted() || f->isDefaulted() || f->isConsteval()) return nullptr;
+            if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return "extern template";
+            const clang::FunctionDecl* written = f->getTemplateInstantiationPattern(false);
+            return f->isDefined() || (written && written->isDefined()) ? nullptr : "no body";
+        }
+        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
+            if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return "extern template";
+            const clang::VarDecl* written = v->getTemplateInstantiationPattern();
+            for (const clang::VarDecl* one : {v, written}) // a constant with its value in the class needs no symbol to be used
+                if (one && (one->hasDefinition() != clang::VarDecl::DeclarationOnly || one->getAnyInitializer())) return nullptr;
+            return "no definition";
+        }
+        return nullptr;
+    }
+
+    static void decline(Count& c, const Declaration& d, const Error& why, const clang::Decl* from = nullptr) {
         if (why.message == kNothingToLink) {
             ++c.unlinked;
             return;
         }
         ++c.declined;
         if (!c.reasons[general(why.message)]++) c.examples[general(why.message)] = d.name + ": " + why.message;
+        if (const char* how = from ? in_a_library(*from) : nullptr) c.missed[general(why.message)].push_back(d.name + " (" + how + ", " + d.file.substr(d.file.find_last_of("/\\") + 1) + ":" + std::to_string(d.line) + ")");
     }
 
     // The answers about one declaration. It counts once, whatever is wrong with it.
@@ -198,6 +220,7 @@ private:
         }
         if (one.known) {
             ++c.known;
+            c.known_names.push_back(d.name);
             return;
         }
         if (c.differences.size() < 400) c.differences.push_back(d.name + " (" + d.file + ":" + std::to_string(d.line) + "): " + one.wrong);
@@ -282,7 +305,7 @@ private:
         One one;
         for (const auto& v : variants) {
             const Result<std::string> name = symbol_name(abi_, ours, v.first);
-            if (!name) return decline(functions, d, name.error());
+            if (!name) return decline(functions, d, name.error(), &f);
             one.same("name", *name, mangled(v.second));
         }
         settle(functions, d, one);
@@ -290,7 +313,7 @@ private:
 
     void compare(const Declaration& d, const clang::VarDecl& v) {
         const Result<std::string> name = symbol_name(abi_, *d.model->variable);
-        if (!name) return decline(variables, d, name.error());
+        if (!name) return decline(variables, d, name.error(), &v);
         One one;
         one.same("name", *name, mangled(clang::GlobalDecl(&v)));
         settle(variables, d, one);
@@ -411,7 +434,8 @@ private:
             ask("offsetof(LrT, " + field.name + ")", at / 8);
         }
         const auto* in_cxx = clang::dyn_cast<clang::CXXRecordDecl>(&def);
-        const bool known = traits->trivially_copyable && in_cxx && copied_by_template(parsed_.sema, *in_cxx);
+        // GCC calls these trivially copyable, as the core does.
+        const bool known = abi_.target.compiler != Compiler::Gcc && traits->trivially_copyable && in_cxx && copied_by_template(parsed_.sema, *in_cxx);
         classes_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(asked)}, {"answers", std::move(answers)}, {"known", known}});
     }
 
@@ -516,7 +540,9 @@ llvm::json::Object to_json(const Count& c) {
     for (const auto& r : c.reasons) reasons[r.first] = r.second;
     llvm::json::Object examples;
     for (const auto& e : c.examples) examples[e.first] = e.second;
-    return llvm::json::Object{{"examples", std::move(examples)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"known", c.known}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
+    llvm::json::Object missed;
+    for (const auto& m : c.missed) missed[m.first] = m.second;
+    return llvm::json::Object{{"examples", std::move(examples)}, {"missed", std::move(missed)}, {"known_names", c.known_names}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"known", c.known}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
                               {"answers", c.answers}, {"reasons", std::move(reasons)}, {"differences", c.differences}};
 }
 
