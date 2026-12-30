@@ -58,7 +58,9 @@ asks with `how_seen()`. The rows are checked, not trusted:
 - A name that a compiler only may write (`allowed` in `names`, `special` and `typeinfo`) has to be written at least once for each kind, or the
   row fails with ALLOWED: nobody would know whether the names are right.
 - The largest is in `tables` and `typeinfo`: tables that the generator lists by name as ones a compiler may leave out
-  (`unused_tables`), if it did. They belong to classes that nothing here makes an object of (abstract, or that can neither be built nor copied): 20 to 21 % of the planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 % (seed 1; other seeds reach 24, 13 and 8 %).
+  (`unused_tables`), if it did. They belong to classes that nothing here makes an object of (abstract, or that can neither be built
+  nor copied; cl cannot copy a class with a base that is in it twice): 18 % of the planned entries of `tables` with the Itanium ABI and
+  7 to 9 % with Microsoft's, whose `typeinfo` has 6 to 7 % (seed 1; the seeds up to 20 reach 22, 12 and 8 %).
   Any other table that is missing fails the row.
 - `cases` counts questions and is what `--record` compares with other rows; it is not the number of comparisons.
 - A run says how many rows it planned before the first and how many have a result after the last; a difference fails, and `--record`
