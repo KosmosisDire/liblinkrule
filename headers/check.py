@@ -49,6 +49,7 @@ DECLINED = [
     "a typedef with an alignment of its own",
     "a function with a `requires` of its own",
     "a function with enable_if",
+    "an assignment that is itself const or volatile",
     "an operator declared extern",
     "a consteval function",
     "Clang found a mistake in it",
@@ -407,7 +408,9 @@ def wrong_with(row, answer, said):
             problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['unseen']} unseen")
         problems += [f"declined for a reason that is not expected: {n} {kind}, {c['examples'][reason]}" for reason, n in c["reasons"].items()
                      if not any(reason.startswith(("'...' ", "")) and known in reason for known in [*(row.reasons or ()), *(DECLINED if library else ())])]
-    problems += [f"not declined: {reason}" for reason in row.reasons or () if not any(reason in r for k in KINDS for r in answer[k]["reasons"])]
+    # The core answers here as for Clang; what it declines for the compiler of the row is with what that one is asked.
+    given = [*(r for k in KINDS for r in answer[k]["reasons"]), *answer.get("sample", {}).get("skipped", {})]
+    problems += [f"not declined: {reason}" for reason in row.reasons or () if not any(reason in r for r in given)]
     for name in row.called:
         if name not in answer["calls"]["in_code"]:
             problems.append(f"the core does not say how {name} is called: {'; '.join(answer['calls']['refused_in_code'])[:300]}")
@@ -561,7 +564,7 @@ def link_with_a_dll(tool, version):
 def self_test(tool, wanted):
     """Every mistake is made in the small headers, and the comparison with Clang has to notice it by a difference: neither a crash nor what
     is known to be wrong without the mistake counts. The real compilers are asked with the mistake as well; there what they refuse, and
-    take without it, counts too. One that could be made nowhere is "not here" where no row is Microsoft's: only its ABI asks for some things."""
+    take without it, counts too. One that could be made nowhere is "not here" where no row is Microsoft's or none is GCC's: some things only one of them has."""
     mistakes = re.findall(r'^\s*\{"(\w+)", \[', (ROOT / "headers" / "check.cpp").read_text(), re.M)
     failed = by_real = 0
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -584,7 +587,7 @@ def self_test(tool, wanted):
                 sample = answer.get("sample")
                 kinds = [k for k in ASKED if sample[k]["refused"] or sample[k]["equal"] < sample[k]["asked"]] if sample else []
                 real.update({name: kinds} if kinds else {})
-            elsewhere = not times and not any(row.compiler == "msvc" for row in wanted)
+            elsewhere = not times and not {"msvc", "gcc"} <= {row.compiler for row in wanted}
             say = lambda who: "; ".join(f"{name}: {', '.join(kinds)}" for name, kinds in who.items()) or "nothing"  # noqa: E731
             print(f"{'noticed' if clang else 'not here' if elsewhere else 'MISSED ':8} {mistake:32} beside Clang by {say(clang)}\n{'':41} by the compiler itself: {say(real)}", flush=True)
             print(json.dumps({"done": at + 1, "total": len(mistakes)}), flush=True)
