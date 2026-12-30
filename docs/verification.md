@@ -819,9 +819,10 @@ parts: what the reader looks at itself or Clang puts into the type, and what cha
 with the compilers, then list it; if Clang 18 does not have it, in `clang_version.hpp`.
 
 Attributes of cl and GCC that Clang does not know are not in its tree. The reader looks at every one that is written, also in system headers and
-with `-w`. What is known not to matter (`is_harmless_when_skipped`) passes. `scalar_storage_order` is a reason of the class that has it; as a
-pragma, and with every other name, it is an error in `Headers::messages`, because nothing says any more what it belonged to. If the library was
-made with Clang, none of this is asked: Clang skipped them there, too. Not noticed: `#pragma GCC target` and `optimize`, and a header that asks
+with `-w`. What is known not to matter (`is_harmless_when_skipped`) passes. Every other name is a reason of the declaration that it stands on, which the
+places in the source tell: `scalar_storage_order`, `[[vendor::x]]`, `__declspec(x)`. Where nothing is found, as on a namespace, and for
+`#pragma scalar_storage_order`, there is an error in `Headers::messages`. Inside of a function's body and on an enumerator it does not matter.
+If the library was made with Clang, none of this is asked: Clang skipped them there, too. Not noticed: `#pragma GCC target` and `optimize`, and a header that asks
 `__has_attribute` for what only GCC has, and is told no.
 
 A class with `internal_linkage` has a reason, and so has what is in it or has it as a template argument: the names of its members and tables are
@@ -851,6 +852,8 @@ Without one, because sizes, places and names do not depend on it, but whoever li
 - `__declspec(novtable)`: constructors do not set the table.
 - `mutable`.
 - `__attribute__((visibility("hidden")))`: the function has the symbol, but the library does not export it.
+- Who has a function's symbol: with `gnu_inline` the header's body is never one, with `exclude_from_explicit_instantiation` a library that
+  instantiates the template leaves it out, `weak` and `selectany` allow several or none.
 - An alignment on a variable itself (`alignas(64) extern int x;`): `Variable` has none.
 - Enumerators and their values: `Enum` has what is under it, not what is in it.
 - The initial value of a constant.
