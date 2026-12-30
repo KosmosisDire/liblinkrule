@@ -1,14 +1,14 @@
 # Backlog
 
 ## Working now
-- Call plans: takes over the finished class layout; then all versions, all machines, and into main
-- Virtual tables: in review, and on GitHub with all versions and machines; Clang 7 for Windows with virtual bases gets declined
-- Type info objects: what a language must write so that `dynamic_cast` and `catch` work with its classes
+- Virtual tables: its review found no wrong answer, small changes are being made; brings two corrections of class layout for
+  Clang for Windows before 18 and before 11; then all versions, all machines, and into main
+- Type info objects: reviewed; one wrong answer for cl from 19.51 on is being corrected; merges after Virtual tables
+- LLVM view of a call plan: types and attributes with which LLVM passes everything as the plan says
 
 ## Next
 - Symbol names: refuse the one that is known to be wrong (below) instead of only listing it
 - Constructors, destructors and member pointers: hidden parameters, who calls what, how a member pointer is stored
-- LLVM view of a call plan (types and attributes), compared with Clang's output
 - Evidence table: unverified answers become errors
 
 ## Open in finished parts

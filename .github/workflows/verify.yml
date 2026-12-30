@@ -30,8 +30,10 @@ jobs:
           - {os: ubuntu-latest, run: --self-test --count 0 --share 3/3}
           - {os: ubuntu-24.04-arm, run: --share 1/2}
           - {os: ubuntu-24.04-arm, run: --share 2/2}
-          - {os: ubuntu-24.04-arm, run: --self-test --count 0 --share 1/2}
-          - {os: ubuntu-24.04-arm, run: --self-test --count 0 --share 2/2}
+          - {os: ubuntu-24.04-arm, run: --self-test --count 0 --share 1/4}
+          - {os: ubuntu-24.04-arm, run: --self-test --count 0 --share 2/4}
+          - {os: ubuntu-24.04-arm, run: --self-test --count 0 --share 3/4}
+          - {os: ubuntu-24.04-arm, run: --self-test --count 0 --share 4/4}
           - {os: windows-latest, run: --share 1/2}
           - {os: windows-latest, run: --share 2/2}
           - {os: windows-latest, run: --self-test --count 0 --share 1/5}

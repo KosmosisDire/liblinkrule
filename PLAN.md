@@ -32,8 +32,8 @@ Platforms: Windows x64, Linux x64 and arm64, macOS arm64 and x64, then wasm32, W
 arm32, riscv64.
 
 1. [x] Model, facts, harness, built-in types
-2. [ ] [x] Record layout · call plans · [x] symbol names
-3. [ ] Virtual tables (in review) · type info (started) · object lifetime, member pointers · LLVM view · [x] names of compiler-made symbols
+2. [x] Record layout · call plans · symbol names
+3. [ ] Virtual tables (in review) · type info (in review) · object lifetime, member pointers · LLVM view (started) · [x] names of compiler-made symbols
 4. [ ] Evidence table that turns unverified answers into errors
 5. [ ] Headers module, wrappers, exceptions as results, standard library types
 6. [ ] C API, real C++ libraries end to end
