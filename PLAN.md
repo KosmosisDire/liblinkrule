@@ -33,7 +33,7 @@ arm32, riscv64.
 
 1. [x] Model, facts, harness, built-in types
 2. [x] Record layout · call plans · symbol names
-3. [x] Names of compiler-made symbols · virtual tables · type info · [ ] LLVM view (in review) · object lifetime, member pointers (started)
+3. [x] Names of compiler-made symbols · virtual tables · type info · [ ] LLVM view (in review) · object lifetime (started) · member pointers
 4. [ ] Evidence table that turns unverified answers into errors (started)
 5. [ ] Headers module, wrappers, exceptions as results, standard library types
 6. [ ] C API, real C++ libraries end to end
@@ -49,3 +49,12 @@ Decided by the coordinator on 29 Dec: a caller must be able to trust an answer w
 - The table is not written from memory: `run.py` reports what it covered, and a check fails if the table claims more.
 - What is cheap to cover is covered before it is declined: C++23, musl (an Alpine image), iOS and Android and more versions of
   Clang for Windows and MinGW as compile-only targets.
+- Decided on 30 Dec: a range of versions has no gaps, every release in it was seen, because neighbours do differ (cl 19.50 and
+  19.52, Clang 17 and 18). Calls count only where programs ran, so they stay refused on iOS and Android until something runs there.
+
+## Object lifetime (step 3)
+Decided on 30 Dec:
+- A Microsoft complete object is destroyed with `??1` and then its virtual bases, not with `??_D`: that one exists only in files
+  that needed it, so a library may not contain it.
+- Constructors and destructors are ordinary call plans with hidden arguments; there is no second way of calling.
+- Member pointers are a piece of work of their own: they share almost nothing with the rest.

@@ -1,13 +1,13 @@
 # Backlog
 
 ## Working now
-- Symbol names: names that depend on the body of an `auto` function are declined; passed everywhere, being merged
 - LLVM view of a call plan: two wrong answers of its first review corrected; second review and all versions of LLVM running
 - Evidence: the library only answers where a compiler confirmed that kind of answer (design in PLAN.md, first list below)
-- Constructors, destructors and member pointers: hidden parameters, who calls what, how a member pointer is stored
+- Constructors, destructors and arrays: hidden parameters, who destroys what, array cookies, which `operator new` and `delete`
 
 ## Next
-- Headers module: see PLAN.md, step 5; starts when the four above are in
+- Member pointers: how one is stored, called through and compared; starts when the LLVM view is in
+- Headers module: see PLAN.md, step 5; starts when all of the above are in
 
 ## Answered, but never seen by a check
 Until Evidence is in, the library also answers for these: iOS, musl,
@@ -50,6 +50,7 @@ Until Evidence is in, the library also answers for these: iOS, musl,
 - Record layout, declined: with Clang 7 for Windows every class that holds a vector outside an array (docs/verification.md)
 
 ## Later
+- Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
 - Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
   `#pragma pack` (both in docs/verification.md; in C++20 also with `int : 0` instead of such a field), or on an
