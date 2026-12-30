@@ -25,7 +25,25 @@ bool can_be_built(const Abi& abi, const Record& r) {
     return t && t->dynamic && t->default_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
 }
 
+// The copy constructor of a class copies its fields, its own bases and all virtual ones. cl cannot write it (error C2594) if one
+// of these bases is in the class a second time.
+static bool cl_copies(const Record& r) {
+    const Subobjects all(r);
+    const std::map<const Record*, unsigned> times = all.copies();
+    for (const auto& base : all.virtuals)
+        if (times.at(base.first) != 1) return false;
+    for (const Base& b : r.bases)
+        if (times.at(b.record) != 1 || !cl_copies(*b.record)) return false;
+    for (const Field& f : r.fields) {
+        const Type* t = f.type.type;
+        while (t->kind == TypeKind::Array) t = t->element.type;
+        if (t->kind == TypeKind::Record && !cl_copies(*t->record)) return false;
+    }
+    return true;
+}
+
 bool can_be_copied(const Abi& abi, const Record& r) {
+    if (abi.target.compiler == Compiler::Msvc && !cl_copies(r)) return false;
     const Result<RecordTraits> t = record_traits(abi, r);
     const bool defined = r.copy_ctor != Special::UserProvided; // else the tables are where its copy constructor is, and that is nowhere
     return t && t->dynamic && !t->abstract && defined && t->copy_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;

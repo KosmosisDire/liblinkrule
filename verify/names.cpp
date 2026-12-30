@@ -734,7 +734,7 @@ private:
             else for (const TypeInfoObject& o : info->objects) tables.push_back(symbol_name(abi_, o.symbol));
             expect(tables);
             for (const Function* f : methods) // Clang from 22 on defines it, cl only gives another function this name
-                if (!itanium_ && f->is_virtual && f->kind == FunctionKind::Destructor)
+                if (!itanium_ && abi_.target.compiler == Compiler::Clang && abi_.target.compiler_major >= 22 && f->is_virtual && f->kind == FunctionKind::Destructor)
                     program_.allowed["a destructor for delete[]"].push_back(*symbol_name(abi_, *f, StructorVariant::VectorDeleting));
         }
         const std::string head = keyword(r->tag) + attributes(r->abi_tags) + r->name;
