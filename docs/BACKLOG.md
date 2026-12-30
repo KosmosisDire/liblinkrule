@@ -1,20 +1,20 @@
 # Backlog
 
 ## Working now
-- Virtual tables: its review found no wrong answer, small changes are being made; brings two corrections of class layout for
-  Clang for Windows before 18 and before 11; then all versions, all machines, and into main
-- Type info objects: reviewed; one wrong answer for cl from 19.51 on is being corrected; merges after Virtual tables
-- LLVM view of a call plan: types and attributes with which LLVM passes everything as the plan says
+- Symbol names: names that depend on the body of an `auto` function are declined; passed everywhere, being merged
+- LLVM view of a call plan: two wrong answers of its first review corrected; second review and all versions of LLVM running
+- Evidence: the library only answers where a compiler confirmed that kind of answer (design in PLAN.md, first list below)
+- Constructors, destructors and member pointers: hidden parameters, who calls what, how a member pointer is stored
 
 ## Next
-- Evidence: the library only answers where a compiler confirmed that kind of answer, anything else is `Unverified` unless
-  the caller asks for it (design in PLAN.md). Until then it also answers for these, which no check has ever seen: iOS, musl,
+- Headers module: see PLAN.md, step 5; starts when the four above are in
+
+## Answered, but never seen by a check
+Until Evidence is in, the library also answers for these: iOS, musl,
   Android on arm64 (on x64 only compiled), riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's
-  systems, LLVM's own Clang for macOS beyond 20, function calls with Clang for MinGW and with Clang for Windows other than
-  20 and 22, MinGW GCC other than 13 and 15, cl before 19.29, 19.30 to 19.42, 19.45 to 19.49 and 19.51, GCC before 5, Clang
+  systems, LLVM's own Clang for macOS beyond 20, function calls with Clang for MinGW or for Windows other
+  than 20 and 22, MinGW GCC other than 13 and 15, cl before 19.29, 19.30 to 19.42, 19.45 to 19.49 and 19.51, GCC before 5, Clang
   before 7, Apple's Clang other than 17 on Intel and 21 on arm64, every newer version, C++23 and C++26
-- Symbol names: refuse the one that is known to be wrong (below) instead of only listing it
-- Constructors, destructors and member pointers: hidden parameters, who calls what, how a member pointer is stored
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
