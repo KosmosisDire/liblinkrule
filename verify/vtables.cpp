@@ -369,16 +369,6 @@ static const LrFinal* lr_final_of(const LrBase& base, const LrCall& call) {
         if (lr_finals[i].asked == call.function && lr_finals[i].to) return &lr_finals[i];
     return nullptr;
 }
-// Whether cl's own call ran anything else. Behind the end of the table can also be a thunk to the right function out of another table,
-// which takes `this` elsewhere.
-static bool lr_misses(const LrFinal* due, const LrLog& cpp) {
-#if defined(_MSC_VER) && !defined(__clang__)
-    return due && !lr_is_final(*due, cpp, lr_place);
-#else
-    (void)due, (void)cpp;
-    return false;
-#endif
-}
 // Calls it as C++ does. The wrong slot of cl can be behind the end of the table: whether that crashed, or was in the table of
 // another class and ran a function that C++ cannot mean: one of a class that is not in the object, or one without such a result,
 // which overrides nothing that has one. That can be a destructor, and those of the bases run after it.
@@ -479,7 +469,7 @@ static void lr_check(const LrObject& o) {
             bool strayed = lr_call_strays(o, call, q, result);
             wanted = lr_log;
             const LrFinal* const due = lr_final_of(base, call);
-            strayed = strayed || (!destructor && lr_misses(due, wanted));
+            strayed = strayed || (!destructor && due && lr_misses(*due, wanted, lr_place));
 
             if (strayed) { // cl's own call is all that can go through the library's tables, too
                 lr_step_now = "as the library says";
