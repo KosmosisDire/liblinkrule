@@ -29,8 +29,8 @@ struct Questions {
     Context c;
     Record record;
     Scope scope;
-    Function method, function;
-    FunctionType signature;
+    Function method, function, constructor, destructor;
+    FunctionType signature, no_result;
     Variable variable;
     SpecialSymbol table;
     VtableEntry of_method, of_table;
@@ -45,6 +45,10 @@ struct Questions {
         method.is_virtual = true;
         method.kind = FunctionKind::Method;
         method.type = &signature;
+        no_result.result = c.scalar(TypeKind::Void);
+        constructor.kind = FunctionKind::Constructor;
+        destructor.kind = FunctionKind::Destructor;
+        for (Function* f : {&constructor, &destructor}) f->scope = &scope, f->type = &no_result;
         record.name = "R";
         record.complete = true;
         record.methods.push_back(&method);
@@ -66,6 +70,18 @@ struct Questions {
         add(Question::Layout, "record_layout", [&](const Abi& a) { return error_of(record_layout(a, record)); });
         add(Question::Layout, "record_traits", [&](const Abi& a) { return error_of(record_traits(a, record)); });
         add(Question::Calls, "call_plan", [&](const Abi& a) { return error_of(call_plan(a, signature, &record, {})); });
+        add(Question::Lifetime, "structor_call", [&](const Abi& a) { return error_of(structor_call(a, record, FunctionKind::Constructor, ObjectRole::Complete)); });
+        add(Question::Lifetime, "array_cookie", [&](const Abi& a) { return error_of(array_cookie(a, c.record(&record))); });
+        add(Question::Lifetime, "allocation", [&](const Abi& a) { return error_of(allocation(a, c.record(&record), Operator::New)); });
+        for (Function* f : {&constructor, &destructor})
+            add(Question::Lifetime, "call_plan(constructor or destructor)", [f](Abi a) {
+                a.seen[static_cast<int>(Question::Calls)] = Seen::Ran; // that it needs plans of calls, too, is asked below
+                return error_of(call_plan(a, *f, StructorVariant::Complete, {}));
+            });
+        add(Question::Calls, "call_plan(constructor), with its Lifetime seen", [&](Abi a) {
+            a.seen[static_cast<int>(Question::Lifetime)] = Seen::Ran;
+            return error_of(call_plan(a, constructor, StructorVariant::Complete, {}));
+        });
         add(Question::LlvmViews, "llvm_call", [&](Abi a) {
             a.seen[static_cast<int>(Question::Calls)] = Seen::Ran; // whether there is a plan is the question above
             const Result<CallPlan> plan = call_plan(a, signature, nullptr, {});

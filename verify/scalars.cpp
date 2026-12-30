@@ -18,6 +18,7 @@ Program check_scalars(const Request& request) {
             return;
         }
         ++program.cases;
+        program.planned += 2;
         const std::string text = spell(type);
         body += "    lr_equal(\"sizeof " + text + "\", " + std::to_string(layout->size) + ", sizeof(" + text + "));\n";
         body += "    lr_equal(\"alignof " + text + "\", " + std::to_string(layout->align) + ", offsetof(Member<" + text +
@@ -39,7 +40,7 @@ Program check_scalars(const Request& request) {
     check(context.pointer(context.function(callback)));
 
     const auto sign = [&](const char* text, bool is_signed) {
-        ++program.cases;
+        ++program.cases, ++program.planned;
         body += std::string("    lr_equal(\"signed ") + text + "\", " + (is_signed ? "1" : "0") + ", (" + text +
                 ")-1 < (" + text + ")1);\n";
     };

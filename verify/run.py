@@ -60,9 +60,13 @@ RUN = "^(?!.*compiled)"
 MSVC, GCC, CLANG, APPLE = " msvc", " gcc", "^(?!.*compiled).* clang", "^(?!.*compiled).* appleclang"
 NOT_OLD_CL = "^(?!.*msvc 19[.]29)"
 NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
-# No facts, but mistakes in the answer of llvm_call(), which linkrule-gen makes: the last piece of a result left out, its later
-# pieces swapped, and half of every integer of 8 bytes left out.
-MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integers"]
+# No facts, but mistakes in the answers, which linkrule-gen makes. Of llvm_call(): the last piece of a result left out, its later
+# pieces swapped, half of every integer of 8 bytes left out, every hidden argument taken for `this`, and no word about a `this` that
+# comes back. About arrays and memory: all arrays declined, those of classes
+# aligned to more than 8 declined, no word about the size in front of an array, and a size for one without a cookie.
+LLVM_MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integers", "hidden_as_this", "returned_this_left_out"]
+ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size"]
+MISTAKES = LLVM_MISTAKES + ARRAY_MISTAKES
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -89,7 +93,7 @@ CHECKS = {
         "call_rules", "stack_args_packed", "variadic_args_on_stack"], ""),
         # What is above a small integer only shows in a program.
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
-        "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(MISTAKES, "")}},
+        "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
@@ -179,6 +183,12 @@ CHECKS = {
         "hidden_bases_by_class": MICROSOFT, "type_info_has_unmoved_bases": NEW_CL,
         "type_info_marks_shared": "^aarch64-macos",  # Linux on arm64 ignores the bit in an address
     }},
+    # Programs; where none can run, memory and arrays alone, by what the optimizer finds.
+    "lifetime": {"optimized": True, "static": True, "facts": {
+        "structors_return_this": "^aarch64-macos(?!.* compiled)", "max_array_cookie": "", "aligned_new_above": "",
+        "has_sized_delete": "", "array_cookies": "", "cookies_ignore_aligned_delete": GCC,
+        **dict.fromkeys(ARRAY_MISTAKES, ""), "element_size_unsaid": "^aarch64-macos", "every_answer": " compiled",
+    }},
     "special": {"object": True, "facts": {
         "underscore_prefix": "", "thread_locals_emulated": "",
         **dict.fromkeys(["compiler_names_counted", "guards_follow_linkage", "covariant_thunks_are_public", "type_info_keeps_array_quals"], MICROSOFT),
@@ -193,6 +203,8 @@ CHECKS = {
 DECLINED = {
     "scalars": [],
     "special": [],
+    # Arrays about whose cookie GCC disagrees with itself: 13 of 1300 cases and more.
+    "lifetime": [("", GCC, 0.02), ("", "", 0)],
     "llvm": [],
     # Classes whose layout is declined, and results that the names of thunks are not known for.
     "vtables": [("", "", 0.01)],
@@ -226,7 +238,8 @@ DECLINED = {
          "-msvc clang ", 65),
         ("this compiler copies the bytes of a homogeneous class, whatever its copy constructor", "-msvc clang ", 52),
         ("this compiler passes an 8-byte vector for `...` by address but reads it as a value", "-windows-(msvc|gnu) clang ", 2),
-        ("this compiler returns a long double from a sysv_abi function through a hidden slot on Windows", "-windows-gnu clang ", 6),
+        # 5 to 9: the cases take turns with sysv_abi, so one more in front of them gives it to other results.
+        ("this compiler returns a long double from a sysv_abi function through a hidden slot on Windows", "-windows-gnu clang ", 9),
         ("this compiler passes a class above 16 bytes in registers if its data are vectors in its bases",
          "-msvc clang (1[0-9]|20)[.]", 28),
         ("this compiler passes a class above 16 bytes in registers if its data are vectors in its bases",
@@ -299,6 +312,7 @@ ANSWERS = {
     "built-in types": {"compiled": ["scalars"], "ran": ["scalars"]},
     "class layout": {"compiled": ["records"], "ran": ["records"]},
     "function calls": {"ran": ["calls"]},
+    "constructors, destructors and arrays": {"ran": ["lifetime"]},
     "LLVM views": {"compiled": ["llvm"], "ran": ["llvm"]},
     "symbol names": {"compiled": ["names"]},
     "names of compiler-made symbols": {"compiled": ["special"]},
@@ -316,7 +330,11 @@ JOBS = CORES if os.environ.get("CI") else min(10, max(2, CORES // 2))
 MEMORY = max(5, JOBS * 3 // 2)
 # Programs that share the questions of a check with thousands of classes. In one GCC would take several times the memory, and
 # emulated compilers, Intel Macs and Clang's optimizer more than the time below; the sum of the parts takes no longer.
+# For llvm it is much shorter: what LLVM needs to print its code (-stop-after) grows with the square of the number of functions.
+# 4684, 9368 and 18735 of them took Clang 20 18, 57 and 221 s, and Clang 15 19, 60 and 236 s (one processor, -O2), where an
+# object file of the first two took 3 and 6 s. In parts it is 28 s for all.
 PARTS = 8
+IN_PARTS = ("records", "vtables", "casts", "llvm")
 TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
 GRACE = 30  # seconds more until a container that does not say so itself is given up
 
@@ -741,26 +759,27 @@ COMPARISON = re.compile(r'    (LR_BY_ADDRESS|lr_equal|lr_pointer_at|lr_same_trai
 
 def judge_comparisons(lines, made):
     """Whether Clang's optimizer agrees with every comparison in the lines of a program, by the answers in its assembly: what is
-    wrong, and how many it could not work out. A comparison without an answer is a mistake of the check, so that nothing can
+    wrong, how many it compared, how many it could not work out, and how many are about objects that nothing can make. A comparison without an answer is a mistake of the check, so that nothing can
     count as compared because nobody looked."""
     answers = collections.defaultdict(set)
     for line, answer in re.findall(r"LR_ANSWER [$#]?(\d+) (\S+) [.]", made):
         is_table = "lr_pointer_at(" in lines[int(line) - 1] and re.match(r'"?([?][?]_[78]|_?_ZTV)', answer.lstrip("$#"))
         answers[int(line)].add("1" if is_table else answer.lstrip("$#"))
     if made.count("LR_ANSWER") != sum(map(len, re.findall(r"LR_ANSWER [$#]?\d+ \S+ ([.])", made))):
-        return ["LOST: an answer that cannot be read"], 0
+        return ["LOST: an answer that cannot be read"], 0, 0, 0
     # Where the first argument comes in, when a class goes by its address: see LR_BY_ADDRESS in records.cpp.
     travels = re.findall(r"LR_BY_ADDRESS [$#]?(\d+) [$#]?(\d+) %?(\w+) [.]", made)
     if made.count("LR_BY_ADDRESS") != len(travels) or len(travels) != sum(line.startswith("    LR_BY_ADDRESS(") for line in lines):
-        return ["LOST: how a class travels"], 0
+        return ["LOST: how a class travels"], 0, 0, 0
     for line, library, register in travels:
         answers[int(line)].add(str(int(int(library) == (register in ("rdi", "rcx", "x0")))))
-    wanted, block = set(), 0
+    wanted, block, skipped = set(), 0, 0
     for n, line in enumerate(lines, 1):
         if line.startswith("    if ("):
             block = n
         elif line.startswith("    } else LR_SKIP();"):
             if answers.pop(n, None) == {"2"}:  # no object of this class, so nothing in the block has an answer
+                skipped += len(wanted & set(range(block, n)))
                 wanted -= set(range(block, n))
         elif COMPARISON.match(line):
             wanted.add(n)
@@ -768,7 +787,7 @@ def judge_comparisons(lines, made):
     text += ["MISMATCH " + lines[n - 1].strip() for n in sorted(answers) if answers[n] == {"0"}]
     unknown = [n for n in sorted(answers) if answers[n] not in ({"0"}, {"1"})]
     kinds = collections.Counter(re.sub(r"\bR\d+|\bf\d+|\d+", "#", lines[n - 1].strip())[:60] for n in unknown)
-    return text + [f"UNDECIDED {many} like {kind}" for kind, many in kinds.most_common()], len(unknown)
+    return text + [f"UNDECIDED {many} like {kind}" for kind, many in kinds.most_common()], len(answers) - len(unknown), len(unknown), skipped
 
 
 def read_tables(text):
@@ -1047,17 +1066,21 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
         too_much = declined_too_much(check, tool, answer["declined"], answer["cases"])
         if too_much:
             return {**start_row(check, tool, std, optimize, broken), "result": "passed" if broken else "failed", "detail": too_much}
-    total, unnoticed = {}, False
-    parts = PARTS if check in ("records", "vtables", "casts") else 1
+    total, unnoticed = {}, None
+    parts = PARTS if check in IN_PARTS else 1
     for part in range(parts):
         row = run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts)
         for key in COUNTS:
             if key in row:
                 row[key] += total.get(key, 0)
         total = row
-        unnoticed = broken and row.get("detail", "").startswith("not noticed")  # another part may notice
-        if not unnoticed and (broken or row["result"] != "passed"):
+        if broken and row.get("detail", "").startswith("not noticed"):  # another part may notice
+            unnoticed = unnoticed or row
+        elif row["result"] != ("unused" if broken else "passed"):  # unused is only what no part has a use for
+            unnoticed = None
             break
+    if unnoticed:
+        total = {**total, **{key: unnoticed[key] for key in ("result", "detail")}}
     if not any(reason for reason, _, _ in DECLINED[check]) and (unnoticed or total["result"] == "passed"):
         too_much = declined_too_much(check, tool, {"": total.get("unsupported", 0)}, total.get("cases", 0))
         if too_much:
@@ -1103,7 +1126,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     answer.pop("declined")
     same = answer.pop("same", False)
     if not (CHECKS[check].get("ir") and kind == "static"):  # else the counts of places that judge_places looks at
-        answer.pop("planned", None), answer.pop("uncompared", None)
+        planned, _ = answer.pop("planned", 0), answer.pop("uncompared", 0)
     row.update(answer)
     if row["cases"] == 0:
         return {**row, "result": "failed", "detail": "the program checks nothing"}
@@ -1138,6 +1161,9 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
                 flags.append("-maccumulate-outgoing-args")
             if tool.version.startswith("7."):  # or its va_arg of an __int128 can crash with -O2
                 flags.append("-mno-stv")
+    if check == "lifetime" and kind == "static":  # or Clang before 16 takes operator delete for free(), which changes no variable
+        flags.append("-fno-builtin")
+    if check in ("calls", "llvm", "lifetime"):
         if tool.compiler == "msvc":  # no inline assembly on x64, so the stubs are a file of their own
             code, text = tool.compile(f"{src}.asm", f"{stem}.asm.obj", std, "assembly")
             if code != 0:
@@ -1170,7 +1196,11 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     elif kind == "static":
         lines = pathlib.Path(src).read_text(encoding="utf-8").splitlines()
         made = pathlib.Path(result).read_text(encoding="utf-8")
-        wrong, row["undecided"] = judge_comparisons(lines, made)
+        wrong, compared, row["undecided"], skipped = judge_comparisons(lines, made)
+        row.update(cases=compared, planned=planned, compared=compared, uncompared=skipped)
+        # Counted by linkrule-gen before it knows the answers, and here by what the compiler said.
+        if not compared or compared + skipped + row["undecided"] != planned:
+            wrong.append(f"LOST: {compared} compared, {skipped} about objects that cannot be made, {row['undecided']} undecided, of {planned} that were planned")
         code, text = int(bool(wrong)), "\n".join(wrong)
     else:
         code, text = tool.run(exe)
@@ -1217,8 +1247,19 @@ def compared(row):
 
 
 def kind_of(row):
-    """Of rows that compare about the same number of things."""
-    return row["check"], bool(re.search(MICROSOFT, row["target"] + " ")), row["seen"]
+    """Of rows that compare about the same number of things. Before C++17 there is less to ask, such as no aligned operator new."""
+    return row["check"], bool(re.search(MICROSOFT, row["target"] + " ")), row["seen"], row["std"] < 17
+
+
+def too_thin(rows):
+    """The rows that compared less than half of what is usual for their kind, as (row, how much is usual)."""
+    neighbours = collections.defaultdict(list)
+    for row in rows:
+        if row["result"] == "passed":
+            neighbours[kind_of(row)].append(compared(row))
+    usual = {kind: statistics.median(many) for kind, many in neighbours.items()}
+    return [(row, usual[kind_of(row)]) for row in rows
+            if row["result"] == "passed" and 0 < compared(row) < usual[kind_of(row)] / 2]
 
 
 def record(commit, logs, thin=()):
@@ -1239,21 +1280,19 @@ def record(commit, logs, thin=()):
         if not planned:
             print(f"does not say how many rows it planned: {file}", file=sys.stderr)
         rows += [row for row in there if "fact" not in row]
-    neighbours = collections.defaultdict(list)
-    for row in rows:
-        if row["result"] == "passed":
-            neighbours[kind_of(row)].append(compared(row))
+    few = {id(row): usual for row, usual in too_thin(rows) if row["row"] not in thin}
     asked = collections.defaultdict(lambda: collections.defaultdict(set))
     for row in rows:
         good = row["result"] == "passed" and compared(row) > 0
-        usual = statistics.median(neighbours[kind_of(row)]) if good else 0
-        if good and compared(row) < usual / 2 and row["row"] not in thin:
-            print(f"refused, only {compared(row)} compared, {usual:.0f} is usual: {row['row']}", file=sys.stderr)
+        if id(row) in few:
+            print(f"refused, only {compared(row)} compared, {few[id(row)]:.0f} is usual: {row['row']}", file=sys.stderr)
             refused += 1
             continue
         asked[(row["target"], row["compiler"], row["version"], row["check"], row["std"])][row["seen"]].add((row["optimized"], good))
     covered = read_covered()
-    failed = add_answers(covered, asked, commit)
+    failed, partial = add_answers(covered, asked, commit)
+    for key in partial:
+        print(f"refused, not all of its rows are in these logs: {' '.join(map(str, key))}", file=sys.stderr)
     lines = collections.defaultdict(lambda: collections.defaultdict(lambda: {"ran": [], "compiled": []}))
     for (*tool, check, std), (seen, at) in sorted(covered.items()):
         lines[(*tool, at)][std][seen].append(check)
@@ -1268,12 +1307,12 @@ def record(commit, logs, thin=()):
                        "# programs ran | checks that looked at what the compiler wrote | the commit that was checked\n"
                        + "".join(line + "\n" for _, line in sorted(text)), newline="\n")
     print(f"{len(asked)} answers in {len(files)} logs, {failed} of them failures or empty; {len(covered)} covered in all", file=sys.stderr)
-    return 2 if not asked else 1 if refused else 0
+    return 2 if not asked else 1 if refused or partial else 0
 
 
 def add_answers(covered, asked, commit):
-    """Changes `covered`, and counts the failures. A failure is one of the whole release, whichever minor versions passed: that is
-    what not_covered() counts in."""
+    """Changes `covered`. Returns how many failed, and which passed but lack a row, such as the optimized one: of those the old
+    answer stays. A failure is one of the whole release, whichever minor versions passed: that is what not_covered() counts in."""
     def of_release(key):
         return (*key[:2], release(*key[1:3]), *key[3:])
 
@@ -1281,13 +1320,19 @@ def add_answers(covered, asked, commit):
     wrong = set(map(of_release, failures))
     for key in [key for key in covered if of_release(key) in wrong]:
         del covered[key]
+    partial = []
     for key, ways in asked.items():
         before = covered.pop(key, None)
-        whole = {(optimized, True) for optimized in ([False, True] if CHECKS[key[3]].get("optimized") else [False])}
-        seen = next((s for s in ("ran", "compiled") if ways.get(s) == whole), None)
-        if seen and of_release(key) not in wrong:
-            covered[key] = before if before and before[0] == "ran" and seen == "compiled" else (seen, commit)
-    return len(failures)
+        seen = next((s for s in ("ran", "compiled") if ways.get(s) == {(o, True) for o in optimizations(key[3], s == "compiled")}), None)
+        if of_release(key) in wrong:
+            continue
+        if not seen:
+            partial.append(key)
+        if seen and not (before and before[0] == "ran" and seen == "compiled"):
+            covered[key] = (seen, commit)
+        elif before:
+            covered[key] = before
+    return len(failures), partial
 
 
 def release(compiler, version):
@@ -1347,6 +1392,18 @@ def check_evidence(gen, self_test):
         add_answers(left, {(target, compiler, version if compiler == "msvc" else f"{release(compiler, version)}.99", check, std):
                            {"ran": {(False, False)}} for target, compiler, version, check, std in covered}, "")
         wrong += [f"not noticed: a failure of {' '.join(map(str, key))}" for key in left]
+        # Half of an answer changes nothing and is said; of rows that were only compiled, lifetime has none with optimization.
+        key, other = ("x86_64-linux-gnu", "gcc", "99.1", "lifetime", 17), ("x86_64-linux-gnu", "clang", "99.1", "lifetime", 17)
+        left = {key: ("ran", "before")}
+        _, partial = add_answers(left, {key: {"ran": {(False, True)}}, other: {"compiled": {(False, True)}}}, "now")
+        if partial != [key] or left != {key: ("ran", "before"), other: ("compiled", "now")}:
+            wrong.append(f"half of an answer: {partial}, {left}")
+        # Rows as --record reads them: one with less than half of its neighbours in every kind, where C++14 asks a third of C++17.
+        rows = [{"row": f"{std} {n}", "check": "lifetime", "target": "x86_64-linux-gnu", "std": std, "seen": "compiled", "result": "passed",
+                 "cases": (499 if n == 3 else 1000) * (1 if std < 17 else 3)} for std in (11, 14, 17, 20) for n in range(4)]
+        found = sorted(row["row"] for row, _ in too_thin(rows))
+        if found != ["11 3", "14 3", "17 3", "20 3"]:
+            wrong.append(f"refused as too thin: {found}, not the last of each standard")
     detail = wrong + [f"never seen: {line}" for line in missing]
     good = code == 0 and claims and not detail
     return {"row": "evidence" + (" with a claim too many" if self_test else ""), "check": "evidence", "cases": len(claims),
@@ -1398,6 +1455,13 @@ def share(text):
     return i, n
 
 
+def optimizations(check, compiled):
+    """Whether the rows of a check are without optimization, or there are some with it as well. What Clang's optimizer has to work
+    out (`compiled`) always has it."""
+    by_optimizer = compiled and CHECKS[check].get("static") and not CHECKS[check].get("ir")
+    return [False, True] if CHECKS[check].get("optimized") and not by_optimizer else [False]
+
+
 def in_share(jobs, i, n):
     """Every job is in exactly one share, whatever is installed. All that break one fact are in the same, as only together
     they tell whether something here can show it; the others go one by one."""
@@ -1421,11 +1485,11 @@ def check_all(args, found, missing):
     jobs = [(c, t, s, o, None) for c in args.check or CHECKS for t in found
             if {"object", "static", "tables"} & CHECKS[c].keys() or not t.object_only for s in chosen_standards(args, t)
             if re.search(CHECKS[c].get("targets", ""), str(t))
-            for o in ([False, True] if CHECKS[c].get("optimized") else [False])]
+            for o in optimizations(c, t.object_only)]
     if args.self_test:
         jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in CHECKS[c]["facts"].items()
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
-                and o == bool(CHECKS[c].get("optimized") and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
+                and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)
     failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()
     print(PLANNED.format(len(jobs)), flush=True)

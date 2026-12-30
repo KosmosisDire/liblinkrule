@@ -12,7 +12,7 @@ using namespace linkrule;
 namespace verify {
 
 namespace {
-const unsigned kRoom = 64, kResult = 64, kThis = 65; // see calls_runtime.hpp
+const unsigned kRoom = 64, kResult = 64, kThis = 65, kVtt = 66, kMostDerived = 67, kFlags = 68, kReturned = 69; // see calls_runtime.hpp
 
 std::string text(const LlvmType& t) {
     switch (t.kind) {
@@ -70,7 +70,22 @@ std::string at(const std::string& global, uint64_t offset) {
 }
 
 // Which entry of lr_taken_at and the others.
-uint64_t entry(const LlvmValue& v) { return v.what == LlvmValue::ReturnSlot ? kResult : v.what == LlvmValue::This ? kThis : v.arg; }
+uint64_t entry(const LlvmValue& v) {
+    switch (v.what) {
+    case LlvmValue::ReturnSlot: return kResult;
+    case LlvmValue::This: return kThis;
+    case LlvmValue::Vtt: return kVtt;
+    case LlvmValue::MostDerived: return kMostDerived;
+    case LlvmValue::DeletingFlags: return kFlags;
+    case LlvmValue::Value: case LlvmValue::Address: case LlvmValue::Unused: break;
+    }
+    return v.arg;
+}
+uint64_t entry(CallPlan::Hidden what) {
+    const uint64_t entries[] = {kResult, kThis, kVtt, kMostDerived, kFlags};
+    return entries[what];
+}
+bool is_hidden_int(const LlvmValue& v) { return v.what == LlvmValue::MostDerived || v.what == LlvmValue::DeletingFlags; }
 
 // The body of one function.
 class Body {
@@ -88,7 +103,8 @@ public:
     // A value from the room for `slot`. An integer has garbage above it in its register.
     std::string load(const LlvmValue& v, uint64_t slot) {
         if (v.what == LlvmValue::Unused) return "poison";
-        if (v.type.kind == LlvmType::Pointer) return line("load ptr, ptr " + at(side_ + "_at", entry(v) * 8));
+        if (v.type.kind == LlvmType::Pointer) return line("load ptr, ptr " + at(side_ + "_at", (slot == kReturned ? kReturned : entry(v)) * 8));
+        if (is_hidden_int(v)) return line("trunc i64 " + line("load i64, ptr " + at(side_ + "_at", entry(v) * 8)) + " to " + text(v.type));
         if (!v.count) return load_one(v.type, slot * kRoom + v.offset);
         const std::string type = whole_type(v);
         std::string all = "poison";
@@ -100,7 +116,8 @@ public:
 
     void store(const LlvmValue& v, uint64_t slot, const std::string& name) {
         if (v.what == LlvmValue::Unused) return;
-        if (v.type.kind == LlvmType::Pointer) return plain("store volatile ptr " + name + ", ptr " + at(side_ + "_at", entry(v) * 8));
+        if (v.type.kind == LlvmType::Pointer) return plain("store volatile ptr " + name + ", ptr " + at(side_ + "_at", (slot == kReturned ? kReturned : entry(v)) * 8));
+        if (is_hidden_int(v)) return plain("store volatile " + text(v.type) + " " + name + ", ptr " + at(side_ + "_at", entry(v) * 8));
         if (!v.count) return store_one(v, v.size, slot * kRoom + v.offset, name);
         for (unsigned i = 0; i < v.count; ++i)
             store_one(v, v.type.bits / 8, slot * kRoom + v.offset + i * v.type.bits / 8,
@@ -145,7 +162,7 @@ public:
 
     // The hidden arguments and the first `args` others.
     void parameters(const CallPlan& plan, size_t args, const std::vector<LlvmValue>& values) {
-        for (const CallPlan::HiddenArg& h : plan.hidden) address(h.what == CallPlan::This ? kThis : kResult, h.part);
+        for (const CallPlan::HiddenArg& h : plan.hidden) address(entry(h.what), h.part);
         for (size_t i = 0; i < args; ++i) {
             if (plan.args[i].mode == ArgPlan::Pointer) address(i, plan.args[i].parts[0]);
             else value(plan.args[i].parts, values, i, i);
@@ -207,7 +224,7 @@ void count_places(const CallPlan& plan, size_t fixed_args, const LlvmCall& call,
 std::string llvm_prelude() {
     // All as bytes: LLVM up to 18 rewrites an offset as an index into the type, which judge_places in run.py would have to undo.
     return "@lr_taken_room = external global [4160 x i8]\n@lr_given_room = external global [4160 x i8]\n"
-           "@lr_taken_at = external global [528 x i8], align 8\n@lr_given_at = external global [528 x i8], align 8\n"
+           "@lr_taken_at = external global [560 x i8], align 8\n@lr_given_at = external global [560 x i8], align 8\n"
            "@lr_wides = external global [520 x i8], align 8\ndeclare void @lr_taken()\n";
 }
 
@@ -239,15 +256,19 @@ void add_llvm(const std::string& id, const CallPlan& plan, size_t fixed_args, co
     }
 
     taker.plain("call void @lr_taken()");
+    const uint64_t back = plan.returns_this ? kReturned : kResult; // that address has a place of its own: it need not be the `this` that came
     std::string value;
-    if (call.result.size() == 1) value = taker.load(call.result[0], kResult);
+    if (call.result.size() == 1) value = taker.load(call.result[0], back);
     for (size_t i = 0; call.result.size() > 1 && i < call.result.size(); ++i)
         value = taker.line("insertvalue " + result + " " + (i ? value : "poison") + ", " + text(call.result[i].type) + " " +
                            taker.load(call.result[i], kResult) + ", " + std::to_string(i));
     taker.plain("ret " + result + (value.empty() ? "" : " " + value));
 
     Places returned("lr_take_" + id, false, "lr_taken", program.places);
-    if (plan.result.mode == ArgPlan::Direct) {
+    if (plan.returns_this) {
+        returned.address(kReturned, plan.result.parts[0]);
+        Places("lr_give_" + id, true, "lr_given", program.places).address(kReturned, plan.result.parts[0]);
+    } else if (plan.result.mode == ArgPlan::Direct) {
         returned.value(plan.result.parts, call.result, 0, kResult);
         Places("lr_give_" + id, true, "lr_given", program.places).value(plan.result.parts, call.result, 0, kResult);
     } else {
@@ -261,7 +282,7 @@ void add_llvm(const std::string& id, const CallPlan& plan, size_t fixed_args, co
         const std::string all = giver.line(made);
         for (size_t i = 0; i < call.result.size(); ++i) {
             const std::string one = call.result.size() == 1 ? all : giver.line("extractvalue " + result + " " + all + ", " + std::to_string(i));
-            giver.store(call.result[i], kResult, one);
+            giver.store(call.result[i], back, one);
             if (call.result.size() == 1) giver.widen(call.result[i], kResult, one);
         }
     }

@@ -1,7 +1,6 @@
 # Backlog
 
 ## Working now
-- Constructors, destructors and arrays: hidden parameters, who destroys what, array cookies, which `operator new` and `delete`
 - Member pointers: how one is stored, made, compared, converted and called through
 - Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
@@ -17,14 +16,17 @@
   commit: those have to be recorded again
 - Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed the thunk
   name above
+- Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. Tried:
+  the installer on GitHub's windows-2022 machine adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
 what counts (`linkrule-gen evidence`):
+- Constructors, destructors and arrays wherever programs did not run, as for function calls below, and with GCC 13 for MinGW and
+  Clang 22 for Windows and MinGW, whose runs were before `--record` could read them
 - Function calls and calls of virtual functions wherever programs did not run: iOS, Android, Windows on arm64, Clang for macOS,
   Clang for Windows and MinGW other than 20 and 22, Apple's Clang 21 on x64 and 17 on arm64
-- LLVM views: Windows on arm64; on x64 Linux GCC 16 and Clang 12 to 14, and in C++23 GCC 14 and Clang 15 to 17 and 19; with Clang for
-  Windows 11 (C++17 and 20), 12 to 14, and in C++23 15 to 19 and 21; with Clang for MinGW 11 to 14, and in C++23 15 to 17 and 19
+- LLVM views: Windows on arm64
 - C++23 with cl 19.29, C++11 with cl, C++26
 - Whole targets: riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's systems, Clang with musl
 - Versions: MinGW GCC other than 13 and 15, cl other than 19.29, 19.43, 19.44, 19.50 and 19.52, GCC before 5 (7 on arm64), Clang
@@ -58,6 +60,11 @@ what counts (`linkrule-gen evidence`):
   nobody wrote and that overrides a virtual one
 - Virtual tables, not answered: which file has an Itanium table (the key function). `Function::is_inline` does not say whether
   a function became inline in the class or only at its definition, and compilers and systems treat the second differently
+- Constructors, destructors, new and delete, declined: 32-bit targets; a constructor or destructor with a calling convention of its own;
+  operators from several bases; a destroying operator delete (C++20); with GCC the cookie of an array without a destructor whose
+  class has an `operator delete[]` with size and alignment and none without (docs/verification.md)
+- New and delete, not answered: what happens to an array when a constructor throws, the error for a count that is too large, placement
+  forms of new, and flags such as `-fsized-deallocation`, or a macOS before 10.12, which turn the size of `delete` on or off
 - Type info, declined: 32-bit targets, a class in a function of a template that is not inline, with GCC an incomplete template
   specialization, types whose names or layouts are declined (docs/verification.md)
 - Throw info: which place an empty base that cl 19.51 and later moved has in it, the old one (as in type info) or the new one

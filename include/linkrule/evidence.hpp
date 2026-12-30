@@ -11,6 +11,7 @@ enum class Question {
     Scalars,       // layout_of() a built-in type or a pointer
     Layout,        // layout_of() any other type, record_layout(), record_traits()
     Calls,         // call_plan()
+    Lifetime,      // structor_call(), array_cookie(), allocation(), and call_plan() of a constructor or destructor, with Calls
     LlvmViews,     // llvm_call(), of a plan that is right
     Names,         // symbol_name() of a function or variable
     SpecialNames,  // symbol_name() of a SpecialSymbol

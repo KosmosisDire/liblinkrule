@@ -110,6 +110,11 @@ enum class HomogeneousAlign { Natural, Elements, Larger };
 // InFull: written again, with substitutions only inside. Unknown: no compiler of that version was seen.
 enum class ConstructionBase { Substituted, InFull, Unknown };
 
+// What new[] keeps in front of an array whose elements need a destructor. Itanium: the count, right in front of the first
+// element. ItaniumWithSize: the size of an element at the start of the memory and the count behind it. Microsoft: the count at
+// the start of the memory.
+enum class ArrayCookies { Itanium, ItaniumWithSize, Microsoft };
+
 struct AbiFacts {
     CxxAbi cxx_abi;
     unsigned pointer_size;
@@ -297,6 +302,16 @@ struct AbiFacts {
     bool msvc_overlapping_fields;
     bool overlapping_fields_see_inside; // of that: an empty field also avoids its type inside other fields and those of bases
     bool overlapping_fields_take_room;  // of that: an empty field that did not fit at the start pushes the next one
+
+    // Constructors, destructors and arrays
+    bool structors_return_this; // Itanium: constructors and destructors do, except for the deleting one
+    ArrayCookies array_cookies;
+    unsigned max_array_cookie;  // cl before C++17: an array of a class aligned to more is not aligned to more; 0 for no limit
+    // GCC: whether an array has a cookie because operator delete[] takes its size is asked of `(void*, size_t)` and `(void*)`
+    // alone, although delete[] may choose one that takes the alignment, too.
+    bool cookies_ignore_aligned_delete;
+    unsigned aligned_new_above; // a type aligned to more uses the operator new that takes the alignment; 0: there is none
+    bool has_sized_delete;      // `delete` calls the global operator delete that takes the size
 
     // Names
     bool underscore_prefix;     // every symbol starts with one more '_'

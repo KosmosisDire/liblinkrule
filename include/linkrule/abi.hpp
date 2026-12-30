@@ -107,7 +107,17 @@ struct ArgPlan {
 };
 
 struct CallPlan {
-    enum Hidden { ReturnSlot, This }; // hidden arguments, in the order they were given places
+    // Hidden arguments, in the order they were given places. The last three belong to constructors and destructors.
+    enum Hidden {
+        ReturnSlot,
+        This,
+        Vtt,           // an address: the part of the VTT for this base, see VirtualTables, also for who has to write the VTT
+        MostDerived,   // an int: StructorCall::most_derived. Its place is behind all arguments, or with `...` behind `this`
+        DeletingFlags, // an int. The sum of 1: free the memory, 2: it is an array, with a cookie, 4: with the global operator
+                       // delete, also if the class has its own. Clang for Windows before 22 frees the object whatever is not 0,
+                       // so send only what virtual_call() says. A destructor of your own that is in a table has to
+                       // understand all of them: cl sends 0, 1, 3, 5 and 7, and with 2 `this` is the first element.
+    };
     struct HiddenArg {
         Hidden what;
         Part part;
@@ -115,6 +125,11 @@ struct CallPlan {
     std::vector<HiddenArg> hidden;
     std::vector<ArgPlan> args;  // one per parameter, then one per variadic argument: that one is about the promoted value
     ArgPlan result;             // Pointer: written to ReturnSlot, whose address also comes back in `parts` if any
+    // A constructor or destructor whose type says void, but which has to return an address in `result`: its `this`. That of a
+    // Microsoft destructor with DeletingFlags is where the whole object starts, which can be in front of the `this` it got, and
+    // with 2 in the flags where the memory of the array starts. Clang for Windows frees what it gets back from flags 0, so
+    // this is a duty of the callee. As a caller do not use it after a virtual call: a thunk may return anything.
+    bool returns_this = false;
     uint64_t stack_size = 0;    // argument area the caller reserves, any shadow space included
     // How much of it the arguments take, before it is rounded up. It belongs to the function that is called, which may write to
     // all of it, also where no part is: cl does. Behind it may be what the caller still needs.
@@ -152,7 +167,10 @@ struct LlvmValue {
         Value,      // bytes of the value; of a reference it is the address
         Address,    // the address of a temporary with the value: see ArgPlan. A plain ptr
         ReturnSlot, // where the result is to be written
-        This,
+        This,       // as the result: what CallPlan::returns_this is about
+        Vtt,        // this and the next two: CallPlan::Hidden
+        MostDerived,
+        DeletingFlags,
         Unused,     // only there so that LLVM leaves out a place, as the other side does: pass poison, and ignore it when called
     };
     What what;
@@ -183,14 +201,21 @@ struct LlvmCall {
     std::vector<LlvmValue> result; // none: void, one: its type, several: a struct of them. None also with a ReturnSlot
 };
 
-// `plan` is the answer of call_plan() for `type`. LLVM adds "@@8" and the like to the name of a function with Vectorcall unless
-// it starts with '?' or '\1'.
+// `plan` is the answer of call_plan() for `type`, which for a constructor or destructor is that of the Function. LLVM adds
+// "@@8" and the like to the name of a function with Vectorcall unless it starts with '?' or '\1'.
 Result<LlvmCall> llvm_call(const Abi& abi, const FunctionType& type, const CallPlan& plan);
 
 // ---- Names --------------------------------------------------------------------------------------------------
 
 // Microsoft constructors only have Complete, and only Microsoft has a destructor that deletes arrays as well.
 enum class StructorVariant { Complete, Base, Deleting, VectorDeleting };
+
+// The same for a declared function, from what symbol_name() takes, too. The only way to ask about constructors and
+// destructors, which have more hidden arguments. `variant` is for those alone.
+Result<CallPlan> call_plan(const Abi& abi, const Function& function, StructorVariant variant,
+                           const std::vector<QualType>& variadic_args);
+
+// ---- Names --------------------------------------------------------------------------------------------------
 
 // The symbol as it is in the object file, with the platform's own prefix (macOS and 32-bit Windows add one).
 Result<std::string> symbol_name(const Abi& abi, const Function& function, StructorVariant variant);
@@ -372,6 +397,12 @@ struct VtorDisp { // Microsoft: four bytes in front of a virtual base, 0 in a fi
     const Record* base;
     uint64_t offset;
 };
+// These may not be in a library that has the class, even next to its constructors. For certain they are only where the class has
+// a key function (its first virtual function that is neither pure nor inline) and a file of the library defines it. Without one
+// each file writes for itself what it uses, and an optimizer leaves out the rest, most often the VTT. Then write what you need
+// from this answer: under the same symbols, if they are weak (Microsoft: a COMDAT that may be there several times), or under names
+// of your own.
+//
 // What the constructor and the destructor of a class do with these, for an object of just this class:
 //   Itanium: 1. construct the virtual bases, then the others. A base that has virtual bases itself gets, behind `this`, the
 //               address of its part of the VTT (`sub_vtts`), whose pointers it uses instead of its own tables.
@@ -393,6 +424,59 @@ struct VirtualTables {
 };
 // Also for a class that is not C++: describe it as a C++ compiler would see it, and fill its tables from the answer.
 Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record);
+
+// ---- Constructors, destructors and arrays -------------------------------------------------------------------
+
+enum class ObjectRole {
+    Complete, // an object, a field or an element of an array
+    Base,     // a base in an object of another class, virtual or not
+};
+// Which function constructs or destroys an object, and what it needs. The symbol is there for certain only if the class declares
+// the constructor or destructor and defines it outside of the class in some file. A trivial one need not be called. The tables
+// and the VTT that you name yourself, for a base or an object made by hand, may be missing even then: see VirtualTables.
+struct StructorCall {
+    StructorVariant variant = StructorVariant::Complete; // for symbol_name() and call_plan()
+    int64_t this_offset = 0; // from the address of the object to `this`: Microsoft, where a virtual base has a virtual destructor
+    int most_derived = -1;   // the value for CallPlan::MostDerived, -1 where there is none
+    // The function destroys all but the virtual bases, and the caller destroys those afterwards: each of
+    // RecordLayout::virtual_bases as an ObjectRole::Base, the last one first. Microsoft: a variant that does both exists, but
+    // each file makes it for itself (??_D), so a library need not have it.
+    bool leaves_virtual_bases = false;
+};
+// `kind` is Constructor or Destructor. How a class of your own constructs its bases is in VirtualTables. `delete` of an object
+// with a virtual destructor is a virtual_call() with StructorVariant::Deleting, which also frees the memory. Without a virtual one
+// it is this call for a Complete object, then allocation(Delete).
+Result<StructorCall> structor_call(const Abi& abi, const Record& record, FunctionKind kind, ObjectRole role);
+
+// What new[] keeps in front of the first element, so that delete[] knows how many there are. All offsets are from the start of
+// the memory, where the array starts `size` bytes later. Without a cookie (`size` 0) nobody but the program knows the count.
+struct ArrayCookie {
+    uint64_t size = 0;
+    int64_t count_offset = -1;        // of the count, as large as a pointer. Of `T[n][3]` it counts the T
+    int64_t element_size_offset = -1; // of the size of a T, as large as a pointer; -1: not there
+};
+// `element` is what new[] is asked for. delete[] destroys the elements from the last to the first and then frees the memory.
+// With cl, and Clang for Windows from 22 on, it is a virtual_call() with VectorDeleting if the destructor is virtual.
+// Not described: what becomes of an array when a constructor throws, and the error for a count that is too large.
+Result<ArrayCookie> array_cookie(const Abi& abi, QualType element);
+
+// The operator new or delete that a new or delete expression calls, of the class or its bases, or the global one.
+struct Allocation {
+    const Function* function = nullptr; // its parameters say what to pass: size(count) to a new, the start of the memory to a
+                                        // delete, and then perhaps size(count) (a size_t) and `align` (a std::align_val_t)
+    uint64_t fixed_size = 0, size_per_element = 0, align = 1;
+    std::shared_ptr<const void> owned;  // the global functions, which nobody wrote
+
+    // `count` as in the cookie: the elements that are no arrays themselves; 1 for an object. For an array it is all the memory
+    // with its cookie, except for a delete[] without one: there cl and Clang for Windows pass the size of one element.
+    uint64_t size(uint64_t count) const { return fixed_size + count * size_per_element; }
+};
+// `which` is New, NewArray, Delete or DeleteArray; `type` that of the object or element. The global operator delete with a size
+// and the one without free the same memory, and compilers differ in which they call: this is the one that this compiler calls
+// without a flag about it. Where array_cookie() has no answer, new and delete of the array have none either.
+// A function that is deleted or not public is Errc::InvalidInput. Unsupported: operators from several bases, and a destroying
+// operator delete (C++20), before which nobody may call the destructor.
+Result<Allocation> allocation(const Abi& abi, QualType type, Operator which);
 
 // ---- Type info ----------------------------------------------------------------------------------------------
 //
