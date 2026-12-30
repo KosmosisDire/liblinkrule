@@ -535,9 +535,7 @@ public:
             ++count;
         }
         if (slots > kSlots || word - words_ > kWords || layout->size > kSize) return; // a table larger than the program's
-        const Subobjects all(r);
-        std::map<const Record*, int> times;
-        for (const Subobjects::Node& n : all.nodes) ++times[n.record];
+        const std::map<const Record*, unsigned> times = Subobjects(r).copies();
         const std::string& n = r.name;
         std::string bases;
         int found = 0;
@@ -632,7 +630,7 @@ private:
         return name;
     }
     // Every base that the tables name, with its place as they give it. C++ cannot reach one that is there several times.
-    std::string parts_of(const Record& r, const VirtualTables& tables, const std::map<const Record*, int>& times) {
+    std::string parts_of(const Record& r, const VirtualTables& tables, const std::map<const Record*, unsigned>& times) {
         std::string rows;
         const auto part = [&](const char* what, const Record* base, int64_t offset) {
             if (base != &r && times.at(base) == 1)
@@ -719,9 +717,7 @@ private:
         const auto known = known_.find(&r);
         if (known != known_.end()) return known->second;
         const int first = calls_;
-        const Subobjects all(r);
-        std::map<const Record*, int> times;
-        for (const Subobjects::Node& n : all.nodes) ++times[n.record];
+        const std::map<const Record*, unsigned> times = Subobjects(r).copies();
         for (const auto& t : times) {
             if (t.second != 1) continue;
             bool written = false;

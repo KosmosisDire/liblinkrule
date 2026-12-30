@@ -267,8 +267,6 @@ A symbol is visible in the object file, so these programs are compiled and never
 and lists the symbols the library expects; `run.py` reads the object file with `llvm-nm` and compares one to one, so a
 missing symbol fails and so does an extra one. The programs include no system headers, which lets Clang check targets
 whose systems are not here (`object-...` toolchains). GCC's own names there need GCC itself.
-Apple's Clang is only asked about Apple's systems, and the library declines it for others: nobody builds for them with it
-(LLVM's own Clang does that, also in the Android NDK).
 What some compilers define and others leave out is listed as `allowed`, also by its exact name, so a wrong one is still extra.
 Functions that only start up or clean up their own file (`_GLOBAL__`, `__cxx_global_`, `??__F`, GCC's `__tcf` on Windows) are left
 out by the start of their name (`other_symbols`): no other file can use them, so the library has no kind for them.
@@ -457,10 +455,11 @@ To find where a compiler changed a rule, run the check over all versions, then c
 the last version before it and the first one after it, and name the version in `facts_for`.
 
 A toolchain that is missing is listed as missing, never counted as passed. A case the library declines is counted as
-`unsupported` in the output, and a row fails when there are more than `CHECKS` in `run.py` allows: none for scalars, and for
-the others just above what the library declines today (1% for virtual tables, 0.6% for type info, 25% for names with GCC 5 and 6, whose ABI tags have no known rule).
+`unsupported` in the output, and a row fails when there are more than `DECLINED` in `run.py` allows, which is
+just above what the library declines today. Most is allowed for names with GCC 5 and 6, whose ABI tags have no known rule.
 So a check makes no case of what the compiler itself lacks, such as `__int128` with cl, and tells that from the
-target, not from the library's facts. What the library must decline because any answer would be wrong is in `refusals()` in `verify/names.cpp`.
+target, not from the library's facts. What the library must decline because any answer would be wrong is asked with `Program::refuse`, in the
+`names` and `special` checks.
 
 A question that a compiler is known to answer with broken code is not asked of that version and counted as `miscompiled`.
 There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:

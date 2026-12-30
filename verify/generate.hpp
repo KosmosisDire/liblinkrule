@@ -109,6 +109,7 @@ public:
     void every_virtual_base_in_field();
     // Every field from a short list with an alignas, after an empty [[no_unique_address]] one and before others.
     void every_aligned_field_after_empty();
+    // An alignas(128) or alignas(256) on a class, an empty class or a field, and a class that holds it.
     void every_large_alignment();
     // Virtual tables: the order of overloads, results that have to be converted on the way back, through one or more bases,
     // and functions that are pure, deleted or that nobody wrote.
@@ -125,7 +126,7 @@ public:
 
     const std::vector<const linkrule::Enum*>& enums() const { return enums_; }
     const std::vector<const linkrule::Record*>& records() const { return records_; }
-    // How many are missing there because the library declines to give their traits.
+    // How many are missing there because the library declines their traits or, after every_small_table(), their tables.
     unsigned unsupported() const { return unsupported_; }
     // Classes that are not C++ if the library is right. The compiler has to refuse each of them.
     const std::vector<const linkrule::Record*>& forbidden() const { return forbidden_; }

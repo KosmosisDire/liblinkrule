@@ -236,7 +236,7 @@ private:
             } else {
                 e.kind = VtableEntry::Function;
                 if (result.virtual_base) {
-                    const int64_t at = front_of(c_, returned(*o.function)).virtual_bases[result.virtual_base];
+                    const int64_t at = front_of(c_, *covariant_class(o.function->type->result)).virtual_bases[result.virtual_base];
                     e.symbol.result_vbase_offset = at;
                     e.result_way.push_back(add_loaded(at, static_cast<unsigned>(c_.pointer())));
                 }
@@ -249,7 +249,6 @@ private:
             t.entries.push_back(e);
         }
     }
-    static const Record& returned(const Function& f) { return *f.type->result.type->element.type->record; }
 
     // A class whose virtual primary base went elsewhere keeps slots for its functions that no call uses, because calls go
     // through the table of that base.

@@ -15,6 +15,12 @@ size_t Subobjects::add(const Record& r, bool is_virtual, size_t in, size_t posit
     return node;
 }
 
+std::map<const Record*, unsigned> Subobjects::copies() const {
+    std::map<const Record*, unsigned> times;
+    for (const Node& n : nodes) ++times[n.record];
+    return times;
+}
+
 bool Subobjects::contains(size_t outer, size_t inner) const {
     for (size_t b : nodes[outer].bases)
         if (b == inner || contains(b, inner)) return true;

@@ -12,6 +12,7 @@ namespace verify {
 
 namespace {
 const char kBody[] = " { for (;;) {} }";
+const char* const kAccess[] = {"public: ", "protected: ", "private: "};
 
 class SpecialNames : private Declarations {
 public:
@@ -150,7 +151,6 @@ private:
         return (r.is_template ? "template <> struct " : "struct ") + spell(c_.record(&r)).substr(path(space).size());
     }
     Class define(Record* r, const std::vector<Base>& bases, const std::vector<Function*>& methods) {
-        static const char* const kAccess[] = {"public: ", "protected: ", "private: "};
         r->bases = bases;
         r->default_ctor = Special::UserProvided;
         if (methods.back()->kind == FunctionKind::Destructor) r->dtor = Special::UserProvided;
@@ -1333,7 +1333,6 @@ private:
             may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", nothing));
             must(symbol_name(abi_, *dtor, StructorVariant::Complete));
             tables(r, false);
-            static const char* const kAccess[] = {"public: ", "protected: ", "private: "};
             text_ += "struct " + r->name + " : virtual " + spell(c_.record(first)) + " { static void gone(); " + kAccess[static_cast<int>(access)] +
                      "~" + r->name + "(); public: " + r->name + "(); }; " + r->name + "::" + r->name + "() {} void " + r->name + "::gone() { ((" + r->name + "*)nullptr)->" + r->name +
                      "::~" + r->name + "(); } " + r->name + "::~" + r->name + "() {}\n";
