@@ -43,6 +43,32 @@ bool has_broken_tables(const Abi& abi, const Record& r) {
     return false;
 }
 
+// Where the table is that the new functions of the class go into: its own, or that of the first base with one. -1 for none.
+static int64_t own_table(const Abi& abi, const Record& r) {
+    const Result<RecordLayout> layout = record_layout(abi, r);
+    if (!layout) return -1;
+    for (size_t i = 0; i < r.bases.size(); ++i) {
+        const int64_t inside = r.bases[i].is_virtual ? -1 : own_table(abi, *r.bases[i].record);
+        if (inside >= 0) return static_cast<int64_t>(layout->base_offsets[i]) + inside;
+    }
+    return layout->vptr_offset;
+}
+
+bool has_new_function_in_moved_table(const Abi& abi, const Record& r) {
+    if (abi.facts.cxx_abi != CxxAbi::Microsoft || abi.target.compiler != Compiler::Clang) return false;
+    for (const Base& b : r.bases)
+        if (has_new_function_in_moved_table(abi, *b.record)) return true;
+    for (const Field& f : r.fields)
+        if (const Record* record = record_of(f.type))
+            if (record != &r && has_new_function_in_moved_table(abi, *record)) return true;
+    for (const Function* f : r.methods) {
+        std::vector<std::pair<const Record*, const Function*>> overridden;
+        find_overridden(r, *f, overridden);
+        if (f->is_virtual && overridden.empty()) return own_table(abi, r) > 0;
+    }
+    return false;
+}
+
 Result<VirtualTables> whole_tables(const Abi& abi, const Record& record) {
     Result<VirtualTables> tables = virtual_tables(abi, record);
     if (!tables) return tables;

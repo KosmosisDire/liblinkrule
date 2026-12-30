@@ -392,7 +392,7 @@ private:
             if (base && known != Moves::NotOverVbtable) {
                 // Clang goes on as if the function's class were the virtual base, and so passes a wrong `this`.
                 if (all_.offsets[base] != all_.offsets[o.node])
-                    c_.fail(unsupported("a thunk to a function in a base of a virtual base, which Clang gets wrong"));
+                    c_.fail(unsupported("a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not known"));
                 e.symbol.vbptr_offset = at_ - layout.vbptr_offset;
                 e.symbol.vbtable_offset = vbtable_offset(c_, all_.record(0), &all_.record(base));
                 append(e.this_way, -e.symbol.vbptr_offset);

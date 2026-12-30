@@ -237,7 +237,7 @@ struct Record {
     std::string name; // empty for an unnamed record
     const Scope* scope = nullptr;
     Tag tag = Tag::Struct;
-    bool complete = false; // it is defined, and `bases`, `fields` `methods` and
+    bool complete = false; // it is defined, and `bases`, `fields`, `methods` and
                            // `earlier_names` say all that it has: answers rely on that
     bool is_template = false;
     std::vector<TemplateArg> template_args;
