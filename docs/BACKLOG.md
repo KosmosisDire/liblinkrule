@@ -29,6 +29,8 @@
   It also replaces what is too old: all 354 rows of `verify/covered.txt` with `scalars`, `records`, `vtables`, `tables`, `typeinfo`,
   `casts`, `names` or `special` are of commits before these checks counted what they compare. Until then they stay, unless
   counting shows that a check passed over something a row claims; so far it has not.
+- The self-test takes C++17 where a toolchain has it and its newest standard otherwise: GCC 5 and 6 get none today, which `run.py` only
+  says ("which has no C++17"; that message then goes). It may show facts that C++14 cannot show. Only with Docker or on GitHub
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
