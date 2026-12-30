@@ -818,6 +818,15 @@ is a reason with its name in it: `transparent_union`, `pass_object_size` and `in
 parts: what the reader looks at itself or Clang puts into the type, and what changes no name, layout or call. For a new one: find out which it is
 with the compilers, then list it; if Clang 18 does not have it, in `clang_version.hpp`.
 
+Attributes of cl and GCC that Clang does not know are not in its tree. The reader looks at every one that is written, also in system headers and
+with `-w`. What is known not to matter (`is_harmless_when_skipped`) passes. `scalar_storage_order` is a reason of the class that has it; as a
+pragma, and with every other name, it is an error in `Headers::messages`, because nothing says any more what it belonged to. If the library was
+made with Clang, none of this is asked: Clang skipped them there, too. Not noticed: `#pragma GCC target` and `optimize`, and a header that asks
+`__has_attribute` for what only GCC has, and is told no.
+
+A class with `internal_linkage` has a reason, and so has what is in it or has it as a template argument: the names of its members and tables are
+others (`_ZNL1A1fEv`).
+
 With a reason unless the target is Clang, because Clang understands it in another way than the compiler of the library: `#pragma pack` between the
 braces of a class; an alignment on a declaration in front of the class (cl forgets it); an alias template with an alignment (GCC keeps
 it); a template that is declared once as `class` and once as `struct`, as a template
@@ -826,7 +835,11 @@ Alignments of typedefs: cl takes the largest on the way through typedefs of type
 for Windows, one that is written counts under `#pragma pack` even if the type has it anyway, so the reader passes all of them on as
 `Field::align`; for GCC and Clang elsewhere it is the alignment of the type, which `packed` takes away and `#pragma pack` limits. With a reason
 where cl and Clang part: typedefs of typedefs whose last alignment is not the largest, one behind `decltype` (cl forgets it), an array of a
-typedef that lowers it, and `Box<A>` with such a typedef (cl keeps the alignment, and what was made first decides for `Box<int>`).
+typedef that lowers it, and templates with such a typedef as an argument.
+There cl keeps the alignment, `Box<int>` is then what was made first, and the alignment goes on: into the templates that `Box` uses, out of `A*`
+and `A()` into what a specialization makes of them, out of the default of a parameter, out of `Traits<int>::type` and out of what a call deduces
+(cl 19.43; an alias template with an alignment loses it). So with one such argument anywhere, every class of a template that has the type under the
+typedef among its arguments is a reason, `std::vector<int>` as well.
 `typedef const struct {...} X;` and `typedef struct {...} X[2];` name no class for Clang, so nothing with one in its type can be linked with; cl
 does link it, under a name that the model does not have: a reason there.
 `using X = struct {...};` has no name for GCC that others can link with.
