@@ -509,7 +509,9 @@ Program check_records(const Request& request) {
                 equal("offset of " + n + "'s base " + base, layout->base_offsets[i],
                       "lr_distance<" + base + ">(lr_clean<" + n + ">())");
         }
-        if (layout->vptr_offset >= 0 || layout->vbptr_offset >= 0) {
+        const bool has_pointers = layout->vptr_offset >= 0 || layout->vbptr_offset >= 0;
+        if (has_pointers && has_new_function_in_moved_table(request.real, *r)) ++program.miscompiled;
+        else if (has_pointers) {
             body += "    if (" + n + "* p = LrBuild<" + n + ">::object()) {\n    (void)p;\n";
             if (layout->vptr_offset >= 0) {
                 ++program.cases;
