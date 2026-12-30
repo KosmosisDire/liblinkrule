@@ -252,6 +252,7 @@ private:
     void add(const Declaration& d, const clang::FunctionDecl& f) {
         const Function& ours = *d.model->function;
         const auto* method = clang::dyn_cast<clang::CXXMethodDecl>(&f);
+        if (ours.kind == FunctionKind::Method && (!ours.scope || !ours.scope->record)) return void(can("a member without its class"));
         if (ours.is_virtual && ours.kind == FunctionKind::Method && !ours.is_deleted) return add_slot(d, *method);
         const bool ordinary = ours.kind == FunctionKind::Free || ours.kind == FunctionKind::Method || ours.kind == FunctionKind::StaticMethod;
         if (!ordinary || ours.op != Operator::None || ours.is_template || f.isDefined() || f.getMostRecentDecl()->isInlined() || f.isDeleted() ||

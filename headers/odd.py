@@ -56,8 +56,8 @@ ODD = [
     Odd("member pointers, a keyword on a class without a definition", MICROSOFT, "struct __single_inheritance C; struct H { void (C::*p)(); }; void f(void (C::*)());", reasons={MICROSOFT: ("a pointer to a member whose form",)}),
 
     # noexcept is in the name of a function type inside of a signature, also where it depends.
-    Odd("noexcept that is a parameter", BOTH, "template <bool B> void dep(void (*)() noexcept(B)); extern template void dep<true>(void (*)() noexcept);", reasons={GNU: ("the signature of this function cannot be expressed as it is written",)}),
-    Odd("noexcept worked out from a parameter", BOTH, "template <class T> void dep(void (*)(T) noexcept(sizeof(T) == 4)); extern template void dep<int>(void (*)(int) noexcept);", reasons={GNU: ("the signature of this function cannot be expressed as it is written",)}),
+    Odd("noexcept that is a parameter", BOTH, "template <bool B> void dep(void (*)() noexcept(B)); extern template void dep<true>(void (*)() noexcept);", reasons={GNU: ("the signature of this function cannot be expressed as it is written",), CLANG: ("the signature of this function cannot be expressed as it is written",)}),
+    Odd("noexcept worked out from a parameter", BOTH, "template <class T> void dep(void (*)(T) noexcept(sizeof(T) == 4)); extern template void dep<int>(void (*)(int) noexcept);", reasons={GNU: ("the signature of this function cannot be expressed as it is written",), CLANG: ("the signature of this function cannot be expressed as it is written",)}),
     Odd("noexcept of the template itself", BOTH, "template <bool B> void dep(int) noexcept(B); extern template void dep<true>(int) noexcept;"),
 
     Odd("a vector of bool", CLANG, "typedef bool BV __attribute__((ext_vector_type(8))); struct S { BV v; }; void f(BV);", reasons={CLANG: ("the model has no type like",)}),
@@ -65,7 +65,7 @@ ODD = [
     Odd("__thread", (GNU, CLANG), "extern __thread int x; extern thread_local int y;"),
     Odd("__declspec(thread)", MICROSOFT, "extern __declspec(thread) int x; extern thread_local int y;"),
     Odd("conventions of 32 bits", MICROSOFT, "struct S { void a(); void __cdecl b(int); void c(int, ...); void __stdcall d(); static void e(); static void __stdcall f(); virtual void __cdecl g(); }; void h(); void __fastcall i(int); void k(void (__cdecl S::*)()); void l(void (S::*)());", target="i686-windows-msvc", reasons={MICROSOFT: ("were never confirmed",)}),
-    Odd("conventions of 32 bits for GNU", GNU, "struct S { void a(); void __attribute__((stdcall)) d(); }; void h(); void __attribute__((fastcall)) i(int);", target="i686-linux-gnu", reasons={GNU: ("were never confirmed",)}),
+    Odd("conventions of 32 bits for GNU", GNU, "struct S { void a(); void __attribute__((stdcall)) d(); }; void h(); void __attribute__((fastcall)) i(int);", target="i686-linux-gnu", reasons={GNU: ("were never confirmed",), CLANG: ("were never confirmed",)}),
 
     # Clang sees these differently from the compiler of the headers.
     Odd("pack inside of a class", EVERY, "struct S { char c;\n#pragma pack(push, 1)\nint x;\n#pragma pack(pop)\n}; struct T {\n#pragma pack(push, 1)\nchar c; int x; };\n#pragma pack(pop)\nstruct U { char c; int x; };", reasons={MICROSOFT: ("#pragma pack between the braces",), GNU: ("#pragma pack between the braces",)}),
@@ -79,7 +79,7 @@ ODD = [
 
     # C
     Odd("C, tags and typedefs", BOTH, "struct s { int a; }; typedef struct s s; typedef struct { char b[3]; } t; union u { int i; double d; }; enum e { one, two }; typedef enum { three } g; int f(struct s*, t, enum e, g); extern s v; typedef int (*cb)(const char*, void (*)(int)); void h(cb, int[4]);", "c"),
-    Odd("C, any parameters", BOTH, "int f(); int g(void);", "c", {GNU: ("a C function declared without its parameters",), MICROSOFT: ("a C function declared without its parameters",)}),
+    Odd("C, any parameters", BOTH, "int f(); int g(void);", "c", {GNU: ("a C function declared without its parameters",), CLANG: ("a C function declared without its parameters",), MICROSOFT: ("a C function declared without its parameters",)}),
     Odd("C of 2023, no parameters", CLANG, "int f(); int g(void); bool h(bool);", "c", more=("--c-std", "23")),
     Odd("C, declared twice", BOTH, "int f(); int f(int a); int g(const int a); int g(int a);", "c"),
 ]

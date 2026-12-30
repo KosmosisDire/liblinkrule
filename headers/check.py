@@ -26,7 +26,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
-from odd import ODD, SMALL  # noqa: E402  beside this file
+from odd import CLANG, GNU, ODD, SMALL  # noqa: E402  beside this file
 
 OUT = run.OUT / "headers"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -174,9 +174,11 @@ def rows(clang):
         missing.append("GNU's standard library")
 
     for odd in [*ODD, *SMALL]:
-        # Apple's is the only one on a Mac: what is for GNU's compiler holds there as well, unless it is about GCC itself.
-        for wanted in odd.places if isinstance(odd.places, tuple) else (odd.places,):
-            place = max((p for p in places if p.startswith(wanted)), default=None)
+        # On a Mac there is only Apple's Clang: it reads what is for GNU's compiler or for Clang, and has to answer like Clang.
+        kinds = [(k, max((p for p in places if p.startswith(k)), default=None)) for k in (odd.places if isinstance(odd.places, tuple) else (odd.places,))]
+        if "apple" in places and {GNU, CLANG} & {k for k, _ in kinds}:
+            kinds = [(CLANG, "apple")]
+        for wanted, place in kinds:
             if not place:
                 continue
             target, compiler, version, paths = places[place]
@@ -228,7 +230,7 @@ def real_compiler(row):
     if row.compiler == "msvc":
         cl, env = next((cl, env) for cl, version, env in run.msvc_toolchains() if version == row.version)
         command = [cl, "/nologo", "/c", "/w", "/MD", "/EHsc", "/bigobj", "/std:c11" if row.std == "c" else f"/std:c++{row.std}", *(f"/I{p}" for p in folders)]
-        return lambda source, out: run.output_of([*command, f"/Fo{out}", f"/Fa{out}.asm", str(source)], env=env)
+        return lambda source, out: run.output_of([*command, f"/Fo{out}", *([f"/Fa{out}.asm"] if "-slots-" in out.name else []), str(source)], env=env)
     if row.compiler == "gcc":
         place = run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()
         root = str(linux_headers())  # a copy of what this compiler has itself
