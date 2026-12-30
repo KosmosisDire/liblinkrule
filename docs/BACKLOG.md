@@ -7,9 +7,10 @@
   whichever compiler built the generator
 - A wrong thunk name with Microsoft's compiler: a function that returns another class, in a class with several virtual bases, got a
   name that cl does not write. Found with seed 2, so the other checks now run with more seeds, too
+- Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
+  Clang for every class and function in real headers. In a directory of its own, so it does not wait for the two above
 
 ## Next
-- Headers module: see PLAN.md, step 5; starts when all of the above are in
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
 - Last full run of everything on one commit of main: empty `verify/covered.txt` first and `--record` all of it, so that no answer is
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
