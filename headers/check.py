@@ -95,7 +95,7 @@ def linux_headers():
     if not run.WINDOWS:
         return pathlib.Path("/usr/include")
     there = OUT / "linux"
-    if on_linux("echo", "here", timeout=60) != "here":  # a WSL that hangs says nothing at all: then its rows are missing, and the others run
+    if on_linux("echo", "here", timeout=30) != "here":  # a WSL that hangs says nothing at all: then its rows are missing, and the others run
         return None
     if not (there / "done").exists():
         there.mkdir(parents=True, exist_ok=True)
