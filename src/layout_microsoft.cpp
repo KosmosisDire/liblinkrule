@@ -28,7 +28,7 @@ public:
 
         place_nonvirtual_bases();
         bases_end_ = size_;
-        for (const Field& f : r_.fields) compares_ |= all_.overlaps(f);
+        for (const Field& f : r_.fields) compares_ |= all_.overlapping_class(f) != nullptr;
         if (facts_.msvc_overlapping_fields) remember_bases();
         // Newer versions of Microsoft's compiler take bit-fields of the bases, also of virtual ones, for its own.
         if (facts_.msvc_overlapping_fields && !facts_.overlapping_fields_take_room && compares_)
@@ -218,7 +218,8 @@ private:
     bool has_written_structor() const {
         const auto declared = [](Special s) { return s != Special::Implicit; };
         const bool constructor =
-            declared(r_.default_ctor) || declared(r_.copy_ctor) || declared(r_.move_ctor) || r_.has_other_ctors;
+            declared(r_.default_ctor) || declared(r_.copy_ctor) || declared(r_.move_ctor) || r_.has_other_ctors ||
+            !r_.more_copy_ctors.empty();
         if (!facts_.vtordisp_ignores_defaulted) return constructor || declared(r_.dtor);
         // A defaulted default constructor even cancels the other constructors.
         return (constructor && r_.default_ctor != Special::Defaulted) ||
@@ -551,7 +552,7 @@ private:
 static bool holds_overlapping(Records& all, const Record& r) {
     if (!all.layout(r)->no_data) return false;
     for (const Field& f : r.fields)
-        if (all.overlaps(f) || (f.is_bitfield && !all.facts().unnamed_bitfields_are_nothing) ||
+        if (all.overlapping_class(f) || (f.is_bitfield && !all.facts().unnamed_bitfields_are_nothing) ||
             (record_of(f.type) && holds_overlapping(all, *record_of(f.type)))) return true;
     for (const Base& b : r.bases)
         if (holds_overlapping(all, *b.record)) return true;

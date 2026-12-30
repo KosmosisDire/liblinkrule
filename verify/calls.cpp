@@ -118,12 +118,14 @@ public:
         const Record& r = *t.type->record;
         const Result<RecordTraits> traits = record_traits(real_, r);
         if (!traits || traits->abstract || traits->dtor.state != Member::Usable) return false;
-        return (can_be_copied(r) || (r.has_other_ctors && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r);
+        return (can_be_copied(r) || (r.has_other_ctors && r.other_ctors == OtherCtors::Written && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r);
     }
     // Before C++17 a call's result is moved into its variable, at least on paper.
     bool returnable(QualType t) const {
         if (!passable(t)) return false;
-        return !is_record(t) || abi_.target.cxx_std >= 17 || !(copied_only(*t.type->record) || crashes_when_moved(*t.type->record));
+        if (!is_record(t) || abi_.target.cxx_std >= 17) return true;
+        const Record& r = *t.type->record;
+        return !copied_only(r) && !crashes_when_moved(r) && moved_from_bytes(r);
     }
 
     // Whether the compilers let it through `...`. Clang and C++03 only allow plain data. That the library declines it does not
@@ -260,6 +262,8 @@ private:
     }
     // Without a copy or a move C++17 still passes and returns a value made on the spot: by the class's other constructor.
     bool has_own_copy(const Record& r) const {
+        for (const CopyFunction& f : r.more_copy_ctors)
+            if (f.written == Special::UserProvided) return true;
         return r.copy_ctor == Special::UserProvided || r.move_ctor == Special::UserProvided || !can_be_copied(r);
     }
 
@@ -271,6 +275,7 @@ private:
         Record plain = r;
         plain.default_ctor = plain.copy_ctor = plain.move_ctor = Special::Implicit;
         plain.has_other_ctors = false;
+        plain.more_copy_ctors.clear();
         const Result<RecordTraits> t = record_traits(real_, plain);
         return t && t->default_ctor.state == Member::Usable;
     }
@@ -278,11 +283,17 @@ private:
     // The values here are made from bytes, without vtable pointers. A copy that the compiler wrote looks for a virtual base
     // through one; those of copies() do not.
     bool copied_from_bytes(const Record& r) const {
-        if (has_own_copy(r)) return true;
+        return has_own_copy(r) || parts_from_bytes(r, false);
+    }
+    // The same of its move, which the compiler may write although the class has a copy of its own. Without a move it is the copy again.
+    bool moved_from_bytes(const Record& r) const {
+        return r.move_ctor == Special::UserProvided || record_traits(real_, r)->move_ctor.state != Member::Usable || parts_from_bytes(r, true);
+    }
+    bool parts_from_bytes(const Record& r, bool moved) const {
         for (const Base& b : r.bases)
             if (b.is_virtual) return false;
         for (const Record* part : parts_of(r))
-            if (!copied_from_bytes(*part)) return false;
+            if (!copied_from_bytes(*part) || (moved && !moved_from_bytes(*part))) return false;
         return true;
     }
 
@@ -311,7 +322,11 @@ private:
         const std::string body = " { memcpy(static_cast<void*>(this), &from, sizeof *this); }\n";
         if (r.copy_ctor == Special::UserProvided) s += "inline " + n + "::" + n + "(const " + n + "& from)" + body;
         if (r.move_ctor == Special::UserProvided) s += "inline " + n + "::" + n + "(" + n + "&& from)" + body;
-        if (r.has_other_ctors && !can_be_copied(r))
+        for (const CopyFunction& f : r.more_copy_ctors)
+            if (f.written == Special::UserProvided)
+                s += (f.is_template ? "template <class T, class> inline " : "inline ") + n + "::" + n + "(" + spell_taken(f.takes, n) +
+                     " from) { memcpy(static_cast<void*>(this), const_cast<" + n + "*>(&from), sizeof *this); }\n";
+        if (r.has_other_ctors && r.other_ctors == OtherCtors::Written && !can_be_copied(r))
             s += "inline " + n + "::" + n + "(LrOther* from) { memcpy(static_cast<void*>(this), from, sizeof *this); }\n";
         return s;
     }
@@ -572,6 +587,8 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     g.every_destroyed();
     g.every_aligned();
     g.every_trivial_abi();
+    g.every_overlapping_type(true);
+    g.every_copy_function(false);
     take(0, 9);
     g.every_special_member();
     take(request.count / 2, 0);

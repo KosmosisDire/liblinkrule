@@ -47,6 +47,15 @@ public:
     void every_small_record();
     // Every state of one special member and of each pair of them, and what each does to a class that contains it.
     void every_special_member();
+    // Every way to take an object of the class itself, as a constructor or an assignment, written, defaulted, deleted or from a
+    // template, and with `pairs` every two of them; and classes that hold such a one, derive from it, and hold one that holds it.
+    void every_copy_function(bool pairs);
+    // Anonymous unions and structs, in each other, too, around numbers, bit-fields and classes with every kind of copy.
+    void every_anonymous();
+    // Special members that are private or protected, with and without friends, and classes that hold or derive from those.
+    void every_unreachable();
+    // `T& operator=(T)` alone and beside others, with every kind of constructor that has to make the argument, and classes around it.
+    void every_assigned_value();
     // One to five floating-point, complex or vector members of one type, alone, nested, in arrays and unions, and with one
     // that differs.
     void every_homogeneous();
@@ -96,6 +105,10 @@ public:
     void every_small_packing();
     // Every order of up to four fields of which some are empty and [[no_unique_address]]; shorter ones with a base, too.
     void every_small_overlap();
+    // [[no_unique_address]] on every kind of type, most of them no classes: alone, between others, twice, beside empty classes and
+    // bases, and in unions; classes below those and with a field of them, which show whether the tail padding is free. With `few`
+    // only what a call can take apart: alone, twice and after another field.
+    void every_overlapping_type(bool few);
     // Every pair of bases of which the first may end and the second may start with something empty.
     void every_pair_of_empties();
     // Every base from a short list with every way to have a field of its type, at the start and further in,
@@ -125,6 +138,11 @@ public:
     // Virtual tables: the order of overloads, results that have to be converted on the way back, through one or more bases,
     // and functions that are pure, deleted or that nobody wrote.
     void every_small_table();
+    // The same order where something that is no function has the name first (Record::earlier_names): each kind, before one or
+    // two names and overloads, in a class, in one below and in both. The first letter of a name says what the kind is, see emit.cpp.
+    void every_earlier_name();
+    // The operator== that a virtual defaulted <=> brings, among other functions, below a base and beside a virtual destructor.
+    void every_implicit_equality();
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
     void every_small_inheritance();
@@ -158,6 +176,7 @@ private:
     void finish(linkrule::Record* r, bool answered); // the same for a class of expected()
     void forbid(const linkrule::Record& r);
     bool decline(const linkrule::Error& error);
+    std::vector<linkrule::Record*> every_other_ctor(linkrule::Tag tag);
     void every_row_of_empties(const linkrule::Record* empty, const linkrule::Record* above, const linkrule::Record* holder);
     linkrule::QualType random_type(unsigned depth);
     bool may_be_unsized(linkrule::QualType element) const;

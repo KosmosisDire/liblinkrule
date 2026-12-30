@@ -255,7 +255,6 @@ private:
             if (facts_.bitfields == BitFields::SystemV) return place_bits(f, type);
             return facts_.bitfields == BitFields::MicrosoftByGcc ? place_gcc_ms_bits(f, type) : place_ms_bits(f, type);
         }
-        const bool class_field = f.type.type->kind == TypeKind::Record;
         const bool overlapping_empty = empties_.is_overlapping_empty(f);
         if (overlapping_empty && facts_.empty_fields_stand_aside) return place_aside(f, type);
         uint64_t align = can_pack(f) ? 1 : type.align;
@@ -270,10 +269,8 @@ private:
         free_bits_ = 0;
         unit_ = 0;
         after_padding_ = false;
-        uint64_t occupied = type.size;
-        if (all_.overlaps(f) && class_field) {
-            occupied = layout(*f.type.type->record).data_size;
-        }
+        const Record* overlapping = all_.overlapping_class(f);
+        const uint64_t occupied = overlapping ? layout(*overlapping).data_size : type.size;
 
         uint64_t offset = 0;
         if (!is_union_)
@@ -282,7 +279,7 @@ private:
         place_at(offset * 8, (overlapping_empty ? type.size : occupied) * 8);
         if (!overlapping_empty) {
             data_ = std::max(data_, offset + occupied);
-            if (!all_.overlaps(f) || facts_.overlapping_fields_keep_padding)
+            if (!overlapping || facts_.overlapping_fields_keep_padding)
                 padded_ = std::max(padded_, offset + type.size);
             size_ = std::max(size_, data_);
         } else {
@@ -490,7 +487,8 @@ Result<ClassLayout> itanium_layout(Records& all, const Record& record) {
     };
     bool affected = false;
     for (const Base& b : record.bases) affected |= nameless(*b.record);
-    for (const Field& f : record.fields) affected |= all.overlaps(f) && nameless(*record_of(f.type));
+    for (const Field& f : record.fields)
+        if (const Record* part = all.overlapping_class(f)) affected |= nameless(*part);
     if (affected) return unsupported("a base with only unnamed bit-fields, by Apple's Clang");
     return Builder(all, record).build();
 }

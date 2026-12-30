@@ -76,11 +76,13 @@ inline bool is_apple(const linkrule::Target& t) { return t.os == linkrule::OS::M
 // How C++ spells a type. Every use can put a name straight after it, because wrapped types go through the alias
 // template Id: Id<int(char)>* is a pointer to function. Aliases are transparent, so they change no symbol.
 std::string spell(linkrule::QualType type);
+std::string spell_taken(linkrule::CopyFunction::Takes takes, const std::string& type); // a parameter that takes a class, whose name it gets
 // The head of a function definition, "int name(char p0, long p1)".
 std::string spell_head(const linkrule::FunctionType& type, const std::string& name);
 // How C++ declares a function, up to its body or semicolon. Definition and Instantiation go inside in_namespaces().
 enum class Spelling { InClass, Definition, Instantiation };
 std::string declare(const linkrule::Function& function, Spelling how);
+std::string called(const linkrule::Function& function); // its name in a call: `f`, `operator+`, `~C`
 // `template <class T0, int T1> ` for a template with such arguments. A template parameter that is a template itself is
 // taken to have one type parameter.
 std::string template_header(const std::vector<linkrule::TemplateArg>& args);
@@ -109,6 +111,9 @@ bool can_be_base(const linkrule::Abi& abi, const linkrule::Record& record);
 std::string making(const linkrule::Record& record, bool abstract);
 // Clang for Windows makes broken virtual tables for a class with a deleted function, or a base with one.
 bool has_broken_tables(const linkrule::Abi& abi, const linkrule::Record& record);
+// Clang for Windows can crash when it makes an object of such a class, or of one with it inside: a base with a virtual table is moved by
+// `__declspec(empty_bases)`, and the class puts a new function into that table (docs/verification.md). Whether it does is luck, in every version.
+bool has_new_function_in_moved_table(const linkrule::Abi& abi, const linkrule::Record& record);
 
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
 // `symbols`: the program gets their addresses as lr_symbols[]. `ours`: these functions exist nowhere else; a call of one goes to

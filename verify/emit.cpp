@@ -225,6 +225,8 @@ std::string attributes(const std::vector<std::string>& abi_tags) {
     return s.empty() ? s : "LR_ABI_TAG(" + s + ") ";
 }
 
+std::string called(const Function& f) { return function_name(f, f.type->result); }
+
 std::string declare(const Function& f, Spelling how) {
     FunctionType type = f.is_template && how != Spelling::Instantiation ? *f.pattern : *f.type;
     if (f.deduced_result) type.result = f.pattern->result;
@@ -273,11 +275,34 @@ std::string body_text(const Function& f, const BodyOf& body, const char* usual) 
     return text.empty() ? usual : text;
 }
 
+// What Generator::every_earlier_name() calls by its name: the first letter says what stands there.
+std::string earlier_text(const Record& r, const EarlierName& e) {
+    const std::string& n = e.function->name;
+    if (e.what == EarlierName::Mentioned) return "    struct " + n + "* " + r.fields[0].name + ";\n";
+    if (e.function->op != Operator::None) return "    template <class T> void operator" + std::string(operator_text(e.function->op)) + "(T);\n";
+    switch (e.what == EarlierName::UsedType ? 'u' : n[0]) {
+    case 'u': return "    using " + r.bases[0].record->name + "::" + n + ";\n";
+    case 'n': case 'y': return "    struct " + n + " {};\n";
+    case 'i': return "    struct " + n + ";\n";
+    case 'e': return "    enum " + n + " { one_" + n + " };\n";
+    case 'c': return "    enum class " + n + " { one };\n";
+    case 's': return "    template <class T> static void " + n + "(T*);\n";
+    default: return "    template <class T> void " + n + "(T*);\n";
+    }
+}
+
 std::string method_text(const Function& f, const BodyOf& body) {
+    if (f.is_implicit) return "";
+    if (f.op == Operator::Spaceship) return "    " + declare(f, Spelling::InClass) + " = default;\n";
     const std::string s = "    " + declare(f, Spelling::InClass) + (f.is_final ? " final" : "");
     if (f.is_pure || f.is_deleted) return s + (f.is_pure ? " = 0;\n" : " = delete;\n");
     const std::string text = body_text(f, body, f.is_inline ? "{ for (;;) {} }" : "");
     return s + (text.empty() ? ";" : " " + text) + "\n";
+}
+
+// `function` is all that comes before the parameter.
+std::string copy_text(const CopyFunction& f, const std::string& function, const std::string& type) {
+    return special_text(f.written, (f.is_template ? "template <class T = int, class = T> " : "") + function + "(" + spell_taken(f.takes, type) + ")", ";");
 }
 
 std::string field_text(const Field& f) {
@@ -289,12 +314,24 @@ std::string field_text(const Field& f) {
     std::string counts;
     for (; element.type->kind == TypeKind::Array; element = QualType(element.type->element.type, element.type->element.quals | element.quals))
         counts += "[" + (element.type->unsized ? "" : std::to_string(element.type->count)) + "]";
+    if (f.name.empty() && element.type->kind == TypeKind::Record) { // an anonymous member: written here, without its name
+        const Record& r = *element.type->record;
+        s += r.tag == Tag::Union ? "union {\n" : "struct {\n";
+        for (const Field& inner : r.fields) s += "    " + field_text(inner);
+        return s + "    };\n";
+    }
     s += spell(element) + " " + f.name + counts;
     if (f.is_bitfield) s += " : " + std::to_string(f.bit_width);
     if (f.has_initializer) s += "{}";
     return s + ";\n";
 }
 } // namespace
+
+std::string spell_taken(CopyFunction::Takes takes, const std::string& type) {
+    static const char* const before[] = {"const ", "", "volatile ", "const volatile ", "", "", "const "};
+    static const char* const after[] = {"&", "&", "&", "&", "", "&&", "&&"};
+    return before[takes] + type + after[takes];
+}
 
 std::string define(const Enum& e) {
     return std::string(e.scoped ? "enum class " : "enum ") + attributes(e.abi_tags) + e.name + " : " + spell(e.underlying) + " {};\n";
@@ -324,14 +361,36 @@ std::string define(const Record& r, const BodyOf& body) {
     if (in_class) s += "#if defined(_MSC_VER) && !defined(__clang__)\n" + sized + "#endif\n";
 
     const std::string& n = r.name;
-    s += special_text(r.default_ctor, n + "()", " {}");
-    s += special_text(r.copy_ctor, n + "(const " + n + "&)", ";");
-    s += special_text(r.move_ctor, n + "(" + n + "&&)", ";");
-    s += special_text(r.copy_assign, n + "& operator=(const " + n + "&)", ";");
-    s += special_text(r.move_assign, n + "& operator=(" + n + "&&)", ";");
-    if (r.has_other_ctors) s += "    explicit " + n + "(struct LrOther*);\n";
+    const auto with_access = [](Access access, const std::string& text) {
+        return access == Access::Public || text.empty() ? text : std::string(access_text(access)) + ":\n" + text + "public:\n";
+    };
+    for (const Record* f : r.friends) s += std::string("    friend ") + (f->tag == Tag::Union ? "union " : f->tag == Tag::Class ? "class " : "struct ") + f->name + ";\n";
+    // Where there is no other constructor, the default one is it. An explicit copy could not be passed by value.
+    s += with_access(r.default_ctor_access, special_text(r.default_ctor, (r.has_explicit_ctor && !r.has_other_ctors ? "explicit " : "") + n + "()", " {}"));
+    for (const CopyFunction& f : r.more_copy_ctors)
+        if (f.before_usual) s += with_access(f.access, copy_text(f, n, n));
+    s += with_access(r.copy_ctor_access, special_text(r.copy_ctor, n + "(const " + n + "&)", ";"));
+    s += with_access(r.move_ctor_access, special_text(r.move_ctor, n + "(" + n + "&&)", ";"));
+    s += with_access(r.copy_assign_access, special_text(r.copy_assign, n + "& operator=(const " + n + "&)", ";"));
+    s += with_access(r.move_assign_access, special_text(r.move_assign, n + "& operator=(" + n + "&&)", ";"));
+    for (const CopyFunction& f : r.more_copy_ctors)
+        if (!f.before_usual) s += with_access(f.access, copy_text(f, n, n));
+    for (const CopyFunction& f : r.more_assigns) s += with_access(f.access, copy_text(f, n + "& operator=", n));
+    const std::string other = (r.has_explicit_ctor ? "explicit " : "") + n;
+    if (r.has_other_ctors && r.other_ctors == OtherCtors::DeletedTemplates) s += "    template <class T> " + other + "(T*) = delete;\n";
+    else if (r.has_other_ctors) s += "    " + other + "(struct LrOther*)" + (r.other_ctors == OtherCtors::Deleted ? " = delete;\n" : ";\n");
     bool dtor_listed = false;
-    for (const Function* m : r.methods) {
+    size_t earlier = 0;
+    bool first_is_there = false; // the field that mentions a name
+    const auto names_before = [&](size_t method) {
+        for (; earlier < r.earlier_names.size() && r.earlier_names[earlier].before <= method; ++earlier) {
+            s += earlier_text(r, r.earlier_names[earlier]);
+            first_is_there |= r.earlier_names[earlier].what == EarlierName::Mentioned;
+        }
+    };
+    for (size_t i = 0; i < r.methods.size(); ++i) {
+        names_before(i);
+        const Function* m = r.methods[i];
         if (m->kind == FunctionKind::Destructor) {
             dtor_listed = true;
             s += special_text(r.dtor, std::string(m->is_virtual ? "virtual ~" : "~") + n + "()" + (m->is_pure ? " = 0" : ""),
@@ -340,16 +399,18 @@ std::string define(const Record& r, const BodyOf& body) {
             s += method_text(*m, body);
         }
     }
+    names_before(r.methods.size());
     if (!dtor_listed) {
         Function dtor;
         dtor.kind = FunctionKind::Destructor;
-        s += special_text(r.dtor, "~" + n + "()", " " + body_text(dtor, body, "{}"));
+        s += with_access(r.dtor_access, special_text(r.dtor, "~" + n + "()", " " + body_text(dtor, body, "{}")));
     }
     for (const Field& f : r.fields) // behind the virtual functions, or Clang refuses some
         if (const Record* inner = f.type.type->kind == TypeKind::Record ? f.type.type->record : nullptr)
             if (inner->scope && inner->scope->kind == ScopeKind::Record && inner->scope->record == &r) s += define(*inner, body);
     Access access = Access::Public;
     for (const Field& f : r.fields) {
+        if (first_is_there && &f == &r.fields[0]) continue;
         if (f.access != access) s += std::string(access_text(f.access)) + ":\n";
         access = f.access;
         s += field_text(f);

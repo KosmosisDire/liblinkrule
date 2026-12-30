@@ -349,6 +349,32 @@ repeated bases, results that need converting, pure and deleted functions.
   the right `this` and result. It also compares where the tables say each base is, the vtordisps, and which entries of
   the VTT each constructor finds in the object (unoptimized only: an optimizer does without the VTT).
 
+**The order of the slots.** Itanium's is that of the declarations. Microsoft's puts all functions of one name together, the last declared
+one first, where the name is first in the class, whatever has it there: a function that is not virtual, a function template, a
+`using`, a nested class or enumeration, also one that is only declared (`Record::earlier_names`). Friends, templates of conversions
+and what is in an anonymous union do not count. cl 19.43 and 19.50 and Clang 20 for Windows agree but in two cases, each a fact:
+
+```cpp
+struct A { template <class T> void f(T); virtual void g(); virtual void f(int); };  // f, g
+struct B { struct f *p; virtual void g(); virtual void f(int); };                   // cl: g, f. Clang: f, g (mentioned_classes_move_slots)
+struct C { struct t {}; };
+struct D : C { using C::t; virtual void g(); virtual void t(int); };                // Clang: t, g. cl loses t, which cannot even be called:
+                                                                                    // no answer about its tables (used_types_hide_functions)
+```
+
+For cl every question about the tables of `D` is declined, also a call of `g`, and so are those of classes below it; its layout and its functions'
+names are answered as ever.
+
+A virtual `operator<=>(const T&) const = default` brings a virtual `operator==` if the class declares none. cl and Clang, for Itanium as well,
+put it behind all others, GCC 11 in front of all other new functions (`implicit_equality_is_first`). `every_earlier_name()` and
+`every_implicit_equality()` make such classes, the second only for `tables`: nothing in the body of that function could say who it is. The
+mistake `earlier_names_unsaid` leaves out what the caller has to say.
+
+```cpp
+struct W { int a; virtual void y(); virtual std::strong_ordering operator<=>(const W&) const = default; virtual void z(); };
+// cl, Clang: y, <=>, z, ==. GCC 11: ==, y, <=>, z
+```
+
 What only tells how a compiler fills slots that nobody calls, or how it names a thunk, no program can see: those facts are in
 the self-test of `tables` alone.
 
@@ -427,6 +453,18 @@ struct Second : Named, Circle { Second* clone(); }; // answered for Clang, decli
 all of them, such as the last of a diamond, is answered; Clang refuses some of these classes itself). For cl that is any
 class off the first way, and it counts for the functions of every class between that one and the last. Also a new function in the table of a
 base that `__declspec(empty_bases)` and an empty base have moved: calling it crashes with cl and with Clang. And everywhere an assignment operator nobody wrote that overrides a virtual one.
+
+Clang for Windows can also crash itself when it makes an object of such a class, or of one with it inside. Seen with Clang 18 to 22
+for x64 and arm64; the same program crashes one version and not the next, so it is luck, and no version is asked:
+
+```cpp
+struct V {}; struct T { virtual void v(); }; struct E {}; struct N { N(); };
+struct __declspec(empty_bases) M : virtual V, T, E {}; // the vbtable pointer is at 0 and T at 8
+struct D : M { virtual ~D(); }; struct X : D { N n; }; // new X: Clang crashes in X::X
+```
+
+The checks that need the virtual tables never make one, as the library declines it. `records`, which only asks for the layout, makes it always, but
+no object of it for Clang, and counts that as `miscompiled` (`has_new_function_in_moved_table`). It also compares, class by class, that this shape is what the library declines.
 
 ## Pointers to members
 Two checks on the classes of the virtual tables checks and those of `every_inheritance()`, `every_own_pointer()` and `every_table_choice()`. On Windows the
@@ -802,6 +840,76 @@ A question that a compiler is known to answer with broken code is not asked of t
 There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
 the program itself proves that cl is wrong each time, and classes that show it are always made.
 
+**Which function copies a class** (`Record::more_copy_ctors`, `more_assigns`). C++ chooses among all constructors or assignments that take
+the class, and all compilers choose the same one. What they make of it differs. `every_copy_function()` has every pair of them, and
+classes that hold or inherit such a class. In this example each class around another one is trivially copyable for some compilers only:
+
+```cpp
+struct P { int a; P() = default; P(const P&) = default; P& operator=(const volatile P&) = delete;
+           template <class T = int, class = T> P& operator=(const P&) { return *this; } }; // as Microsoft's std::pair
+struct F { P p; };                             // cl 0, Clang 0, GCC 1
+struct V { int a; V(const V&) = default; V& operator=(const volatile V&) = delete; };
+struct FV { V v; };                            // cl 1, Clang 0, GCC 1
+```
+
+- GCC asks whether the class or a part of it has a copy or a move that is written by hand. A template is neither, so it never counts,
+  until something copies the class: from then on GCC 11 calls a class whose part is copied by a template not trivially copyable. That is
+  declined (`template_copies_seen_late`).
+- Clang asks whether what is chosen for each part needs code, also if it is deleted, and takes "there is none" for yes: `V` cannot be moved
+  from a temporary. A deleted copy by value, or a deleted move from `const T&&`, needs code for it, any other deleted one does not
+  (`unusual_copies_need_code`).
+- cl asks the same as Clang, but leaves out what is deleted.
+- Before C++20 cl also lets `T&` take a temporary, unless `/permissive-` or `/Zc:referenceBinding` is given. The library answers as with
+  the second, which the check uses. Without it a class with `T(T&)` or `operator=(T&)` may be movable though the library says no. Of more than 600 tried, only those
+  with `T&` and a deleted `const volatile T&` also change whether a class around them is trivially copyable. Sizes and calls do not depend on it.
+
+**How cl passes a class with several copy constructors** (`last_copy_decides_calls`; 19.43 and 19.50 agree). For the class itself the one
+declared last decides, and a deleted or hand-written one means by address. For a part of it cl takes the one that is nearest to `const T&`,
+wherever it stands: `const T&`, `const volatile T&`, `T&`, `volatile T&`. A part that is `const` and has none of the first two means by address. Seen in
+every order of one, two or three of them.
+
+```cpp
+struct A { A(const A&) = default; A(A&) {} int x; };  // by address
+struct B { B(B&) {} B(const B&) = default; int x; };  // by value
+struct HA { A a; };                                   // by value
+```
+
+So `Record` has to say the order: `more_copy_ctors` as declared, and `CopyFunction::before_usual` for those before `const T&`.
+
+**Copies that a class around cannot reach** (`Record::copy_ctor_access` and its siblings, `CopyFunction::access`, `Record::friends`). For
+the class around it a private function is as good as a deleted one, in all three compilers; a protected one is reached from a class below
+it, and all are from a friend. The class itself is not changed by it. `every_unreachable()` makes them.
+
+**`T& operator=(T)`** needs a constructor of `T` to make its argument. `T` itself can only be assigned if there is one that everybody can
+use, and for Clang and GCC a destructor as well (`assigned_values_are_destroyed`). A class around `T` does not ask that: for all of them it can
+be assigned as soon as that function is the one chosen, although doing it is an error. cl does not consider the function at all where no
+constructor takes the object, which only happens with nothing but `T(T&)` or `T(volatile T&)` (`assigned_values_ask_ctors`).
+`every_assigned_value()` makes them.
+
+```cpp
+struct A { A(const A&) = delete; A& operator=(A); };  // cannot be assigned
+struct HA { A a; };                                   // can, says every compiler
+struct R { R(R&); R& operator=(R); };
+struct HR { R r; };                                   // Clang and GCC: can be assigned; cl: cannot
+```
+
+**Anonymous unions with a member whose move is written by hand** (`anonymous_members_are_own`). The union cannot move, so C++ copies it. Around a
+named union that is all. In an anonymous one Clang and GCC look at the member itself, so the class around has no move either and is
+copied. Clang does so at some depths of anonymous members in others and not at others; that is declined
+(`nested_anonymous_unknown`). GCC 11 does it at every depth.
+
+```cpp
+struct M { M(const M&) = default; M(M&&); int f; };
+struct S { char a; union { char b; M m; }; };   // trivially movable: Clang 1, GCC 1; trivially copyable: both 0
+union U { char b; M m; };
+struct N { char a; U u; };                      // trivially movable: Clang 1, GCC 0; trivially copyable: Clang 1, GCC 0
+```
+
+**Which constructors end plain data** (`Record::other_ctors`, `has_explicit_ctor`). That decides whether cl returns a class in rax and whether GCC reuses
+its tail padding. A deleted constructor beside the default, copy and move ones does not count for any of them, `S(int*) = delete`, except as a template
+for Clang on Windows (`deleted_templates_are_ctors`) and where GCC counts defaulted ones too (C++20 before GCC 16). But one that is
+`explicit` always counts for GCC and cl, even `explicit S() = default` (`explicit_ctors_end_pod`), and never for Clang.
+
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
 type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions
@@ -907,6 +1015,23 @@ struct B { float n; int x[0]; };  // on x86-64 Linux GCC passes it in edi, Clang
 The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. C++ lets no
 field follow a class with `T x[]` (GCC 15 insists on it), and cl none after one with `T x[0]` either, so there its data size is not
 asked; `unasked` in a row counts them.
+
+**`[[no_unique_address]]` on a field that is no class** (a number, an enumeration, a pointer, a reference, a vector, an array, also
+one of classes) moves nothing in the class itself: such a field takes all its room. For GCC the class around it is no plain data
+any more, so what follows it as a base or as such a field goes into its tail padding. For Clang an empty field further on then keeps
+away from every empty class in such an array, not only from the first. cl changes nothing at all. On a
+bit-field GCC ignores the attribute, the others refuse it.
+
+```cpp
+struct S { int a; [[no_unique_address]] int b; };             // as without the attribute, everywhere; <chrono> of GCC 13 has one
+struct P { char a; [[no_unique_address]] int b; char c; };    // 12 bytes everywhere
+struct D : P { char d; };                                     // GCC: d at 9 and 12 bytes; Clang on Linux: d at 12 and 16 bytes
+struct E {}; struct W { [[no_unique_address]] E e; };
+struct A { [[no_unique_address]] E a; [[no_unique_address]] W b[2]; [[no_unique_address]] E c; char d; };  // Clang for Windows: c at 3, without the one on b at 1
+```
+
+The records check puts it on each of these types, always and at random, and the calls check passes some by value. cl's `offsetof`
+says 0 for every reference, so there only the field behind it and the size are asked (`unasked`).
 
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so
 writing one destroys the other. The library declines these classes. With every version: an ordinary field after such an empty

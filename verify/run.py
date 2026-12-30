@@ -70,7 +70,9 @@ ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arra
 MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
 MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
             "lost_slot",  # only where cl calls a wrong slot itself
-            "own_empty_arrays_declined"]  # those of which only the address is passed
+            "own_empty_arrays_declined",  # those of which only the address is passed
+            "moved_table_answered",  # tables that Clang for Windows can crash at
+            "part_copies_unsaid", "earlier_names_unsaid"]
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -85,7 +87,7 @@ CHECKS = {
         "win64_float_pairs_by_address", "unnamed_bitfields_are_integers", "homogeneous_counts_unnamed",
         "homogeneous_counts_empty_bases", "homogeneous_counts_empty_fields", "homogeneous_lone_vectors",
         "max_register_class", "max_register_class_doubled",
-        "pod_asks_access_of_unnamed_bitfields", "zero_bitfields_fill_unions", "win64_lone_floats_in_xmm",
+        "pod_asks_access_of_unnamed_bitfields", "deleted_templates_are_ctors", "explicit_ctors_end_pod", "zero_bitfields_fill_unions", "win64_lone_floats_in_xmm",
         "float_pairs_in_classes_are_memory", "win64_int_vectors_widened", "float128_is_memory", "va_arg_skips_empty",
         "half_empty_floats_uncounted", "va_arg_misreads_half_empty", "win64_int128_by_address", "vectors_are_classes",
         "results_need_trivial_copy", "nullptr_is_memory", "nullptr_stays_unnamed", "vector_bases_in_registers",
@@ -99,13 +101,14 @@ CHECKS = {
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
+        "part_copies_unsaid": "", **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
         "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
                          "unnamed_bitfields_have_access", "base_in_field", "repeated_bases_are_standard",
                          "virtual_bases_of_abstract", "const_union", "const_class",
                          "own_unnamed_bitfields_are_fields", "alignas_ends_empty"], RUN),
-        "every_answer": " compiled",
+        "every_answer": " compiled", "moved_table_answered": "-msvc clang ",
         **dict.fromkeys(["member_pointers_ask_offsets", "vtordisp_ignores_defaulted",
                          "declared_empty_bases_hide_edges", "declared_empty_bases_start_at_zero", "max_register_class", "gnu_vectors"], MSVC + "|^x86_64-windows-msvc clang"),
         **dict.fromkeys(["overriders_compare_classes", "empty_base_stays_inside", "member_pointers_fixed_in_class",
@@ -168,7 +171,8 @@ CHECKS = {
         "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
     }},
     "vtables": {"optimized": True, "facts": {
-        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC,
+        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC, "earlier_names_unsaid": MICROSOFT,
+        "mentioned_classes_move_slots": MICROSOFT,
     }},
     # The constants: of every target but cl, which makes most of them when the program starts. The programs: made, converted, compared and used, by C++ and as the library says.
     "member_constants": {"tables": True, "others": r"_?lr_mp", "targets": "^(?!.* msvc )",
@@ -183,7 +187,9 @@ CHECKS = {
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets"], ITANIUM),
-        **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors"], MICROSOFT),
+        **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors",
+                         "earlier_names_unsaid", "mentioned_classes_move_slots"], MICROSOFT),
+        "implicit_equality_is_first": ITANIUM,
         "covariant_ways_are_mixed_up": "^x86_64-windows-msvc clang",  # for cl no class is made that is declined because of it
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
@@ -239,7 +245,7 @@ DECLINED = {
     "casts": [("", "", 0.005)],
     # With Microsoft's compiler all of it has [[msvc::no_unique_address]] fields, before 19.43 every such class,
     # or in C++20 from 19.50 on an int : 0 in an empty class.
-    "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", "", 0.0005)],
+    "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", GCC, 0.002), ("", "", 0.0005)],
     # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
     # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
     # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
@@ -257,7 +263,8 @@ DECLINED = {
         ("this compiler aligns a homogeneous class for `...` in another way than its va_arg", "^aarch64-.* clang ", 9),
         ("this compiler aligns a homogeneous class of one element differently when it optimizes",
          "^aarch64-.* clang (18|19|20)[.]", 13),
-        ("this compiler passes a homogeneous class for `...` at 8 bytes, but va_arg looks for it at 16", "^aarch64-macos ", 56),
+        # Two of them hold vectors with [[no_unique_address]], which changes nothing there.
+        ("this compiler passes a homogeneous class for `...` at 8 bytes, but va_arg looks for it at 16", "^aarch64-macos ", 58),
         ("this compiler passes an empty class for `...` as one byte, but va_arg skips its size", "^aarch64-.* clang ([7-9]|1[0-9]|2[01])[.]", 8),
         ("this compiler's va_start forgets the room before a named class aligned to more than 16 bytes", "^aarch64-.* gcc ", 2),
         ("this compiler's callers and callees disagree about a vector as sixth argument next to a temporary with a destructor",
@@ -310,7 +317,7 @@ TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu"
 OLDEST_LLVM = 15  # pointers without a type
 # What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
 # The program proves each one of a pointer to member, but for conversions that stop cl with an internal error.
-MISCOMPILED = {"casts": [("", 0.0003)], "vtables": [("", 0.002)], "member_pointers": [(MSVC, 0.2), (MICROSOFT, 0.002), ("", 0)]}
+MISCOMPILED = {"records": [("-msvc clang ", 0.0001)], "casts": [("", 0.0003)], "vtables": [("", 0.002)], "member_pointers": [(MSVC, 0.2), (MICROSOFT, 0.002), ("", 0)]}
 # Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),
@@ -324,6 +331,8 @@ SILENT = {
     "empty_results_ignored": (GCC, "nobody writes to the slot of a class without data; Clang shows it"),
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
+# The self-test runs in C++17. What only later standards have shows there.
+SELF_TEST_STANDARD = {"implicit_equality_is_first": 20}
 UNOPTIMIZED = {"lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
 # work out, or which leaves no answer, is never taken for one that holds. --self-test puts one of each into the program.
@@ -1205,6 +1214,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         if tool.target.startswith("x86_64"):
             # Its own constructors use aligned SSE stores even on a base that `packed` put at an address that is not aligned.
             flags.append("-mno-sse")
+    if check == "records" and tool.compiler == "msvc" and std < 20:
+        flags.append("/Zc:referenceBinding")  # as from C++20 on: `T&` takes no temporary, see docs/verification.md
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
         if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:
@@ -1555,8 +1566,8 @@ def check_all(args, found, missing):
             if re.search(CHECKS[c].get("targets", ""), str(t))
             for o in optimizations(c, t.object_only)]
     if args.self_test:
-        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in CHECKS[c]["facts"].items()
-                if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
+        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs for fact, who in CHECKS[c]["facts"].items()
+                if s == SELF_TEST_STANDARD.get(fact, 17) and re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)
     failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()

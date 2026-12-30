@@ -227,6 +227,15 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.pod_allows_overlapping_fields = !gcc;
     f.copyable_ignores_deleted = t.compiler == Compiler::Msvc;
     f.unusable_copies_count = gcc;
+    f.template_copies_seen_late = gcc; // seen in GCC 11
+    f.last_copy_decides_calls = t.compiler == Compiler::Msvc; // seen in 19.43 and 19.50
+    f.assigned_values_ask_ctors = t.compiler == Compiler::Msvc; // the same
+    f.assigned_values_are_destroyed = t.compiler != Compiler::Msvc; // seen in Clang 20 and GCC 11
+    f.unusual_copies_need_code = f.nested_anonymous_unknown = any_clang; // seen in Clang 20
+    f.anonymous_members_are_own = any_clang || gcc;                      // GCC 11, at every depth
+    f.explicit_ctors_end_pod = gcc || msvc; // seen in GCC 11, cl 19.43 and 19.50, and not in Clang 20
+    // Seen in Clang 20 for Windows, and not in Clang 20 for Linux, GCC 11, cl 19.43 and 19.50.
+    f.deleted_templates_are_ctors = f.cxx_abi == CxxAbi::Microsoft && any_clang;
     // Clang up to 4 did this everywhere (-fclang-abi-compat=4.0). Seen in Apple Clang 17 on Intel and 21 on arm64; upstream
     // Clang does not do it for Apple's targets.
     f.calls_ignore_moves = t.compiler == Compiler::AppleClang;
@@ -253,6 +262,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.constructions_have_vcall_offsets = !gcc;
     f.vtordisp_thunks_are_partial = f.covariant_ways_are_mixed_up = msvc != 0;
     f.covariant_slots_repeat = f.cxx_abi == CxxAbi::Microsoft && !msvc;
+    f.mentioned_classes_move_slots = f.cxx_abi == CxxAbi::Microsoft && !msvc; // seen in Clang 20
+    f.used_types_hide_functions = t.compiler == Compiler::Msvc; // seen in 19.43 and 19.50
+    f.implicit_equality_is_first = gcc; // seen in 11
     f.tables_have_scalar_destructors = f.covariant_slots_repeat && t.compiler_major < 22; // seen in 20, 21 and 22
     const bool clang_for_microsoft = t.compiler == Compiler::Clang && f.cxx_abi == CxxAbi::Microsoft;
     f.vector_arrays_lose_alignment = clang_for_microsoft && t.compiler_major < 11; // seen in 7 to 12 and 16

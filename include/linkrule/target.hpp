@@ -225,6 +225,23 @@ struct AbiFacts {
     // A class whose part has a move that needs code is not trivial, even where its own move is deleted or was never
     // declared; the same for a deleted copy. Decides how it is passed, too.
     bool unusable_copies_count;
+    // GCC works out what an implicit copy, move or assignment does when it is first used. If that calls a template of a part, the
+    // class stops being trivially copyable there, and not before: declined.
+    bool template_copies_seen_late;
+    // Clang: a deleted copy that takes the class by value, or a deleted move from `const T&&`, counts as one that needs code.
+    bool unusual_copies_need_code;
+    // A class with an anonymous union whose move cannot exist has none itself, and is not trivially copyable for that. Else, and
+    // with a named union always, it copies the union.
+    bool anonymous_members_are_own;
+    bool nested_anonymous_unknown; // Clang does so only at some depths of anonymous members in others, so those are declined
+    // Microsoft's compiler: whether a class is passed by address goes by the copy constructor that is declared last. Else one that
+    // needs no code is enough.
+    bool last_copy_decides_calls;
+    // `T& operator=(T)`: it is no choice where no constructor of T takes the object, say a const one if there is only T(T&).
+    bool assigned_values_ask_ctors;
+    bool assigned_values_are_destroyed; // and T cannot be assigned if its destructor cannot be used
+    bool explicit_ctors_end_pod; // for plain data: so does any constructor that is `explicit`, also a defaulted or deleted one
+    bool deleted_templates_are_ctors; // for plain data: a deleted constructor template is as good as a constructor
     // Microsoft's compiler: in a union an array without a size, or of size 0, takes the room of one element.
     bool empty_arrays_fill_unions;
     // Whether a class is passed by address goes by its copy constructor and destructor alone, as before C++11. A move that
@@ -265,6 +282,10 @@ struct AbiFacts {
     // Microsoft: once an override has got a slot of its own because its result needs converting, each one below gets another.
     // Without this only one whose result is another type.
     bool covariant_slots_repeat = false;
+    // The order of a virtual table, see Record::earlier_names.
+    bool mentioned_classes_move_slots = false; // `struct f *p;` counts like a declaration of f in the class
+    bool used_types_hide_functions = false;    // after `using B::t;` of a type a virtual function t cannot be called and has no slot
+    bool implicit_equality_is_first = false;   // of the new functions of a class, not the last one
     // Clang for Windows: the types of vectors have their alignment from an attribute, as __m128 does, and #pragma pack does not
     // lower that. An array of them loses it before 11. Before 8 a single one can, too, depending on how the type is written.
     bool vector_arrays_lose_alignment = false;

@@ -141,6 +141,7 @@ struct Function {
     bool is_deleted = false; // for a destructor Record::dtor says it, too
     bool is_final = false;
     bool is_inline = false;
+    bool is_implicit = false; // the `operator==` that a virtual `operator<=>(const T&) const = default` brings, see Record::methods
     bool is_template = false; // a specialization: template_args and pattern are set
     std::vector<TemplateArg> template_args;
     // The signature as the template declares it, with TemplateParam types. Null when the model cannot express it (an
@@ -177,7 +178,8 @@ struct Field {
     bool is_bitfield = false;
     unsigned bit_width = 0;
     unsigned align = 0; // alignas, 0 for none
-    bool no_unique_address = false; // the attribute the compiler acts on: [[msvc::no_unique_address]] for Microsoft
+    bool no_unique_address = false; // the attribute the compiler acts on: [[msvc::no_unique_address]] for Microsoft.
+                                    // Only a class can share its room, so on other types it changes little: docs/verification.md
     bool has_initializer = false;   // = value or {value} where it is declared
 };
 
@@ -194,17 +196,50 @@ enum class Special {
     Deleted,      // = delete
 };
 
+// A constructor or assignment that takes an object of its own class T.
+struct CopyFunction {
+    enum Takes { ConstRef, Ref, VolatileRef, ConstVolatileRef, Value, MovedRef, ConstMovedRef }; // MovedRef is T&&
+    Takes takes = ConstRef;
+    Special written = Special::UserProvided;
+    bool is_template = false; // a template gives it, so C++ does not call it a copy or a move, and still it may be chosen
+    // Of a constructor: declared in front of `T(const T&)`. For cl the last copy constructor says how the class is passed.
+    bool before_usual = false;
+    Access access = Access::Public;
+};
+
+// What the constructors behind Record::has_other_ctors are.
+enum class OtherCtors {
+    Written,          // at least one can be used
+    Deleted,          // all of them are `= delete`, which some compilers take for having none
+    DeletedTemplates, // the same, and one is a template
+};
+
 enum class MemberPointersNeeded {
     AfterClass,  // or never
     InsideClass, // between the braces, as by sizeof or a static array of them
     BeforeClass, // below `struct C;`, as in a field of another class, or /vmg
 };
 
+// Something in a class that is no function of it, and has the name of a virtual function that is declared later: a function
+// template, a `using`, a nested class or enumeration, also one that is only declared. For Microsoft's ABI the function then stands
+// where that name is. Friends, templates of conversions and what is in an anonymous union do not count.
+struct EarlierName {
+    enum What {
+        Declared,
+        Mentioned, // `struct f *p;`, a field that is the first to say that there is a class f, which is then none of this class
+        UsedType,  // `using B::t;` where t is a type
+    };
+    const Function* function = nullptr; // the first virtual one of that name
+    size_t before = 0;                  // the name stands in front of methods[before]; methods.size() is the end
+    What what = Declared;
+};
+
 struct Record {
     std::string name; // empty for an unnamed record
     const Scope* scope = nullptr;
     Tag tag = Tag::Struct;
-    bool complete = false; // it is defined, and `bases`, `fields` and `methods` say all that it has: answers rely on that
+    bool complete = false; // it is defined, and `bases`, `fields`, `methods` and
+                           // `earlier_names` say all that it has: answers rely on that
     bool is_template = false;
     std::vector<TemplateArg> template_args;
     std::vector<std::string> abi_tags;
@@ -213,8 +248,11 @@ struct Record {
     std::vector<Field> fields;
     // In declaration order: the vtable order comes from it. A virtual destructor is listed too, unless nobody wrote it.
     // Microsoft's order also depends on where a name is declared first, so a function that is not virtual belongs here if a
-    // later virtual one has its name.
+    // later virtual one has its name; and what is no function at all belongs in `earlier_names`.
+    // A virtual `operator<=>(const T&) const = default` brings a virtual `operator==`, unless the class declares any operator== of its
+    // own. List that one, too: as the last one for every compiler, and with `is_implicit`.
     std::vector<const Function*> methods;
+    std::vector<EarlierName> earlier_names; // in the order of the source. Only Microsoft's ABI asks
 
     Special default_ctor = Special::Implicit;
     Special copy_ctor = Special::Implicit;
@@ -222,7 +260,28 @@ struct Record {
     Special copy_assign = Special::Implicit;
     Special move_assign = Special::Implicit;
     Special dtor = Special::Implicit;
-    bool has_other_ctors = false;
+    // Who may use them. A front end fills these and `friends` only if one of the six, or a CopyFunction, is not public; for every
+    // other class the defaults are right. A class that holds or derives from this one takes a function that it cannot reach for a
+    // deleted one. Derived classes reach a protected one, and friends all.
+    Access default_ctor_access = Access::Public;
+    Access copy_ctor_access = Access::Public;
+    Access move_ctor_access = Access::Public;
+    Access copy_assign_access = Access::Public;
+    Access move_assign_access = Access::Public;
+    Access dtor_access = Access::Public;
+    std::vector<const Record*> friends; // classes only
+    bool has_other_ctors = false; // templates, too
+    OtherCtors other_ctors = OtherCtors::Written; // only with has_other_ctors
+    // Any constructor at all is `explicit`, also a default, copy or move one, and also one that is defaulted or deleted.
+    bool has_explicit_ctor = false;
+    // All that copy_ctor to move_assign cannot say. Those four are about `const T&` and `T&&`; here are the functions that take a
+    // T in another way, such as `operator=(const volatile T&) = delete`, and those that templates give. A class that holds this
+    // one is copied by whichever C++ chooses among all of them. `template <class U> T& operator=(U&&)` gives three: for Ref,
+    // MovedRef and ConstMovedRef; leave out one that its constraints forbid. They change no other rule: a function here
+    // that is no template still keeps the compiler from writing a copy or a move of its own.
+    // For cl before C++20 the answers are those with /Zc:referenceBinding, or `T&` would take a temporary, too.
+    std::vector<CopyFunction> more_copy_ctors;
+    std::vector<CopyFunction> more_assigns;
 
     bool is_final = false;
     bool packed = false;    // __attribute__((packed))
