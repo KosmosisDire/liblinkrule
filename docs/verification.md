@@ -625,6 +625,51 @@ delete[] p;       // reads one in front of p
 
 Not compared: what happens when a constructor of an array throws, and `new T[n]` with a count that is too large.
 
+## The headers module
+
+Real headers go through `read_headers`, and the core answers for every declaration that came out:
+
+```
+cmake -B build/headers -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH=<LLVM 18 with its development files>
+cmake --build build/headers --target linkrule-headers-check
+python headers/check.py                # every library that is here; --only std-gnu for some
+python headers/check.py --self-test    # one planted mistake in the reader at a time
+```
+
+- **Clang** gives size, alignment, places of fields and bases, traits and symbol names. The core is asked as this Clang for that, since
+  it is Clang that is compared with.
+- **cl and GCC themselves** are then asked about every complete class that a program can name, and every function it can take the address
+  of, with the core answering for that compiler. The numbers are read from the object file; nothing of a library is run. Where the target
+  is cl, only this part says something about cl.
+- **Nothing goes missing:** `check.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
+  reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
+  fails, and so do a difference and a row that compared nothing.
+- **Known to differ:** a class whose base or field has a deleted `operator=` and assigns through a template, as Microsoft's
+  `std::pair` does. `Record::copy_assign` can only say Deleted, so the core calls it trivially copyable; cl and Clang do not. These are
+  counted apart, and the compiler has to disagree for each.
+
+### What Clang shows and the model cannot say
+
+With a reason, also for everything that has it by value: variable templates; template parameters declared `auto` or with a type that
+depends on others, in a function's pattern; template arguments that are alias templates, class values, floating-point numbers or wider
+than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
+as a declared parameter; functions in several versions for different processors; things in an inner block of a function; `#pragma vtordisp`;
+typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
+`_Atomic`, address spaces and other types the model lacks; `regparm`, `pass_object_size`; C functions without a prototype.
+
+Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
+- `dllimport`: the symbol is right; that the address is behind `__imp_` is not said.
+- `__declspec(novtable)`: constructors do not set the table.
+- `mutable`.
+
+### What the model can say and Clang does not show
+
+- `Record::member_pointers_needed`: Clang decides it by its own rules. Which uses count for cl depends on cl's version, so the reader
+  looks for uses between the braces itself, and the rest is Clang's view.
+- Words only GCC knows (`_Float32` and so on in C) are given to Clang as defines.
+- Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl or GCC. The questions to the real compiler find
+  differences in what both sides declare; what only one side declares is counted as refused.
+
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
 and from Docker images, and all go through one `Toolchain` and the place it runs in, so a check never knows the difference.

@@ -57,6 +57,28 @@ std::string general(const std::string& reason) {
     return inner == std::string::npos ? s : "by value: " + s.substr(inner + 10);
 }
 
+// Whether a base or field is assigned by an operator= that is a template, as its real one is deleted: Microsoft's std::pair has
+// `operator=(const volatile pair&) = delete`. Record::copy_assign can only say Deleted then, and the core takes the class around it
+// for one that is not assigned at all, which would leave it trivially copyable. Nothing about places or calls depends on it.
+bool copied_by_template(clang::Sema& sema, const clang::CXXRecordDecl& c) {
+    const auto by_template = [&](clang::QualType t) {
+        clang::CXXRecordDecl* const part = sema.Context.getBaseElementType(t)->getAsCXXRecordDecl();
+        if (!part || !part->getDefinition()) return false;
+        bool deleted = false;
+        for (const clang::CXXMethodDecl* m : part->getDefinition()->methods()) deleted |= m->isCopyAssignmentOperator() && m->isDeletedAsWritten();
+        if (deleted) {
+            const clang::CXXMethodDecl* const used = sema.LookupCopyingAssignment(part, clang::Qualifiers::Const, false, 0);
+            if (used && !used->isDeleted() && used->getPrimaryTemplate()) return true;
+        }
+        return copied_by_template(sema, *part->getDefinition());
+    };
+    for (const clang::CXXBaseSpecifier& b : c.bases())
+        if (by_template(b.getType())) return true;
+    for (const clang::FieldDecl* f : c.fields())
+        if (by_template(f->getType())) return true;
+    return false;
+}
+
 class Comparison {
 public:
     Comparison(const Abi& abi, const Parsed& parsed)
@@ -223,33 +245,11 @@ private:
         one.same("empty", t->empty, !c.isUnion() && c.isEmpty()); // as std::is_empty
         one.same("standard layout", t->standard_layout, c.isStandardLayout());
         const bool copyable = type.isTriviallyCopyableType(ast_);
-        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = copied_by_template(c);
+        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = copied_by_template(parsed_.sema, c);
         one.same("trivially copyable", t->trivially_copyable, copyable);
         one.same("trivial destructor", t->dtor.trivial, c.hasTrivialDestructor());
         // Clang does not work it out for an anonymous union, which nothing can pass.
         if (!c.isAnonymousStructOrUnion()) one.same("passed like a C struct", t->trivial_for_calls, c.canPassInRegisters());
-    }
-
-    // Whether a base or field is assigned by an operator= that is a template, as its real one is deleted: Microsoft's std::pair has
-    // `operator=(const volatile pair&) = delete`. Record::copy_assign can only say Deleted then, and the core takes the class around it
-    // for one that is not assigned at all, which would leave it trivially copyable. Nothing about places or calls depends on it.
-    bool copied_by_template(const clang::CXXRecordDecl& c) {
-        const auto by_template = [&](clang::QualType t) {
-            clang::CXXRecordDecl* const part = ast_.getBaseElementType(t)->getAsCXXRecordDecl();
-            if (!part || !part->getDefinition()) return false;
-            bool deleted = false;
-            for (const clang::CXXMethodDecl* m : part->getDefinition()->methods()) deleted |= m->isCopyAssignmentOperator() && m->isDeletedAsWritten();
-            if (deleted) {
-                const clang::CXXMethodDecl* const used = parsed_.sema.LookupCopyingAssignment(part, clang::Qualifiers::Const, false, 0);
-                if (used && !used->isDeleted() && used->getPrimaryTemplate()) return true;
-            }
-            return copied_by_template(*part->getDefinition());
-        };
-        for (const clang::CXXBaseSpecifier& b : c.bases())
-            if (by_template(b.getType())) return true;
-        for (const clang::FieldDecl* f : c.fields())
-            if (by_template(f->getType())) return true;
-        return false;
     }
 
     std::string mangled(clang::GlobalDecl d) {
@@ -410,7 +410,9 @@ private:
                 continue;
             ask("offsetof(LrT, " + field.name + ")", at / 8);
         }
-        classes_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(asked)}, {"answers", std::move(answers)}});
+        const auto* in_cxx = clang::dyn_cast<clang::CXXRecordDecl>(&def);
+        const bool known = traits->trivially_copyable && in_cxx && copied_by_template(parsed_.sema, *in_cxx);
+        classes_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(asked)}, {"answers", std::move(answers)}, {"known", known}});
     }
 
     // The address of a function that the headers only declare makes its symbol appear in the object file.

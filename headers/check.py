@@ -181,6 +181,8 @@ def rows():
 
 # In front of the numbers about each class in the object file. Nothing of the libraries is run: only this is read.
 MARK = struct.pack("<2Q", 0x6c696e6b72756c65, 0x6865616465727321)
+PART = 2000  # questions in one file for the real compiler
+COMPILES = concurrent.futures.ThreadPoolExecutor(6)
 
 
 def real_compiler(row):
@@ -208,53 +210,66 @@ def ask_compiler(row, sample):
     stem = re.sub(r"[^a-zA-Z0-9.]+", "-", row.name)
     result = {"skipped": sample["skipped"], "differences": []}
 
-    def compiled(kind, wanted, text_of, before, behind):
-        source, out = OUT / f"{stem}-{kind}.cpp", OUT / f"{stem}-{kind}.obj"
-        refused, why = 0, []
-        for _ in range(25):  # cl stops after 100 mistakes
-            lines = [*head, *before]
+    def compile_part(name, wanted, text_of, before, behind):
+        """One file of questions, again without what is refused until the compiler takes it: (what it took, object file, refused, why not)."""
+        source, out, refused = OUT / f"{name}.cpp", OUT / f"{name}.obj", []
+        lines = [*head, *before]
+        while True:  # each round leaves at least one out
             source.write_text("\n".join([*lines, *map(text_of, wanted), *behind]) + "\n", encoding="utf-8")
             code, text = compile_file(source, out)
             if code == 0:
-                result[kind] = {"asked": len(wanted), "refused": refused, "why": why[:5]}
-                return wanted, out
+                return wanted, out, refused, None
             bad = {int(n) - len(lines) - 1 for n in re.findall(re.escape(source.name) + r"[:(](\d+)", text)} & set(range(len(wanted)))
             if not bad:
-                break
-            refused += len(bad)
-            why += [wanted[i]["name"] for i in sorted(bad)]
+                return [], None, refused, f"{source.name} does not compile: {run.why_not(code, text)[:900]}"
+            refused += [wanted[i]["name"] for i in sorted(bad)]
             wanted = [w for i, w in enumerate(wanted) if i not in bad]
-        result["differences"].append(f"{source.name} does not compile: {run.why_not(code, text)[:900]}")
-        result[kind] = {"asked": 0, "refused": refused, "why": why[:5]}
-        return [], None
+
+    def compiled(kind, wanted, text_of, before, behind):
+        """In parts, side by side: a compiler tells of a broken template only at its first use, so what is refused comes out in many
+        rounds, and those should repeat a small file."""
+        parts = [COMPILES.submit(compile_part, f"{stem}-{kind}-{at // PART}", wanted[at:at + PART], text_of, before, behind) for at in range(0, len(wanted), PART)]
+        asked, outs, refused = [], [], []
+        for took, out, without, why_not in (part.result() for part in parts):
+            asked += took
+            outs += [out] if out else []
+            refused += without
+            result["differences"] += [why_not] if why_not else []
+        result[kind] = {"asked": len(asked), "refused": len(refused), "why": refused[:5]}
+        return asked, outs
 
     marks = "0x6c696e6b72756c65, 0x6865616465727321"
     for i, c in enumerate(sample["classes"]):
         c["at"] = i
-    asked, out = compiled("classes", sample["classes"], lambda c: (
+    asked, outs = compiled("classes", sample["classes"], lambda c: (
         f"namespace lr_{c['at']} {{ typedef {c['type']} LrT; extern const unsigned long long is[]; "
         f"const unsigned long long is[] = {{ {marks}, {c['at']}, {len(c['asked'])}, {', '.join(c['asked'])} }}; }}"), [], [])
     found, numbers = {}, 0
-    data = out.read_bytes() if out else b""
-    at = data.find(MARK)
-    while at >= 0:
-        which, count = struct.unpack_from("<2Q", data, at + 16)
-        found[which] = struct.unpack_from(f"<{count}Q", data, at + 32)
-        at = data.find(MARK, at + 16)
-    equal = 0
+    for out in outs:
+        data = out.read_bytes()
+        at = data.find(MARK)
+        while at >= 0:
+            which, count = struct.unpack_from("<2Q", data, at + 16)
+            found[which] = struct.unpack_from(f"<{count}Q", data, at + 32)
+            at = data.find(MARK, at + 16)
+    equal = known = 0
     for c in asked:
         theirs = found.get(c["at"])
         if theirs is None:
             result["differences"].append(f"{c['name']}: its numbers are not in the object file")
             continue
         numbers += len(theirs)
-        wrong = [f"{what.replace('LrT', c['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(c["asked"], c["answers"], theirs) if ours != their]
-        equal += not wrong
+        answers = c["answers"]
+        if c["known"]:  # copied_by_template() in check.cpp: the compiler has to say the opposite here
+            known += 1
+            answers = [a if q != "std::is_trivially_copyable<LrT>::value" else 1 - a for q, a in zip(c["asked"], answers)]
+        wrong = [f"{what.replace('LrT', c['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(c["asked"], answers, theirs) if ours != their]
+        equal += not wrong and not c["known"]
         result["differences"] += wrong
-    result["classes"].update(equal=equal, numbers=numbers)
+    result["classes"].update(equal=equal, numbers=numbers, known=known)
 
-    asked, out = compiled("functions", sample["functions"], lambda f: f"lr_use({f['text']});", ["void lr_all() {"], ["}"])
-    symbols = set(re.findall(r"\S+$", run.output_of(["llvm-nm", str(out)])[1], re.M)) if out else set()
+    asked, outs = compiled("functions", sample["functions"], lambda f: f"lr_use({f['text']});", ["void lr_all() {"], ["}"])
+    symbols = {name for out in outs for name in re.findall(r"\S+$", run.output_of(["llvm-nm", str(out)])[1], re.M)}
     missing = [f for f in asked if f["symbol"] not in symbols and "__imp_" + f["symbol"] not in symbols]
     result["differences"] += [f"{f['name']}: the library says {f['symbol']}, which the compiler does not use" for f in missing]
     result["functions"].update(equal=len(asked) - len(missing), numbers=len(asked))
@@ -366,7 +381,7 @@ def main():
                 for kind in ("classes", "functions"):
                     c = sample[kind]
                     real[kind].update({k: c[k] for k in ("asked", "equal", "refused", "numbers")})
-                    print(f"       {row.compiler} {row.version} itself, {kind}: {c['equal']} of {c['asked']} equal ({c['numbers']} answers); {c['refused']} it does not take"
+                    print(f"       {row.compiler} {row.version} itself, {kind}: {c['equal']} of {c['asked']} equal ({c['numbers']} answers{', ' + str(c['known']) + ' known to differ' if c.get('known') else ''}); {c['refused']} it does not take"
                           + (f", as {'; '.join(c['why'][:3])[:200]}" if c["why"] else ""))
                 print("       no program can name: " + ", ".join(f"{n} {why}" for why, n in sorted(sample["skipped"].items(), key=lambda s: -s[1])))
             for p in problems[:options.problems]:
