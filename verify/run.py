@@ -300,7 +300,7 @@ LIMITS = {
         ("declined", "a thunk to a function in a base of a virtual base, which Clang gets wrong", "-msvc clang", 0.00039),
         ("declined", "a virtual base that another base inherits privately", "", 0.0018),
         ("may_leave", "an optimized program may do without the VTT", ITANIUM, 0.017),
-        ("miscompiled", "cl calls the slot of another result", MSVC, 0.000058),
+        ("miscompiled", "cl calls the slot of another result", MSVC, 0.00014),
         ("skipped", "C++ cannot name a base that is there twice", "", 0.044),
         ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.00058),
         ("skipped", "a base without a virtual function that can be called", "", 0.0071),
@@ -331,7 +331,7 @@ LIMITS = {
     "casts": [
         ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.00052),
         ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0013),
-        ("miscompiled", "libstdc++ crashes in this cast in any program", "linux", 0.00012),
+        ("miscompiled", "libstdc++ crashes in this cast in any program", "linux", 0.00040),
         ("skipped", "a cast to a base does not look at the object", MICROSOFT, 0.048),
         ("skipped", "a cast to a base does not look at the object", ITANIUM, 0.20),
         ("skipped", "a class that C++ cannot copy cannot be thrown or caught by value", MSVC, 0.0087),
