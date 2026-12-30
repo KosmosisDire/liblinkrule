@@ -94,6 +94,25 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
         {"lost_friends", [](Record& r) { return !r.friends.empty() && (r.friends.clear(), true); }},
         {"lost_earlier_names", [&](Record& r) { return microsoft && !r.earlier_names.empty() && (r.earlier_names.clear(), true); }},
         {"lost_vtordisps", [&](Record& r) { return microsoft && r.vtordisps != Vtordisps::Default && (r.vtordisps = Vtordisps::Default, true); }},
+        {"lost_empty_bases", [&](Record& r) { return microsoft && r.empty_bases && (r.empty_bases = false, true); }},
+        {"lost_final_of_a_class", [](Record& r) { return r.is_final && (r.is_final = false, true); }},
+        {"lost_initializer", [&](Record& r) { return each_field(r, [](Field& f) { return f.has_initializer && (f.has_initializer = false, true); }); }},
+        {"lost_default_constructor", [](Record& r) { return r.default_ctor != Special::Implicit && (r.default_ctor = Special::Implicit, true); }},
+        {"lost_move_constructor", [](Record& r) { return r.move_ctor != Special::Implicit && (r.move_ctor = Special::Implicit, true); }},
+        {"other_sign_of_a_template_value", [](Record& r) {
+             bool any = false;
+             for (TemplateArg& a : r.template_args)
+                 if (a.kind == TemplateArg::Integral && a.value) a.value = -a.value, any = true;
+             return any;
+         }},
+        {"other_count_of_an_inner_array", [&](Record& r) { // [2][3] as [3][2], which is as large
+             return each_field(r, [&](Field& f) {
+                 const Type& outer = *f.type.type;
+                 if (outer.kind != TypeKind::Array || outer.element.type->kind != TypeKind::Array) return false;
+                 const Type& inner = *outer.element.type;
+                 return inner.count != outer.count && (f.type.type = context.array(QualType(context.array(inner.element, outer.count)), inner.count), true);
+             });
+         }},
         {"lost_explicit", [](Record& r) { return r.has_explicit_ctor && (r.has_explicit_ctor = false, true); }},
         {"lost_template_argument", [](Record& r) { return r.template_args.size() > 1 && (r.template_args.pop_back(), true); }},
         {"other_order_of_virtual_functions", [](Record& r) {
@@ -125,6 +144,13 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
              if (!microsoft || !(f.type->this_quals & QualRestrict)) return false;
              const_cast<FunctionType*>(f.type)->this_quals &= ~unsigned(QualRestrict);
              return true;
+         }},
+        {"lost_ref_qualifier", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.ref_qual != RefQual::None && (t.ref_qual = RefQual::None, true); }); }},
+        {"lost_dots", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.variadic && (t.variadic = false, true); }); }},
+        {"lost_final_of_a_function", [](Function& f) { return f.is_final && (f.is_final = false, true); }},
+        {"lost_asm_label", [](Function& f) { return !f.link_name.empty() && (f.link_name.clear(), true); }},
+        {"lost_inline_of_a_namespace", [](Function& f) {
+             return f.scope && f.scope->kind == ScopeKind::InlineNamespace && (const_cast<Scope*>(f.scope)->kind = ScopeKind::Namespace, true);
          }},
         {"lost_scope", [](Function& f) { return f.scope && !f.extern_c && (f.scope = nullptr, true); }},
         {"lost_extern_c", [](Function& f) { return f.extern_c && (f.extern_c = false, true); }},

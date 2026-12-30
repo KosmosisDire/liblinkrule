@@ -105,6 +105,8 @@ what counts (`linkrule-gen evidence`):
 - Compiler flags that change the interface (/permissive- before C++20 and /permissive from then on: the rules for
   unnamed bit-fields follow it and not the standard, also in sizes; and `T&` takes a temporary without it,
   -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
+- Headers module: the names of variables, operators, constructors, destructors and function templates are only compared with Clang; cl and GCC are asked
+  for those of functions whose address a program can take (`headers/check_compilers.cpp`)
 - Headers module on Clang, with generated wrappers for templates and inline functions
 - Exceptions as returned results
 - C API

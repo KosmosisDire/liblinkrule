@@ -36,6 +36,8 @@ WORK = [OUT]  # main() gives each version of Clang a folder of its own, so that 
 # Why something may have no answer: by the reader, or by the core about what the reader gave it.
 KINDS = ("classes", "functions", "variables", "typedefs", "enumerations", "tables")  # what check_clang.cpp counts; tables: virtual ones
 ASKED = ("types", "slots", "functions")  # what check_compilers.cpp has questions about; slots: of virtual tables
+# Private typedefs of LLVM's library that stand for what a builtin of the reading Clang says; its next version may say another thing.
+BY_VERSION = re.compile(r"::__trivially_relocatable$")
 DECLINED = [
     "a variable made from a template",
     "a template parameter declared auto, or whose type depends on another",
@@ -184,6 +186,9 @@ def rows(clang):
             if not place:
                 continue
             target, compiler, version, paths = places[place]
+            if odd.needs and odd.needs not in (target.split("-")[0], compiler):
+                missing.append(f"odd {odd.name}, {place} (it needs {odd.needs})")
+                continue
             small = odd in SMALL
             found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, odd.version or version, odd.std, [], odd.code,
                              [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(wanted, ()), odd.refused, small,
@@ -308,27 +313,25 @@ def ask_compiler(row, sample, stem):
         return (f"namespace lr_{t['at']} {{ typedef {t['type']} LrT; extern const unsigned long long is[]; "
                 f"const unsigned long long is[] = {{ {marks}, {t['at']}, {', '.join(t['asked'])} }}; }}")
 
+    if row.compiler in ("clang", "appleclang"):
+        sample["types"] = [t for t in sample["types"] if not BY_VERSION.search(t["name"])]
     for kind in ("types", "slots"):
         for i, t in enumerate(sample[kind]):
             t["at"] = i
     numbers = 0
     asked, outs = compiled("types", sample["types"], question, [], [])
     found = {at: struct.unpack_from(f"<{len(sample['types'][at]['asked'])}Q", *where) for at, where in marked(outs).items()}
-    equal = known = 0
+    equal = 0
     for t in asked:
         theirs = found.get(t["at"])
         if theirs is None:
             result["differences"].append(f"{t['name']}: its numbers are not in the object file")
             continue
         numbers += len(theirs)
-        answers = t["answers"]
-        known += bool(t["known"])  # odd_copy_for_cl() in check_clang.cpp
-        if t["known"] == "copy":
-            answers = [a if q != "std::is_trivially_copyable<LrT>::value" else 1 - a for q, a in zip(t["asked"], answers)]
-        wrong = [f"{what.replace('LrT', t['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(t["asked"], answers, theirs) if ours != their]
-        equal += not wrong and not t["known"]
+        wrong = [f"{what.replace('LrT', t['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(t["asked"], t["answers"], theirs) if ours != their]
+        equal += not wrong
         result["differences"] += wrong
-    result["types"].update(equal=equal, numbers=numbers, known=known)
+    result["types"].update(equal=equal, numbers=numbers)
 
     # A pointer to a virtual function has its place in the table: GCC stores it, cl in the name of the function that it points to.
     asked, outs = compiled("slots", sample["slots"], lambda t: (
@@ -395,7 +398,7 @@ def wrong_with(row, answer, said):
     for kind in KINDS:
         c = answer[kind]
         problems += c["differences"]
-        if c["compared"] - c["equal"] != c["known"] and not c["differences"]:
+        if c["compared"] != c["equal"] and not c["differences"]:
             problems.append(f"{c['compared'] - c['equal']} {kind} differ")
         if c["compared"] + c["declined"] + c["unlinked"] + c["unseen"] != c["there"]:
             problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['unseen']} unseen")
@@ -573,7 +576,7 @@ def self_test(tool, wanted):
                 if not (made and int(made[1]) and answer):
                     continue
                 name = row.name.split(", ")[-1] + (" C" if row.std == "c" else "")
-                kinds = [k for k in KINDS if answer[k]["compared"] - answer[k]["equal"] > answer[k]["known"]]
+                kinds = [k for k in KINDS if answer[k]["compared"] > answer[k]["equal"]]
                 clang.update({name: kinds} if kinds else {})
                 sample = answer.get("sample")
                 kinds = [k for k in ASKED if sample[k]["refused"] or sample[k]["equal"] < sample[k]["asked"]] if sample else []
@@ -632,10 +635,10 @@ def main():
     failed, total = 0, {kind: collections.Counter() for kind in KINDS}
     real = {kind: collections.Counter() for kind in ASKED}
     reasons, examples = collections.defaultdict(collections.Counter), {}
-    missed, known = collections.defaultdict(set), collections.defaultdict(set)  # names, as a library is read more than once
+    missed = collections.defaultdict(set)  # names, as a library is read more than once
 
     def numbers(kind, c):
-        return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers{', ' + str(c['known']) + ' where the core is wrong' if c['known'] else ''}), {c['declined']} declined, "
+        return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers), {c['declined']} declined, "
                 f"{c['unlinked']} with nothing to link to, {c['unseen']} not looked at")
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
@@ -646,7 +649,6 @@ def main():
             for kind in total if answer else ():
                 c = answer[kind]
                 total[kind].update({k: n for k, n in c.items() if isinstance(n, int)})
-                known[row.name.split()[0]].update(c["known_names"])
                 print("       " + numbers(kind, c))
                 for reason, n in sorted(c["reasons"].items(), key=lambda r: -r[1]):
                     print(f"           {n:6} {reason}")
@@ -661,7 +663,7 @@ def main():
                 for kind in ASKED:
                     c = sample[kind]
                     real[kind].update({k: c[k] for k in ("asked", "equal", "refused", "numbers")})
-                    print(f"       {row.compiler} {row.version} itself, {kind}: {c['equal']} of {c['asked']} equal ({c['numbers']} answers{', ' + str(c['known']) + ' where the core is wrong' if c.get('known') else ''}); {c['refused']} it does not take"
+                    print(f"       {row.compiler} {row.version} itself, {kind}: {c['equal']} of {c['asked']} equal ({c['numbers']} answers); {c['refused']} it does not take"
                           + (f", as {'; '.join(c['why'][:3])[:200]}" if c["why"] else ""))
                 print("       no program can name: " + ", ".join(f"{n} {why}" for why, n in sorted(sample["skipped"].items(), key=lambda s: -s[1])))
             for p in problems[:options.problems]:
@@ -681,9 +683,6 @@ def main():
             print(f"    {len(names):6} {library}: {reason}")
             for name in sorted(names)[:options.problems]:
                 print(f"               {name[:260]}")
-    for library, names in known.items():
-        if names:
-            print(f"the core is wrong in {library}: " + "; ".join(sorted(names)))
     for kind, c in total.items():
         print("all " + numbers(kind, c))
     for kind, c in real.items():

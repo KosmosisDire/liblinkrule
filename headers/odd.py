@@ -10,8 +10,8 @@ EVERY = (MICROSOFT, GNU, CLANG)
 # places: where it is read, each by the compiler of that place. reasons: what has to be declined at a place; anything else has to be right.
 # With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason.
 # target, version: others than those of the place, more: words for linkrule-headers-check; with any of them only Clang is asked.
-# called: functions in the code of which the core has to say how they are called.
-Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called", defaults=(17, {}, (), None, None, (), None, ()))
+# called: functions in the code of which the core has to say how they are called. needs: a processor or a compiler; only read where the place has it.
+Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called needs", defaults=(17, {}, (), None, None, (), None, (), None))
 
 ASSIGNS = "a virtual assignment operator that is overridden by one that nobody wrote"
 # Fields with every kind of typedef that has an alignment.
@@ -42,8 +42,8 @@ ODD = [
     Odd("order, a class that is only mentioned does not count", BOTH, "struct S { struct f *p; " + ORDER),
     Odd("order, a template to convert does not count", BOTH, "struct S { template <class T> operator T(); virtual void g(); virtual operator int(); virtual void h(); };"),
     Odd("order, a template whose place changes nothing", BOTH, "struct S { virtual void f(int); template <class T> void f(T); virtual void g(); template <class T> void h(T); virtual void h(); };"),
-    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, reasons={MICROSOFT: (ASSIGNS,), GNU: (ASSIGNS,)}),
-    Odd("order, every class of table_order.hpp in C++20", BOTH, TABLE_ORDER, 20, {MICROSOFT: (ASSIGNS,), GNU: (ASSIGNS,)}),
+    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, reasons=dict.fromkeys(EVERY, (ASSIGNS,))),
+    Odd("order, every class of table_order.hpp in C++20", BOTH, TABLE_ORDER, 20, dict.fromkeys(EVERY, (ASSIGNS,))),
     Odd("a virtual <=> brings ==", BOTH, "#include <compare>\nstruct C { int a; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("a virtual <=> beside another ==", BOTH, "#include <compare>\nstruct C { int a; bool operator==(int) const; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
@@ -118,16 +118,29 @@ ODD = [
 
     Odd("a vector of bool", CLANG, "typedef bool BV __attribute__((ext_vector_type(8))); struct S { BV v; }; void f(BV);", reasons={CLANG: ("the model has no type like",)}),
     # Clang's own header has more names than GCC's, so GCC is only given the type.
-    Odd("__m64", CLANG, "#include <mmintrin.h>\nvoid f(__m64);"),
+    Odd("__m64", CLANG, "#include <mmintrin.h>\nvoid f(__m64);", needs="x86_64"),
     Odd("__m64", GNU, "typedef long long M __attribute__((__vector_size__(8), __aligned__(8))); void f(M); struct S { int a; };", reasons={GNU: ("the model has no type like",)}),
     Odd("types that only GCC 13 has", GNU, "extern _Float32 a(const char*, char**); extern _Float64 b(_Float64); _Float128 c(); void d(_Float32x*); struct S { _Float64x x; }; template <class T> struct B {}; void e(B<_Float32>); inline bool f(_Float128 x) { return x == 0; } void g(int); namespace n { inline void h() { extern void i(); i(); } }",
-        reasons={GNU: ("the model has no type like",)}, version="13.0"),
+        reasons={GNU: ("the model has no type like",)}, version="13.0", needs="gcc"),
     Odd("no_unique_address on what is no class", BOTH, "enum class U : unsigned {}; struct S { int a; [[no_unique_address]] int b; }; struct T { char a; [[no_unique_address]] U b; [[no_unique_address]] char c[2]; }; void f(S, T);"),
     Odd("abstract", MICROSOFT, "struct X abstract { int a; }; struct Y abstract { virtual void f(); }; struct Z : X { int b; };", reasons={MICROSOFT: ("`abstract` behind the name of a class",)}),
     Odd("__thread", (GNU, CLANG), "extern __thread int x; extern thread_local int y;"),
     Odd("__declspec(thread)", MICROSOFT, "extern __declspec(thread) int x; extern thread_local int y;"),
     Odd("conventions of 32 bits", MICROSOFT, "struct S { void a(); void __cdecl b(int); void c(int, ...); void __stdcall d(); static void e(); static void __stdcall f(); virtual void __cdecl g(); }; void h(); void __fastcall i(int); void k(void (__cdecl S::*)()); void l(void (S::*)());", target="i686-windows-msvc", reasons={MICROSOFT: ("were never confirmed",)}),
-    Odd("conventions of 32 bits for GNU", GNU, "struct S { void a(); void __attribute__((stdcall)) d(); }; void h(); void __attribute__((fastcall)) i(int);", target="i686-linux-gnu", reasons={GNU: ("were never confirmed",), CLANG: ("were never confirmed",)}),
+    Odd("conventions of 32 bits for GNU", GNU, "struct S { void a(); void __attribute__((stdcall)) d(); }; void h(); void __attribute__((fastcall)) i(int);", target="i686-linux-gnu", reasons={GNU: ("were never confirmed",), CLANG: ("were never confirmed",)}, needs="gcc"),
+
+    # An attribute that attributes.hpp does not list is a reason, wherever it stands.
+    Odd("attributes, a transparent union", (GNU, CLANG), "typedef struct __attribute__((aligned(8))) { float a, b; } P; typedef union { P s; long l; } U __attribute__((transparent_union)); void f(U); void g(U*); void h(P);", "c", dict.fromkeys((GNU, CLANG), ("the attribute transparent_union",))),
+    Odd("attributes, one of a parameter that adds another", CLANG, "void f(void *const p __attribute__((pass_object_size(0)))); void g(void*);", reasons={CLANG: ("the attribute pass_object_size",)}),
+    Odd("attributes, of functions, variables, fields, enumerations and typedefs", CLANG, "void f() __attribute__((annotate(\"x\"), interrupt)); void g();", reasons={CLANG: ("the attribute interrupt",)}, needs="x86_64"),
+    Odd("attributes that change nothing", (GNU, CLANG), "struct __attribute__((visibility(\"default\"), may_alias)) [[deprecated]] S { int a [[maybe_unused]]; }; enum class [[nodiscard]] E { one [[deprecated]] }; typedef int I __attribute__((unused)); __attribute__((pure, nothrow, warn_unused_result, nonnull(1))) int f(const char*, I); [[noreturn]] void g(E) __attribute__((cold, noinline)); extern int v __attribute__((weak, section(\"x\"))); void h(const char*, ...) __attribute__((format(printf, 1, 2)));"),
+    Odd("attributes that change nothing for cl", MICROSOFT, "struct __declspec(novtable) __declspec(uuid(\"00000000-0000-0000-C000-000000000046\")) S { virtual void a(); }; __declspec(noalias) __declspec(restrict) void* f(int); __declspec(noreturn) void g(); __declspec(deprecated) int h(S*); extern __declspec(selectany) int v = 1;"),
+    Odd("attributes, constinit", (GNU, CLANG), "extern constinit thread_local int x; extern constinit int y;", 20, dict.fromkeys((GNU, CLANG), ("a thread_local variable with constinit",))),
+    Odd("attributes, long vectors for another processor", (GNU, CLANG), "typedef float V __attribute__((vector_size(32))); __attribute__((target(\"avx\"))) void f(V); __attribute__((target(\"avx\"))) void g(V*, int);", reasons=dict.fromkeys((GNU, CLANG), ("a function for another processor",)), needs="x86_64"),
+    Odd("a variable of an aligned typedef", (GNU, CLANG), "typedef int A __attribute__((aligned(16))); extern A v; extern int w; typedef struct { int a; } C; typedef C D __attribute__((aligned(32))); extern D d;", reasons=dict.fromkeys((GNU, CLANG), ("a variable of a typedef with an alignment", "a typedef with an alignment of its own"))),
+    Odd("a variable of an aligned typedef for cl", MICROSOFT, "typedef __declspec(align(16)) int A; extern A v; extern int w;", reasons={MICROSOFT: ("a variable of a typedef with an alignment", "a typedef with an alignment of its own")}),
+    Odd("a class without a name behind const and in an array", BOTH, "typedef const struct { int c; } CX; void i(CX*); typedef struct { int a; } Ar[2]; void k(Ar); extern CX x; static void s(CX*);", reasons={MICROSOFT: ("something with a class without a name in its type",)}),
+    Odd("__interface", MICROSOFT, "__interface I { void f(); int g(int); }; struct S : I { void f(); int g(int); int i; }; void h(I*, S);"),
 
     # Clang sees these differently from the compiler of the headers.
     Odd("pack inside of a class", EVERY, "struct S { char c;\n#pragma pack(push, 1)\nint x;\n#pragma pack(pop)\n}; struct T {\n#pragma pack(push, 1)\nchar c; int x; };\n#pragma pack(pop)\nstruct U { char c; int x; };", reasons={MICROSOFT: ("#pragma pack between the braces",), GNU: ("#pragma pack between the braces",)}),
@@ -168,6 +181,9 @@ struct Em {}; struct N { NO_ADDRESS Em e; int i; };
 class Pr { Pr(const Pr&) = default; Pr& operator=(const Pr&) = default; int i; friend struct Fr; public: Pr(); explicit Pr(int); }; struct Fr { Pr p; }; struct Np { Pr p; };
 struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; };
 struct Or { template <class T> void f(T); virtual void g(); virtual void f(int); };
+struct Rq { void l() &; void r() &&; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
+struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };
+template <int N> struct Tv { int a; }; void tv(Tv<-3>);
 """
 _C = """struct s { int a; char b; unsigned bits : 3; }; typedef struct s s; typedef struct { char b[3]; int i; } t;
 #pragma pack(push, 1)
@@ -177,7 +193,7 @@ union u { int i; double d; }; enum e { one, two }; typedef int (*cb)(const char*
 int f(struct s*, t, enum e); void g(cb, int[4]); extern int v; extern s w;
 """
 SMALL = [
-    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct Re { void r() __restrict; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;"),
-    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th;'),
+    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct Re { void r() __restrict; };\nstruct E2 {}; struct __declspec(empty_bases) Eb : Em, E2 { int i; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;"),
+    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other");'),
     Odd("small", BOTH, _C, "c"),
 ]

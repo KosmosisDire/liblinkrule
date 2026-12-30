@@ -779,11 +779,17 @@ as a declared parameter; functions in several versions for different processors;
 `volatile`, unless it is deleted;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
 `_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
-`_Float64x`, which are types of their own for GCC from version 13 on; `regparm`, `pass_object_size`; outside of Windows, a type
+`_Float64x`, which are types of their own for GCC from version 13 on; `regparm`; outside of Windows, a type
 inside of another that is a function with a `noescape` parameter, because Clang's name says so and GCC's does not (for a function itself, neither its name nor its calls do); C functions without a prototype;
 Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
 (`pointers_to_members`, `__virtual_inheritance`), and the classes behind such a pragma; `noexcept` that depends on a parameter, in a function type
-inside of a signature.
+inside of a signature; a `thread_local` with `constinit`, which may be used without its wrapper; a function with `target("...")` that takes or
+returns more than 16 bytes that are or may hold a vector; variables of typedefs with an alignment of their own.
+
+Every attribute that `headers/attributes.hpp` does not list, on a class, enumeration, typedef, function, parameter, field, variable or type,
+is a reason with its name in it: `transparent_union`, `pass_object_size` and `interrupt` are, and so is what a newer Clang adds. The list has two
+parts: what the reader looks at itself or Clang puts into the type, and what changes no name, layout or call. For a new one: find out which it is
+with the compilers, then list it; if Clang 18 does not have it, in `clang_version.hpp`.
 
 With a reason unless the target is Clang, because Clang understands it in another way than the compiler of the library: `#pragma pack` between the
 braces of a class; an alignment on a declaration in front of the class (cl forgets it); an alias template with an alignment (GCC keeps
@@ -794,6 +800,8 @@ for Windows, one that is written counts under `#pragma pack` even if the type ha
 `Field::align`; for GCC and Clang elsewhere it is the alignment of the type, which `packed` takes away and `#pragma pack` limits. With a reason
 where cl and Clang part: typedefs of typedefs whose last alignment is not the largest, one behind `decltype` (cl forgets it), an array of a
 typedef that lowers it, and `Box<A>` with such a typedef (cl keeps the alignment, and what was made first decides for `Box<int>`).
+`typedef const struct {...} X;` and `typedef struct {...} X[2];` name no class for Clang, so nothing with one in its type can be linked with; cl
+does link it, under a name that the model does not have: a reason there.
 `using X = struct {...};` has no name for GCC that others can link with.
 
 `void f() __restrict;`: cl and Clang for Windows write it into the name of the function; Itanium names never do. In types of member functions
@@ -813,6 +821,10 @@ Without one, because sizes, places and names do not depend on it, but whoever li
 - `Record::member_pointers_needed`: Clang decides it by its own rules. Which uses count for cl depends on cl's version, so the reader
   looks for uses between the braces itself, and the rest is Clang's view.
 - Words only GCC knows (`_Float32` and so on in C) are given to Clang as defines.
+- What a header asks the compiler is answered by the Clang that reads it, not by the version in `Target`: `__has_builtin`, `__has_feature`,
+  `__clang_major__`, and builtins like `__is_trivially_relocatable`. One answer is set right: Apple's Clang says no to `__has_feature(modules)` in C++20,
+  LLVM's yes, and `__darwin_wchar_t` depends on it. Where Clang itself is the compiler of the library and has another version, `check.py`
+  leaves out the private typedefs in `BY_VERSION` when it asks that compiler.
 - Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl or GCC. The questions to the real compiler find
   differences in what both sides declare; what only one side declares is counted as refused.
 

@@ -175,8 +175,8 @@ private:
             answers.push_back(answer);
         }
     };
-    void add(const Declaration& d, const std::string& type, Asked& a, const char* known = "") {
-        types_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(a.asked)}, {"answers", std::move(a.answers)}, {"known", known}});
+    void add(const Declaration& d, const std::string& type, Asked& a) {
+        types_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(a.asked)}, {"answers", std::move(a.answers)}});
     }
     std::string spell(QualType t) const { return c_ ? in_c_.spell(t) : verify::spell(t); }
     // Whether `value` points to exactly this type: with a pointer around it nothing decays.
@@ -297,8 +297,6 @@ private:
         if (symbol) linked_.push_back(llvm::json::Object{{"name", d.name}, {"symbol", *symbol}, {"variable", d.kind == Declaration::Variable}, {"dll_import", d.dll_import}});
     }
 };
-
-// Mistakes the reader could make, made on purpose in everything it read. The comparison has to notice each one.
 
 } // namespace
 

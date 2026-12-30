@@ -16,6 +16,7 @@
 #include <clang/Sema/Sema.h>
 #include <clang/Sema/Template.h>
 
+#include "headers/attributes.hpp"
 #include "headers/clang_version.hpp"
 #include "headers/reader.hpp"
 
@@ -56,6 +57,14 @@ std::vector<std::string> abi_tags(const clang::Decl& d) {
         if (const auto* a = one->getAttr<clang::AbiTagAttr>())
             for (llvm::StringRef tag : a->tags()) all.insert(tag.str());
     return std::vector<std::string>(all.begin(), all.end());
+}
+
+// What is said for an attribute that attributes.hpp does not list.
+Error unknown(const clang::Attr& a) { return unsupported(std::string("the attribute ") + a.getSpelling()); }
+const clang::Attr* unknown_attribute(const clang::Decl& d) {
+    for (const clang::Attr* a : d.attrs())
+        if (!is_read(a->getKind()) && !is_harmless(a->getKind())) return a;
+    return nullptr;
 }
 
 template <class T> bool failed(const Result<T>& r) { return !r; }
@@ -164,6 +173,8 @@ private:
 
     Error cannot_say(clang::QualType t) const { return unsupported("the model has no type like '" + t.getAsString(ast_.getPrintingPolicy()) + "'"); }
 
+    Error unknown_on(clang::QualType t) const { return unsupported("an attribute of the type '" + t.getAsString(ast_.getPrintingPolicy()) + "'"); }
+
     // The same type without typedefs and the like around it, and the qualifiers that they had.
     Result<QualType> qualifiers(clang::QualType& t) const {
         unsigned quals = 0;
@@ -171,6 +182,10 @@ private:
             const clang::Qualifiers q = t.getQualifiers();
             if (q.hasAddressSpace() || q.hasUnaligned() || q.hasObjCLifetime() || q.hasObjCGCAttr()) return cannot_say(t);
             quals |= (q.hasConst() ? QualConst : 0) | (q.hasVolatile() ? QualVolatile : 0) | (q.hasRestrict() ? QualRestrict : 0);
+            if (const auto* a = clang::dyn_cast<clang::AttributedType>(t.getTypePtr()))
+                if (!is_read(a->getAttrKind()) && !is_harmless(a->getAttrKind())) return unknown_on(t);
+            if (const auto* named = clang::dyn_cast<clang::TypedefType>(t.getTypePtr()))
+                if (const clang::Attr* a = unknown_attribute(*named->getDecl())) return unknown(*a);
             const clang::QualType bare(t.getTypePtr(), 0), next = bare.getSingleStepDesugaredType(ast_);
             t = next;
             if (next == bare) return QualType(nullptr, quals);
@@ -304,7 +319,8 @@ private:
         if (!conv) return conv.error();
         out.conv = *conv;
         if (f.getHasRegParm()) return unsupported("a function with regparm");
-        if (f.getExtInfo().getProducesResult() || f.getExtInfo().getCmseNSCall()) return unsupported("a function type with an attribute that the model does not have");
+        const clang::FunctionType::ExtInfo more = f.getExtInfo();
+        if (more.getProducesResult() || more.getCmseNSCall() || more.getNoCallerSavedRegs() || f.getAArch64SMEAttributes()) return unsupported("a function type with an attribute that the model does not have");
         if (f.hasExtParameterInfos())
             for (const auto& info : f.getExtParameterInfos()) {
                 if (info.withIsNoEscape(false) != clang::FunctionProtoType::ExtParameterInfo())
@@ -461,6 +477,7 @@ private:
         if (def.getIntegerType().isNull()) return answer(invalid("the enumeration '" + name_of(d) + "' is not defined"));
         if (def.getMaxAlignment()) return answer(unsupported("an enumeration with an alignment of its own"));
         if (only_an_alias(d)) return answer(unsupported(kOnlyAnAlias));
+        if (const clang::Attr* a = unknown_attribute(def)) return answer(unknown(*a));
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) return answer(scope.error());
         // Nothing written: always int for cl, also in a template, where Clang picks the type by the values.
@@ -607,6 +624,16 @@ private:
         return "";
     }
 
+    // Or returns: something of more than 16 bytes that is a vector or may hold one.
+    bool takes_long_vectors(const clang::FunctionDecl& f) const {
+        const auto may = [&](clang::QualType t) {
+            return (t->isVectorType() || t->isRecordType()) && !t->isIncompleteType() && !t->isDependentType() && ast_.getTypeSize(t) > 128;
+        };
+        bool any = may(f.getReturnType());
+        for (const clang::ParmVarDecl* p : f.parameters()) any |= may(p->getType());
+        return any;
+    }
+
     Result<const Function*> fill(Function& f, const clang::FunctionDecl& d) {
         const clang::FunctionDecl& last = *d.getMostRecentDecl(); // has the attributes of all
         if (last.isInvalidDecl()) return invalid("Clang found a mistake in it");
@@ -615,6 +642,12 @@ private:
         if (last.isMultiVersion()) return unsupported("a function in several versions for different processors");
         if (last.hasAttr<clang::EnableIfAttr>()) return unsupported("a function with enable_if, which is in its name");
         if (!cxx() && last.hasAttr<clang::OverloadableAttr>()) return unsupported("a C function with overloads");
+        if (const clang::Attr* a = unknown_attribute(last)) return unknown(*a);
+        for (const clang::ParmVarDecl* p : last.parameters())
+            if (const clang::Attr* a = unknown_attribute(*p)) return unknown(*a);
+        for (const auto* a = last.getType()->getAs<clang::AttributedType>(); a; a = a->getModifiedType()->getAs<clang::AttributedType>())
+            if (!is_read(a->getAttrKind()) && !is_harmless(a->getAttrKind())) return unknown_on(last.getType());
+        if (last.hasAttr<clang::TargetAttr>() && takes_long_vectors(last)) return unsupported("a function for another processor that may take vectors in other registers");
         if (d.isExternC() && !d.getDeclName().isIdentifier()) return unsupported("an operator declared extern \"C\"");
         if (d.getTrailingRequiresClause()) return unsupported("a function with a `requires` of its own, which some compilers have in its name");
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
@@ -707,6 +740,9 @@ private:
     Result<const Variable*> new_variable(const clang::ValueDecl& d) {
         const auto* v = clang::dyn_cast<clang::VarDecl>(&d);
         if (d.getMostRecentDecl()->isInvalidDecl()) return invalid("Clang found a mistake in it");
+        if (const clang::Attr* a = unknown_attribute(*d.getMostRecentDecl())) return unknown(*a);
+        if (d.getMostRecentDecl()->hasAttr<clang::ConstInitAttr>() && v->getTSCSpec() == clang::TSCS_thread_local)
+            return unsupported("a thread_local variable with constinit, which may be used without the function that makes it");
         if (clang::isa<clang::VarTemplateSpecializationDecl>(d)) return unsupported("a variable made from a template");
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) return scope.error();
@@ -824,6 +860,8 @@ private:
         if (def.hasAttr<clang::LayoutVersionAttr>()) return unsupported("__declspec(layout_version)");
         if (def.hasAttr<clang::RandomizeLayoutAttr>()) return unsupported("randomize_layout");
         if (def.hasAttr<clang::AlignMac68kAttr>()) return unsupported("#pragma options align=mac68k");
+        for (const clang::RecordDecl* one : {&def, clang::cast<clang::RecordDecl>(def.getMostRecentDecl())})
+            if (const clang::Attr* a = unknown_attribute(*one)) return unknown(*a);
         if (made_from_aligned_.count(def.getCanonicalDecl())) return unsupported("a class of a template with an aligned typedef as an argument, whose alignment cl keeps");
         if (def.hasFlexibleArrayMember() && def.field_empty()) return unsupported("an array without a size alone in a class");
         if (!by_clang() && packed_inside(def)) return unsupported("#pragma pack between the braces of a class, which each compiler takes in another way");
@@ -862,6 +900,7 @@ private:
     Result<bool> add_field(Record& r, const clang::FieldDecl& f) {
         const auto cannot = [&](const Error& e) { return Error{e.code, "field '" + f.getNameAsString() + "': " + e.message}; };
         if (f.isInvalidDecl()) return cannot(invalid("Clang found a mistake in it"));
+        if (const clang::Attr* a = unknown_attribute(f)) return cannot(unknown(*a));
         if (f.hasAttr<clang::PackedAttr>() && !r.packed) return cannot(unsupported("packed on a field alone"));
         const Result<QualType> t = type(f.getType());
         if (!t) return cannot(t.error());
@@ -1265,8 +1304,15 @@ private:
         return m;
     }
 
+    // Clang gives `typedef const struct {...} X;` and `typedef struct {...} X[2];` no name, and then nothing that has it in its type can be
+    // linked with. cl names it, after X or in a way of its own.
+    Error not_visible(const clang::NamedDecl& d) const {
+        return unsupported(microsoft() && !by_clang() && d.hasExternalFormalLinkage() ? "something with a class without a name in its type, which cl links with all the same"
+                                                                                      : kNothingToLink);
+    }
+
     Result<Declaration::Model> function_model(const clang::FunctionDecl& d) {
-        if (!d.isExternallyVisible()) return unsupported(kNothingToLink);
+        if (!d.isExternallyVisible()) return not_visible(d);
         const Result<const Function*> f = function_of(d);
         if (!f) return f.error();
         if (d.isConsteval()) return unsupported("a consteval function, which only exists while compiling");
@@ -1285,10 +1331,11 @@ private:
     }
 
     Result<Declaration::Model> variable_model(const clang::VarDecl& d) {
-        if (!d.isExternallyVisible()) return unsupported(kNothingToLink);
+        if (!d.isExternallyVisible()) return not_visible(d);
         const Result<const Variable*> v = variable_of(d);
         if (!v) return v.error();
         if (const Error* why = by_value(d.getType())) return because(d.getType(), *why);
+        if (odd_align(d.getType()) || aligned_alias(d.getType())) return unsupported("a variable of a typedef with an alignment of its own");
         Declaration::Model m;
         m.variable = *v;
         return m;

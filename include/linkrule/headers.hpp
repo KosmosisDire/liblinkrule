@@ -18,6 +18,9 @@ struct HeaderRequest {
     int c_std = 17; // then instead of Target::cxx_std: 99, 11, 17 or 23, with GNU's extensions. `int f();` takes nothing in 23, and anything before
     // As behind #include: "SDL.h" or "vector" are searched for like <vector>. Included in this order, in one file.
     std::vector<std::string> headers;
+    // They can also ask for what the compiler can do. __has_builtin, __has_feature, __clang_major__ and builtins such as
+    // __is_trivially_relocatable are answered by the Clang that reads them, not by the version in `target`: where a header takes another way
+    // for that, as LLVM's own library does in a few private typedefs, the other way is what is said here, and nothing tells.
     // C or C++ behind the headers. What a template makes is only there if something asks for it:
     // "template class std::vector<int>;" or "typedef std::vector<int> Ints;".
     std::string code;

@@ -1,5 +1,6 @@
 // What Clang 18 and Clang 20 write differently. The only place in the headers module that looks at Clang's version.
 #pragma once
+#include <clang/AST/Attr.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/Mangle.h>
 #include <clang/AST/VTableBuilder.h>
@@ -41,6 +42,32 @@ inline void mangle_thunk(clang::MangleContext& mangler, clang::GlobalDecl d, con
 #else
     if (dtor) mangler.mangleCXXDtorThunk(dtor, d.getDtorType(), thunk.This, out);
     else mangler.mangleThunk(clang::cast<clang::CXXMethodDecl>(d.getDecl()), thunk, out);
+#endif
+}
+
+// The attributes for is_harmless() in attributes.hpp that Clang 18 does not have.
+inline bool is_harmless_and_new(clang::attr::Kind kind) {
+#if CLANG_VERSION_MAJOR >= 20
+    switch (kind) {
+    case clang::attr::Allocating:
+    case clang::attr::Blocking:
+    case clang::attr::CoroAwaitElidable:
+    case clang::attr::CoroAwaitElidableArgument:
+    case clang::attr::CountedByOrNull:
+    case clang::attr::ExplicitInit:
+    case clang::attr::LifetimeCaptureBy:
+    case clang::attr::NoConvergent:
+    case clang::attr::NoSpecializations:
+    case clang::attr::NoTrivialAutoVarInit:
+    case clang::attr::NonAllocating:
+    case clang::attr::NonBlocking:
+    case clang::attr::SizedBy:
+    case clang::attr::SizedByOrNull: return true;
+    default: return false;
+    }
+#else
+    (void)kind;
+    return false;
 #endif
 }
 

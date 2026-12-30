@@ -237,6 +237,9 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     invocation->getPreprocessorOpts().addRemappedFile(kFile, llvm::MemoryBuffer::getMemBufferCopy(source, kFile).release());
 
     forget_the_environment(*invocation, request);
+    // In C++20 LLVM's Clang says yes to __has_feature(modules) and Apple's does not: its <arm/_types.h> asks, and __darwin_wchar_t is then
+    // wchar_t in place of int.
+    if (request.target.compiler == Compiler::AppleClang) invocation->getLangOpts().Modules = false;
 
     bool read = false;
     std::string contradicts;

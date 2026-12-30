@@ -31,12 +31,10 @@ struct Count {
     unsigned declined = 0; // what the reader or the core cannot do
     unsigned unlinked = 0; // kNothingToLink
     unsigned unseen = 0;   // there, but the reader does not mention it
-    unsigned known = 0;    // of the different ones: see odd_copy_inside()
     unsigned answers = 0;  // single numbers and names that were compared
     std::map<std::string, unsigned> reasons;
     std::map<std::string, std::string> examples; // one for each reason
     std::map<std::string, std::vector<std::string>> missed; // by reason, the declined ones that a library can have a symbol for
-    std::vector<std::string> known_names;
     std::vector<std::string> differences; // the first ones, all are counted
 };
 
@@ -210,7 +208,6 @@ private:
     struct One {
         std::string wrong;
         unsigned answers = 0;
-        bool known = false; // why it is wrong
         template <class A, class B> void same(const std::string& what, const A& ours, const B& clangs) {
             ++answers;
             if (ours == clangs || !wrong.empty()) return;
@@ -228,11 +225,6 @@ private:
         c.answers += one.answers;
         if (one.wrong.empty()) {
             ++c.equal;
-            return;
-        }
-        if (one.known) {
-            ++c.known;
-            c.known_names.push_back(d.name);
             return;
         }
         if (c.differences.size() < 400) c.differences.push_back(d.name + " (" + d.file + ":" + std::to_string(d.line) + "): " + one.wrong);
@@ -268,7 +260,7 @@ private:
             one.same(what + "initializer", field.has_initializer, f->hasInClassInitializer());
         }
         one.same("number of fields", r.fields.size(), static_cast<size_t>(std::distance(def.field_begin(), def.field_end())));
-        one.same("struct, class or union", name_of(r.tag), std::string(clang::TypeWithKeyword::getTagTypeKindName(def.getTagKind())));
+        one.same("struct, class or union", name_of(r.tag), def.isInterface() ? "struct" : std::string(clang::TypeWithKeyword::getTagTypeKindName(def.getTagKind())));
         one.same("final", r.is_final, def.hasAttr<clang::FinalAttr>());
         const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&def);
         if (!c) return;
@@ -500,7 +492,19 @@ private:
         one.same("inline", ours.is_inline, last.isInlined());
         one.same("extern \"C\"", ours.extern_c, !ast_.getLangOpts().CPlusPlus || f.isExternC());
         one.same("a specialization", ours.is_template, f.getPrimaryTemplate() != nullptr);
+        if (ast_.getLangOpts().CPlusPlus) compare_namespaces(one, ours.scope, f);
         one.same("deduced result", ours.deduced_result, f.getDeclaredReturnType()->getContainedDeducedType() != nullptr);
+    }
+
+    // Which namespaces around it are inline: no symbol depends on it.
+    static void compare_namespaces(One& one, const Scope* ours, const clang::Decl& d) {
+        std::string mine, clangs;
+        for (; ours; ours = ours->parent)
+            if (ours->kind == ScopeKind::InlineNamespace) mine += ours->name + " ";
+        for (const clang::DeclContext* dc = d.getDeclContext(); dc; dc = dc->getParent())
+            if (const auto* n = clang::dyn_cast<clang::NamespaceDecl>(dc))
+                if (n->isInline()) clangs += n->getName().str() + " ";
+        one.same("inline namespaces around it", mine, clangs);
     }
 
     // What the type is, and how large the core makes it.
@@ -644,7 +648,7 @@ llvm::json::Object to_json(const Count& c) {
     for (const auto& e : c.examples) examples[e.first] = e.second;
     llvm::json::Object missed;
     for (const auto& m : c.missed) missed[m.first] = m.second;
-    return llvm::json::Object{{"examples", std::move(examples)}, {"missed", std::move(missed)}, {"known_names", c.known_names}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"known", c.known}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
+    return llvm::json::Object{{"examples", std::move(examples)}, {"missed", std::move(missed)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
                               {"answers", c.answers}, {"reasons", std::move(reasons)}, {"differences", c.differences}};
 }
 
