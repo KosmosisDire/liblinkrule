@@ -62,6 +62,7 @@ struct LrCase {
     void* (*method)();
     unsigned named; // how many arguments are not for `...`
     bool returns_this;
+    bool may_lose_result; // the compiler can forget to put it into the register, see calls.cpp
 #ifdef LR_LLVM
     void* llvm;            // a function of this type in LLVM IR, see llvm.cpp
     void (*give)(void*);   // calls the function it gets, from LLVM IR
@@ -72,6 +73,7 @@ struct LrCase {
 
 static const LrCase* lr_case;
 static const char* lr_side;
+static int lr_miscompiled;
 static unsigned lr_calls, lr_seen;
 // Read again for every call: a compiler that sees which function it is uses that declaration instead of the cast's type.
 static void* volatile lr_target = reinterpret_cast<void*>(&lr_capture);
@@ -100,13 +102,22 @@ static void lr_fail(int arg, const char* what, LrWord library, LrWord compiler) 
 }
 static const LrValue& lr_value(int arg) { return lr_case->values[arg == LR_RESULT ? lr_case->arg_count : arg]; }
 
+// The first of these bytes of the value that is wrong, or the end.
+static unsigned lr_wrong_at(const LrValue& v, const LrByte* got, unsigned from, unsigned size) {
+    unsigned i = from;
+    while (i < from + size && !((got[i - from] ^ v.bytes[i]) & v.mask[i])) ++i;
+    return i;
+}
 static LR_NOINLINE void lr_compare(int arg, const char* what, const LrByte* got, unsigned from, unsigned size) {
     const LrValue& v = lr_value(arg);
-    for (unsigned i = from; i < from + size; ++i)
-        if ((got[i - from] ^ v.bytes[i]) & v.mask[i]) {
-            lr_fail(arg, what, v.bytes[i], got[i - from]);
-            return;
-        }
+    const unsigned i = lr_wrong_at(v, got, from, size);
+    if (i < from + size) lr_fail(arg, what, v.bytes[i], got[i - from]);
+}
+// For what a callee in C++ returned: counted instead of compared if it is one that this compiler loses.
+static bool lr_is_lost(const LrByte* got, unsigned from, unsigned size) {
+    if (!lr_case->may_lose_result || lr_wrong_at(lr_value(LR_RESULT), got, from, size) == from + size) return false;
+    ++lr_miscompiled;
+    return true;
 }
 
 // The compiled side, `callee` or caller, must destroy exactly the parameters the plan leaves to it.
@@ -317,7 +328,7 @@ static void lr_send(void* function, LrRoom& room) {
     lr_back.area = area;
     lr_back.slot = slot;
 }
-static void lr_drive(void* callee, bool destroys = true) {
+static void lr_drive(void* callee, bool in_cxx = true) {
     const LrCase& c = *lr_case;
     LrRoom room;
     lr_send(callee, room);
@@ -325,12 +336,13 @@ static void lr_drive(void* callee, bool destroys = true) {
     LrByte *const area = lr_back.area, *const slot = lr_back.slot;
     const LrValue& result = lr_value(LR_RESULT);
     if (lr_seen != c.arg_count) lr_fail(LR_RESULT, "arguments seen by the callee", c.arg_count, lr_seen);
-    if (destroys) lr_check_destroyed(true);
+    if (in_cxx) lr_check_destroyed(true);
     if (result.mode == LR_POINTER) lr_compare(LR_RESULT, "value", slot, 0, result.size);
     for (unsigned i = 0; i < c.part_count; ++i) {
         const LrPart& p = c.parts[i];
         if (p.arg != LR_RESULT) continue;
         const LrByte* place = lr_place(&f, area, p);
+        if (in_cxx && lr_is_lost(place, p.value_offset, p.size)) break;
         if (result.mode != LR_POINTER) lr_check(place, p);
         else if (lr_word(place) != reinterpret_cast<LrWord>(slot))
             lr_fail(LR_SLOT, "address in the result register", reinterpret_cast<LrWord>(slot), lr_word(place));
@@ -453,6 +465,7 @@ static void lr_give(LrTo to) {
         lr_check_destroyed(true);
     } else if (lr_calls != 1) lr_fail(LR_RESULT, "number of calls", 1, lr_calls);
     if (c.returns_this) return lr_compare(LR_RESULT, "address", reinterpret_cast<LrByte*>(&lr_given_at[LR_LLVM_RETURNED]), 0, 8);
+    if (to == LR_TO_CXX && lr_is_lost(lr_given_room[LR_LLVM_RESULT], 0, result.size)) return;
     if (result.mode != LR_IGNORE) lr_compare(LR_RESULT, "value", slot ? slot : lr_given_room[LR_LLVM_RESULT], 0, result.size);
     if (result.mode == LR_DIRECT) lr_check_wide(LR_RESULT, LR_LLVM_RESULT);
 }

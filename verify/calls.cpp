@@ -225,6 +225,7 @@ public:
                   std::to_string(plan->stack_align) + ", " + std::to_string(plan->callee_pops) + ", " +
                   (plan->set_vector_count ? "1" : "0") + ", " + (s.structor ? "nullptr" : "lr_caller_" + id) + ", " + address + ", " + method + ", " +
                   std::to_string(s.type.params.size()) + (plan->returns_this ? ", true" : ", false") +
+                  (may_lose(s.type.result, plan->result) ? ", true" : ", false") +
                   (llvm_ ? ", reinterpret_cast<void*>(&lr_take_" + id + "), &lr_give_" + id + ", &lr_both_" + id + ", " +
                            std::to_string(slot_align(*written)) : "") + "},\n";
     }
@@ -249,7 +250,7 @@ public:
         program_.source += late;
         program_.source += body_ + "\nstatic const LrCase lr_cases[] = {\n" + table_ +
                            "};\nint main() {\n    volatile char deep[65536];\n    deep[0] = 0;\n" + promotions_ + "    lr_run(lr_cases, " +
-                           std::to_string(program_.cases) + ");\n    return lr_failures != 0;\n}\n";
+                           std::to_string(program_.cases) + ");\n    if (lr_miscompiled) printf(\"{\\\"miscompiled\\\":%d}\\n\", lr_miscompiled);\n    return lr_failures != 0;\n}\n";
         return program_;
     }
 
@@ -333,6 +334,15 @@ private:
         return s + "\"";
     }
 
+    // With /O2 a __vectorcall function of cl 19.30 can lose such a result: its listing says `mov xmm0, DWORD PTR [rcx]`, which no
+    // processor has, and xmm0 keeps what was in it. 19.34 writes `movss xmm0, ...` there. The caller does read xmm0 with both.
+    // Seen for classes of 4 and 8 bytes with a copy constructor and a destructor written by the user.
+    bool may_lose(QualType t, const ArgPlan& result) const {
+        const Target& target = abi_.target;
+        return target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 30 && is_record(t) &&
+               result.mode == ArgPlan::Direct && result.parts[0].reg_class == RegClass::Float && result.parts.back().value_offset + result.parts.back().size <= 8 &&
+               t.type->record->copy_ctor == Special::UserProvided && t.type->record->dtor == Special::UserProvided;
+    }
     // What LLVM may rely on of the slot that a caller hands to it.
     static uint64_t slot_align(const LlvmCall& call) {
         for (const LlvmValue& v : call.params)

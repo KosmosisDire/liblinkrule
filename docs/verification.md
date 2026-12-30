@@ -179,6 +179,11 @@ int main() {
 GCC 8 and 9 with `-O2` stop with an internal error while merging functions that differ only in their convention; the check
 forbids that merging for its functions (`no_icf`).
 
+cl 19.30 with `/O2` loses the result of some `__vectorcall` functions: those that return a class of 4 or 8 bytes of floating-point
+numbers with a copy constructor and a destructor. The listing says `mov xmm0, DWORD PTR [rcx]`, which no processor has, and xmm0 keeps
+what was in it. The caller reads xmm0, as the library says, and cl 19.34 fills it. `calls` and `llvm` compare these results all the same,
+and count a wrong one as `miscompiled`, for 19.30 and this shape only. A program built with 19.30 has the bug with or without the library.
+
 **A bug of GCC, not a rule.** From version 12 on (11.5 in larger programs) GCC with AVX, by `-mavx` or by how the
 distribution built it, can make a frame that is addressed through `rsp`. After a call to an `ms_abi` function it then uses
 its own variables 32 bytes too low, the size of the shadow space: it destroys arguments that are not there and stores the

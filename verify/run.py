@@ -313,7 +313,8 @@ TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu"
 OLDEST_LLVM = 15  # pointers without a type
 # What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
 # The program proves each one of a pointer to member, but for conversions that stop cl with an internal error.
-MISCOMPILED = {"records": [("-msvc clang ", 0.0001)], "casts": [("", 0.0003)], "vtables": [("", 0.002)], "member_pointers": [(MSVC, 0.2), (MICROSOFT, 0.002), ("", 0)]}
+MISCOMPILED = {**dict.fromkeys(["calls", "llvm"], [(" msvc 19[.]30", 0.004), ("", 0)]),
+               "records": [("-msvc clang ", 0.0001)], "casts": [("", 0.0003)], "vtables": [("", 0.002)], "member_pointers": [(MSVC, 0.2), (MICROSOFT, 0.002), ("", 0)]}
 # Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),
