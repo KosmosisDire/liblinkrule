@@ -15,7 +15,7 @@ class Names : private Declarations {
 public:
     explicit Names(const Request& request)
         : abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
-          msvc_(abi_.target.compiler == Compiler::Msvc), random_(request.seed), count_(request.count), drop_templates_(request.mistake == "templates_dropped") {}
+          msvc_(abi_.target.compiler == Compiler::Msvc), random_(request.seed), count_(request.count), drop_templates_(request.mistake == "templates_dropped"), drops_group_(request.drops_group()) {}
 
     Program run() {
         build_world();
@@ -49,7 +49,8 @@ private:
     const bool msvc_;
     Random random_;
     const unsigned count_;
-    const bool drop_templates_; // a mistake: only every second one is asked
+    const bool drop_templates_; // mistakes: only every second template, and only every second operator
+    const bool drops_group_;
     unsigned asked_templates_ = 0;
     Program program_;
     std::string text_;
@@ -930,6 +931,7 @@ private:
     void every_operator() {
         for (int o = static_cast<int>(Operator::Plus); o <= static_cast<int>(Operator::Coawait); ++o) {
             const Operator op = static_cast<Operator>(o);
+            if (drops_group_ && o % 2) continue;
             if (std_ < 20 && (op == Operator::Spaceship || op == Operator::Coawait)) continue;
             if (op == Operator::Coawait && before(Compiler::Gcc, 11)) {
                 Asking(program_, "operator co_await").skipped("GCC before 11 has coroutines only with a flag");

@@ -178,11 +178,10 @@ alignas(4096) static unsigned char lr_room[1 << 16];
 static void* volatile lr_sent;
 template <class T> LR_NOINLINE static int lr_received(T value) { return &reinterpret_cast<char&>(value) == lr_sent; }
 template <class T> static int lr_by_address() {
-    alignas(64) static long long room[8] = {};
-    static_assert(sizeof(T) <= sizeof room, "only small classes are asked");
-    lr_sent = room;
+    static_assert(sizeof(T) <= sizeof lr_room, "make lr_room larger");
+    lr_sent = lr_room;
     int (*volatile f)(T) = &lr_received<T>;
-    return ((int (*)(void*))f)(room);
+    return ((int (*)(void*))f)(lr_room);
 }
 #endif
 template <class T> LR_INLINE T* lr_clean() {
@@ -492,13 +491,14 @@ Program check_records(const Request& request) {
             equal("offset of " + n + "::" + f.name, layout->field_bit_offsets[i] / 8,
                   "__builtin_offsetof(" + n + ", " + f.name + ")");
         }
-        if (!traits->abstract) equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
+        if (traits->abstract) asking.skipped("an abstract class can be no field, which would show its data size");
+        else equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
         if (!r->bases.empty()) { // Microsoft's depends on the bases
             const Result<SizeAlign> pointer = layout_of(abi, context.member_pointer(r, context.function(method)));
             if (pointer) equal("size of a member function pointer of " + n, pointer->size, "sizeof(void (" + n + "::*)())");
             else asking.declined(pointer.error());
         }
-        for (size_t i = 0; i < r->bases.size(); ++i) {
+        for (size_t i = request.drops_group(); i < r->bases.size(); ++i) {
             const std::string base = spell(context.record(r->bases[i].record));
             if (!is_unique(*r, r->bases[i].record)) asking.skipped(kTwice);
             else if (!r->bases[i].is_virtual)
@@ -524,6 +524,7 @@ Program check_records(const Request& request) {
             }
             const bool can = !traits->abstract && traits->default_ctor.state == RecordTraits::Member::Usable && traits->dtor.state == RecordTraits::Member::Usable;
             body += "    } else LR_NOT_BUILT(\"" + n + "\", " + std::to_string(can) + ", " + std::to_string(program.planned - before) + ");\n";
+            if (!can) program.may_leave["no object can be made of this class"] += static_cast<unsigned>(program.planned - before);
         }
         const bool broken = asking_is_an_error(request, *r);
         if (broken) asking.miscompiled("GCC before 7 fails to compile the question for some special members");
@@ -537,16 +538,18 @@ Program check_records(const Request& request) {
         const Result<RecordTraits> real_traits = record_traits(request.real, *r);
         const bool microsoft = request.real.facts.cxx_abi == CxxAbi::Microsoft;
         const uint64_t size = real ? real->size : 0;
-        const uint64_t most = request.real.target.arch == Arch::AArch64 ? 16 : 64; // on arm64 so is one of more than 16 bytes
-        const bool telling =
-            request.real.target.os == OS::Windows ? size == 1 || size == 2 || size == 4 || size == 8 : size <= most;
-        const bool can_travel = !real_traits->abstract && !(microsoft && real_traits->dynamic) &&
-                                real_traits->dtor.state == RecordTraits::Member::Usable;
-        if (real && r->fields.size() <= 2 && telling && can_travel) {
+        const bool telling = request.real.target.os == OS::Windows ? size == 1 || size == 2 || size == 4 || size == 8
+                                                                   : request.real.target.arch != Arch::AArch64 || size <= 16;
+        if (!real || !real_traits) asking.skipped("the size of this class is not known");
+        else if (real_traits->abstract) asking.skipped("an abstract class is no parameter");
+        else if (real_traits->dtor.state != RecordTraits::Member::Usable) asking.skipped("a class that cannot be destroyed is no parameter");
+        else if (microsoft && real_traits->dynamic) asking.skipped("Microsoft's callee destroys its parameter, which needs an object with its tables");
+        else if (!telling) asking.skipped("a class of this size goes by address for its size alone, if it is not of a few floats");
+        else {
             ++program.cases;
             body += asking.compare("    LR_BY_ADDRESS(\"" + n + " by address\", " + std::to_string(!traits->trivial_for_calls) + ", " +
                                    n + ");\n");
-        } else asking.skipped("how this class travels would not show: by its size alone it goes by address, or no call can be written");
+        }
         definitions += "template <> struct " + probe + " { static LR_PROBE void run() {\n" + body + "} };\n";
         runs.push_back("    " + probe + "::run();\n");
     }

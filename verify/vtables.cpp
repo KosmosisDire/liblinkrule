@@ -25,6 +25,11 @@ bool can_be_built(const Abi& abi, const Record& r) {
     return t && t->dynamic && t->default_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
 }
 
+bool can_be_copied(const Abi& abi, const Record& r) {
+    const Result<RecordTraits> t = record_traits(abi, r);
+    return t && t->dynamic && !t->abstract && t->copy_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
+}
+
 const char* why_no_object(const Abi& abi, const Record& r) {
     const Result<RecordTraits> t = record_traits(abi, r);
     if (t && t->abstract) return "an abstract class has no object of its own";
@@ -140,11 +145,13 @@ Program check_tables(const Request& request) {
         if (!traits) Asking(program, r->name).declined(traits.error());
         if (!traits || !traits->dynamic) continue;
         const bool kept = r->bases.empty() && r->dtor == Special::Deleted && has_virtual_dtor(*r);
-        const bool asked = (kept || can_be_built(request.real, *r)) && request.asks(question++);
+        const bool built = kept || can_be_built(request.real, *r), asked = built || can_be_copied(request.real, *r);
+        if (request.drops_group() && question++ % 16 == 0) continue;
         const bool abstract = traits->abstract;
         tables.add(*r, abstract, asked);
         if (!asked) continue; // a destructor of another class may still need its tables
-        if (abstract) uses += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
+        if (!built) uses += "void lr_copy_" + r->name + "(void* p, const " + r->name + "& x) { new (LrPlace{p}) " + r->name + "(x); }\n";
+        else if (abstract) uses += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
         else uses += "void lr_make_" + r->name + "(void* p) { new (LrPlace{p}) " + r->name + "; }\n";
     }
     program.source += uses;
@@ -603,6 +610,7 @@ public:
             code_ += "LR_VTT(lr_vtt_" + n + ", \"" + (symbol ? *symbol : symbol.error().message) + "\")\n";
             if (request_.mistake != "vtt_not_compared") vtt = "LR_VTT_OF(lr_vtt_" + n + ")";
         }
+        if (built_count) program_.may_leave["an optimized program may do without the VTT"] += static_cast<unsigned>(built_count);
         program_.cases += static_cast<unsigned>(part_count + built_count);
         asking.compare("", static_cast<unsigned>(part_count + built_count) + static_cast<unsigned>(tables->vtordisps.size()));
         objects_ += "    {\"" + n + "\", " + std::to_string(layout->size) + ", lr_make_" + n + ", " + std::to_string(bases_) + ", " + std::to_string(found) +
@@ -677,7 +685,7 @@ private:
         const auto part = [&](const char* what, const Record* base, int64_t offset) {
             if (base != &r && times.at(base) != 1) asking.skipped(kTwice);
             else if (base != &r)
-                rows += "    {\"" + std::string(what) + " " + base->name + "\", " + std::to_string(offset) + ", " + conversion(r, *base) + "},\n";
+                rows += "    {\"" + std::string(what) + " " + base->name + "\", " + std::to_string(offset + 8 * (request_.mistake == "base_places_moved")) + ", " + conversion(r, *base) + "},\n";
         };
         for (const Vtable& t : tables.vtables)
             for (const VtableEntry& e : t.entries)
@@ -761,10 +769,17 @@ private:
         const std::map<const Record*, unsigned> times = all.copies();
         for (const Subobjects::Node& node : all.nodes) {
             const Record& base = *node.record;
-            if (times.at(&base) != 1) continue;
+            if (times.at(&base) != 1) {
+                Asking(program_, base.name).skipped(kTwice);
+                continue;
+            }
             bool written = false;
             for (const Function* f : base.methods) {
-                if (!f->is_virtual || f->is_deleted) continue;
+                if (!f->is_virtual) continue;
+                if (f->is_deleted) {
+                    Asking(program_, f->name).skipped("nothing can call a deleted function");
+                    continue;
+                }
                 const bool destructor = f->kind == FunctionKind::Destructor;
                 written |= destructor;
                 add_call(r, base, f, StructorVariant::Complete);

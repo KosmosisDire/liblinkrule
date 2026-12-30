@@ -5,6 +5,7 @@
 // Prints one JSON line: how many cases the program holds, how many comparisons are planned, what is left out and why, and for a check that is
 // judged on its object file the symbols that must be in it; with --sabotage also "same" when the wrong fact changed no
 // answer, because no rule for this target reads it.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -221,7 +222,7 @@ int main(int argc, char** argv) {
     const Abi real = *abi;
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     const std::set<std::string> mistakes = {"last_result_piece", "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
-                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined", "tables_too_small", "vtt_not_compared"};
+                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined", "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
@@ -230,6 +231,13 @@ int main(int argc, char** argv) {
                                static_cast<unsigned>(std::atoi(options["--parts"].c_str())), mistake};
     if (request.part >= request.parts) return fail("--part must be below --parts");
     verify::Program program = checks.at(argv[1])(request);
+    const std::set<std::string> unused(program.unused_tables.begin(), program.unused_tables.end());
+    for (const std::string& entry : program.tables) {
+        const size_t why = entry.find(" unknown:");
+        std::string reason = unused.count(entry.substr(0, entry.find(' '))) ? "the compiler leaves out a table that nothing needs" : why == std::string::npos ? "" : entry.substr(why + 9);
+        std::replace(reason.begin(), reason.end(), '_', ' ');
+        if (!reason.empty()) ++program.may_leave[reason];
+    }
     const bool of_object = !program.symbols.empty(), of_tables = !program.tables.empty();
     lose(program.symbols, mistake);
     lose(program.tables, mistake);
@@ -264,8 +272,8 @@ int main(int argc, char** argv) {
                 json(program.declined).c_str(), json(program.skipped).c_str(), json(program.known_broken).c_str(),
                 same ? ",\"same\":true" : "");
     if (program.planned)
-        std::printf(",\"planned\":%llu,\"uncompared\":%llu", static_cast<unsigned long long>(program.planned),
-                    static_cast<unsigned long long>(program.uncompared));
+        std::printf(",\"planned\":%llu,\"uncompared\":%llu,\"may_leave\":%s", static_cast<unsigned long long>(program.planned),
+                    static_cast<unsigned long long>(program.uncompared), json(program.may_leave).c_str());
     if (of_object)
         std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json(program.symbols).c_str(),
                     json(program.other_symbols).c_str(), json(program.allowed).c_str());

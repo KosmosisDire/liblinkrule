@@ -63,9 +63,9 @@ NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 # No facts, but mistakes in the answer of llvm_call(), which linkrule-gen makes: the last piece of a result left out, its later
 # pieces swapped, and half of every integer of 8 bytes left out.
 MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integers"]
-# Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first two; the others belong to one.
-LOSSES = ["nothing_compared", "half_dropped", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
-          "tables_too_small", "vtt_not_compared"]
+# Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first three; the others belong to one.
+LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
+          "tables_too_small", "vtt_not_compared", "base_places_moved"]
 UNCOUNTED = ["calls", "llvm"]  # until their programs count, too
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
@@ -163,7 +163,7 @@ CHECKS = {
     }},
     "vtables": {"optimized": True, "facts": {
         "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang",
-        "virtual_bases_declined": "", "tables_too_small": "", "vtt_not_compared": ITANIUM,
+        "virtual_bases_declined": "", "tables_too_small": "", "vtt_not_compared": ITANIUM, "base_places_moved": "",
     }},
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
@@ -373,7 +373,8 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 """
 # What the parts of a check are added up in.
 COUNTS = ["cases", "unsupported", "refused", "miscompiled", "undecided", "planned", "compared", "uncompared", "tolerated"]
-LEFT_OUT = ["declined", "skipped", "uncompared", "miscompiled"]  # each by reason, in the checks that count
+LEFT_OUT = ["declined", "skipped", "may_leave", "uncompared", "miscompiled"]  # each by reason, in the checks that count
+FIXED = ["planned", "declined", "skipped", "may_leave", "miscompiled"]  # what counts.json has of the cases that are always made
 # Which checks an answer needs before the library may say it was confirmed, by the name question_name() has for it: those that
 # look at what the compiler wrote, and those of which at least one has to run a program as well.
 ANSWERS = {
@@ -388,6 +389,7 @@ ANSWERS = {
     "type info": {"compiled": ["typeinfo"], "ran": ["typeinfo", "casts"]},
 }
 COVERED = ROOT / "verify" / "covered.txt"
+COUNTED = ROOT / "verify" / "counts.json"
 WINDOWS = os.name == "nt"
 # How many cases at once. No more than ten: a compiler can take 1 GB for the thousands of classes of one program. On GitHub
 # nobody else needs the processors.
@@ -967,7 +969,7 @@ def judge_tables(text, expected, unused, others, allowed):
                       *(f"  at {at}: the library says {entries.get(at)}, the compiler {has.get(at)}" for at in wrong[:4])]
     allowed = tell_written(allowed, {*found, *names})
     for table in [*found, *names]:
-        if re.match(others, table) and "LrUse" not in table and table not in wanted and table not in seen and table not in allowed:
+        if re.match(others, table) and not re.search(r"^[^R]*(_R[0-4][^R]*)?LrUseR\d", table) and table not in wanted and table not in seen and table not in allowed:
             lines.append(f"MISMATCH {table}: only the compiler has this table")
     return lines, compared, dict(uncompared), tolerated
 
@@ -1132,15 +1134,98 @@ def plus(count, before):
     return count + (before or 0)
 
 
-def left_out_too_much(check, tool, row):
-    """The first thing that a row left out more often than LIMITS allows, or nothing."""
+def left_out_too_much(check, tool, row, fixed):
+    """The first thing that a row left out more often than LIMITS allows, or nothing. `fixed` are the numbers of the cases that are
+    always made: those are exact, and only what the seed added to them is held against the limits."""
     whole = row["planned"] + sum(row["declined"].values()) + sum(row["skipped"].values())
+    for reason, times in row["uncompared"].items():
+        if times > row["may_leave"].get(reason, 0):
+            return f"too much is uncompared: {times}, and {row['may_leave'].get(reason, 0)} may be. {reason}"
     for field in LEFT_OUT:
-        for reason, times in row[field].items():
-            most = next((most for f, known, who, most in LIMITS[check] if (f, known) == (field, reason) and re.search(who, str(tool))), 0)
-            if times > most * whole:
-                return f"too much is {field}: {times} of {whole}, {most * whole:.1f} allowed. {reason}"
+        for reason, times in row[field].items() if field != "uncompared" else ():
+            times -= fixed[field].get(reason, 0)
+            most = next((most * whole + 3 for f, known, who, most in LIMITS[check] if (f, known) == (field, reason) and re.search(who, str(tool))), 0)
+            if times > most:
+                return f"too much is {field}: {times} of {whole}, {most:.1f} allowed. {reason}"
     return ""
+
+
+def fixed_cases(gen, check, tool, std, broken=None):
+    """How much the check asks and leaves out in the cases that are always made, by the generator alone; nothing if it says itself
+    that something is wrong."""
+    src = OUT / f"{stem_of(check, tool, std, False, 1, broken)}-fixed-{threading.get_ident()}.cpp"
+    code, text = output_of([*generator(gen, check, tool, std, 1, 0, broken), "--out", str(src)])
+    delete(OUT.glob(src.name + "*"))
+    answer = json.loads(text) if code == 0 else {}
+    return {"planned": answer.get("planned", 0), "declined": answer["declined"], "skipped": answer["skipped"], "may_leave": answer.get("may_leave", {}),
+            "miscompiled": answer["known_broken"]} if answer else {}
+
+
+def read_counts():
+    """verify/counts.json as {(check, target, compiler, release, standard): numbers of its fixed cases}."""
+    counts = {}
+    for row in json.loads(COUNTED.read_text(encoding="utf-8")) if COUNTED.exists() else []:
+        for line in row["for"]:
+            (target, compiler, *releases), stds = (part.split() for part in line.split(":"))
+            for version, std in itertools.product(releases, stds):
+                counts[row["check"], target, compiler, version, int(std)] = {key: row[key] for key in FIXED}
+    return counts
+
+
+def counted_as(tool):
+    return tool.target, tool.compiler, tool.version if tool.compiler == "msvc" else tool.version.split(".")[0]
+
+
+def write_counts(gen, checks, only, more):
+    """Counts the fixed cases of every compiler release in covered.txt, in counts.json and in `more`, and writes counts.json."""
+    counts = read_counts()
+    tools = {}
+    for target, compiler, version, _, std in read_covered():
+        tools.setdefault(counted_as(argparse.Namespace(target=target, compiler=compiler, version=version)), set()).add(std)
+    for _, *tool, std in counts:
+        tools.setdefault(tuple(tool), set()).add(std)
+    for target, compiler, version in map(str.split, more):
+        tools.setdefault(counted_as(argparse.Namespace(target=target, compiler=compiler, version=version)), set()).update(standards(compiler, version))
+    asked = [(check, *tool, std) for check in checks for tool, stds in tools.items() if only in " ".join(tool) for std in stds]
+
+    def count(key):
+        check, target, compiler, version, std = key
+        tool = argparse.Namespace(name=f"{target}-{compiler}-{version}", target=target, compiler=compiler, version=version)
+        return fixed_cases(gen, check, tool, std)
+
+    with concurrent.futures.ThreadPoolExecutor(min(JOBS, 4)) as pool:
+        for n, (key, numbers) in enumerate(zip(asked, pool.map(count, asked)), 1):
+            if not numbers:
+                print("refused, the generator finds something wrong: " + " ".join(map(str, key)), file=sys.stderr)
+                return 1
+            counts[key] = numbers
+            if n % 100 == 0:
+                print(json.dumps({"done": n, "total": len(asked)}), flush=True)
+    alike = collections.defaultdict(lambda: collections.defaultdict(set))  # numbers: tool: standards
+    for (check, *tool, std), numbers in counts.items():
+        alike[list(CHECKS).index(check), json.dumps(numbers, sort_keys=True)][tuple(tool)].add(std)
+    rows = []
+    for (check, numbers), those in sorted(alike.items()):
+        lines = collections.defaultdict(list)
+        for (target, compiler, version), stds in sorted(those.items(), key=lambda one: (*one[0][:2], float(one[0][2]))):
+            lines[target, compiler, " ".join(map(str, sorted(stds)))].append(version)
+        rows.append({"check": list(CHECKS)[check], **{key: json.loads(numbers)[key] for key in FIXED},
+                     "for": [f"{target} {compiler} {' '.join(versions)}: {stds}" for (target, compiler, stds), versions in lines.items()]})
+    COUNTED.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8", newline="\n")
+    print(f"{len(asked)} counted, {len(rows)} different", file=sys.stderr)
+    return 0
+
+
+def other_count(check, tool, std, fixed):
+    """How the numbers of the fixed cases differ from those in counts.json, or nothing."""
+    known = read_counts().get((check, *counted_as(tool), std))
+    if not known:
+        return f"no numbers for this compiler in {COUNTED.name}: python verify/run.py --write-counts \"{tool}\""
+    other = [f"{fixed['planned']} planned, not {known['planned']}"] if fixed["planned"] != known["planned"] else []
+    for key in FIXED[1:]:
+        other += [f"{fixed[key].get(why, 0)} {key}, not {known[key].get(why, 0)}: {why}" for why in sorted({*fixed[key], *known[key]})
+                  if fixed[key].get(why, 0) != known[key].get(why, 0)]
+    return "the fixed cases are not those of counts.json (if that is meant, --write-counts): " + "; ".join(other) if other else ""
 
 
 def settle(row):
@@ -1185,9 +1270,14 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
         if not unnoticed and (broken or row["result"] != "passed"):
             break
     if check not in UNCOUNTED:
-        too_much = left_out_too_much(check, tool, total) if (unnoticed if broken else total["result"] == "passed") else ""
-        if too_much:
-            total.update(result="passed" if broken else "failed", detail=too_much)
+        fixed = fixed_cases(gen, check, tool, std, broken)  # nothing: then a part has failed as well
+        other = other_count(check, tool, std, fixed) if fixed else ""
+        if broken and unnoticed and other:
+            total.update(result="passed", detail=other)
+        elif not broken and total["result"] == "passed":  # a limit never says that a mistake was noticed
+            other = other or left_out_too_much(check, tool, total, fixed)
+            if other:
+                total.update(result="failed", detail=other)
         if broken and total["result"] != "failed":  # the parts that did not notice by themselves
             stem = stem_of(check, tool, std, optimize, seed, broken)
             for part in range(parts):
@@ -1518,11 +1608,17 @@ def main():
     parser.add_argument("--all-versions", action="store_true", help="every compiler version there is an image of")
     parser.add_argument("--record", nargs="+", metavar=("SHA", "LOG"), help="keep in verify/covered.txt what runs of a commit covered")
     parser.add_argument("--thin", action="append", default=[], metavar="ROW", help="record this row although it compared little")
+    parser.add_argument("--write-counts", nargs="*", metavar="COMPILER",
+                        help="write verify/counts.json anew: how much each check asks and leaves out in the cases that are always made. "
+                             "With --check and --only a part; COMPILER, as in \"x86_64-linux-gnu clang 23.1\", adds one")
     args = parser.parse_args()
     if args.record:
         return record(args.record[0], args.record[1:], args.thin)
 
     OUT.mkdir(exist_ok=True)
+    if args.write_counts is not None:
+        gen = pathlib.Path(args.gen).resolve() if args.gen else max(ROOT.glob("build*/**/linkrule-gen*"), key=os.path.getmtime)
+        return write_counts(gen, [c for c in args.check or CHECKS if c not in UNCOUNTED], args.only, args.write_counts)
     found, missing = discover(args.only, args.all_versions)
     try:
         return check_all(args, [t for t in found if args.only in t.name], missing)
@@ -1571,7 +1667,7 @@ def check_all(args, found, missing):
             if re.search(CHECKS[c].get("targets", ""), str(t))
             for o in ([False, True] if CHECKS[c].get("optimized") else [False])]
     if args.self_test:
-        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in (CHECKS[c]["facts"] | ({} if c in UNCOUNTED else dict.fromkeys(LOSSES[:2], ""))).items()
+        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in (CHECKS[c]["facts"] | ({} if c in UNCOUNTED else dict.fromkeys(LOSSES[:3], ""))).items()
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == bool(CHECKS[c].get("optimized") and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)

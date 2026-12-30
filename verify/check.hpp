@@ -24,6 +24,8 @@ struct Request {
     std::string mistake; // a wrong answer on purpose that no fact leads to: see mistaken() in calls.cpp
 
     bool asks(size_t question) const { return question % parts == part; }
+    // A mistake that every check can make: a group of questions is neither asked nor missed.
+    bool drops_group() const { return mistake == "group_dropped"; }
 };
 
 struct Program {
@@ -39,6 +41,9 @@ struct Program {
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
     std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
     std::map<std::string, unsigned> skipped;  // things that the check itself does not ask, and why
+    // Of the planned comparisons, those that only the compiler can say whether they can be made, and why not. How many it then did not
+    // allow is counted where it is seen.
+    std::map<std::string, unsigned> may_leave;
     std::map<std::string, unsigned> known_broken; // of the planned comparisons, those left out as `miscompiled`, and why
     unsigned miscompiled = 0; // things not asked because this compiler is known to emit broken code for the question
     // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
@@ -155,6 +160,8 @@ std::string run_all(const Request& request, const std::vector<std::string>& runs
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
+// Whether it can only copy one.
+bool can_be_copied(const linkrule::Abi& abi, const linkrule::Record& record);
 // Why a program cannot make an object of just this class, or null.
 const char* why_no_object(const linkrule::Abi& abi, const linkrule::Record& record);
 // Why a check skips a base.

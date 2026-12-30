@@ -18,7 +18,7 @@ class SpecialNames : private Declarations {
 public:
     explicit SpecialNames(const Request& request)
         : abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
-          compiler_(abi_.target.compiler), major_(abi_.target.compiler_major), random_(request.seed), count_(request.count) {}
+          compiler_(abi_.target.compiler), major_(abi_.target.compiler_major), random_(request.seed), count_(request.count), drops_group_(request.drops_group()) {}
 
     Program run() {
         world_ = "struct Made { Made(); int value; };\nstruct Closed { Closed(); ~Closed(); int value; };\nstruct MadeTwice { const Made& a; const Made& b; };\n"
@@ -65,6 +65,7 @@ private:
     const int major_;
     Random random_;
     const unsigned count_;
+    const bool drops_group_; // a mistake: no functions that several files share
     Program program_;
     std::string text_;
     const Record *made_ = nullptr, *closed_ = nullptr;
@@ -597,7 +598,7 @@ private:
         for (const char* start : {"a", "b", "c", "d"}) long_names.scope = add_scope(long_names.scope, start + std::string(1000, 'x'));
         in_place(long_names);
         locals();
-        shared_functions();
+        if (!drops_group_) shared_functions();
         meaningless();
         if (!itanium_) {
             tables_and_paths();

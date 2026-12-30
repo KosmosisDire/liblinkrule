@@ -98,6 +98,7 @@ public:
     std::string source;
     std::string wrong;
     std::vector<std::string> skipped; // for which reasons
+    bool drops_group = false;         // a mistake: no arrays
 
     void make() {
         const QualType i = scalar(TypeKind::Int), nothing = scalar(TypeKind::Void);
@@ -182,8 +183,8 @@ private:
         for (unsigned quals : {0u, unsigned(QualConst), unsigned(QualVolatile), unsigned(QualConst | QualVolatile)}) all.push_back(c_.pointer(QualType(t.type, quals)));
         const QualType pointer = c_.pointer(t);
         for (unsigned quals : {0u, unsigned(QualConst), unsigned(QualRestrict)}) all.push_back(c_.pointer(QualType(pointer.type, quals)));
-        all.push_back(c_.array(QualType(pointer.type, QualConst), 2));
-        if (!nothing && !incomplete) {
+        if (!drops_group) all.push_back(c_.array(QualType(pointer.type, QualConst), 2));
+        if (!nothing && !incomplete && !drops_group) {
             all.push_back(c_.array(t, 3));
             all.push_back(c_.pointer(c_.array(c_.array(QualType(t.type, QualConst), 3), 2)));
         }
@@ -381,13 +382,15 @@ Program check_typeinfo(const Request& request) {
     std::string uses;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
-        const bool made = can_be_built(request.real, *r), abstract = made && record_traits(request.real, *r)->abstract;
+        const bool built = can_be_built(request.real, *r), made = built || can_be_copied(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
         if (abstract) program.source += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
-        else if (made) program.source += "void lr_make_" + r->name + "(void* p) { new (LrPlace{p}) " + r->name + "; }\n";
+        else if (built) program.source += "void lr_make_" + r->name + "(void* p) { new (LrPlace{p}) " + r->name + "; }\n";
+        else if (made) program.source += "void lr_copy_" + r->name + "(void* p, const " + r->name + "& x) { new (LrPlace{p}) " + r->name + "(x); }\n";
     }
     Types types(request.abi);
+    types.drops_group = request.drops_group();
     types.make();
     if (!types.wrong.empty()) program.wrong = types.wrong;
     for (const std::string& why : types.skipped) Asking(program, "types").skipped(why);
@@ -685,6 +688,8 @@ static void lr_check(const LrClass& c) {
 // Everything from the library lies in one row of bytes: type info, virtual tables and tables of virtual bases.
 class Casts {
 public:
+    bool drops_group = false; // a mistake: no class that has nothing to do with the object
+
     Casts(const Abi& abi, const Abi& real, Program& program) : abi_(abi), real_(real), program_(program), gathered_(abi) {}
 
     void add(const Record& r) {
@@ -727,7 +732,7 @@ public:
             if (classes.insert(n.record).second) in_order.push_back(n.record);
         for (const Record* one : in_order) gathered_.add(context_.pointer(context_.record(one)));
         std::vector<const Record*> targets = in_order;
-        if (last_ && !classes.count(last_)) targets.push_back(last_); // a class that has nothing to do with it, or is derived from the same
+        if (last_ && !classes.count(last_) && !drops_group) targets.push_back(last_); // a class that has nothing to do with it, or is derived from the same
         std::string casts;
         int cast_count = 0;
         // What the program compares: everything a second time in the Microsoft ABI, and less where type info is told apart by its address.
@@ -736,7 +741,10 @@ public:
         unsigned comparisons = 1 + by_name + (is_apple(target) && target.arch == Arch::AArch64 ? 2 : 0);
         for (size_t node = 0; node < all.nodes.size(); ++node) {
             const Record& from = all.record(node);
-            if (!has_virtual_functions(from)) continue;
+            if (!has_virtual_functions(from)) {
+                asking.skipped("dynamic_cast needs a class with virtual functions");
+                continue;
+            }
             const Subobjects inside(from);
             const auto cast = [&](const Record* to) {
                 const std::string type = to ? to->name : "const volatile void";
@@ -750,6 +758,7 @@ public:
                 bool upwards = false;
                 for (const Subobjects::Node& n : inside.nodes) upwards |= n.record == to;
                 if (!upwards) cast(to);
+                else asking.skipped("a cast to a base does not look at the object");
             }
         }
         std::string handlers;
@@ -916,6 +925,7 @@ Program check_casts(const Request& request) {
     generator.tell(request, program);
     std::string classes;
     Casts casts(request.abi, request.real, program);
+    casts.drops_group = request.drops_group();
     size_t question = 0;
     for (const Enum* e : generator.enums()) classes += define(*e);
     for (const Record* r : generator.records()) {

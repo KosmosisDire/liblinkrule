@@ -24,6 +24,7 @@ Program check_scalars(const Request& request) {
     for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k) {
         const TypeKind kind = static_cast<TypeKind>(k);
         if (!has_scalar(abi.target, kind)) continue;
+        if (request.drops_group() && kind == TypeKind::LongDouble) continue;
         const Type* scalar = context.scalar(kind);
         check(scalar);
         check(context.pointer(scalar));
