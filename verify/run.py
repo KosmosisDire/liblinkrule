@@ -327,7 +327,7 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 #endif
 """
 # What the parts of a check are added up in.
-COUNTS = ["cases", "unsupported", "refused", "miscompiled", "not_built", "undecided", "planned", "compared", "uncompared", "tolerated"]
+COUNTS = ["cases", "unsupported", "refused", "miscompiled", "unasked", "not_built", "undecided", "planned", "compared", "uncompared", "tolerated"]
 # Which checks an answer needs before the library may say it was confirmed, by the name question_name() has for it: those that
 # look at what the compiler wrote, and those of which at least one has to run a program as well.
 ANSWERS = {

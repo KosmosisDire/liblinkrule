@@ -38,6 +38,7 @@ struct Program {
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
     std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
+    unsigned unasked = 0;     // questions left out because C++ has no way to ask them about that class
     unsigned miscompiled = 0; // things not asked because this compiler is known to emit broken code for the question
     // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
     // which it has to accept.
