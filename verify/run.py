@@ -68,7 +68,9 @@ LLVM_MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integer
 ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size"]
 # Of the pointers to members: a number in one, the slot of a virtual function, a null value or a conversion.
 MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
-MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable", "lost_slot"]  # the last one only where cl calls a wrong slot itself
+MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
+            "lost_slot",  # only where cl calls a wrong slot itself
+            "own_empty_arrays_declined"]  # those of which only the address is passed
 # Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first three; with
 # `always_wrong` every single comparison has to fail, and `only_a_comment` is no mistake, so nothing may notice it; the others belong to one.
 LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "only_a_comment", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
@@ -94,7 +96,7 @@ CHECKS = {
         "results_need_trivial_copy", "nullptr_is_memory", "nullptr_stays_unnamed", "vector_bases_in_registers",
         "sysv_int128_stays_whole", "vectorcall_returns_any_class",
         "homogeneous_counts_empty", "calls_ignore_moves", "has_trivial_abi", "vectorcall_heeds_copies",
-        "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector"], "")},
+        "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector", "own_empty_arrays_declined"], "")},
     # Of the plan only what llvm_call() reads as well: the rest is the calls check's to notice.
     "llvm": {"targets": "^(?!aarch64-windows)", "optimized": True, "some_unused": True, "static": True, "ir": True, "facts": {**dict.fromkeys([
         "call_rules", "stack_args_packed", "variadic_args_on_stack"], ""),

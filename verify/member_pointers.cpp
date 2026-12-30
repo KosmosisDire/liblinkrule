@@ -231,8 +231,8 @@ static void lr_expect(const char* how, const LrLog& wanted, void* result, void* 
     if (!lr_test(lr_same(wanted, lr_log) && (!result || result == got), how) && lr_failures <= LrTold) printf("  %d calls, not %d; the result or address %p, not %p\n", lr_log.count, wanted.count, got, result);
 }
 
-)" R"(// Calls the function without any pointer to member. True if that is the wrong slot of cl, and crashed there, or ran one without such
-// a result, which can be a destructor.
+)" R"(// Calls the function without any pointer to member. True if that is the wrong slot of cl, and crashed there, or ran another
+// function, which can be a destructor, or the right one with another `this`.
 static bool lr_call_strays(const LrMember& m, void*& result) {
 #if defined(_MSC_VER) && !defined(__clang__)
     if (m.last.asked >= 0) {
@@ -241,7 +241,7 @@ static bool lr_call_strays(const LrMember& m, void*& result) {
         } __except (GetExceptionCode() == 0xC0000005 || GetExceptionCode() == 0xC000001D) { // memory, instruction
             return true;
         }
-        return lr_log.count && lr_log.events[0].who >= 0 && lr_result_of[lr_log.events[0].who] < 0;
+        return lr_misses(m.last, lr_log, lr_place);
     }
 #endif
     result = m.cpp_direct(lr_place);

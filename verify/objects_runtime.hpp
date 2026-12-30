@@ -56,6 +56,16 @@ struct LrFinal { int asked, who; void* (*to)(void*); };
 inline bool lr_is_final(const LrFinal& f, const LrLog& log, void* object) {
     return log.count == 1 && log.events[0].who == f.who && f.to && static_cast<const char*>(log.events[0].self) + LR_SHIFT == f.to(object);
 }
+// Whether cl's own call ran anything else: the wrong slot of cl (docs/verification.md). Behind the end of the table can also be a thunk to
+// the right function out of another table, which takes `this` elsewhere.
+inline bool lr_misses(const LrFinal& f, const LrLog& log, void* object) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return f.to && !lr_is_final(f, log, object);
+#else
+    (void)f, (void)log, (void)object;
+    return false;
+#endif
+}
 // A class by value, all of whose bytes must arrive and come back, each one higher.
 template <class V> V lr_value() {
     V v;

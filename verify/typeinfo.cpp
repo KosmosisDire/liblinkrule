@@ -383,12 +383,12 @@ Program check_typeinfo(const Request& request) {
     std::string uses;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
-        const bool built = can_be_built(request.real, *r), made = built || can_be_copied(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
+        const bool built = can_be_built(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
+        const bool copied = !built && can_be_copied(request.real, *r), made = copied || (built && (!abstract || can_be_base(request.real, *r)));
+        if (built && !made) Asking(program, r->name).skipped(kNoBase);
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
-        if (abstract) program.source += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
-        else if (built) program.source += "void lr_make_" + r->name + "(void* p) { new (LrPlace{p}) " + r->name + "; }\n";
-        else if (made) program.source += "void lr_copy_" + r->name + "(void* p, const " + r->name + "& x) { new (LrPlace{p}) " + r->name + "(x); }\n";
+        if (made) program.source += making(*r, abstract, copied);
     }
     Types types(request.abi);
     types.drops_group = request.drops_group();

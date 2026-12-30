@@ -56,6 +56,15 @@ const char* why_no_object(const Abi& abi, const Record& r) {
     return can_be_built(abi, r) ? nullptr : "no object can be made of this class";
 }
 
+bool can_be_base(const Abi& abi, const Record& r) { return abi.target.compiler == Compiler::Gcc || !holds_empty_array(r, abi.target.compiler != Compiler::Msvc); }
+
+std::string making(const Record& r, bool abstract, bool only_copied) {
+    const std::string use = "LrUse" + r.name;
+    if (abstract) return "struct " + use + " final : " + r.name + " { " + use + "(); };\n" + use + "::" + use + "() {}\n";
+    if (only_copied) return "void lr_copy_" + r.name + "(void* p, const " + r.name + "& x) { new (LrPlace{p}) " + r.name + "(x); }\n";
+    return "void lr_make_" + r.name + "(void* p) { new (LrPlace{p}) " + r.name + "; }\n";
+}
+
 bool has_broken_tables(const Abi& abi, const Record& r) {
     if (abi.facts.cxx_abi != CxxAbi::Microsoft || abi.target.compiler != Compiler::Clang) return false;
     for (const Function* f : r.methods)
@@ -208,14 +217,14 @@ Program check_tables(const Request& request) {
         if (!traits) Asking(program, r->name).declined(traits.error());
         if (!traits || !traits->dynamic) continue;
         const bool kept = r->bases.empty() && r->dtor == Special::Deleted && has_virtual_dtor(*r);
-        const bool built = kept || can_be_built(request.real, *r), asked = built || can_be_copied(request.real, *r);
         if (request.drops_group() && question++ % 16 == 0) continue;
         const bool abstract = traits->abstract;
+        const bool built = kept || can_be_built(request.real, *r), copied = !built && can_be_copied(request.real, *r);
+        const bool asked = copied || (built && (!abstract || can_be_base(request.real, *r)));
+        if (built && !asked) Asking(program, r->name).skipped(kNoBase);
         tables.add(*r, abstract, asked);
         if (!asked) continue; // a destructor of another class may still need its tables
-        if (!built) uses += "void lr_copy_" + r->name + "(void* p, const " + r->name + "& x) { new (LrPlace{p}) " + r->name + "(x); }\n";
-        else if (abstract) uses += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
-        else uses += "void lr_make_" + r->name + "(void* p) { new (LrPlace{p}) " + r->name + "; }\n";
+        uses += making(*r, abstract, copied);
     }
     program.source += uses;
     return program;
@@ -406,6 +415,12 @@ static bool lr_is_lost(const LrCall& call, bool strayed, void* result, void* got
     return false;
 #endif
 }
+// Which function a call through this base has to run, and with which `this`, as C++ itself converts to it; null if that is not known.
+static const LrFinal* lr_final_of(const LrBase& base, const LrCall& call) {
+    for (int i = base.last; i < base.last + base.lasts; ++i)
+        if (lr_finals[i].asked == call.function && lr_finals[i].to) return &lr_finals[i];
+    return nullptr;
+}
 // Calls it as C++ does. The wrong slot of cl can be behind the end of the table: whether that crashed, or was in the table of
 // another class and ran a function that C++ cannot mean: one of a class that is not in the object, or one without such a result,
 // which overrides nothing that has one. That can be a destructor, and those of the bases run after it.
@@ -506,8 +521,10 @@ static void lr_check(const LrObject& o) {
             void* const q = base.to(lr_place);
             lr_log.count = 0;
             void* result = nullptr;
-            const bool strayed = lr_call_strays(o, call, q, result);
+            bool strayed = lr_call_strays(o, call, q, result);
             wanted = lr_log;
+            const LrFinal* const due = lr_final_of(base, call);
+            strayed = strayed || (!destructor && due && lr_misses(*due, wanted, lr_place));
 
             if (strayed) { // cl's own call is all that can go through the library's tables, too
                 lr_step_now = "as the library says";
@@ -516,10 +533,9 @@ static void lr_check(const LrObject& o) {
                 LrCall said = call;
                 said.slot += lr_lost_slot;
                 void* const got = lr_call_as_said(said, q);
-                bool right = false; // C++'s call says nothing here
-                for (int i = base.last; i < base.last + base.lasts; ++i)
-                    right |= lr_finals[i].asked == call.function && lr_is_final(lr_finals[i], lr_log, lr_place);
-                if (!lr_look(right && lr_is_lost(call, strayed, result, got))) printf("MISMATCH %s, %s: crashed or ran another function as C++ calls it\n", o.name, call.what);
+                // C++'s call says nothing here.
+                const bool right = due && lr_is_final(*due, lr_log, lr_place) && lr_is_lost(call, strayed, result, got);
+                if (!lr_look(right)) printf("MISMATCH %s, %s: crashed, ran another function or one with another `this` as C++ calls it\n", o.name, call.what);
                 lr_leave("miscompiled", "cl calls the slot of another result", 2);
                 continue;
             }

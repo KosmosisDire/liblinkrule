@@ -789,6 +789,17 @@ struct X : virtual M { D* w(); };
 D* call(X* x) { return x->w(); }  // gets the R in the D
 ```
 
+What is behind the end can also be a slot of the right function, out of the next table, so that only its `this` is wrong. The checks take that for the
+same mistake, on the same terms:
+
+```cpp
+struct R {}; struct P {}; struct Q : P, R {}; struct S : Q {};
+struct A { virtual void a(); virtual void b(); virtual R* w(); virtual void e(); }; struct C { virtual R* w(); virtual void c(); };
+struct D : virtual A, C { Q* w(); }; struct F { virtual S* w(); };
+struct X : virtual D, virtual F { S* w(); };
+S* call(X* x) { return x->w(); }  // runs X::w with a `this` 16 bytes in front of the right one: slot 5 is of A's table, C's has four
+```
+
 **A class that cl refuses.** cl goes through the direct bases in order and reports C2250 once neither of two overriders overrides the other,
 although one that overrides both may follow: with `struct B : virtual A`, `struct C : virtual A` and `struct D : virtual B, virtual C` that all
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
@@ -825,16 +836,19 @@ struct V { int a[4]; };
 struct A { int n; union { V x[]; V y[]; }; };  // cl 20, Clang 8: a union of size 0 is made as large as its alignment
 ```
 
-By value, as an argument, a result or for `...`, a class with such an array is declined for every compiler: how it travels differs
-between them, and in GCC between C and C++. By address, and as `this`, it is answered. The calls check asks for both.
+By value a class with such an array is declined for every compiler if the class itself travels (`trivial_for_calls`), since how it does differs
+between them, and in GCC between C and C++. Where only its address does, the array cannot matter, and it is answered: with a copy
+constructor of its own, for a result in a hidden slot, as `this`. So is the `std::string` of libc++, which holds `char x[0]`. With
+`__vectorcall` one that could be homogeneous is declined, too. The calls check asks for all of these and calls those that are answered.
 
 ```cpp
 struct A { int n; int x[]; };     // Clang for Windows passes its address, cl the value in ecx
 struct B { float n; int x[0]; };  // on x86-64 Linux GCC passes it in edi, Clang in xmm0
 ```
 
-The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. cl lets no
-field follow such a class, so there its data size cannot be asked.
+The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. C++ lets no
+field follow a class with `T x[]` (GCC 15 insists on it), and cl none after one with `T x[0]` either, so there its data size is not
+asked; `skipped` in a row counts them.
 
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so
 writing one destroys the other. The library declines these classes. With every version: an ordinary field after such an empty
