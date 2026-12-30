@@ -123,8 +123,9 @@ Result<std::string> symbol_of(const Abi& abi, const std::vector<NamePiece>& piec
     Result<std::string> name = microsoft_name(abi, pieces);
     if (!name) return name;
     const std::string symbol = "?" + *name;
-    return symbol.size() <= abi.facts.longest_name ? symbol : "??@" + md5(symbol) + "@";
+    return symbol.size() <= abi.facts.longest_name ? symbol : microsoft_hash(symbol);
 }
+std::string microsoft_hash(const std::string& name) { return "??@" + md5(name) + "@"; }
 
 Result<std::string> symbol_name(const Abi& abi, const Function& f, StructorVariant variant) {
     if (!f.link_name.empty()) return f.link_name;

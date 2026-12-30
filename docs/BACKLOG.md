@@ -45,6 +45,10 @@
   nobody wrote and that overrides a virtual one
 - Virtual tables, not answered: which file has an Itanium table (the key function). `Function::is_inline` does not say whether
   a function became inline in the class or only at its definition, and compilers and systems treat the second differently
+- Type info, declined: 32-bit targets, a class in a function of a template that is not inline, with GCC an incomplete template
+  specialization, types whose names or layouts are declined (docs/verification.md)
+- Throw info: which place an empty base that cl 19.51 and later moved has in it, the old one (as in type info) or the new one
+- Type info, not answered: whether a class has a key function, and so its type info in one file only (`Linking::Shared`)
 - Record layout, declined: with Clang 7 for Windows every class that holds a vector outside an array (docs/verification.md)
 
 ## Later

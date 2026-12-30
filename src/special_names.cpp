@@ -64,7 +64,6 @@ bool can_hold_temporary(QualType t) {
     return t.type->kind == TypeKind::Record && t.type->record && can_hold_temporary(*t.type->record);
 }
 
-// The type that typeid sees; `made` holds the array types that this needs.
 QualType without_quals(QualType t, std::deque<Type>& made) {
     if (!t.type || t.type->kind != TypeKind::Array) return QualType(t.type);
     Type array = *t.type; // const on an array is const on its elements
@@ -138,13 +137,12 @@ Pieces table(const char* code, const char* kind, const SpecialSymbol& s) {
     return all;
 }
 
-// Which source files can have the same function, and share the variables in it. The last one of several counts.
-enum class Files { Many, Unknown, One };
-
 class Sharing {
 public:
     explicit Sharing(const Abi& abi) : linkage_(abi.facts.guards_follow_linkage) {}
 
+    Files with(QualType t) const { return type(t); }
+    // Which have the same function, and share the variables in it.
     Files of(const Function& f) const {
         const Files names = linkage_ ? linkage(f) : Files::Many;
         bool of_template = f.is_template;
@@ -286,6 +284,13 @@ Result<std::string> microsoft_special(const Abi& abi, const SpecialSymbol& s) {
 }
 } // namespace
 
+Files files_with(const Abi& abi, QualType type) { return Sharing(abi).with(type); }
+
+QualType typeid_type(const Abi& abi, QualType type, std::deque<Type>& made) {
+    if (type.type->kind == TypeKind::Array && abi.facts.type_info_keeps_array_quals) return type;
+    return without_quals(type, made);
+}
+
 Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol) {
     SpecialSymbol s = symbol;
     std::deque<Type> made;
@@ -311,7 +316,7 @@ Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol) {
         if (s.type.type->kind == TypeKind::LValueRef || s.type.type->kind == TypeKind::RValueRef)
             return invalid("references have no type info: ask for the type that is referred to");
         if (s.type.type->kind >= TypeKind::TemplateParam) return invalid("only a real type has type info, not a part of a pattern");
-        if (s.type.type->kind != TypeKind::Array || !abi.facts.type_info_keeps_array_quals) s.type = without_quals(s.type, made);
+        s.type = typeid_type(abi, s.type, made);
         break;
     case SpecialKind::Guard:
     case SpecialKind::ReferenceTemporary:

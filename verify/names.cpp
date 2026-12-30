@@ -714,22 +714,14 @@ private:
             after += in_namespaces(v->scope, variable_text(plain, true));
         }
         if (polymorphic) {
-            const auto table = [&](SpecialKind kind) {
-                SpecialSymbol s;
-                s.kind = kind;
-                s.record = r;
-                s.type = c_.record(r);
-                return symbol_name(abi_, s);
-            };
-            if (itanium_) expect({table(SpecialKind::Vtable), table(SpecialKind::TypeInfo), table(SpecialKind::TypeInfoName)});
-            else {
-                SpecialSymbol itself;
-                itself.kind = SpecialKind::BaseDescriptor;
-                itself.record = r;
-                itself.attributes = 64;
-                expect({table(SpecialKind::Vtable), table(SpecialKind::TypeInfo), table(SpecialKind::BaseArray),
-                        table(SpecialKind::ClassHierarchy), table(SpecialKind::ObjectLocator), symbol_name(abi_, itself)});
-            }
+            SpecialSymbol table;
+            table.kind = SpecialKind::Vtable;
+            table.record = r;
+            std::vector<Result<std::string>> tables = {symbol_name(abi_, table)};
+            const Result<TypeInfo> info = type_info_of(abi_, c_.record(r));
+            if (!info) tables.push_back(info.error());
+            else for (const TypeInfoObject& o : info->objects) tables.push_back(symbol_name(abi_, o.symbol));
+            expect(tables);
             for (const Function* f : methods) // Clang from 22 on defines it, cl only gives another function this name
                 if (!itanium_ && f->is_virtual && f->kind == FunctionKind::Destructor)
                     program_.allowed.push_back(*symbol_name(abi_, *f, StructorVariant::VectorDeleting));

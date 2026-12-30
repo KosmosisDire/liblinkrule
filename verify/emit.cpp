@@ -450,4 +450,10 @@ template <class T, int N> using Vec = typename LrVec<T, N>::type;
 )";
 }
 
+std::string declare_type_info(const Abi& abi) {
+    // Taken from the compiler's own headers, which not every target has here.
+    if (abi.facts.cxx_abi == CxxAbi::Itanium) return "namespace std { class type_info { public: virtual ~type_info(); const char* name_; }; }\n";
+    return "class type_info { public: virtual ~type_info(); const char* name_; }; namespace std { using ::type_info; }\n";
+}
+
 } // namespace verify

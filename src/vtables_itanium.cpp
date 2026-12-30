@@ -402,6 +402,10 @@ private:
 };
 } // namespace
 
+int64_t vbase_offset_place(TableContext& context, const Record& record, const Record& base) {
+    return front_of(context, record).virtual_bases[&base];
+}
+
 VirtualTables itanium_tables(TableContext& context, const Record& record) {
     VirtualTables out;
     Group group(context, record, 0, record, false);

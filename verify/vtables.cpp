@@ -11,15 +11,6 @@ using namespace linkrule;
 
 namespace verify {
 
-namespace {
-void generate(Generator& generator, const Request& request) {
-    generator.every_small_table();
-    generator.every_small_hierarchy();
-    Features features;
-    features.bases = features.overriding = true;
-    generator.random_records(request.count * 3, features);
-}
-
 bool can_be_built(const Abi& abi, const Record& r) {
     const Result<RecordTraits> t = record_traits(abi, r);
     if (t && t->abstract) { // by a class below it, which has to build and destroy its virtual bases
@@ -32,6 +23,16 @@ bool can_be_built(const Abi& abi, const Record& r) {
         if (!b || b->default_ctor.state != RecordTraits::Member::Usable || b->dtor.state != RecordTraits::Member::Usable) return false;
     }
     return t && t->dynamic && t->default_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
+}
+
+namespace {
+void generate(Generator& generator, const Request& request) {
+    generator.every_small_table();
+    generator.every_small_hierarchy();
+    Features features;
+    features.bases = features.overriding = true;
+    generator.random_records(request.count * 3, features);
+    generator.every_moved_base();
 }
 
 class Tables {

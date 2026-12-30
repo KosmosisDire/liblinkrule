@@ -68,7 +68,7 @@ namespace {
 // front of another base changes nothing. A base that was moved inside its class (since 19.51) counts where it was before.
 bool bases_at_zero(Records& all, const Record& r) {
     const Result<ClassLayout>& l = all.layout(r);
-    if (l->base_moved_inside) return false;
+    if (!l->unmoved_base_offsets.empty()) return false;
     for (size_t i = 0; i < r.bases.size(); ++i)
         if (l->base_offsets[i] || !bases_at_zero(all, *r.bases[i].record)) return false;
     return true;

@@ -940,6 +940,9 @@ Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Recor
     Records records(abi);
     Result<Shape> result = classify(records, *rules, type.result, Use::Result, self != nullptr);
     if (!result) return result.error();
+    if (f.sysv_x87_results_moved && rules->document == CallRules::SysV64 && !result->pieces.empty() &&
+        result->pieces[0].reg_class == RegClass::X87)
+        return unsupported("this compiler returns a long double from a sysv_abi function through a hidden slot on Windows");
 
     CallPlan plan;
     Assigner args(f, rules->int_regs, rules->float_regs, *rules);

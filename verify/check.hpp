@@ -86,6 +86,10 @@ std::string define(const linkrule::Enum& enumeration);
 // second, which needs no headers, so that it compiles for systems whose headers are not here.
 std::string prelude();
 std::string declaration_prelude();
+// Enough of std::type_info for a typeid in a program that has no headers.
+std::string declare_type_info(const linkrule::Abi& abi);
+// Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
+bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
 
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
 void add_stubs(const linkrule::Abi& abi, Program& program);
@@ -97,5 +101,7 @@ Program check_records(const Request& request);
 Program check_tables(const Request& request);  // what is in the virtual tables, read from the assembly
 Program check_vtables(const Request& request); // what a program does with them
 Program check_special(const Request& request);
+Program check_typeinfo(const Request& request); // what is in type info, read from the assembly
+Program check_casts(const Request& request);    // what dynamic_cast, typeid and catch make of it
 
 } // namespace verify

@@ -57,7 +57,8 @@ struct ClassLayout : RecordLayout {
     bool ends_with_empty = false;
     // Without bases, and one byte of empty [[msvc::no_unique_address]] fields: as the first base it takes no room.
     bool one_overlapping_byte = false;
-    bool base_moved_inside = false; // an empty base stands one byte before the place it was given first
+    // The base offsets before an empty base was moved inside the class by one byte. Nothing in it if none was.
+    std::vector<uint64_t> unmoved_base_offsets;
 
     uint64_t virtual_offset(const Record& base) const {
         for (const VirtualBase& v : virtual_bases)

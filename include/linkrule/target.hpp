@@ -172,6 +172,8 @@ struct AbiFacts {
                                        // or numbers in one before them; the document sends it to memory
     bool sysv_int128_stays_whole;      // System V: an __int128 without two registers left goes to the stack, on 16 bytes, and
                                        // the last register to a later value; else nothing is known about it
+    bool sysv_x87_results_moved;       // System V: a returned long double does not come back in st(0), but through a hidden
+                                       // slot in the first argument's register
     bool lone_x87up_is_sse;            // System V: the upper half of a long double that shares its lower half with something
                                        // else; since revision 0.98 the whole value goes to memory instead
     bool wide_args_start_even;         // AArch64: a 16-byte aligned argument starts at an even x register
@@ -315,6 +317,19 @@ struct AbiFacts {
                                 // arguments, is in one file: cl only looks at the function itself
     bool covariant_thunks_are_public;  // whatever the access of the function
     bool type_info_keeps_array_quals;  // typeid(const int[3]) is not typeid(int[3])
+    bool hidden_bases_by_class;        // which bases type info calls not visible: cl asks for the class, by any way to it
+    bool type_info_hashes_names;       // cl: a text above longest_name in type info, too, is replaced by the hash of the name
+    bool type_info_has_unmoved_bases;  // Microsoft since 19.51: a base that empty_base_stays_inside moves is in type info where
+                                       // it was before, and so dynamic_cast finds it one byte behind where it is
+    // The rest of type info is about Itanium.
+    bool type_info_marks_internal;     // GCC: `*` in front of the name of a type that no other file can have
+    bool type_info_marks_shared;       // Apple, 64-bit Arm: the highest bit of the address of the name
+    bool type_info_forgets_method_quals; // GCC: of a pointer to member function, const, volatile, & and noexcept
+    bool type_info_sees_shared_once;   // GCC: the bases of a virtual base that comes twice do not count as coming twice
+    // GCC: a pointer to an array is incomplete if the array is; one to a pointer to member function never is
+    bool incomplete_like_the_language;
+    bool incomplete_names_are_shared;  // GCC: the name of an incomplete type, unlike its type info
+    bool incomplete_specializations_unclear; // GCC: whether the type info of one is shared depends on the version
     bool static_members_start_over; // as template arguments they neither use nor make back-references
     bool temporaries_counted_by_file; // the temporary of a reference has a number that depends on the whole source file
     // The rest is about Itanium names, where compilers differ from each other.

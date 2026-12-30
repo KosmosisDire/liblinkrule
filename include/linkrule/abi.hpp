@@ -210,12 +210,13 @@ struct SpecialSymbol {
     // Thunk with vtordisp, BaseDescriptor
     int64_t vbptr_offset = -1;  // of the vbptr in the class; for a thunk how far it is in front of `this`. -1 for none
     int64_t vbtable_offset = 0; // of the entry for the base in the vbtable
-    // BaseDescriptor, about `record` as a base of one class, which itself has 64. A base has 64, and
-    //     16 if it is a virtual base, 2 if the class has more than one of it,
+    // BaseDescriptor, about `record` as a base of one class: type_info() of that class has these. The sum of
+    //     64 always, 16 if it is a virtual base, 2 if the class has more than one of it,
     //     4 if its own inheritance is private or protected,
-    //     9 if that is so for it or for a class on the way to it. Clang only looks at the way from the nearest virtual base,
-    //       which counts as a part of it: in `struct D : private M`, `struct M : virtual V`, V has 89 with cl and 80 with Clang.
-    // For a virtual base that is inherited in several ways, some of them private, cl and Clang differ in more than this.
+    //     9 if the class cannot see it. Clang looks at the way to it from the nearest virtual base, which counts as a part of
+    //       it, and says so if any step is private or protected. cl asks for classes, not for bases. If the way leads through
+    //       a virtual base: whether the class can reach any base of this type by public steps alone. If not: the same at each
+    //       step, from the class before it to the class after it.
     unsigned attributes = 0;
 };
 Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol);
@@ -328,5 +329,67 @@ struct VirtualTables {
 };
 // Also for a class that is not C++: describe it as a C++ compiler would see it, and fill its tables from the answer.
 Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record);
+
+// ---- Type info ----------------------------------------------------------------------------------------------
+//
+// The objects behind typeid, dynamic_cast and catch, for 64-bit targets. Each is numbers and addresses in a row, and perhaps
+// a text behind them: writing them out gives what the compiler writes, and the kinds say what to read.
+
+enum class Linking {
+    // Every file that needs it writes it, and the linker keeps one (weak or COMDAT). There are two exceptions.
+    // A C++ class with a key function (its first virtual function that is neither pure nor inline) has its objects in the file
+    // that defines this function, except on Windows: never write them, refer to their symbols. The model does not know key
+    // functions, so the answer is Shared for these, too. A class made from a template, or inside one, has no key function: write
+    // its objects like any other's. Only an explicit specialization (`template <> struct Box<char> {...}`) can have one.
+    // A class of your own that only one file writes can have ordinary, strong objects.
+    Shared,
+    Internal, // each file has its own, as something in the type is not known outside of it
+    Runtime,  // the C++ library has it: refer to it, do not write it
+};
+struct TypeInfoField {
+    enum Kind {
+        Vtable, // of the class of the C++ runtime that the object belongs to: symbol.record->name is "__si_class_type_info"...
+        // Itanium
+        // On Apple's systems for 64-bit Arm `value` is the highest bit if the object is Shared: libc++ then compares the texts.
+        // It does that only if both objects have the bit. One with it never equals one without, so leave it out exactly
+        // where the object is strong: a second object with the bit for a class with a key function would be another type.
+        Name,
+        Flags, // __vmi_class: 1 a base comes twice, 2 a virtual one does. Pointers: 1 const, 2 volatile, 4 restrict, 8 to an
+               // incomplete type, 16 to a member of an incomplete class, 64 noexcept. A class of a template that
+               // nothing has instantiated is not complete
+        BaseCount, BaseType,
+        BaseOffset, // times 256, and 1 if it is virtual, 2 if public. Of a virtual base: where its vtable has the offset
+        Pointee, MemberOf,
+        // Microsoft
+        Spare,                                       // 0. The runtime keeps the readable name there, so it must be writable
+        Signature, TableOffset, VtorDisp,            // locator: 1, where the vtable pointer is, and 4 or more if a vtordisp is
+                                                     // in front of the virtual base with it: how far
+        Type, Hierarchy, Self,
+        HierarchyFlags,                              // 1 a class has several bases, 2 and some are virtual, 4 a class comes twice.
+                                                     // cl sets 4 for some of these classes only; nothing reads it
+        Bases, Descriptor,                           // BaseCount says how many. What compilers write behind them has no meaning
+        ContainedBases, OffsetInBase, VbptrOffset, VbtableOffset, Attributes, // as in SpecialSymbol
+    };
+    enum Form { Number, Address, ImageRelative }; // ImageRelative: how far it is from the start of the program or DLL
+    Kind kind;
+    Form form;
+    unsigned offset, size; // in the object
+    int64_t value;         // the number, or what is added to the address of `symbol`
+    SpecialSymbol symbol;  // TypeInfo of another type or ClassHierarchy of another class: type_info_of() that one has it
+};
+struct TypeInfoObject {
+    SpecialSymbol symbol; // its kind says what this is
+    Linking linking;
+    std::vector<TypeInfoField> fields;
+    std::string text; // the name, behind the fields and with a zero at its end; empty if there is none
+};
+struct TypeInfo {
+    std::vector<TypeInfoObject> objects; // the first is the one that typeid gives
+    std::shared_ptr<const void> owned;   // the classes and types that nobody wrote
+};
+// Itanium: the object and its name. Microsoft: the type descriptor, and for a class what its vtables and those of classes
+// derived from it need: hierarchy, base array, descriptors and a locator for each vtable.
+// (Not called type_info: Microsoft's compilers have a class of that name outside of every namespace.)
+Result<TypeInfo> type_info_of(const Abi& abi, QualType type);
 
 } // namespace linkrule

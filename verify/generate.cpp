@@ -94,10 +94,11 @@ void Generator::add_field(Record& r, QualType type) {
     r.fields.push_back(f);
 }
 
-void Generator::add_base(Record& r, const Record* base, bool is_virtual) {
+void Generator::add_base(Record& r, const Record* base, bool is_virtual, Access access) {
     Base b;
     b.record = base;
     b.is_virtual = is_virtual;
+    b.access = access;
     r.bases.push_back(b);
 }
 
@@ -2472,6 +2473,124 @@ void Generator::random_record(const Features& features) {
 void Generator::random_records(unsigned count, const Features& features) {
     const size_t goal = records_.size() + count;
     while (records_.size() < goal) random_record(features);
+}
+
+void Generator::every_small_inheritance() {
+    with_tables_ = true;
+    struct How {
+        bool is_virtual;
+        Access access;
+    };
+    std::vector<How> all;
+    for (bool is_virtual : {false, true})
+        for (Access access : {Access::Public, Access::Protected, Access::Private}) all.push_back(How{is_virtual, access});
+    Record* shared = start(Tag::Struct);
+    add_virtual(*shared, 0);
+    finish(shared);
+    std::vector<const Record*> sides = {shared};
+    for (const How& how : all) {
+        Record* r = start(Tag::Struct);
+        add_base(*r, shared, how.is_virtual, how.access);
+        add_virtual(*r, 1);
+        if (finish(r)) sides.push_back(r);
+    }
+    const std::vector<const Record*> below = sides;
+    // A virtual base that is there once and has a base itself: is that one seen again on the second way?
+    Record* twice[3];
+    for (int i = 0; i < 3; ++i) {
+        twice[i] = start(Tag::Struct);
+        if (i < 2) add_base(*twice[i], sides[1], true);
+        else add_base(*twice[i], twice[0], false), add_base(*twice[i], twice[1], false);
+        finish(twice[i]);
+    }
+    for (const Record* a : below)
+        for (const How& how : all) {
+            Record* r = start(Tag::Struct);
+            add_base(*r, a, how.is_virtual, how.access);
+            if (a != shared) finish(r);
+        }
+    for (const Record* a : below)
+        for (const Record* b : below)
+            for (const How& of_a : {How{false, Access::Public}, How{true, Access::Public}, How{false, Access::Private}})
+                for (const How& of_b : {How{false, Access::Public}, How{true, Access::Private}}) {
+                    if (a == b) continue;
+                    Record* r = start(Tag::Struct);
+                    add_base(*r, a, of_a.is_virtual, of_a.access);
+                    add_base(*r, b, of_b.is_virtual, of_b.access);
+                    if (abi_.target.compiler != Compiler::Msvc || !mixes_virtual(*r)) finish(r);
+                }
+}
+
+void Generator::every_moved_base() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    with_tables_ = true;
+    struct Above {
+        const Record* record;
+        bool is_virtual;
+    };
+    const auto derive = [&](std::initializer_list<Above> bases, bool field = false) -> const Record* {
+        Record* r = start(Tag::Struct);
+        for (const Above& b : bases) add_base(*r, b.record, b.is_virtual);
+        if (field) add_field(*r, context_.scalar(TypeKind::Int));
+        return finish(r) ? r : nullptr;
+    };
+    const Record* fronts[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        Record* r = start(Tag::Struct);
+        add_virtual(*r, i);
+        add_field(*r, context_.scalar(TypeKind::Int));
+        finish(r);
+        fronts[i] = r;
+    }
+    const Record *empty = derive({}), *other = derive({}), *third = derive({});
+    const Record *above = derive({{empty, false}}), *two = derive({{empty, false}, {other, false}});
+    for (const Record* last : {empty, above, two}) {
+        const Record* second = derive({{fronts[1], false}, {last, false}}); // the same one a second time
+        for (const Record* middle : {derive({{fronts[0], false}, {last, false}}), derive({{last, false}, {fronts[0], true}}),
+                                     derive({{fronts[0], false}, {last, false}}, true)}) { // the last one does not move
+            const Record* below[] = {middle, derive({{fronts[1], false}, {middle, false}}), derive({{fronts[1], false}, {middle, true}}),
+                                     derive({{middle, false}, {fronts[1], false}}), derive({{middle, false}, {third, false}}),
+                                     derive({{middle, false}, {second, false}})};
+            for (const Record* one : below) {
+                if (!one) continue;
+                if (one != middle) derive({{fronts[2], false}, {one, false}}), derive({{fronts[2], false}, {one, true}});
+                if (one == below[5]) continue; // no conversion: it has the empty one twice
+                std::set<const Record*> bases;
+                collect_bases(*one, bases);
+                for (const Record* result : {empty, above, two, third}) {
+                    if (!bases.count(result)) continue;
+                    Record *first = start(Tag::Struct), *converts = start(Tag::Struct);
+                    add_converting(*first, result);
+                    if (!finish(first)) continue;
+                    add_base(*converts, first, false);
+                    add_converting(*converts, one);
+                    finish(converts);
+                }
+            }
+        }
+    }
+}
+
+void Generator::random_families(unsigned count) {
+    with_tables_ = true;
+    while (count) {
+        std::vector<const Record*> family;
+        for (unsigned size = 3 + random_.below(5); size && count; --size, --count) {
+            Record* r = start(random_.chance(50) ? Tag::Struct : Tag::Class);
+            std::vector<const Record*> left = family;
+            for (unsigned bases = family.empty() ? 0 : random_.below(4); bases && !left.empty(); --bases) {
+                const size_t which = random_.below(static_cast<unsigned>(left.size()));
+                const bool is_virtual = random_.chance(40);
+                const unsigned access = random_.below(100);
+                add_base(*r, left[which], is_virtual, access < 60 ? Access::Public : access < 85 ? Access::Protected : Access::Private);
+                left.erase(left.begin() + static_cast<std::ptrdiff_t>(which));
+                if (abi_.target.compiler == Compiler::Msvc && mixes_virtual(*r)) r->bases.pop_back();
+            }
+            if (random_.chance(70)) add_virtual(*r, random_.below(3));
+            if (random_.chance(40)) add_field(*r, context_.scalar(random_.chance(50) ? TypeKind::Int : TypeKind::Char));
+            if (finish(r)) family.push_back(r);
+        }
+    }
 }
 
 const char* Declarations::keyword(Tag tag) {

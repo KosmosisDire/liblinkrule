@@ -48,6 +48,7 @@ ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
 RUN = "^(?!.*compiled)"
 MSVC, GCC, CLANG, APPLE = " msvc", " gcc", "^(?!.*compiled).* clang", "^(?!.*compiled).* appleclang"
 NOT_OLD_CL = "^(?!.*msvc 19[.]29)"
+NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 CHECKS = {
     "scalars": {"facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -57,7 +58,7 @@ CHECKS = {
         "empty_bases_align_args", "empty_fields_align_args", "homogeneous_align",
         "lone_element_aligns_twice", "va_arg_aligns_above_16", "va_start_misses_padding", "stack_args_packed", "empty_args_ignored",
         "empty_args_are_a_byte", "empty_results_ignored", "variadic_args_on_stack", "win64_float128_in_memory",
-        "win64_long_double_in_memory", "lone_x87up_is_sse", "win64_named_floats_twice", "win64_unnamed_floats_once",
+        "win64_long_double_in_memory", "lone_x87up_is_sse", "sysv_x87_results_moved", "win64_named_floats_twice", "win64_unnamed_floats_once",
         "empty_args_on_stack_above", "win64_empty_args_skip_stack", "win64_small_vectors_by_address",
         "win64_float_pairs_by_address", "unnamed_bitfields_are_integers", "homogeneous_counts_unnamed",
         "homogeneous_counts_empty_bases", "homogeneous_counts_empty_fields", "homogeneous_lone_vectors",
@@ -137,12 +138,25 @@ CHECKS = {
     "vtables": {"optimized": True, "facts": {
         "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang",
     }},
-    "tables": {"tables": True, "facts": {
+    "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets"], ITANIUM),
         **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors"], MICROSOFT),
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
+    }},
+    # What only one compiler has in type info is `others`: the start of the names of the tables that must all be expected.
+    "typeinfo": {"tables": True, "others": r"_?_ZT[IS]|\?\?_R[0-4]", "facts": {
+        **dict.fromkeys(["hidden_bases_by_class", "type_info_hashes_names"], MICROSOFT),
+        "type_info_has_unmoved_bases": NEW_CL,
+        "type_info_marks_shared": ITANIUM, "type_info_keeps_array_quals": "",
+        **dict.fromkeys(["type_info_marks_internal", "type_info_forgets_method_quals", "type_info_sees_shared_once",
+                         "incomplete_like_the_language", "incomplete_names_are_shared"], ITANIUM),
+        "incomplete_specializations_unclear": " gcc ([5-9]|1[01])[.]", # GCC 16 is as the answer would be
+    }},
+    "casts": {"optimized": True, "facts": {
+        "hidden_bases_by_class": MICROSOFT, "type_info_has_unmoved_bases": NEW_CL,
+        "type_info_marks_shared": "^aarch64-macos",  # Linux on arm64 ignores the bit in an address
     }},
     "special": {"object": True, "facts": {
         "underscore_prefix": "", "thread_locals_emulated": "",
@@ -161,6 +175,9 @@ DECLINED = {
     # Classes whose layout is declined, and results that the names of thunks are not known for.
     "vtables": [("", "", 0.01)],
     "tables": [("", "", 0.01)],
+    # Incomplete template specializations with GCC, classes in templates, and classes whose tables are declined.
+    "typeinfo": [("", GCC, 0.006), ("", "", 0.005)],
+    "casts": [("", "", 0.005)],
     # With Microsoft's compiler all of it has [[msvc::no_unique_address]] fields, before 19.43 every such class,
     # or in C++20 from 19.50 on an int : 0 in an empty class.
     "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", "", 0.0005)],
@@ -184,7 +201,8 @@ DECLINED = {
         ("Clang cannot compile larger member pointers in sysv_abi functions with the Microsoft C++ ABI, or tears them apart",
          "-msvc clang ", 65),
         ("this compiler copies the bytes of a homogeneous class, whatever its copy constructor", "-msvc clang ", 52),
-        ("this compiler passes an 8-byte vector for `...` by address but reads it as a value", "-msvc clang ", 2),
+        ("this compiler passes an 8-byte vector for `...` by address but reads it as a value", "-windows-(msvc|gnu) clang ", 2),
+        ("this compiler returns a long double from a sysv_abi function through a hidden slot on Windows", "-windows-gnu clang ", 6),
         ("this compiler passes a class above 16 bytes in registers if its data are vectors in its bases",
          "-msvc clang (1[0-9]|20)[.]", 28),
         ("this compiler passes a class above 16 bytes in registers if its data are vectors in its bases",
@@ -196,7 +214,7 @@ DECLINED = {
          "^x86_64-.* clang ([7-9]|1[0-7])[.]", 1),
         ("this compiler runs out of registers for a homogeneous class next to 8-byte vectors", "-msvc clang ", 1),
         ("after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the registers",
-         "-msvc clang ", 1),
+         "-msvc clang |-windows-gnu clang [2-9][0-9][.]", 1),
         ("after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the registers",
          "^x86_64-.* clang ([7-9]|1[0-8])[.]", 12),
         ("after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the registers",
@@ -217,6 +235,8 @@ DECLINED = {
         ("this compiler's va_start miscounts a named class without data of this size", "^x86_64-.* gcc [0-7][.]", 4),
     ],
 }
+# What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
+MISCOMPILED = {"casts": 0.0003}
 # Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),
@@ -240,7 +260,7 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 #endif
 """
 # What the parts of a check are added up in.
-COUNTS = ["cases", "unsupported", "refused", "miscompiled", "not_built", "undecided"]
+COUNTS = ["cases", "unsupported", "refused", "miscompiled", "not_built", "undecided", "tolerated"]
 WINDOWS = os.name == "nt"
 # How many cases at once. No more than ten: a compiler can take 1 GB for the thousands of classes of one program. On GitHub
 # nobody else needs the processors.
@@ -532,16 +552,25 @@ def judge_comparisons(lines, made):
 
 def read_tables(text):
     """The tables of a compiler's assembly: {symbol: {offset: number or symbol+offset}}, and the names that stand for a place
-    in one, as {name: (symbol, offset)}."""
+    in one, as {name: (symbol, offset)}. In a table, "linking" says whether other files share it."""
     tables, names, here, at = {}, {}, None, 0
+    shared, section = set(), None
     sizes = {".quad": 8, ".xword": 8, ".8byte": 8, ".long": 4, ".word": 4, ".4byte": 4, "DQ": 8, "DD": 4}
     for line in text.splitlines():
         # Names with quotes hold ? and @. A comment starts with a sign that is in no name without them.
         words = re.findall(r'"[^"]*"(?:[+]\d+|:)?|[^\s"#;,]+|[#;]', re.split(r"\s//", line)[0])
         words = [w.replace('"', "") for w in words[:words.index("#") if "#" in words else None]]
-        words = words[:words.index(";") if ";" in words else None]
+        words = [w for w in words[:words.index(";") if ";" in words else None] if w not in ("@IMGREL", "imagerel")]
         if not words:
             continue
+        if words[0] in (".weak", ".weak_definition", ".weak_def_can_be_hidden", "PUBLIC"):
+            shared.add(words[1])
+        elif words[0] == ".section" and "discard" in words:  # COFF, by Clang; GCC says .linkonce on the next line
+            shared.add(words[-1])
+        elif words[0] == ".section":
+            section = words[1].partition("$")[2]
+        elif words[0] == ".linkonce" and section:
+            shared.add(section)
         if words[0] in (".set", ".equ") or (len(words) > 2 and words[1] == "="):
             symbol, _, offset = words[2].partition("+")
             names[words[0] if words[1] == "=" else words[1]] = (symbol, int(offset or 0))
@@ -555,32 +584,45 @@ def read_tables(text):
             words = words[1:]
         size = sizes.get(words[0])
         if words[0] in (".zero", ".space", ".skip") and here is not None:
-            step = 4 if name.startswith("??_8") else 8
+            step = 4 if re.match(r"\?\?_(8|R[1-4])", name) else 8
             for _ in range(int(words[1]) // step):
                 here[at], at = "0", at + step
+            at += int(words[1]) % step
+        elif words[0] in (".asciz", ".string", ".ascii", "DB") and here is not None:  # the last thing in a table
+            piece = words[1].strip("'")
+            # A long one has several lines. The zero that ends it is a 00H of cl, which may have a line of its own, or a \0 of MinGW.
+            alone = words[1] == "00H"
+            ends = words[0] in (".asciz", ".string") or alone or len(words) > 2 or piece.endswith("\\0")
+            here[at] = here.get(at, "=") + ("" if alone else piece.removesuffix("\\0"))
+            if ends:
+                here = None
         elif size and here is not None:
             for value in words[1:]:
                 value = value.removeprefix("FLAT:")
-                if words[0] == "DD" and re.fullmatch(r"[0-9a-fA-F]+H", value):  # -8 is 0fffffff8H
-                    value = str((int(value[:-1], 16) + 2**31) % 2**32 - 2**31)
+                if re.fullmatch(r"[0-9a-fA-F]+H", value):  # -8 is 0fffffff8H
+                    half = 2 ** (size * 8 - 1)
+                    value = str((int(value[:-1], 16) + half) % (2 * half) - half)
                 if size == 4 and value.isdigit() and int(value) >= 2**31:
                     value = str(int(value) - 2**32)
                 here[at], at = value, at + size
         elif words[0] not in ("ORG",):
             here = None
+    for symbol, table in tables.items():
+        table["linking"] = "shared" if symbol in shared else "internal"
     return tables, names
 
 
-def judge_tables(text, expected, unused):
-    """What is wrong with the virtual tables in a compiler's assembly, as lines."""
+def judge_tables(text, expected, unused, others, allowed):
+    """What is wrong with the tables in a compiler's assembly, as lines, and how many entries differ in bits that may: 5~4 is
+    5 where nothing depends on the 4."""
     found, names = read_tables(text)
     wanted = collections.defaultdict(dict)
     for line in expected:
         table, offset, value = line.split()
-        wanted[table][int(offset)] = value
+        wanted[table][offset if offset == "linking" else int(offset)] = value
     # A complete destructor may stand for the base one, and the other way round, where nothing tells them apart.
     alike = lambda value: re.sub(r"D2(?=E)", "D1", value)
-    lines, seen = [], set()
+    lines, seen, tolerated = [], set(), 0
     for table, entries in wanted.items():
         symbol, shift = names.get(table, (table, 0))
         seen.add(symbol)
@@ -588,15 +630,24 @@ def judge_tables(text, expected, unused):
             if table not in unused:
                 lines.append(f"MISMATCH {table}: the compiler has no such table")
             continue
-        has = {at - shift: value for at, value in found[symbol].items()}
-        wrong = [at for at in sorted({*entries, *has}) if entries.get(at) != "?" and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
+        has = {at - shift: value for at, value in found[symbol].items() if at != "linking"}
+        if "linking" in entries:
+            has["linking"] = found[symbol]["linking"]
+        if table.startswith("??_R2"):  # how many there are is said elsewhere; compilers leave room or a zero behind them
+            has = {at: value for at, value in has.items() if at in entries}
+        for at, value in entries.items():
+            value, _, free = value.partition("~")
+            if free and at in has and (int(value) ^ int(has[at])) | int(free) == int(free):
+                tolerated += value != has[at]
+                has[at] = entries[at]
+        wrong = [at for at in sorted({*entries, *has}, key=str) if entries.get(at) != "?" and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
         if wrong:
             lines += [f"MISMATCH {table}: {len(wrong)} entries",
                       *(f"  at {at}: the library says {entries.get(at)}, the compiler {has.get(at)}" for at in wrong[:4])]
     for table in [*found, *names]:
-        if re.match(r"_?_ZT[VTC]|\?\?_[78]", table) and "LrUse" not in table and table not in wanted and table not in seen:
+        if re.match(others, table) and "LrUse" not in table and table not in wanted and table not in seen and table not in allowed:
             lines.append(f"MISMATCH {table}: only the compiler has this table")
-    return lines
+    return lines, tolerated
 
 
 def standards(compiler, version):
@@ -613,7 +664,7 @@ def containers(only, every):
         compiler, number = tag.split("/")[-1].split(":")
         for arch, digest in digests.items():
             name = f"docker-linux-{'x64' if arch == 'amd64' else arch}-{compiler}-{number}"
-            if any(only in n for n in (name, f"{name}-for-windows")) and (every or (tag, arch) in FEW_IMAGES):
+            if any(only in n for n in (name, f"{name}-for-windows", f"{name}-for-mingw")) and (every or (tag, arch) in FEW_IMAGES):
                 wanted.append((name, arch, compiler, f"{tag.split(':')[0]}@{digest}"))
     if not wanted:
         return []
@@ -646,14 +697,23 @@ def discover(only="", every=False):
     # Each answers with a toolchain or the name of one that is missing. Asked all at once: starting them takes a while.
     pool = concurrent.futures.ThreadPoolExecutor(8)
 
-    def ask(name, target, compiler, driver, extra=(), place=here, env=None, object_only=False, numbered=True):
+    def ask(name, target, compiler, driver, extra=(), place=here, env=None, object_only=False, numbered=True, tried=False):
         if compiler == "gcc":  # else GCC also defines the names that older versions gave, as aliases
             driver = [*driver, "-fabi-compat-version=0"]
         version = gnu_version(driver, place, target.split("-")[0])
         if not version:
             return name
-        return Toolchain(name + (f"-{version.split('.')[0]}" if numbered else ""), target, compiler, version,
+        tool = Toolchain(name + (f"-{version.split('.')[0]}" if numbered else ""), target, compiler, version,
                          standards(compiler, version), gnu_compile(target, driver, *extra), place, env, object_only)
+        if tried:  # it compiles without headers and libraries, but a program needs them
+            src, exe = OUT / f"trial-{name}.cpp", OUT / f"trial-{name}.exe"
+            src.write_text("#include <cxxabi.h>\n#include <typeinfo>\nint main() { try { throw 1; } catch (int) { return 0; } return 1; }\n")
+            code, text = tool.compile(src, exe, 11)
+            if code == 0:
+                code, text = tool.run(exe)
+            if code != 0:
+                return f"{name} (no program of it runs here: {why_not(code, text).splitlines()[0]})"
+        return tool
 
     def add(*args, **kw):
         asked.append(pool.submit(ask, *args, **kw))
@@ -670,6 +730,9 @@ def discover(only="", every=False):
         add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"],
             env=msvc[-1][2] if msvc else None)
         add("windows-x64-mingw", "x86_64-windows-gnu", "gcc", ["g++"], extra=["-static", "-Wa,-mbig-obj"])
+        # Clang finds the headers and libraries by the g++ in the PATH. That libstdc++ needs threads, which only GCC adds unasked.
+        add("windows-x64-mingw-clang", "x86_64-windows-gnu", "clang", ["clang++", "--target=x86_64-w64-mingw32"],
+            extra=["-static", "-pthread"], tried=True)
         add("linux-x64-gcc", "x86_64-linux-gnu", "gcc", ["g++"], place=Wsl("Ubuntu-22.04"))
     else:
         arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[os.uname().machine]
@@ -694,8 +757,9 @@ def discover(only="", every=False):
             add(name, target, compiler, [driver], place=place, numbered=False)
             # Layouts and tables for Windows changed between versions, too.
             if compiler == "clang" and target.startswith("x86_64"):
-                add(f"{name}-for-windows", "x86_64-windows-msvc", compiler, [driver, "--target=x86_64-pc-windows-msvc"], place=place,
-                    object_only=True, numbered=False)
+                for system, windows, triple in [("windows", "x86_64-windows-msvc", "x86_64-pc-windows-msvc"),
+                                                ("mingw", "x86_64-windows-gnu", "x86_64-w64-mingw32")]:
+                    add(f"{name}-for-{system}", windows, compiler, [driver, f"--target={triple}"], place=place, object_only=True, numbered=False)
         else:
             missing.append(f"{name} ({why})")
     for answer in asked:
@@ -750,7 +814,7 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
         if too_much:
             return {**start_row(check, tool, std, optimize, broken), "result": "passed" if broken else "failed", "detail": too_much}
     total, unnoticed = {}, False
-    parts = PARTS if check in ("records", "vtables") else 1
+    parts = PARTS if check in ("records", "vtables", "casts") else 1
     for part in range(parts):
         row = run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts)
         for key in COUNTS:
@@ -764,6 +828,8 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
         too_much = declined_too_much(check, tool, {"": total.get("unsupported", 0)}, total.get("cases", 0))
         if too_much:
             total.update(result="passed" if broken else "failed", detail=too_much)
+    if not broken and total["result"] == "passed" and total.get("miscompiled", 0) > total["cases"] * MISCOMPILED.get(check, 1):
+        total.update(result="failed", detail=f"too much is skipped as miscompiled: {total['miscompiled']} of {total['cases']} cases")
     return total
 
 
@@ -831,7 +897,10 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
         code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
     elif kind == "tables":
-        wrong = judge_tables(pathlib.Path(result).read_text(encoding="utf-8", errors="replace"), tables, set(unused))
+        text = pathlib.Path(result).read_text(encoding="utf-8", errors="replace")
+        wrong, tolerated = judge_tables(text, tables, set(unused), CHECKS[check]["others"], set(allowed))
+        if tolerated:
+            row["tolerated"] = tolerated
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
         code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
     elif kind == "static":

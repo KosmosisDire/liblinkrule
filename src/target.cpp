@@ -125,6 +125,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.scoped_enums_extended = t.compiler != Compiler::Gcc; // GCC promotes the value, and these do not promote
     f.win64_float128_in_memory = t.compiler == Compiler::Gcc; // Clang 20: xmm0
     f.win64_long_double_in_memory = windows || t.compiler == Compiler::Gcc;
+    f.sysv_x87_results_moved = windows && any_clang; // so does LLVM with any other language: llvm_call would need it for GCC
     f.win64_named_floats_twice = t.compiler != Compiler::Gcc;
     f.win64_unnamed_floats_once = t.compiler == Compiler::Gcc;
     // GCC 8: -fabi-version=12, "corrects the calling convention for classes with only empty members". Seen in GCC 5, 7, 8, 16.
@@ -190,7 +191,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     // On Intel macOS Clang raises this with -mavx and -mavx512f; without such a flag it is 16.
     f.max_vector_align = arm || apple ? 16 : 0;
     f.max_alignas = t.compiler == Compiler::Gcc && t.compiler_major < 7 ? 128 : 0;
-    f.bitfields = !windows                    ? BitFields::SystemV
+    // Clang only follows Microsoft for MinGW from version 11 on. Seen in 7 to 22.
+    const bool old_mingw_clang = t.compiler == Compiler::Clang && t.compiler_major < 11;
+    f.bitfields = !windows || old_mingw_clang ? BitFields::SystemV
                   : t.compiler == Compiler::Gcc ? BitFields::MicrosoftByGcc
                                                 : BitFields::MicrosoftByClang;
     // AAPCS64 8.1.8: without exception for unnamed bit-fields. Apple's variant makes that exception.
@@ -326,6 +329,12 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.guards_follow_linkage = t.compiler != Compiler::Msvc;
     f.covariant_thunks_are_public = !clang_before(8);
     f.type_info_keeps_array_quals = t.compiler == Compiler::Msvc;
+    // Type info: seen with cl 19.43 and 19.50, GCC 5, 11 and 16, Clang 7, 20 and 22.
+    f.hidden_bases_by_class = f.type_info_hashes_names = t.compiler == Compiler::Msvc;
+    f.type_info_has_unmoved_bases = f.empty_base_stays_inside; // seen with 19.52
+    f.type_info_marks_internal = f.type_info_forgets_method_quals = f.type_info_sees_shared_once = gcc;
+    f.incomplete_like_the_language = f.incomplete_names_are_shared = f.incomplete_specializations_unclear = gcc;
+    f.type_info_marks_shared = apple && t.arch == Arch::AArch64;
     f.temporaries_counted_by_file = t.compiler == Compiler::Msvc || (gcc && t.compiler_major < 9);
     f.temporaries_guarded = gcc && t.compiler_major >= 9;
     f.c_variables_keep_scope = gcc;

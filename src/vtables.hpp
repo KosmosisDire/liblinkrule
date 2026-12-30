@@ -40,6 +40,10 @@ public:
     const std::vector<const Function*>& functions(const Record& r);
     std::shared_ptr<const void> made() const { return owned; }
     QualType type_of(const Record& r); // the same
+    // A class of the C++ runtime, of which nothing but the name is known.
+    const Record& runtime_class(const char* space, const char* name);
+    const Type* function_type(const FunctionType& f);
+    std::deque<Type>& made_types() { return owned->types; }
 
     // The one function of `r` that has this signature, or null.
     const Function* same_in(const Record& r, const Function& f);
@@ -51,9 +55,10 @@ public:
 private:
     struct Owned {
         std::deque<Function> functions;
-        std::deque<FunctionType> types;
+        std::deque<FunctionType> signatures;
         std::deque<Scope> scopes;
-        std::deque<Type> records;
+        std::deque<Type> types;
+        std::deque<Record> classes;
     };
     std::shared_ptr<Owned> owned;
     ClassLayout nothing_;
@@ -63,7 +68,8 @@ private:
 // The subobjects of a class with their places, in an object of that class or of one derived from it (`whole`), which
 // decides where the virtual bases are.
 struct PlacedSubobjects : Subobjects {
-    PlacedSubobjects(TableContext& context, const Record& r, int64_t offset, const Record& whole);
+    // With `unmoved`, the places before empty bases were moved inside (ClassLayout::unmoved_base_offsets).
+    PlacedSubobjects(TableContext& context, const Record& r, int64_t offset, const Record& whole, bool unmoved = false);
 
     std::vector<int64_t> offsets;
 
@@ -78,6 +84,10 @@ struct PlacedSubobjects : Subobjects {
 PointerStep add(int64_t offset);
 PointerStep add_loaded(int64_t offset, unsigned size);
 void append(PointerWay& way, int64_t offset); // an Add, if there is something to add
+
+// Where the offset of a virtual base is. Itanium: in the vtable, from the address point. Microsoft: in the vbtable.
+int64_t vbase_offset_place(TableContext& context, const Record& record, const Record& base);
+int64_t vbtable_offset(TableContext& context, const Record& record, const Record* base);
 
 // One per ABI. `record` has virtual functions or bases, and its layout is known.
 VirtualTables itanium_tables(TableContext& context, const Record& record);

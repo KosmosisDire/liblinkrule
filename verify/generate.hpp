@@ -111,6 +111,13 @@ public:
     // Virtual tables: the order of overloads, results that have to be converted on the way back, through one or more bases,
     // and functions that are pure, deleted or that nobody wrote.
     void every_small_table();
+    // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
+    // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
+    void every_small_inheritance();
+    void random_families(unsigned count);
+    // Microsoft since 19.51: an empty base that moved inside its class by a byte, alone and with bases of its own, with that
+    // class as a base at another offset, virtual, twice and two levels up; and functions whose results are converted to it.
+    void every_moved_base();
     void every_vector(); // with an alignment of its own, for Microsoft's ABI
     void random_records(unsigned count, const Features& features);
 
@@ -141,7 +148,8 @@ private:
     linkrule::Function* add_converting(linkrule::Record& r, const linkrule::Record* result);
     void override_rest(linkrule::Record& r, const linkrule::Record& from);
     std::vector<const linkrule::Record*> results_for(const linkrule::Record& r);
-    void add_base(linkrule::Record& r, const linkrule::Record* base, bool is_virtual);
+    void add_base(linkrule::Record& r, const linkrule::Record* base, bool is_virtual,
+                  linkrule::Access access = linkrule::Access::Public);
 
     linkrule::Context& context_;
     const linkrule::Abi& abi_;

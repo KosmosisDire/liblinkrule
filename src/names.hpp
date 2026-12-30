@@ -11,6 +11,7 @@
 //              adjustor thunk      {function_name, "W7", function_type}  ?f@A@@W7EAAXXZ
 // Substitutions (Itanium) and back-references (Microsoft) run through all the pieces, as the ABIs require.
 #pragma once
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,7 @@ private:
 
 // The finished symbol: "_Z" or "?" in front, the platform's prefix, and the hashed form of a long Microsoft name.
 Result<std::string> symbol_of(const Abi& abi, const std::vector<NamePiece>& pieces);
+std::string microsoft_hash(const std::string& name); // that form
 
 // What stands behind it, one per ABI, without anything in front.
 Result<std::string> itanium_name(const Abi& abi, const std::vector<NamePiece>& pieces);
@@ -91,6 +93,14 @@ private:
 
 // extern "C", main, and on Windows its relatives: the name in the source is the symbol.
 bool has_plain_name(const AbiFacts& facts, const Function& function);
+
+// Which source files can have the same thing, and so share it. The last one of several counts. Unknown: a template that may be
+// explicitly specialized, which the model does not say.
+enum class Files { Many, Unknown, One };
+Files files_with(const Abi& abi, QualType type);
+
+// The type that typeid sees; `made` holds the array types that this needs.
+QualType typeid_type(const Abi& abi, QualType type, std::deque<Type>& made);
 
 // Nothing wrong, or that the symbol of this variable, or of the guard that is as thread_local as it is, cannot be known.
 Result<bool> check_thread_local(const Abi& abi, const Variable& variable);

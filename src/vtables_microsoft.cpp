@@ -118,10 +118,14 @@ std::vector<const Record*> vbtable_order(TableContext& context, const Record& r)
         if (std::find(order.begin(), order.end(), v) == order.end()) order.push_back(v);
     return order;
 }
+} // namespace
+
 int64_t vbtable_offset(TableContext& context, const Record& r, const Record* base) {
     const std::vector<const Record*> order = vbtable_order(context, r);
     return kVbTableEntry * (1 + (std::find(order.begin(), order.end(), base) - order.begin()));
 }
+
+namespace {
 
 // From the class to a virtual base of it.
 void append_virtual_base(TableContext& context, const Record& r, const Record* base, PointerWay& way) {

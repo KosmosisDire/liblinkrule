@@ -33,7 +33,7 @@ passed as a real program on such a machine.
 
 | Target | Evidence |
 |---|---|
-| Windows x64 | Run: MSVC 19.43, 19.44 and 19.50, Clang 20 and 22, MinGW GCC 13 and 15 |
+| Windows x64 | Run: MSVC 19.43, 19.44 and 19.50, Clang 20 and 22, MinGW GCC 13 and 15, Clang 22 with MinGW 13 |
 | Linux x64 | Run on GitHub at aecf04e, with and without `-O2`: GCC 5 to 16 and Clang 7 to 22 |
 | macOS x64 | Run on GitHub at 481e34f: Apple Clang 17 |
 | Linux arm64 | The same versions on GitHub's arm64 machines at aecf04e |
@@ -127,6 +127,10 @@ Seen in Clang 20.
 data member of an incomplete class (12 bytes) it passes 8, also inside a struct, and one of 8 bytes is torn apart on the
 stack. The library declines these, and answers for the 4-byte ones.
 
+**Clang for MinGW and `long double` from `sysv_abi` functions.** It does not come back in st(0), as System V says, but through a
+hidden slot whose address takes the first argument's register. The library declines such a function. Clang for Windows with
+Microsoft's `long double`, which is a `double`, is not concerned.
+
 **Two more on x86-64.** GCC 8 to 16 without optimization can forget the 32 bytes they reserve for a call of an `ms_abi`
 function when the caller holds something aligned above 16: results get lost, or the program crashes. With
 `-maccumulate-outgoing-args` they are right, so the calls check says that, and the library answers. This has nothing of ours.
@@ -209,7 +213,7 @@ Functions that only start up or clean up their own file (`_GLOBAL__`, `__cxx_glo
 out by the start of their name (`other_symbols`): no other file can use them, so the library has no kind for them.
 The `special` check does this for what compilers make by themselves. It puts one family of classes, with every kind of
 base, into many namespaces, templates and classes. The tables of each class, their paths and the offsets of
-their thunks come from `virtual_tables`; only the base descriptors of type info have theirs written in `verify/special.cpp`, for 64-bit systems.
+their thunks come from `virtual_tables`, those of base descriptors from `type_info_of`.
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`.
 
@@ -262,6 +266,64 @@ struct D : virtual V { D(); virtual ~D(); int d; };  // ((I*)&d)->f(): right wit
 converts its result (one on all of them, such as the last of a diamond, is answered; Clang refuses some of these
 classes itself), and everywhere an assignment operator nobody wrote that overrides a virtual one.
 
+## Type info
+Two checks again, on every way to inherit from up to two classes that share a base (`every_small_inheritance()`), and on random
+families in which bases are private, protected, repeated and virtual more often than elsewhere.
+
+- **`typeinfo`** compiles to assembly and compares every field, every text and who shares it (`linking`) with what the
+  compiler wrote, for these classes and for pointers, member pointers, functions, arrays and enumerations of types that are
+  complete, incomplete, in templates, in functions and in anonymous namespaces. An object that only the compiler has fails, too.
+- **`casts`** is a program, run unoptimized and optimized. C++ first answers with its own objects. Then the same objects get
+  virtual tables and type info that are made from the library's answers alone, and C++ has to give the same answers:
+  `dynamic_cast` from every base to every other class (down, across, to `void*`, ambiguous, not public), `typeid` with `==`, `name()` and
+  `hash_code()`, and `catch` by reference, value and pointer. On Windows C++ throws, and our type descriptors take
+  the place of the compiler's before anything looks for a handler. Elsewhere the program calls `__cxa_throw` as compilers do, and also
+  asks our type info whether it catches what C++ throws. macOS on x64 tells types apart by address, where a copy is never
+  equal: there both sides are ours, and `__dynamic_cast` is called directly.
+
+`type_info_sees_shared_once` and the other facts that no cast depends on are in the self-test of `typeinfo` alone.
+
+**A bit of cl that has no meaning.** The flag 4 of a class hierarchy says that a class is in it several times. cl 19.43 and 19.50 leave it out for
+about half of these classes here (164 of 327 with seed 1, 175 of 336 with seed 2, without `every_moved_base()`; both versions the same), and the best rule we found is wrong for one class in a hundred. Clang always sets it, and so does the library. `typeinfo` compares this bit for Clang only and
+counts the differences of cl as `tolerated`; no other bit may differ. `casts` runs everything a second time without the bit, with the same results.
+
+**Which bases cl calls not visible** (attributes 1 and 8) is no rule that Microsoft wrote down. Ours was found with 2100 random classes and then
+gave the right answer for 4000 others. Clang has a simpler rule, and so `dynamic_cast` differs between the two in some classes with private bases.
+
+**cl from 19.51 on disagrees with itself** about an empty base at the end of a class. It moved that base back by one byte, but type info still
+has the old place. So a static conversion and a `dynamic_cast` to the same base give two addresses, in plain C++:
+
+```cpp
+struct P { virtual void f() {} int i; }; struct E {}; struct D : E, virtual P { virtual void g() {} };
+D d; E* a = &d;                          // 15 bytes into d
+E* b = dynamic_cast<E*>((P*)&d);         // 16 bytes into d
+```
+
+The library says what the compiler does: 15 in the layout, 16 in type info (`type_info_has_unmoved_bases`). Seen with 19.52. `every_moved_base()` has
+such a base alone, with bases of its own, below other classes, virtual and twice, and functions whose result is converted to it.
+
+**Who shares the descriptor of a base** (`??_R1`) of a class that only one file has: cl always shares it if other files can have the base, and so
+does the library. Clang writes it as internal if such a class comes first in the file, and shared if another one does. Both work, also
+with ours next to them, so `typeinfo` does not compare this one bit for Clang.
+
+**A bug of libstdc++.** Some casts between classes with several ways to a virtual base crash in any C++ program (GCC 5 to 16, and Clang with the
+same library). A cast that crashes with the compiler's own type info is not asked with ours, and counted as `miscompiled`,
+of which there may only be a few (0 to 3 of 23000 seen, with 13 seeds):
+
+```cpp
+struct S { virtual void f() {} int i; }; struct A : virtual S {}; struct B : virtual S, protected A {};
+struct C : virtual protected S, virtual B, virtual A { virtual void g() {} };
+struct D : protected S, protected B, C { char c; };
+D d; A* a = dynamic_cast<A*>((S*)(void*)&d);  // from the S that D itself has: a crash
+```
+
+**Declined:** 32-bit targets; the type info of a class in a function of a template that is not inline, which may be explicitly specialized;
+with GCC that of a template specialization that is not complete (shared or not, depending on the version and on whether the
+template is defined); and every class whose layout or tables are declined.
+
+**Key functions** are not known to the model, see `Linking::Shared` in `abi.hpp`. That a type info with Apple's mark never equals
+one without is from the source of libc++ (`<typeinfo>`); `casts` asks it of every class on Macs with arm64.
+
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
 and from Docker images, and all go through one `Toolchain` and the place it runs in, so a check never knows the difference.
@@ -270,8 +332,11 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   standard unless `--std` names others. It never downloads: an image that is not here is listed as missing.
 - `run.py --all-versions` uses every standard of every image of `verify/images.json`: GCC from 5 and Clang from 7, for x64 and arm64, and
   downloads what is not here, about 45 GB in all. Narrow it with `--only docker-linux-x64-gcc`, `--check` and `--std`.
-- Each Clang image for x64 is asked about Windows, too (`docker-linux-x64-clang-N-for-windows`), in every check that needs no running
-  program. What was seen there, by version of Clang for Windows:
+- Clang with MinGW's headers and libraries is a toolchain of its own (`windows-x64-mingw-clang`), if there is a `g++` in the
+  path that Clang finds them through. It is only listed when a small program of it builds and runs.
+- Each Clang image for x64 is asked about Windows, too, in every check that needs no running program: for MinGW
+  (`docker-linux-x64-clang-N-for-mingw`) and for Microsoft's ABI (`...-for-windows`). For MinGW, bit-fields follow
+  System V up to version 10, and Microsoft's rule from 11 on. What was seen for Microsoft's ABI, by version:
 
   | What | Versions compared |
   |---|---|
@@ -294,12 +359,12 @@ the last version before it and the first one after it, and name the version in `
 
 A toolchain that is missing is listed as missing, never counted as passed. A case the library declines is counted as
 `unsupported` in the output, and a row fails when there are more than `CHECKS` in `run.py` allows: none for scalars, and for
-the others just above what the library declines today (1% for virtual tables, 25% for names with GCC 5 and 6, whose ABI tags have no known rule).
+the others just above what the library declines today (1% for virtual tables, 0.6% for type info, 25% for names with GCC 5 and 6, whose ABI tags have no known rule).
 So a check makes no case of what the compiler itself lacks, such as `__int128` with cl, and tells that from the
 target, not from the library's facts. What the library must decline because any answer would be wrong is in `refusals()` in `verify/names.cpp`.
 
 A question that a compiler is known to answer with broken code is not asked of that version and counted as `miscompiled`.
-There are two: the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
+There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
 the program itself proves that cl is wrong each time, and one class that shows it is always made.
 
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
@@ -307,7 +372,7 @@ answer `false`. So they are not asked for the traits of a class in which somethi
 type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions
 also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((aligned))`, which the model does not have.
 
-**A bug of Clang, not a rule.** Before version 19, Clang for MinGW never writes a bit-field whose unit reaches over a
+**A bug of Clang, not a rule.** In versions 11 to 18, Clang for MinGW never writes a bit-field whose unit reaches over a
 virtual base with data; from 19 on it writes where the library says. Only reading back that one bit-field is left out.
 
 ```cpp

@@ -50,25 +50,46 @@ const std::vector<const Function*>& TableContext::functions(const Record& r) {
     scope.kind = ScopeKind::Record;
     scope.parent = r.scope;
     scope.record = &r;
-    owned->types.push_back(FunctionType());
+    owned->signatures.push_back(FunctionType());
     for (const Base& b : r.bases) // written like the one it overrides
         for (const Function* f : functions(*b.record))
-            if (f->kind == FunctionKind::Destructor) owned->types.back() = *f->type;
+            if (f->kind == FunctionKind::Destructor) owned->signatures.back() = *f->type;
     owned->functions.push_back(Function());
     Function& f = owned->functions.back();
     f.kind = FunctionKind::Destructor;
     f.scope = &scope;
-    f.type = &owned->types.back();
+    f.type = &owned->signatures.back();
     f.is_virtual = f.is_inline = true;
     all.push_back(&f);
     return all;
 }
 
 QualType TableContext::type_of(const Record& r) {
-    owned->records.push_back(Type());
-    owned->records.back().kind = TypeKind::Record;
-    owned->records.back().record = &r;
-    return QualType(&owned->records.back());
+    owned->types.push_back(Type());
+    owned->types.back().kind = TypeKind::Record;
+    owned->types.back().record = &r;
+    return QualType(&owned->types.back());
+}
+
+const Record& TableContext::runtime_class(const char* space, const char* name) {
+    owned->classes.push_back(Record());
+    Record& r = owned->classes.back();
+    r.name = name;
+    r.tag = Tag::Class;
+    if (*space) {
+        owned->scopes.push_back(Scope());
+        owned->scopes.back().name = space;
+        r.scope = &owned->scopes.back();
+    }
+    return r;
+}
+
+const Type* TableContext::function_type(const FunctionType& f) {
+    owned->signatures.push_back(f);
+    owned->types.push_back(Type());
+    owned->types.back().kind = TypeKind::FunctionProto;
+    owned->types.back().function = &owned->signatures.back();
+    return &owned->types.back();
 }
 
 const Function* TableContext::same_in(const Record& r, const Function& f) {
@@ -103,12 +124,17 @@ Shift TableContext::result_shift(const Function& from, const Function& to) {
     return all.shift(0, found);
 }
 
-PlacedSubobjects::PlacedSubobjects(TableContext& context, const Record& r, int64_t offset, const Record& whole) : Subobjects(r) {
+PlacedSubobjects::PlacedSubobjects(TableContext& context, const Record& r, int64_t offset, const Record& whole, bool unmoved) : Subobjects(r) {
     offsets.push_back(offset);
     for (size_t n = 1; n < nodes.size(); ++n) {
         const Node& node = nodes[n];
-        offsets.push_back(node.is_virtual ? static_cast<int64_t>(context.layout(whole).virtual_offset(*node.record))
-                                          : offsets[node.in] + static_cast<int64_t>(context.layout(*nodes[node.in].record).base_offsets[node.index]));
+        if (node.is_virtual) {
+            offsets.push_back(static_cast<int64_t>(context.layout(whole).virtual_offset(*node.record)));
+            continue;
+        }
+        const ClassLayout& around = context.layout(*nodes[node.in].record);
+        const std::vector<uint64_t>& bases = unmoved && !around.unmoved_base_offsets.empty() ? around.unmoved_base_offsets : around.base_offsets;
+        offsets.push_back(offsets[node.in] + static_cast<int64_t>(bases[node.index]));
     }
 }
 

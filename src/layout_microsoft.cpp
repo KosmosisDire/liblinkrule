@@ -145,6 +145,7 @@ private:
     // An empty base at the very end moves back by one byte, unless an empty class inside it, itself aside, is anywhere else
     // in the object, too, also in a virtual base of another base.
     void move_bases_inside() {
+        const std::vector<uint64_t> before = out_.base_offsets;
         std::vector<const Record*> virtuals;
         collect_virtual_bases(r_, virtuals);
         for (size_t i = 0; i < r_.bases.size(); ++i) {
@@ -159,7 +160,7 @@ private:
                 if (f.type.type->kind == TypeKind::Record) collect_empties(*f.type.type->record, true, elsewhere);
             if (meet(inside, elsewhere)) continue;
             --out_.base_offsets[i];
-            out_.base_moved_inside = true;
+            out_.unmoved_base_offsets = before;
         }
     }
 

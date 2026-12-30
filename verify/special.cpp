@@ -22,9 +22,7 @@ public:
     Program run() {
         world_ = "struct Made { Made(); int value; };\nstruct Closed { Closed(); ~Closed(); int value; };\nstruct MadeTwice { const Made& a; const Made& b; };\n"
                  "template <class...> struct Around { int value; };\n";
-        // Taken from the compiler's own headers, which not every target has here.
-        world_ += itanium_ ? "namespace std { class type_info { public: virtual ~type_info(); const char* name_; }; }\n"
-                           : "class type_info { public: virtual ~type_info(); const char* name_; }; namespace std { using ::type_info; }\n";
+        world_ += declare_type_info(abi_);
         world_ += "int lr_int();\n";
         made_ = new_record(nullptr, Tag::Struct, "Made", {});
         closed_ = new_record(nullptr, Tag::Struct, "Closed", {});
@@ -200,14 +198,7 @@ private:
 
     // What the library says belongs to the tables of a class: their own names, and those of the thunks in them.
     void tables(const Record* r, bool internal) {
-        must(name(of(SpecialKind::TypeInfo, c_.record(r))));
-        if (itanium_) {
-            must(name(of(SpecialKind::TypeInfoName, c_.record(r))));
-        } else {
-            must(name(of(SpecialKind::BaseArray, r)));
-            must(name(of(SpecialKind::ClassHierarchy, r)));
-            descriptor(r, 0);
-        }
+        objects_of(c_.record(r));
         const Result<VirtualTables> tables = virtual_tables(abi_, *r);
         if (!tables) return must(tables.error());
         for (const Vtable& t : tables->vtables) table(t);
@@ -238,12 +229,16 @@ private:
             may(name(s));
         }
     }
-    void descriptor(const Record* r, int64_t offset, int64_t vbptr = -1, int64_t vbtable = 0) {
-        SpecialSymbol s = of(SpecialKind::BaseDescriptor, r, {}, offset);
-        s.vbptr_offset = vbptr;
-        s.vbtable_offset = vbtable;
-        s.attributes = vbptr < 0 ? 64 : 80;
-        must(name(s));
+    // Its own objects. Those of the types it refers to may be there as well.
+    void objects_of(QualType type, bool written = true) {
+        const Result<TypeInfo> info = type_info_of(abi_, type);
+        if (!info) return must(info.error());
+        for (const TypeInfoObject& o : info->objects) {
+            if (written && o.linking != Linking::Runtime) must(name(o.symbol));
+            else may(name(o.symbol));
+            for (const TypeInfoField& f : o.fields)
+                if (f.form == TypeInfoField::Address && f.symbol.kind == SpecialKind::TypeInfo) objects_of(f.symbol.type, false);
+        }
     }
     void family(const Place& p) {
         const std::string n = p.scope && p.scope->kind == ScopeKind::Record ? "" : std::to_string(next_++);
@@ -267,9 +262,6 @@ private:
         const Class of_d = define(d, {base(a), base(b)}, functions(d)), of_v = define(v, {base(a, true)}, functions(v)),
                     of_w = define(w, {base(a, true)}, functions(w)), of_x = define(x, {base(v), base(w)}, functions(x));
         for (const Record* one : {a, b, d, v, w, x}) tables(one, p.internal);
-        descriptor_of_base(b, 16);
-        if (!itanium_) descriptor(a, 0, 0, 4);
-        descriptor_of_base(w, 16);
 
         // A class with its base in its own name, which the construction vtable then names twice.
         const bool base_in_name = compiler_ != Compiler::AppleClang || major_ == 17;
@@ -277,7 +269,6 @@ private:
         const Class of_r = define(r, {base(v, true)}, {method(r, "", Access::Public, nothing, {})});
         tables(r, p.internal);
         if (!base_in_name) program_.refuse("a base that is in the name of the class", name(of(SpecialKind::ConstructionVtable, in_name(p, v), {v}, 16)));
-        if (!itanium_) descriptor(v, 0, 0, 8);
 
         // The one that destroys virtual bases as well.
         if (!itanium_)
@@ -328,12 +319,7 @@ private:
         define(q, {base(d)}, of_q);
         define(y, {base(c)}, returns(y, q, Access::Private));
         for (const Record* one : {m0, m1, m2, c, g, h, z, q, y}) tables(one, p.internal);
-        descriptor_of_base(m2, 16);
-        if (!itanium_) descriptor(m1, 0, 0, 4);
         return use_of({m0, m1, m2, c, g, h, z, q, y});
-    }
-    void descriptor_of_base(const Record* r, int64_t offset) {
-        if (!itanium_) descriptor(r, offset);
     }
     const Record* in_name(const Place& p, const Record* argument) {
         Record* r = new_record(p.scope, Tag::Struct, "Refused", {});
@@ -372,30 +358,11 @@ private:
                 all.push_back(one);
         std::string body = "{ ";
         for (QualType one : all) {
-            must(name(of(SpecialKind::TypeInfo, one)));
-            if (itanium_) must(name(of(SpecialKind::TypeInfoName, one)));
-            parts(one.type->element);
-            if (one.type->kind == TypeKind::MemberPointer) parts(c_.record(one.type->member_of));
+            objects_of(one);
             body += "lr_touch(&typeid(" + spell(one) + ")); ";
         }
         use_all(body + "}");
     }
-    // The type info of a pointer refers to that of what it points to. GCC leaves out const on a member function there.
-    void parts(QualType t) {
-        if (!itanium_ || !t.type) return;
-        for (SpecialKind kind : {SpecialKind::TypeInfo, SpecialKind::TypeInfoName}) {
-            may(name(of(kind, t)));
-            if (t.type->kind != TypeKind::FunctionProto) continue;
-            FunctionType plain = *t.type->function;
-            for (int step = 0; step < 2; ++step) {
-                plain.is_noexcept = false;
-                if (step) plain.this_quals = QualNone;
-                may(name(of(kind, c_.function(plain))));
-            }
-        }
-        parts(t.type->element);
-    }
-
     // ---- Variables ----
 
     const Variable* variable(const Scope* scope, const std::string& name, QualType type, bool is_thread_local = false,
@@ -1226,34 +1193,11 @@ private:
         Record *both = simple("Td" + n, {base(to), base(c)}, "", QualType(), true), *around = simple("Vm" + n, {base(both, true)}, "", scalar(TypeKind::Int), true);
         tables(both, false);
         tables(around, false);
-        descriptor(c, 16);
-        descriptor(both, 0, 0, 4);
-        SpecialSymbol inner = of(SpecialKind::BaseDescriptor, c, {}, 16);
-        inner.vbptr_offset = 0;
-        inner.vbtable_offset = 4;
-        inner.attributes = 64;
-        must(name(inner));
-        inner.record = to;
-        inner.offset = 0;
-        must(name(inner));
         // A private base, and a virtual one behind it, which the compilers do not agree on.
         Base hidden = base(v);
         hidden.access = Access::Private;
         Record* hides = simple("Hides" + n, {hidden}, "", QualType(), true);
         tables(hides, false);
-        inner = of(SpecialKind::BaseDescriptor, v);
-        inner.attributes = 64 + 4 + 9;
-        must(name(inner));
-        inner.record = in;
-        inner.vbptr_offset = 0;
-        inner.vbtable_offset = 4;
-        inner.attributes = compiler_ == Compiler::Msvc ? 64 + 16 + 9 : 64 + 16;
-        must(name(inner));
-        for (int64_t vbptr : {0, 8, 16}) descriptor(in, 0, vbptr, 4);
-        for (int64_t vbptr : {0, 16}) descriptor(to, 0, vbptr, 8);
-        for (int64_t offset : {8, 16}) descriptor(v, offset);
-        descriptor(last, 16);
-        descriptor(c, 32);
         use_all("{ " + use_of({in, to, c, v, last, more, own, two, both, around, hides}) + "}");
     }
     // A result that differs from the overridden one in const, or also in the class but not in the address, is not adjusted:
@@ -1275,7 +1219,6 @@ private:
         tables(a, false);
         tables(b, false);
         for (const Record* r : {d, e}) tables(r, false);
-        descriptor(b, 16);
         use_all("{ " + use_of({a, b, d, e}) + "}");
     }
     // The class that the overridden function returns is at offset 0 of the returned one, so the result is not moved either.
@@ -1292,7 +1235,6 @@ private:
         };
         Record *shape = with("Shape", {}, nullptr, Access::Public), *circle = with("Circle", {base(shape)}, nullptr, Access::Public),
                *named = with("Named", {}, shape, Access::Public);
-        descriptor(shape, 16);
         std::vector<const Record*> all{shape, circle, named};
         for (Access access : {Access::Public, Access::Protected, Access::Private}) {
             const Record* badge = with(access == Access::Public ? "Badge" : access == Access::Protected ? "Bprot" : "Bpriv", {base(named), base(shape)}, circle, access);
@@ -1312,8 +1254,6 @@ private:
                *further = simple("Further" + n, {base(p)}, "", large, with_vtordisp);
         tables(i, false);
         tables(pad, false); // named by the base descriptors
-        descriptor(pad, 0, 0, 4);
-        descriptor(i, 0, 0, 8);
         for (const Record* one : {p, nearer, further}) tables(one, false);
         use_all("{ " + use_of({p, nearer, further}) + "}");
     }

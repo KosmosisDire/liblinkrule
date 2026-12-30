@@ -54,6 +54,9 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(packs_wide_bitfields), FLAG(overlapping_fields_keep_padding), FLAG(empty_fields_stand_aside),
         FLAG(unpackable_field_ends_packed),
         FLAG(overriders_compare_classes), FLAG(unusable_destructors_are_zero), FLAG(vtordisp_thunks_are_partial), FLAG(constructions_keep_own_slots), FLAG(converting_slots_follow_their_class), FLAG(constructions_have_vcall_offsets), FLAG(covariant_slots_repeat), FLAG(tables_have_scalar_destructors),
+        FLAG(hidden_bases_by_class), FLAG(type_info_hashes_names), FLAG(type_info_has_unmoved_bases), FLAG(type_info_marks_internal), FLAG(type_info_marks_shared), FLAG(type_info_forgets_method_quals),
+        FLAG(type_info_sees_shared_once), FLAG(incomplete_like_the_language), FLAG(incomplete_names_are_shared),
+        FLAG(incomplete_specializations_unclear),
         FLAG(vector_arrays_lose_alignment), FLAG(vector_alignment_is_unknown),
         FLAG(has_overlapping_fields), FLAG(overlapping_class_fields_have_size),
         FLAG(overlapping_arrays_are_nothing),
@@ -78,7 +81,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(wide_args_start_even), FLAG(stack_args_packed), FLAG(bases_align_args), FLAG(empty_args_ignored),
         FLAG(lone_element_aligns_twice), FLAG(empty_bases_align_args), FLAG(empty_fields_align_args),
         FLAG(empty_args_are_a_byte), FLAG(empty_results_ignored),
-        FLAG(scoped_enums_extended), FLAG(variadic_args_on_stack),
+        FLAG(scoped_enums_extended), FLAG(variadic_args_on_stack), FLAG(sysv_x87_results_moved),
 #undef FLAG
     };
     const auto flag = flags.find(fact);
@@ -168,6 +171,8 @@ int main(int argc, char** argv) {
         {"special", verify::check_special},
         {"vtables", verify::check_vtables},
         {"tables", verify::check_tables},
+        {"typeinfo", verify::check_typeinfo},
+        {"casts", verify::check_casts},
     };
     if (argc < 2 || !checks.count(argv[1])) return fail("the first argument must name a check");
 
@@ -225,7 +230,8 @@ int main(int argc, char** argv) {
         std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json_list(program.symbols).c_str(),
                     json_list(program.other_symbols).c_str(), json_list(program.allowed).c_str());
     if (!program.tables.empty())
-        std::printf(",\"tables\":%s,\"unused_tables\":%s", json_list(program.tables).c_str(), json_list(program.unused_tables).c_str());
+        std::printf(",\"tables\":%s,\"unused_tables\":%s,\"allowed\":%s", json_list(program.tables).c_str(),
+                    json_list(program.unused_tables).c_str(), json_list(program.allowed).c_str());
     std::printf("}\n");
     return 0;
 }
