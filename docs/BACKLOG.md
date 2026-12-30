@@ -1,7 +1,6 @@
 # Backlog
 
 ## Working now
-- Constructors, destructors and arrays: built, checked and in the evidence table, whose rows are widened as the runs come in
 - Member pointers: how one is stored, made, compared, converted and called through
 - Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
@@ -19,6 +18,8 @@
   commit: those have to be recorded again
 - Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed the thunk
   name above
+- Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. Tried:
+  the installer on GitHub's windows-2022 machine adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
