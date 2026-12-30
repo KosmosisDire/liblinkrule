@@ -181,25 +181,26 @@ int64_t wanted_this(TableContext& context, const Record& r, int64_t offset, cons
 }
 
 // The class that cl takes for the one that first declared a function, when it asks whether that is a virtual base. It goes there one
-// override at a time: in each class to those functions in its bases that no other one there overrides, and on from the lowest `this`.
-// What is in a base that it has gone through before is not looked at again.
+// override at a time: of the functions in the bases of a class that no other one there overrides, on to the one with the lowest `this`,
+// the first of several. That is the place of the first class of all that declared what it overrides, whichever the next steps lead to.
 const Record* origin_by_steps(TableContext& context, const Record& r, const Function& f) {
     const PlacedSubobjects own(context, r, 0, r);
-    std::vector<size_t> overridden, last;
+    std::vector<size_t> overridden;
     for (size_t n = 1; n < own.nodes.size(); ++n)
         if (context.same_in(own.record(n), f)) overridden.push_back(n);
-    for (size_t o : overridden)
-        if (std::none_of(overridden.begin(), overridden.end(), [&](size_t other) { return own.contains(other, o); })) last.push_back(o);
-    size_t best = 0;
-    for (size_t o : last) {
-        const Record* origin = origin_by_steps(context, own.record(o), f);
+    size_t next = 0;
+    int64_t lowest = 0;
+    for (size_t o : overridden) {
+        if (std::any_of(overridden.begin(), overridden.end(), [&](size_t other) { return own.contains(other, o); })) continue;
+        std::set<const Record*> origins;
+        find_origins(own.record(o), *context.same_in(own.record(o), f), origins);
         for (size_t n = 1; n < own.nodes.size(); ++n) {
-            if (&own.record(n) != origin || (n != o && !own.contains(o, n))) continue;
-            if (std::any_of(last.begin(), last.end(), [&](size_t before) { return before < o && own.contains(before, n); })) continue;
-            if (!best || own.offsets[n] < own.offsets[best]) best = n;
+            if (!origins.count(&own.record(n)) || (n != o && !own.contains(o, n)) || (next && own.offsets[n] >= lowest)) continue;
+            next = o;
+            lowest = own.offsets[n];
         }
     }
-    return best ? &own.record(best) : &r;
+    return next ? origin_by_steps(context, own.record(next), f) : &r;
 }
 
 class Table {

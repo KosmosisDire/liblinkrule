@@ -2425,7 +2425,7 @@ void Generator::every_vtordisp() {
                 derive({{second, second == shape}, {circle, false}}, constructor, {5}, result);
             }
     }
-    // The origin of v0() is in the base that comes first, not in the one whose origin does: that one is in a virtual base in front.
+    // Which overridden v0() cl goes on from is decided by all that it overrides, but the origin is another one of those.
     const Record *plain = derive({}, false, {0}), *in_front = derive({}, false, {0});
     for (bool constructor : {false, true}) {
         const Record* first = derive({{plain, false}, {in_front, true}}, constructor, {0});
@@ -2433,6 +2433,11 @@ void Generator::every_vtordisp() {
         for (const Record* both : {derive({{first, true}, {second, true}}, constructor, {0}), derive({{second, true}, {first, true}}, constructor, {0}),
                                    derive({{first, false}, {second, true}}, constructor, {0}), derive({{second, false}, {first, false}}, constructor, {0})})
             derive({{both, true}}, true, {1});
+    }
+    for (bool constructor : {false, true}) {
+        const Record* two = derive({{in_front, true}, {plain, false}}, constructor, {0});
+        const Record* passes = derive({{two, false}, {derive({}, false, {0}), true}}, constructor, {});
+        derive({{derive({{passes, true}}, constructor, {0}), true}}, true, {1});
     }
     // cl calls w() of the last one by the wrong slot: one of the table of `other`, where a function was added.
     const Record* added = derive({{derive({{one, true}, {other, false}}, true, {0, 5}), false}}, false, {2});

@@ -368,8 +368,9 @@ vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, and the 
 
 - It goes through the vbtable only if two classes are virtual bases: that of the function, by name, so of two copies it takes the virtual one;
   and the one that declared the function first. It looks for that one step by step (`origin_by_steps`): in each class it takes those
-  functions of the bases that no other one there overrides, and of these the one with the lowest `this`, but nothing that is inside a
-  base it has gone through before. Otherwise the distance is a constant.
+  functions of the bases that no other one there overrides, and goes on from the one with the lowest `this`, the first of several. That is
+  the lowest place of a class that declared something it overrides, even if the next steps lead to another. Otherwise the distance is
+  a constant.
 - It does without the vtordisp in a slot that the class adds for its own converted result, and in an entry that comes from a base without
   that vtordisp (`forgets_vtordisp`): the first base that has the table still has the virtual base's own function there, and a
   later one overrides it. Below that class the entry is as it should be, if a base has the vtordisp by then.
@@ -579,6 +580,19 @@ the program itself proves that cl is wrong each time, and one class that shows i
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
 type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions
 also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((aligned))`, which the model does not have.
+
+**A bug of GCC with virtual bases.** With `-O2`, GCC 13 to 16 (11 with `-O3`) stores two vtable pointers at once in a constructor, with an instruction for
+memory aligned to 16, because the virtual base it stores them in has that alignment as a class of its own. Inside another class it does not: there
+its own part, one pointer, may be at any multiple of 8. The object is where it should be and the program crashes. The vectorizer does it, which
+is part of `-O2` since GCC 12, so optimized programs are built with `-fno-tree-slp-vectorize` from 12 on. That changes no layout.
+
+```cpp
+struct L { long double l; }; struct N { virtual void n(); void* p; };
+struct V : virtual N, virtual L { virtual void f(); };  // aligned to 16
+struct S { virtual void s(); void *a, *b; };
+struct X : S, virtual V { X(); };                       // V at 24, N at 32
+X::X() {}                                               // g++-15 -O2: movaps %xmm0, 24(%rdi)
+```
 
 **A bug of Clang, not a rule.** In versions 11 to 18, Clang for MinGW never writes a bit-field whose unit reaches over a
 virtual base with data; from 19 on it writes where the library says. Only reading back that one bit-field is left out.

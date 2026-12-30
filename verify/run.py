@@ -1154,6 +1154,9 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             flags.append("-mno-sse")
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
+        if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:
+            # Or it stores the pointers of a virtual base with one instruction for aligned memory where the base is not.
+            flags.append("-fno-tree-slp-vectorize")
     if check == "casts" and std == 23 and tool.target == "x86_64-windows-gnu":
         flags.append("-Wl,--allow-multiple-definition")  # GCC 13.2's typeinfo has an operator== for C++23 that its library has, too
     if check in ("calls", "llvm"):
