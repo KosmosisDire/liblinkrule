@@ -1227,6 +1227,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             for key, count in json.loads(last).items():
                 row[key] = plus(count, row.get(key)) if key in COUNTS else count
             text = "\n".join(said)
+        elif check not in UNCOUNTED:
+            code, text = code or 1, f"{text.strip()}\nLOST: the program ended before it said how much it compared, with exit code {code}"
     if check not in UNCOUNTED and (lost := settle(row)):
         code, text = code or 1, "\n".join([text.strip(), *lost]).strip()
     if broken:
