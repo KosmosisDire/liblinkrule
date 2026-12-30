@@ -46,7 +46,7 @@ asks with `how_seen()`. The rows are checked, not trusted:
   to a question that is right fails the row.
 - The largest is in `tables` and `typeinfo`: tables that the generator lists by name as ones a compiler may leave out
   (`unused_tables`), if it did. They belong to classes that no object can be made of (abstract, or without a usable constructor or
-  destructor): 20 to 21 % of the planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 %.
+  destructor): 20 to 21 % of the planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 % (seed 1; other seeds reach 24, 13 and 8 %).
   Any other table that is missing fails the row.
 - `cases` counts questions and is what `--record` compares with other rows; it is not the number of comparisons.
 - A run says how many rows it planned before the first and how many have a result after the last; a difference fails, and `--record`
