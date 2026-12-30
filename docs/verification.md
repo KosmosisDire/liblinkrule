@@ -718,6 +718,76 @@ A question that a compiler is known to answer with broken code is not asked of t
 There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
 the program itself proves that cl is wrong each time, and classes that show it are always made.
 
+**Which function copies a class** (`Record::more_copy_ctors`, `more_assigns`). C++ chooses among all constructors or assignments that take
+the class, and all compilers choose the same one. What they make of it differs. `every_copy_function()` has every pair of them, and
+classes that hold or inherit such a class. In this example each class around another one is trivially copyable for some compilers only:
+
+```cpp
+struct P { int a; P() = default; P(const P&) = default; P& operator=(const volatile P&) = delete;
+           template <class T = int, class = T> P& operator=(const P&) { return *this; } }; // as Microsoft's std::pair
+struct F { P p; };                             // cl 0, Clang 0, GCC 1
+struct V { int a; V(const V&) = default; V& operator=(const volatile V&) = delete; };
+struct FV { V v; };                            // cl 1, Clang 0, GCC 1
+```
+
+- GCC asks whether the class or a part of it has a copy or a move that is written by hand. A template is neither, so it never counts,
+  until something copies the class: from then on GCC 11 calls a class whose part is copied by a template not trivially copyable. That is
+  declined (`template_copies_seen_late`).
+- Clang asks whether what is chosen for each part needs code, also if it is deleted, and takes "there is none" for yes: `V` cannot be moved
+  from a temporary. A deleted copy by value, or a deleted move from `const T&&`, needs code for it, any other deleted one does not
+  (`unusual_copies_need_code`).
+- cl asks the same as Clang, but leaves out what is deleted.
+- Before C++20 cl also lets `T&` take a temporary, unless `/permissive-` or `/Zc:referenceBinding` is given. The library answers as with
+  the second, which the check uses. Without it a class with `T(T&)` or `operator=(T&)` may be movable though the library says no. Of more than 600 tried, only those
+  with `T&` and a deleted `const volatile T&` also change whether a class around them is trivially copyable. Sizes and calls do not depend on it.
+
+**How cl passes a class with several copy constructors** (`last_copy_decides_calls`; 19.43 and 19.50 agree). For the class itself the one
+declared last decides, and a deleted or hand-written one means by address. For a part of it cl takes the one that is nearest to `const T&`,
+wherever it stands: `const T&`, `const volatile T&`, `T&`, `volatile T&`. A part that is `const` and has none of the first two means by address. Seen in
+every order of one, two or three of them.
+
+```cpp
+struct A { A(const A&) = default; A(A&) {} int x; };  // by address
+struct B { B(B&) {} B(const B&) = default; int x; };  // by value
+struct HA { A a; };                                   // by value
+```
+
+So `Record` has to say the order: `more_copy_ctors` as declared, and `CopyFunction::before_usual` for those before `const T&`.
+
+**Copies that a class around cannot reach** (`Record::copy_ctor_access` and its siblings, `CopyFunction::access`, `Record::friends`). For
+the class around it a private function is as good as a deleted one, in all three compilers; a protected one is reached from a class below
+it, and all are from a friend. The class itself is not changed by it. `every_unreachable()` makes them.
+
+**`T& operator=(T)`** needs a constructor of `T` to make its argument. `T` itself can only be assigned if there is one that everybody can
+use, and for Clang and GCC a destructor as well (`assigned_values_are_destroyed`). A class around `T` does not ask that: for all of them it can
+be assigned as soon as that function is the one chosen, although doing it is an error. cl does not consider the function at all where no
+constructor takes the object, which only happens with nothing but `T(T&)` or `T(volatile T&)` (`assigned_values_ask_ctors`).
+`every_assigned_value()` makes them.
+
+```cpp
+struct A { A(const A&) = delete; A& operator=(A); };  // cannot be assigned
+struct HA { A a; };                                   // can, says every compiler
+struct R { R(R&); R& operator=(R); };
+struct HR { R r; };                                   // Clang and GCC: can be assigned; cl: cannot
+```
+
+**Anonymous unions with a member whose move is written by hand** (`anonymous_members_are_own`). The union cannot move, so C++ copies it. Around a
+named union that is all. In an anonymous one Clang and GCC look at the member itself, so the class around has no move either and is
+copied. Clang does so at some depths of anonymous members in others and not at others; that is declined
+(`nested_anonymous_unknown`). GCC 11 does it at every depth.
+
+```cpp
+struct M { M(const M&) = default; M(M&&); int f; };
+struct S { char a; union { char b; M m; }; };   // trivially movable: Clang 1, GCC 1; trivially copyable: both 0
+union U { char b; M m; };
+struct N { char a; U u; };                      // trivially movable: Clang 1, GCC 0; trivially copyable: Clang 1, GCC 0
+```
+
+**Which constructors end plain data** (`Record::other_ctors`, `has_explicit_ctor`). That decides whether cl returns a class in rax and whether GCC reuses
+its tail padding. A deleted constructor beside the default, copy and move ones does not count for any of them, `S(int*) = delete`, except as a template
+for Clang on Windows (`deleted_templates_are_ctors`) and where GCC counts defaulted ones too (C++20 before GCC 16). But one that is
+`explicit` always counts for GCC and cl, even `explicit S() = default` (`explicit_ctors_end_pod`), and never for Clang.
+
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
 type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions

@@ -70,7 +70,8 @@ ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arra
 MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
 MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
             "lost_slot",  # only where cl calls a wrong slot itself
-            "own_empty_arrays_declined"]  # those of which only the address is passed
+            "own_empty_arrays_declined",  # those of which only the address is passed
+            "part_copies_unsaid"]
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -85,7 +86,7 @@ CHECKS = {
         "win64_float_pairs_by_address", "unnamed_bitfields_are_integers", "homogeneous_counts_unnamed",
         "homogeneous_counts_empty_bases", "homogeneous_counts_empty_fields", "homogeneous_lone_vectors",
         "max_register_class", "max_register_class_doubled",
-        "pod_asks_access_of_unnamed_bitfields", "zero_bitfields_fill_unions", "win64_lone_floats_in_xmm",
+        "pod_asks_access_of_unnamed_bitfields", "deleted_templates_are_ctors", "explicit_ctors_end_pod", "zero_bitfields_fill_unions", "win64_lone_floats_in_xmm",
         "float_pairs_in_classes_are_memory", "win64_int_vectors_widened", "float128_is_memory", "va_arg_skips_empty",
         "half_empty_floats_uncounted", "va_arg_misreads_half_empty", "win64_int128_by_address", "vectors_are_classes",
         "results_need_trivial_copy", "nullptr_is_memory", "nullptr_stays_unnamed", "vector_bases_in_registers",
@@ -99,6 +100,7 @@ CHECKS = {
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
+        "part_copies_unsaid": "", **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
         "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
@@ -239,7 +241,7 @@ DECLINED = {
     "casts": [("", "", 0.005)],
     # With Microsoft's compiler all of it has [[msvc::no_unique_address]] fields, before 19.43 every such class,
     # or in C++20 from 19.50 on an int : 0 in an empty class.
-    "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", "", 0.0005)],
+    "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", GCC, 0.002), ("", "", 0.0005)],
     # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
     # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
     # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
@@ -1206,6 +1208,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         if tool.target.startswith("x86_64"):
             # Its own constructors use aligned SSE stores even on a base that `packed` put at an address that is not aligned.
             flags.append("-mno-sse")
+    if check == "records" and tool.compiler == "msvc" and std < 20:
+        flags.append("/Zc:referenceBinding")  # as from C++20 on: `T&` takes no temporary, see docs/verification.md
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
         if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:

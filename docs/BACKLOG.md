@@ -9,8 +9,9 @@
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
 - Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
   `/permissive-`, which new Visual Studio projects set;
-  `trivially_copyable` is wrong for a class that holds one with several assignments, such as
-  Microsoft's `std::pair`; the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
+  the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
+- Class traits, wrong: a class with a `volatile` field of class type (`struct V { volatile E e; }`) cannot be copied or moved with any compiler
+  unless `E` has copies from `volatile`; the library says it can, and cl passes `V` by address
 
 ## Next
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
@@ -98,11 +99,14 @@ what counts (`linkrule-gen evidence`):
   classes with a bit-field wider than its type or with an `alignas` field after a bit-field
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
+- Class traits, declined with Clang: anonymous unions and structs in others that hold a class with a move written by hand (docs/verification.md)
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
 - Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
-- Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
+- Compiler flags that change the interface (/permissive- before C++20 and /permissive from then on: the rules for
+  unnamed bit-fields follow it and not the standard, also in sizes; and `T&` takes a temporary without it,
+  -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions
 - Exceptions as returned results
 - C API

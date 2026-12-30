@@ -118,7 +118,7 @@ public:
         const Record& r = *t.type->record;
         const Result<RecordTraits> traits = record_traits(real_, r);
         if (!traits || traits->abstract || traits->dtor.state != Member::Usable) return false;
-        return (can_be_copied(r) || (r.has_other_ctors && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r);
+        return (can_be_copied(r) || (r.has_other_ctors && r.other_ctors == OtherCtors::Written && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r);
     }
     // Before C++17 a call's result is moved into its variable, at least on paper.
     bool returnable(QualType t) const {
@@ -262,6 +262,8 @@ private:
     }
     // Without a copy or a move C++17 still passes and returns a value made on the spot: by the class's other constructor.
     bool has_own_copy(const Record& r) const {
+        for (const CopyFunction& f : r.more_copy_ctors)
+            if (f.written == Special::UserProvided) return true;
         return r.copy_ctor == Special::UserProvided || r.move_ctor == Special::UserProvided || !can_be_copied(r);
     }
 
@@ -273,6 +275,7 @@ private:
         Record plain = r;
         plain.default_ctor = plain.copy_ctor = plain.move_ctor = Special::Implicit;
         plain.has_other_ctors = false;
+        plain.more_copy_ctors.clear();
         const Result<RecordTraits> t = record_traits(real_, plain);
         return t && t->default_ctor.state == Member::Usable;
     }
@@ -319,7 +322,11 @@ private:
         const std::string body = " { memcpy(static_cast<void*>(this), &from, sizeof *this); }\n";
         if (r.copy_ctor == Special::UserProvided) s += "inline " + n + "::" + n + "(const " + n + "& from)" + body;
         if (r.move_ctor == Special::UserProvided) s += "inline " + n + "::" + n + "(" + n + "&& from)" + body;
-        if (r.has_other_ctors && !can_be_copied(r))
+        for (const CopyFunction& f : r.more_copy_ctors)
+            if (f.written == Special::UserProvided)
+                s += (f.is_template ? "template <class T, class> inline " : "inline ") + n + "::" + n + "(" + spell_taken(f.takes, n) +
+                     " from) { memcpy(static_cast<void*>(this), const_cast<" + n + "*>(&from), sizeof *this); }\n";
+        if (r.has_other_ctors && r.other_ctors == OtherCtors::Written && !can_be_copied(r))
             s += "inline " + n + "::" + n + "(LrOther* from) { memcpy(static_cast<void*>(this), from, sizeof *this); }\n";
         return s;
     }
@@ -581,6 +588,7 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     g.every_aligned();
     g.every_trivial_abi();
     g.every_overlapping_type(true);
+    g.every_copy_function(false);
     take(0, 9);
     g.every_special_member();
     take(request.count / 2, 0);

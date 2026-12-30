@@ -637,8 +637,8 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
         if (!calls) return calls.error();
         const bool microsoft = f.cxx_abi == CxxAbi::Microsoft;
         const bool destroyed = !traits->dtor.trivial;
-        const bool copied = (traits->copy_ctor.state == RecordTraits::Member::Usable && !traits->copy_ctor.trivial) ||
-                            (traits->move_ctor.state == RecordTraits::Member::Usable && !traits->move_ctor.trivial);
+        const CopyFunctions& ctors = records.copies(*t->record).ctors;
+        const bool copied = ctors.may_run_code();
         if (use == Use::Variadic && (!calls->by_value || copied || destroyed))
             return unsupported("passing a class with its own copy or destructor for `...`");
         // Microsoft's callee always destroys its parameters. Itanium's caller does, unless trivial_abi lets it travel by value.
@@ -649,7 +649,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
                                                   : calls->by_value;
         if (!by_bytes) {
             // Of a homogeneous class only the copy counts, not the destructor. Seen in MSVC 19.43, 19.44, 19.50 and Clang 20.
-            if (rules.vectorcall && !result && traits->copy_ctor.state == RecordTraits::Member::Usable && calls->copy &&
+            if (rules.vectorcall && !result && ctors.can_copy && calls->copy &&
                 add_vectorcall_class(records, *t, leaves, s))
                 return s;
             if (rules.vectorcall && !result && !f.vectorcall_heeds_copies && add_vectorcall_class(records, *t, leaves, s))

@@ -47,7 +47,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(pod_allows_user_move_assign), FLAG(pod_allows_field_initializers), FLAG(pod_allows_overlapping_fields),
         FLAG(copyable_ignores_deleted), FLAG(calls_ignore_moves), FLAG(const_members_move_by_code), FLAG(deleted_copies_by_address),
         FLAG(unwritten_copies_count_as_usable), FLAG(one_initializer_fills_union), FLAG(unnamed_bitfields_need_initializer),
-        FLAG(unusable_copies_count), FLAG(zero_bitfields_are_fields),
+        FLAG(unusable_copies_count), FLAG(template_copies_seen_late), FLAG(unusual_copies_need_code), FLAG(anonymous_members_are_own), FLAG(last_copy_decides_calls), FLAG(assigned_values_ask_ctors), FLAG(assigned_values_are_destroyed), FLAG(deleted_templates_are_ctors), FLAG(explicit_ctors_end_pod), FLAG(zero_bitfields_are_fields),
         FLAG(unnamed_bitfields_are_nothing), FLAG(unnamed_bitfields_leave_empty), FLAG(overlapping_fields_end_at_bits),
         FLAG(repeated_bases_are_standard), FLAG(bitfields_align_empty_bases), FLAG(nearly_empty_by_parts),
         FLAG(empty_base_stays_inside), FLAG(declared_empty_bases_hide_edges), FLAG(declared_empty_bases_start_at_zero), FLAG(declared_empty_bases_move_vbptr), FLAG(own_unnamed_bitfields_are_fields),
@@ -211,7 +211,7 @@ int main(int argc, char** argv) {
     static const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size",
                                                    "hidden_as_this", "returned_this_left_out", "last_result_piece", "later_result_pieces", "eight_byte_integers",
                                                    "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot",
-                                                   "own_empty_arrays_declined"};
+                                                   "own_empty_arrays_declined", "part_copies_unsaid"};
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");

@@ -1,5 +1,6 @@
 // Size, alignment, the place of every field and base, and the traits of generated classes.
 #include <algorithm>
+#include <functional>
 #include <set>
 
 #include "src/records.hpp" // record_of
@@ -32,6 +33,24 @@ uint64_t trait_bits(const RecordTraits& t) {
     uint64_t mask = 0;
     for (size_t i = 0; i < sizeof bits; ++i) mask |= static_cast<uint64_t>(bits[i]) << i;
     return mask;
+}
+
+// Of a class whose special members are not all public: what is left of them for a check, which stands outside. Such classes are made
+// without the functions that only CopyFunction can say.
+RecordTraits seen_from_outside(const Record& r, RecordTraits t) {
+    typedef RecordTraits::Member Member;
+    const auto hide = [](Member& m, Access access) {
+        if (access != Access::Public && m.state == Member::Usable) m.state = Member::Deleted;
+    };
+    if (t.move_ctor.state == Member::Absent) t.move_ctor = t.copy_ctor, hide(t.move_ctor, r.copy_ctor_access);
+    else hide(t.move_ctor, r.move_ctor_access);
+    if (t.move_assign.state == Member::Absent) t.move_assign = t.copy_assign, hide(t.move_assign, r.copy_assign_access);
+    else hide(t.move_assign, r.move_assign_access);
+    hide(t.default_ctor, r.default_ctor_access);
+    hide(t.copy_ctor, r.copy_ctor_access);
+    hide(t.copy_assign, r.copy_assign_access);
+    hide(t.dtor, r.dtor_access);
+    return t;
 }
 
 // How many base subobjects of one type a class has: a cast to a type that is there twice is ambiguous.
@@ -111,7 +130,7 @@ void define_all(const Record& r, std::set<const Record*>& done, std::string& out
 std::string built_below(const Abi& abi, const Record& r, const RecordTraits& traits) {
     if (!traits.abstract || r.is_final || r.bases.empty() || !r.bases[0].is_virtual) return "";
     const Record& shared = *r.bases[0].record;
-    if (!shared.has_other_ctors || shared.default_ctor != Special::Deleted || !shared.bases.empty()) return "";
+    if (!shared.has_other_ctors || shared.other_ctors != OtherCtors::Written || shared.default_ctor != Special::Deleted || !shared.bases.empty()) return "";
     for (const Base& b : r.bases)
         if (b.access != Access::Public || (&b != &r.bases[0] && (b.is_virtual || !b.record->bases.empty()))) return "";
     for (const Record* part : {&r, &shared}) {
@@ -368,6 +387,10 @@ Program check_records(const Request& request) {
     Generator generator(context, request.real, request.seed);
     generator.every_small_record();
     generator.every_special_member();
+    generator.every_copy_function(true);
+    generator.every_anonymous();
+    generator.every_unreachable();
+    generator.every_assigned_value();
     generator.every_small_bitfield();
     generator.every_small_packing();
     generator.every_small_hierarchy();
@@ -451,6 +474,16 @@ Program check_records(const Request& request) {
     FunctionType method;
     method.result = context.scalar(TypeKind::Void);
     for (const Record* r : generator.records()) {
+        if (request.mistake == "part_copies_unsaid") { // its parts are defined by now, so only the answer about this one changes
+            std::set<const Record*> parts;
+            for (const Base& b : r->bases) parts.insert(b.record);
+            for (const Field& f : r->fields) parts.insert(record_of(f.type));
+            parts.erase(nullptr);
+            for (const Record* part : parts) {
+                const_cast<Record*>(part)->more_copy_ctors.clear();
+                const_cast<Record*>(part)->more_assigns.clear();
+            }
+        }
         const Result<RecordLayout> layout = record_layout(abi, *r);
         const Result<RecordTraits> traits = record_traits(abi, *r);
         definitions += define(*r);
@@ -474,8 +507,19 @@ Program check_records(const Request& request) {
         };
         equal("sizeof " + n, layout->size, "sizeof(" + n + ")");
         equal("alignof " + n, layout->align, "LR_ALIGNOF(" + n + ")");
+        // What is in an anonymous member is reached like a field of the class around it.
+        std::function<void(const Record&, uint64_t)> inside = [&](const Record& part, uint64_t at) {
+            const Result<RecordLayout> own = record_layout(abi, part);
+            for (size_t i = 0; own && i < part.fields.size(); ++i) {
+                const Field& f = part.fields[i];
+                const uint64_t offset = at + own->field_bit_offsets[i] / 8;
+                if (f.name.empty() && !f.is_bitfield) inside(*record_of(f.type), offset);
+                else if (!f.is_bitfield) equal("offset of " + n + "::" + f.name, offset, "__builtin_offsetof(" + n + ", " + f.name + ")");
+            }
+        };
         for (size_t i = 0; i < r->fields.size(); ++i) {
             const Field& f = r->fields[i];
+            if (f.name.empty() && !f.is_bitfield) inside(*record_of(f.type), layout->field_bit_offsets[i] / 8);
             if (f.name.empty()) continue; // an unnamed bit-field cannot be looked at; what follows it shows its size
             if (f.is_bitfield) {
                 const uint64_t unit = layout_of(request.real, f.type)->size;
@@ -537,7 +581,7 @@ Program check_records(const Request& request) {
         ++(broken ? program.miscompiled : program.cases);
         if (!broken) ++program.planned;
         if (!broken)
-            body += "    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(*traits)) + ", lr_traits<" + n + ">());\n";
+            body += "    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(seen_from_outside(*r, *traits))) + ", lr_traits<" + n + ">());\n";
         // On Windows x64 a class of another size than a register's is passed by address for that reason alone. Microsoft's
         // callee also destroys the object, which needs a vtable in a dynamic class.
         const Result<RecordLayout> real = record_layout(request.real, *r);
@@ -549,7 +593,7 @@ Program check_records(const Request& request) {
             request.real.target.os == OS::Windows ? size == 1 || size == 2 || size == 4 || size == 8 : size <= most;
         // Clang passes one with `T x[]` inside by address or in memory, however trivial it is.
         const bool can_travel = !real_traits->abstract && !(microsoft && real_traits->dynamic) && !holds_empty_array(*r, true) &&
-                                real_traits->dtor.state == RecordTraits::Member::Usable;
+                                real_traits->dtor.state == RecordTraits::Member::Usable && r->dtor_access == Access::Public;
         if (real && r->fields.size() <= 2 && telling && can_travel) {
             ++program.cases, ++program.planned;
             body += "    LR_BY_ADDRESS(\"" + n + " by address\", " + std::to_string(!traits->trivial_for_calls) + ", " +

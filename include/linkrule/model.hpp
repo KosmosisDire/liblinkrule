@@ -194,6 +194,24 @@ enum class Special {
     Deleted,      // = delete
 };
 
+// A constructor or assignment that takes an object of its own class T.
+struct CopyFunction {
+    enum Takes { ConstRef, Ref, VolatileRef, ConstVolatileRef, Value, MovedRef, ConstMovedRef }; // MovedRef is T&&
+    Takes takes = ConstRef;
+    Special written = Special::UserProvided;
+    bool is_template = false; // a template gives it, so C++ does not call it a copy or a move, and still it may be chosen
+    // Of a constructor: declared in front of `T(const T&)`. For cl the last copy constructor says how the class is passed.
+    bool before_usual = false;
+    Access access = Access::Public;
+};
+
+// What the constructors behind Record::has_other_ctors are.
+enum class OtherCtors {
+    Written,          // at least one can be used
+    Deleted,          // all of them are `= delete`, which some compilers take for having none
+    DeletedTemplates, // the same, and one is a template
+};
+
 enum class MemberPointersNeeded {
     AfterClass,  // or never
     InsideClass, // between the braces, as by sizeof or a static array of them
@@ -222,7 +240,28 @@ struct Record {
     Special copy_assign = Special::Implicit;
     Special move_assign = Special::Implicit;
     Special dtor = Special::Implicit;
-    bool has_other_ctors = false;
+    // Who may use them. A front end fills these and `friends` only if one of the six, or a CopyFunction, is not public; for every
+    // other class the defaults are right. A class that holds or derives from this one takes a function that it cannot reach for a
+    // deleted one. Derived classes reach a protected one, and friends all.
+    Access default_ctor_access = Access::Public;
+    Access copy_ctor_access = Access::Public;
+    Access move_ctor_access = Access::Public;
+    Access copy_assign_access = Access::Public;
+    Access move_assign_access = Access::Public;
+    Access dtor_access = Access::Public;
+    std::vector<const Record*> friends; // classes only
+    bool has_other_ctors = false; // templates, too
+    OtherCtors other_ctors = OtherCtors::Written; // only with has_other_ctors
+    // Any constructor at all is `explicit`, also a default, copy or move one, and also one that is defaulted or deleted.
+    bool has_explicit_ctor = false;
+    // All that copy_ctor to move_assign cannot say. Those four are about `const T&` and `T&&`; here are the functions that take a
+    // T in another way, such as `operator=(const volatile T&) = delete`, and those that templates give. A class that holds this
+    // one is copied by whichever C++ chooses among all of them. `template <class U> T& operator=(U&&)` gives three: for Ref,
+    // MovedRef and ConstMovedRef; leave out one that its constraints forbid. They change no other rule: a function here
+    // that is no template still keeps the compiler from writing a copy or a move of its own.
+    // For cl before C++20 the answers are those with /Zc:referenceBinding, or `T&` would take a temporary, too.
+    std::vector<CopyFunction> more_copy_ctors;
+    std::vector<CopyFunction> more_assigns;
 
     bool is_final = false;
     bool packed = false;    // __attribute__((packed))

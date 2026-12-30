@@ -47,6 +47,15 @@ public:
     void every_small_record();
     // Every state of one special member and of each pair of them, and what each does to a class that contains it.
     void every_special_member();
+    // Every way to take an object of the class itself, as a constructor or an assignment, written, defaulted, deleted or from a
+    // template, and with `pairs` every two of them; and classes that hold such a one, derive from it, and hold one that holds it.
+    void every_copy_function(bool pairs);
+    // Anonymous unions and structs, in each other, too, around numbers, bit-fields and classes with every kind of copy.
+    void every_anonymous();
+    // Special members that are private or protected, with and without friends, and classes that hold or derive from those.
+    void every_unreachable();
+    // `T& operator=(T)` alone and beside others, with every kind of constructor that has to make the argument, and classes around it.
+    void every_assigned_value();
     // One to five floating-point, complex or vector members of one type, alone, nested, in arrays and unions, and with one
     // that differs.
     void every_homogeneous();
@@ -162,6 +171,7 @@ private:
     void finish(linkrule::Record* r, bool answered); // the same for a class of expected()
     void forbid(const linkrule::Record& r);
     bool decline(const linkrule::Error& error);
+    std::vector<linkrule::Record*> every_other_ctor(linkrule::Tag tag);
     void every_row_of_empties(const linkrule::Record* empty, const linkrule::Record* above, const linkrule::Record* holder);
     linkrule::QualType random_type(unsigned depth);
     bool may_be_unsized(linkrule::QualType element) const;

@@ -280,6 +280,11 @@ std::string method_text(const Function& f, const BodyOf& body) {
     return s + (text.empty() ? ";" : " " + text) + "\n";
 }
 
+// `function` is all that comes before the parameter.
+std::string copy_text(const CopyFunction& f, const std::string& function, const std::string& type) {
+    return special_text(f.written, (f.is_template ? "template <class T = int, class = T> " : "") + function + "(" + spell_taken(f.takes, type) + ")", ";");
+}
+
 std::string field_text(const Field& f) {
     std::string s = "    ";
     if (f.no_unique_address) s += "LR_NO_UNIQUE_ADDRESS ";
@@ -289,12 +294,24 @@ std::string field_text(const Field& f) {
     std::string counts;
     for (; element.type->kind == TypeKind::Array; element = QualType(element.type->element.type, element.type->element.quals | element.quals))
         counts += "[" + (element.type->unsized ? "" : std::to_string(element.type->count)) + "]";
+    if (f.name.empty() && element.type->kind == TypeKind::Record) { // an anonymous member: written here, without its name
+        const Record& r = *element.type->record;
+        s += r.tag == Tag::Union ? "union {\n" : "struct {\n";
+        for (const Field& inner : r.fields) s += "    " + field_text(inner);
+        return s + "    };\n";
+    }
     s += spell(element) + " " + f.name + counts;
     if (f.is_bitfield) s += " : " + std::to_string(f.bit_width);
     if (f.has_initializer) s += "{}";
     return s + ";\n";
 }
 } // namespace
+
+std::string spell_taken(CopyFunction::Takes takes, const std::string& type) {
+    static const char* const before[] = {"const ", "", "volatile ", "const volatile ", "", "", "const "};
+    static const char* const after[] = {"&", "&", "&", "&", "", "&&", "&&"};
+    return before[takes] + type + after[takes];
+}
 
 std::string define(const Enum& e) {
     return std::string(e.scoped ? "enum class " : "enum ") + attributes(e.abi_tags) + e.name + " : " + spell(e.underlying) + " {};\n";
@@ -324,12 +341,24 @@ std::string define(const Record& r, const BodyOf& body) {
     if (in_class) s += "#if defined(_MSC_VER) && !defined(__clang__)\n" + sized + "#endif\n";
 
     const std::string& n = r.name;
-    s += special_text(r.default_ctor, n + "()", " {}");
-    s += special_text(r.copy_ctor, n + "(const " + n + "&)", ";");
-    s += special_text(r.move_ctor, n + "(" + n + "&&)", ";");
-    s += special_text(r.copy_assign, n + "& operator=(const " + n + "&)", ";");
-    s += special_text(r.move_assign, n + "& operator=(" + n + "&&)", ";");
-    if (r.has_other_ctors) s += "    explicit " + n + "(struct LrOther*);\n";
+    const auto with_access = [](Access access, const std::string& text) {
+        return access == Access::Public || text.empty() ? text : std::string(access_text(access)) + ":\n" + text + "public:\n";
+    };
+    for (const Record* f : r.friends) s += std::string("    friend ") + (f->tag == Tag::Union ? "union " : f->tag == Tag::Class ? "class " : "struct ") + f->name + ";\n";
+    // Where there is no other constructor, the default one is it. An explicit copy could not be passed by value.
+    s += with_access(r.default_ctor_access, special_text(r.default_ctor, (r.has_explicit_ctor && !r.has_other_ctors ? "explicit " : "") + n + "()", " {}"));
+    for (const CopyFunction& f : r.more_copy_ctors)
+        if (f.before_usual) s += with_access(f.access, copy_text(f, n, n));
+    s += with_access(r.copy_ctor_access, special_text(r.copy_ctor, n + "(const " + n + "&)", ";"));
+    s += with_access(r.move_ctor_access, special_text(r.move_ctor, n + "(" + n + "&&)", ";"));
+    s += with_access(r.copy_assign_access, special_text(r.copy_assign, n + "& operator=(const " + n + "&)", ";"));
+    s += with_access(r.move_assign_access, special_text(r.move_assign, n + "& operator=(" + n + "&&)", ";"));
+    for (const CopyFunction& f : r.more_copy_ctors)
+        if (!f.before_usual) s += with_access(f.access, copy_text(f, n, n));
+    for (const CopyFunction& f : r.more_assigns) s += with_access(f.access, copy_text(f, n + "& operator=", n));
+    const std::string other = (r.has_explicit_ctor ? "explicit " : "") + n;
+    if (r.has_other_ctors && r.other_ctors == OtherCtors::DeletedTemplates) s += "    template <class T> " + other + "(T*) = delete;\n";
+    else if (r.has_other_ctors) s += "    " + other + "(struct LrOther*)" + (r.other_ctors == OtherCtors::Deleted ? " = delete;\n" : ";\n");
     bool dtor_listed = false;
     for (const Function* m : r.methods) {
         if (m->kind == FunctionKind::Destructor) {
@@ -343,7 +372,7 @@ std::string define(const Record& r, const BodyOf& body) {
     if (!dtor_listed) {
         Function dtor;
         dtor.kind = FunctionKind::Destructor;
-        s += special_text(r.dtor, "~" + n + "()", " " + body_text(dtor, body, "{}"));
+        s += with_access(r.dtor_access, special_text(r.dtor, "~" + n + "()", " " + body_text(dtor, body, "{}")));
     }
     for (const Field& f : r.fields) // behind the virtual functions, or Clang refuses some
         if (const Record* inner = f.type.type->kind == TypeKind::Record ? f.type.type->record : nullptr)
