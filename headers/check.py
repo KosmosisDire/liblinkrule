@@ -80,7 +80,8 @@ C_LIBRARY = ["assert.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h"
              "stdarg.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "string.h", "time.h", "wchar.h", "wctype.h"]
 
 # reasons: in place of DECLINED, exactly these. refused: the reader has to refuse everything, and say this. small: for the self-test alone.
-Row = collections.namedtuple("Row", "name target compiler version std headers code paths reasons refused small", defaults=(None, None, False))
+# real: the compiler itself is asked too.
+Row = collections.namedtuple("Row", "name target compiler version std headers code paths reasons refused small real", defaults=(None, None, False, True))
 
 
 def linux_headers():
@@ -180,8 +181,9 @@ def rows(clang):
                 continue
             target, compiler, version, paths = places[place]
             small = odd in SMALL
-            found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", target, compiler, version, odd.std, [], odd.code,
-                             [*paths, *(a for f in odd.flags for a in ("--flag", f))], odd.reasons.get(wanted, ()), odd.refused, small))
+            found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, version, odd.std, [], odd.code,
+                             [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(wanted, ()), odd.refused, small,
+                             not (odd.target or odd.more)))
 
     for name, where in places.items():
         for std, headers, code in ((14, STL, USES), (17, STL17, USES17), (20, STL20, USES17)):
@@ -356,7 +358,7 @@ def ask_compiler(row, sample, stem):
 
 def read(tool, row, mistake=None):
     stem = re.sub(r"[^a-zA-Z0-9.=+]+", "-", f"{row.name} {mistake or ''}").strip("-")
-    sample = None if row.compiler == "clang" or row.refused else OUT / f"{stem}.json"
+    sample = None if row.compiler == "clang" or row.refused or not row.real else OUT / f"{stem}.json"
     command = [str(tool), "--target", row.target, "--compiler", row.compiler, "--version", row.version, *row.paths, "--code", row.code]
     command += ["--c"] if row.std == "c" else ["--std", str(row.std)]
     command += [a for h in row.headers for a in ("--header", h)] + (["--mistake", mistake] if mistake else [])
@@ -402,6 +404,44 @@ def wrong_with(row, answer, said):
             problems.append("the real compiler was asked nothing")
     if not row.reasons and not any(answer[k]["compared"] for k in KINDS):
         problems.append("nothing was compared")
+    return problems
+
+
+# What the libraries of Clang 18 and 20 ask the environment for (the names were searched for in them), and what Microsoft's tools set.
+SURROUNDINGS = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "NCC_C_INCLUDE_PATH", "NCC_CPLUS_INCLUDE_PATH",
+                "XCC_C_INCLUDE_PATH", "XCC_CPLUS_INCLUDE_PATH", "INCLUDE", "EXTERNAL_INCLUDE", "LIBRARY_PATH", "COMPILER_PATH", "SDKROOT", "VCToolsInstallDir", "VCINSTALLDIR",
+                "WindowsSdkDir", "UniversalCRTSdkPath", "SCE_ORBIS_SDK_DIR", "SCE_PROSPERO_SDK_DIR", "ROCM_PATH", "HIP_PATH", "CLANG_MODULE_CACHE_PATH", "CLANG_CONFIG_FILE_USER_DIR"]
+VERSIONS = {name: "14.0" for name in ("MACOSX_DEPLOYMENT_TARGET", "IPHONEOS_DEPLOYMENT_TARGET", "TVOS_DEPLOYMENT_TARGET", "WATCHOS_DEPLOYMENT_TARGET", "DRIVERKIT_DEPLOYMENT_TARGET")}
+
+
+def by_surroundings(tool):
+    """Whether something of the environment or of the current folder gets in: what is wrong."""
+    there = OUT / "surroundings"
+    for folder in (there, there / "include", there / "usr" / "include"):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "lr_around.h").write_text("extern int around;\n")
+    code = """#if __has_include(<lr_around.h>) || __has_include("lr_around.h") || __has_include_next(<lr_around.h>)
+extern int found;
+#endif
+#if defined(__ENVIRONMENT_OS_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_OS_VERSION_MIN_REQUIRED__ >= 160000
+extern int version;
+#endif
+extern char date[__DATE__[7] == '1' ? 2 : 1];
+extern int here;
+"""
+    env = {**os.environ, **{name: str(there) for name in SURROUNDINGS}, **VERSIONS, "SOURCE_DATE_EPOCH": "1"}
+    problems = []
+    for target, compiler, version in (("x86_64-linux-gnu", "gcc", "11.0"), ("x86_64-windows-msvc", "msvc", "19.43"), ("aarch64-macos", "clang", "18.0"), ("aarch64-ios", "clang", "18.0")):
+        for words in ((), ("--c",)):
+            command = [str(tool), "--target", target, "--compiler", compiler, "--version", version, *words, "--code", code]
+            done = subprocess.run(command, cwd=there, env=env, capture_output=True, text=True)
+            read = json.loads(done.stdout)["read"] if done.returncode == 0 else done.stderr[:300]
+            if read != {"variables": 2}:
+                problems.append(f"{target} {' '.join(words)}: of `date` and `here` alone it says {read}")
+            for name in ('"lr_around.h"', "lr_around.h"):
+                done = subprocess.run([*command, "--header", name], cwd=there, env=env, capture_output=True, text=True)
+                if "file not found" not in done.stdout + done.stderr:
+                    problems.append(f"{target} {' '.join(words)}: #include {name} is found")
     return problems
 
 
@@ -557,11 +597,19 @@ def main():
     wanted = [row for row in found if row.small == options.self_test and options.only in row.name and not (options.skip and options.skip in row.name)]
     dlls = [v for v in sorted({row.version for row in found if row.compiler == "msvc"})
             if options.only in f"dll {v}" and not (options.skip and options.skip in f"dll {v}")]
-    if not wanted and (options.self_test or not dlls):
+    dlls_and_more = len(dlls)
+    if not wanted and (options.self_test or not (dlls or options.only in "surroundings")):
         sys.exit("nothing to read here has such a name")
     if options.self_test:
         sys.exit(1 if self_test(tool, wanted) else 0)
     dll_failed = 0
+    if options.only in "surroundings" and not (options.skip and options.skip in "surroundings"):
+        problems = by_surroundings(tool)
+        dll_failed += bool(problems)
+        dlls_and_more += 1
+        print(f"{'FAILED' if problems else 'passed'} surroundings: nothing of the environment or the current folder is read")
+        for p in problems:
+            print(f"       ! {p}")
     for version in dlls:
         problems, names = link_with_a_dll(tool, version)
         dll_failed += bool(problems)
@@ -627,7 +675,7 @@ def main():
     for name in missing:
         print(f"not here: {name}")
     failed += dll_failed
-    print(f"{len(wanted) + len(dlls) - failed} of {len(wanted) + len(dlls)} rows passed")
+    print(f"{len(wanted) + dlls_and_more - failed} of {len(wanted) + dlls_and_more} rows passed")
     sys.exit(1 if failed else 0)
 
 

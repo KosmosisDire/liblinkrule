@@ -45,8 +45,6 @@ Access access_of(clang::AccessSpecifier a) {
 // The definition decides, wherever it is: `class X; struct X {};` is a struct.
 Tag tag_of(const clang::TagDecl& any) {
     const clang::TagDecl* d = any.getDefinition();
-    const auto* made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&any);
-    if (!d && made) d = made->getSpecializedTemplate()->getTemplatedDecl()->getDefinition();
     if (!d) d = &any;
     return d->isUnion() ? Tag::Union : d->isClass() ? Tag::Class : Tag::Struct;
 }
@@ -277,12 +275,14 @@ private:
         return QualType(context_.record(r), quals);
     }
 
-    Result<CallConv> convention(clang::CallingConv c, bool member) const {
+    Result<CallConv> convention(const clang::FunctionProtoType& f, bool member) const {
+        const clang::CallingConv c = f.getCallConv();
+        if (c == ast_.getDefaultCallingConvention(f.isVariadic(), member)) return CallConv::Default;
         switch (c) {
-        case clang::CC_C: return CallConv::Default;
+        case clang::CC_C: return CallConv::Cdecl;
         case clang::CC_X86StdCall: return CallConv::Stdcall;
         case clang::CC_X86FastCall: return CallConv::Fastcall;
-        case clang::CC_X86ThisCall: return member && microsoft() ? CallConv::Default : CallConv::Thiscall;
+        case clang::CC_X86ThisCall: return CallConv::Thiscall;
         case clang::CC_X86VectorCall: return CallConv::Vectorcall;
         case clang::CC_X86_64SysV: return CallConv::SysV64;
         case clang::CC_Win64: return CallConv::Win64;
@@ -293,7 +293,7 @@ private:
     Result<FunctionType> signature(const clang::FunctionProtoType& f, bool member) { return signature(f, member, f.getReturnType()); }
     Result<FunctionType> signature(const clang::FunctionProtoType& f, bool member, clang::QualType returns) {
         FunctionType out;
-        const Result<CallConv> conv = convention(f.getCallConv(), member);
+        const Result<CallConv> conv = convention(f, member);
         if (!conv) return conv.error();
         out.conv = *conv;
         if (f.getHasRegParm()) return unsupported("a function with regparm");
@@ -381,10 +381,26 @@ private:
         return d.getName().str();
     }
 
+    // Then Clang takes the word of the first declaration for what is not made yet, and cl that of the definition it would be made from.
+    static bool of_both_tags(const clang::ClassTemplateDecl& t) {
+        const clang::CXXRecordDecl& first = *t.getTemplatedDecl();
+        for (const clang::TagDecl* one : first.redecls())
+            if (one->getTagKind() != first.getTagKind()) return true;
+        llvm::SmallVector<clang::ClassTemplatePartialSpecializationDecl*, 4> parts;
+        const_cast<clang::ClassTemplateDecl&>(t).getPartialSpecializations(parts);
+        for (const clang::TagDecl* one : parts)
+            if (one->getTagKind() != first.getTagKind()) return true;
+        return false;
+    }
+
     Class& class_of(const clang::RecordDecl& d) {
         const auto place = classes_.emplace(d.getCanonicalDecl(), Class());
-        Class& c = place.first->second;
+        Class& c = place.first->second; // stays where it is, whatever comes to the map
         if (!place.second) return c;
+        const auto* const made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&d);
+        const bool both = made && microsoft() && !by_clang() && of_both_tags(*made->getSpecializedTemplate());
+        // Making it settles which.
+        if (both && !d.getDefinition()) asked("the class", [&] { sema_.isCompleteType(d.getLocation(), ast_.getRecordType(&d)); });
         c.record = context_.new_record();
         c.record->tag = tag_of(d);
         c.record->name = name_of(d);
@@ -396,9 +412,10 @@ private:
             return c;
         }
         c.record->scope = *scope;
-        if (const auto* s = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&d)) {
+        if (made) {
+            if (both && !d.getDefinition()) cannot(unsupported("a class of a template that is never defined, once declared as class and once as struct"));
             c.record->is_template = true;
-            const Result<std::vector<TemplateArg>> args = arguments(s->getTemplateArgs().asArray(), *s->getSpecializedTemplate()->getTemplateParameters());
+            const Result<std::vector<TemplateArg>> args = arguments(made->getTemplateArgs().asArray(), *made->getSpecializedTemplate()->getTemplateParameters());
             if (args) c.record->template_args = *args;
             else cannot(args.error());
         }
@@ -501,14 +518,11 @@ private:
             if (!made) return unsupported("a template argument that is a template, but not of classes");
             const Result<const Scope*> scope = scope_of(*made->getDeclContext(), *made);
             if (!scope) return scope.error();
-            // Clang takes the word of its first declaration, cl that of the definition.
-            for (const clang::TagDecl* one : made->getTemplatedDecl()->redecls())
-                if (microsoft() && !by_clang() && one->getTagKind() != made->getTemplatedDecl()->getTagKind())
-                    return unsupported("a template argument that is a template, once declared as class and once as struct");
+            if (microsoft() && !by_clang() && of_both_tags(*made)) return unsupported("a template argument that is a template, once declared as class and once as struct");
             out.kind = TemplateArg::Template;
             out.name = made->getName().str();
             out.scope = *scope;
-            out.tag = made->getTemplatedDecl()->isUnion() ? Tag::Union : made->getTemplatedDecl()->isClass() ? Tag::Class : Tag::Struct;
+            out.tag = tag_of(*made->getTemplatedDecl());
             out.abi_tags = abi_tags(*made->getTemplatedDecl());
             return out;
         }

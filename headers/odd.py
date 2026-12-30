@@ -8,7 +8,8 @@ EVERY = (MICROSOFT, GNU, CLANG)
 
 # places: where it is read, each by the compiler of that place. reasons: what has to be declined at a place; anything else has to be right.
 # With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason.
-Odd = collections.namedtuple("Odd", "name places code std reasons flags refused", defaults=(17, {}, (), None))
+# target: another than that of the place, more: words for linkrule-headers-check; with either only Clang is asked.
+Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more", defaults=(17, {}, (), None, None, ()))
 
 OTHER_ORDER = {MICROSOFT: ("a virtual function whose name the class first declares as something else",)}
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
@@ -39,6 +40,8 @@ ODD = [
     Odd("tag, never defined", BOTH, "class X; struct X; void f(X*); struct Y; class Y; void f(Y*);"),
     Odd("tag, only used", BOTH, "void f(class X*); void g(struct X*);"),
     Odd("tag, a template", BOTH, "template <class T> class X; template <class T> struct X { T a; }; void f(X<int>*); void f(X<int>);"),
+    Odd("tag, a template that is never made", BOTH, "template <class T> class X; void f(X<int>*); template <class T> struct X { T a; }; template <class T> class Y; void f(Y<int>*); template <class T> struct Y;", reasons={MICROSOFT: ("a class of a template that is never defined",)}),
+    Odd("tag, a partial specialization", BOTH, "template <class T> class X { T a; }; template <class T> struct X<T*> { T b; }; void f(X<int*>*); void f(X<int>*);"),
     Odd("tag, a specialization", BOTH, "template <class T> class X { T a; }; template <> struct X<int> { int b; }; void f(X<int>*); void f(X<char>*);"),
     Odd("tag, a template that is an argument", BOTH, "template <class T> class Ft; template <class T> struct Ft { T a; }; template <template <class> class T> struct Tt { int a; }; void f(Tt<Ft>*);", reasons={MICROSOFT: ("a template argument that is a template, once declared as class and once as struct",)}),
     Odd("tag, a template in a deduced result", BOTH, "template <class T> class X; template <class T> struct X { T a; }; template <class T> X<T> made(T); template <> X<int> made(int);"),
@@ -61,7 +64,8 @@ ODD = [
     Odd("abstract", MICROSOFT, "struct X abstract { int a; }; struct Y abstract { virtual void f(); }; struct Z : X { int b; };", reasons={MICROSOFT: ("`abstract` behind the name of a class",)}),
     Odd("__thread", (GNU, CLANG), "extern __thread int x; extern thread_local int y;"),
     Odd("__declspec(thread)", MICROSOFT, "extern __declspec(thread) int x; extern thread_local int y;"),
-    Odd("__cdecl on a member", BOTH, "struct S { void a(); void b(int, ...); }; void c();"),
+    Odd("conventions of 32 bits", MICROSOFT, "struct S { void a(); void __cdecl b(int); void c(int, ...); void __stdcall d(); static void e(); static void __stdcall f(); virtual void __cdecl g(); }; void h(); void __fastcall i(int); void k(void (__cdecl S::*)()); void l(void (S::*)());", target="i686-windows-msvc", reasons={MICROSOFT: ("were never confirmed",)}),
+    Odd("conventions of 32 bits for GNU", GNU, "struct S { void a(); void __attribute__((stdcall)) d(); }; void h(); void __attribute__((fastcall)) i(int);", target="i686-linux-gnu", reasons={GNU: ("were never confirmed",)}),
 
     # Clang sees these differently from the compiler of the headers.
     Odd("pack inside of a class", EVERY, "struct S { char c;\n#pragma pack(push, 1)\nint x;\n#pragma pack(pop)\n}; struct T {\n#pragma pack(push, 1)\nchar c; int x; };\n#pragma pack(pop)\nstruct U { char c; int x; };", reasons={MICROSOFT: ("#pragma pack between the braces",), GNU: ("#pragma pack between the braces",)}),
@@ -76,6 +80,7 @@ ODD = [
     # C
     Odd("C, tags and typedefs", BOTH, "struct s { int a; }; typedef struct s s; typedef struct { char b[3]; } t; union u { int i; double d; }; enum e { one, two }; typedef enum { three } g; int f(struct s*, t, enum e, g); extern s v; typedef int (*cb)(const char*, void (*)(int)); void h(cb, int[4]);", "c"),
     Odd("C, any parameters", BOTH, "int f(); int g(void);", "c", {GNU: ("a C function declared without its parameters",), MICROSOFT: ("a C function declared without its parameters",)}),
+    Odd("C of 2023, no parameters", CLANG, "int f(); int g(void); bool h(bool);", "c", more=("--c-std", "23")),
     Odd("C, declared twice", BOTH, "int f(); int f(int a); int g(const int a); int g(int a);", "c"),
 ]
 

@@ -235,19 +235,19 @@ private:
 
     void compare(const Declaration& d, const clang::RecordDecl& def) {
         const Record& r = *d.model->record;
-        const Result<RecordLayout> ours = record_layout(abi_, r);
-        if (!ours) return decline(classes, d, ours.error());
         One one;
-        const clang::ASTRecordLayout& theirs = ast_.getASTRecordLayout(&def);
-        one.same("size", ours->size, static_cast<uint64_t>(theirs.getSize().getQuantity()));
-        one.same("alignment", ours->align, static_cast<uint64_t>(theirs.getAlignment().getQuantity()));
-        one.same("number of fields", ours->field_bit_offsets.size(), static_cast<size_t>(theirs.getFieldCount()));
-        for (unsigned i = 0; i < theirs.getFieldCount() && i < ours->field_bit_offsets.size(); ++i)
-            one.same("offset of field " + std::to_string(i) + " '" + r.fields[i].name + "' in bits", ours->field_bit_offsets[i], theirs.getFieldOffset(i));
-        size_t at_field = 0;
+        compare_declared(one, r, def);
+        const Result<RecordLayout> ours = record_layout(abi_, r);
+        if (!ours && one.wrong.empty()) return decline(classes, d, ours.error());
+        if (ours) compare_layout(one, *ours, r, def);
+        settle(classes, d, one);
+    }
+
+    void compare_declared(One& one, const Record& r, const clang::RecordDecl& def) {
+        size_t at = 0;
         for (const clang::FieldDecl* f : def.fields()) {
-            if (at_field == r.fields.size()) break;
-            const Field& field = r.fields[at_field++];
+            if (at == r.fields.size()) break;
+            const Field& field = r.fields[at++];
             const std::string what = "field '" + f->getNameAsString() + "', ";
             one.same(what + "name", field.name, f->getNameAsString());
             type(one, what + "type", field.type, f->getType());
@@ -256,30 +256,43 @@ private:
             if (f->isBitField()) one.same(what + "width", field.bit_width, bit_width_of(*f));
             one.same(what + "initializer", field.has_initializer, f->hasInClassInitializer());
         }
+        one.same("number of fields", r.fields.size(), static_cast<size_t>(std::distance(def.field_begin(), def.field_end())));
         one.same("struct, class or union", name_of(r.tag), std::string(clang::TypeWithKeyword::getTagTypeKindName(def.getTagKind())));
         one.same("final", r.is_final, def.hasAttr<clang::FinalAttr>());
-        if (const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&def)) {
-            one.same("number of bases", ours->base_offsets.size(), static_cast<size_t>(c->getNumBases()));
-            size_t i = 0;
-            for (const clang::CXXBaseSpecifier& b : c->bases()) {
-                const clang::CXXRecordDecl* const of = b.getType()->getAsCXXRecordDecl();
-                const auto at = b.isVirtual() ? theirs.getVBaseClassOffset(of) : theirs.getBaseClassOffset(of);
-                if (i < ours->base_offsets.size()) one.same("offset of base " + std::to_string(i), ours->base_offsets[i], static_cast<uint64_t>(at.getQuantity()));
-                if (i < r.bases.size()) {
-                    const std::string what = "base " + std::to_string(i) + ", ";
-                    type(one, what + "class", QualType(context_.record(r.bases[i].record)), b.getType());
-                    one.same(what + "virtual", r.bases[i].is_virtual, b.isVirtual());
-                    one.same(what + "access", name_of(r.bases[i].access), name_of(b.getAccessSpecifier()));
-                }
-                ++i;
-            }
-            one.same("number of virtual bases", ours->virtual_bases.size(), static_cast<size_t>(c->getNumVBases()));
-            compare_members(one, r, *c);
-            compare_member_pointers(one, r, *c);
-            compare_type_name(one, d.model->type, ast_.getRecordType(c));
-            compare_traits(one, r, *c);
+        const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&def);
+        if (!c) return;
+        one.same("number of bases", r.bases.size(), static_cast<size_t>(c->getNumBases()));
+        at = 0;
+        for (const clang::CXXBaseSpecifier& b : c->bases()) {
+            if (at == r.bases.size()) break;
+            const Base& base = r.bases[at];
+            const std::string what = "base " + std::to_string(at++) + ", ";
+            type(one, what + "class", QualType(context_.record(base.record)), b.getType());
+            one.same(what + "virtual", base.is_virtual, b.isVirtual());
+            one.same(what + "access", name_of(base.access), name_of(b.getAccessSpecifier()));
         }
-        settle(classes, d, one);
+        compare_members(one, r, *c);
+    }
+
+    void compare_layout(One& one, const RecordLayout& ours, const Record& r, const clang::RecordDecl& def) {
+        const clang::ASTRecordLayout& theirs = ast_.getASTRecordLayout(&def);
+        one.same("size", ours.size, static_cast<uint64_t>(theirs.getSize().getQuantity()));
+        one.same("alignment", ours.align, static_cast<uint64_t>(theirs.getAlignment().getQuantity()));
+        for (unsigned i = 0; i < theirs.getFieldCount() && i < ours.field_bit_offsets.size(); ++i)
+            one.same("offset of field " + std::to_string(i) + " '" + r.fields[i].name + "' in bits", ours.field_bit_offsets[i], theirs.getFieldOffset(i));
+        const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&def);
+        if (!c) return;
+        size_t i = 0;
+        for (const clang::CXXBaseSpecifier& b : c->bases()) {
+            const clang::CXXRecordDecl* const of = b.getType()->getAsCXXRecordDecl();
+            const auto at = b.isVirtual() ? theirs.getVBaseClassOffset(of) : theirs.getBaseClassOffset(of);
+            if (i < ours.base_offsets.size()) one.same("offset of base " + std::to_string(i), ours.base_offsets[i], static_cast<uint64_t>(at.getQuantity()));
+            ++i;
+        }
+        one.same("number of virtual bases", ours.virtual_bases.size(), static_cast<size_t>(c->getNumVBases()));
+        compare_member_pointers(one, r, *c);
+        compare_type_name(one, QualType(context_.record(&r)), ast_.getRecordType(c));
+        compare_traits(one, r, *c);
     }
 
     // Which special members somebody wrote, and how.
@@ -386,12 +399,12 @@ private:
         }
         One one;
         one.same("dllimport", d.dll_import, f.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
+        compare_declared(one, ours, f);
         for (const auto& v : variants) {
             const Result<std::string> name = symbol_name(abi_, ours, v.first);
-            if (!name) return decline(functions, d, name.error(), &f);
-            one.same("name", *name, mangled(v.second));
+            if (!name && one.wrong.empty()) return decline(functions, d, name.error(), &f);
+            if (name) one.same("name", *name, mangled(v.second));
         }
-        compare_declared(one, ours, f);
         settle(functions, d, one);
     }
 
@@ -448,7 +461,6 @@ private:
 
     // One line for each entry, as both sides write it.
     std::string line(const VtableEntry& e) const {
-        const std::string at = "";
         switch (e.kind) {
         case VtableEntry::VcallOffset: return "vcall offset " + std::to_string(e.value);
         case VtableEntry::VbaseOffset: return "offset of a virtual base " + std::to_string(e.value);
@@ -532,11 +544,8 @@ private:
     }
 
     void compare(const Declaration& d, const clang::VarDecl& v) {
-        const Result<std::string> name = symbol_name(abi_, *d.model->variable);
-        if (!name) return decline(variables, d, name.error(), &v);
         One one;
         one.same("dllimport", d.dll_import, v.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
-        one.same("name", *name, mangled(clang::GlobalDecl(&v)));
         type(one, "type", d.model->variable->type, v.getCanonicalDecl()->getType());
         one.same("access", name_of(d.model->variable->access), name_of(v.getAccess()));
         one.same("extern \"C\"", d.model->variable->extern_c, !ast_.getLangOpts().CPlusPlus || v.isExternC());
@@ -545,6 +554,9 @@ private:
         const auto how = [](bool local, bool plain) { return std::string(!local ? "no" : plain ? "__thread" : "thread_local"); };
         one.same("thread_local", how(d.model->variable->is_thread_local, d.model->variable->no_thread_wrapper),
                  how(declspec || thread != clang::TSCS_unspecified, declspec || thread == clang::TSCS___thread || thread == clang::TSCS__Thread_local));
+        const Result<std::string> name = symbol_name(abi_, *d.model->variable);
+        if (!name && one.wrong.empty()) return decline(variables, d, name.error(), &v);
+        if (name) one.same("name", *name, mangled(clang::GlobalDecl(&v)));
         settle(variables, d, one);
     }
 };
