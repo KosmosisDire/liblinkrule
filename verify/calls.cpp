@@ -1,5 +1,6 @@
 // Real calls in both directions, compared with call_plan() at exactly the places it names. For every signature the
-// program holds a C++ caller that calls lr_capture, and a C++ callee that lr_invoke calls (see stubs.cpp).
+// program holds a C++ caller that calls lr_capture, and a C++ callee that lr_invoke calls (see stubs.cpp). The llvm check is
+// about the same signatures and values: there functions in LLVM IR, written as llvm_call() says, take part as well (llvm.cpp).
 #include <algorithm>
 #include <map>
 #include <set>
@@ -22,6 +23,7 @@ struct Signature {
     FunctionType type;
     std::vector<QualType> extra; // what is passed for `...`
     bool member = false;         // a member function of a class made for it
+    bool discarded = false;      // the caller makes no use of the result: then nothing else asks for room for it
 };
 
 typedef RecordTraits::Member Member;
@@ -46,10 +48,26 @@ std::vector<const Record*> parts_of(const Record& r) {
     return parts;
 }
 
+// The answer with one mistake, each of which the llvm check once let pass where no program runs.
+LlvmCall mistaken(LlvmCall call, const std::string& mistake) {
+    std::vector<LlvmValue>& r = call.result;
+    if (mistake == "last_result_piece" && r.size() > 1) r.pop_back();
+    if (mistake == "later_result_pieces" && r.size() > 1 && r[r.size() - 1].size == r[r.size() - 2].size) {
+        // The last two swapped. The second of two is read from where the first is, so that the first is right.
+        if (r.size() > 2) std::swap(r[r.size() - 1].offset, r[r.size() - 2].offset);
+        else r[1].offset = r[0].offset;
+    }
+    if (mistake == "eight_byte_integers")
+        for (std::vector<LlvmValue>* values : {&call.params, &r})
+            for (LlvmValue& v : *values)
+                if (v.what == LlvmValue::Value && v.type.kind == LlvmType::Integer && v.size == 8) v.type.bits = 32, v.size = 4;
+    return call;
+}
+
 class Calls {
 public:
-    explicit Calls(const Request& request)
-        : abi_(request.abi), real_(request.real), random_(request.seed), generator_(context_, request.real, request.seed) {}
+    Calls(const Request& request, bool llvm)
+        : llvm_(llvm), mistake_(request.mistake), abi_(request.abi), real_(request.real), random_(request.seed), generator_(context_, request.real, request.seed) {}
 
     Context& context() { return context_; }
     Random& random() { return random_; }
@@ -94,11 +112,14 @@ public:
             self = r;
         }
         const Result<CallPlan> plan = call_plan(abi_, s.type, self, s.extra);
-        if (!plan) {
+        const Result<LlvmCall> written = plan && llvm_ ? llvm_call(abi_, s.type, *plan) : Result<LlvmCall>(LlvmCall());
+        if (!plan || !written) {
+            if (llvm_ && !plan) return; // the calls check counts these
             ++program_.unsupported;
-            ++program_.declined[plan.error().message];
+            ++program_.declined[plan ? written.error().message : plan.error().message];
             return;
         }
+        if (llvm_) add_llvm(id, *plan, s.type.params.size(), mistaken(*written, mistake_), program_);
         ++program_.cases;
         std::vector<QualType> args = s.type.params;
         args.insert(args.end(), s.extra.begin(), s.extra.end());
@@ -158,15 +179,21 @@ public:
         }
         table_ += "    {\"" + id + (self ? " member " : " ") + spell(context_.function(s.type)) + extra_text(s) +
                   "\", lr_parts_" + id + ", " + std::to_string(part_count) + ", lr_values_" + id + ", " +
-                  std::to_string(args.size()) + ", " + std::to_string(plan->stack_size) + ", " +
+                  std::to_string(args.size()) + ", " + std::to_string(plan->stack_size) + ", " + std::to_string(plan->stack_used) + ", " +
                   std::to_string(plan->stack_align) + ", " + std::to_string(plan->callee_pops) + ", " +
-                  (plan->set_vector_count ? "1" : "0") + ", lr_caller_" + id + ", " + address + ", " + method + "},\n";
+                  (plan->set_vector_count ? "1" : "0") + ", lr_caller_" + id + ", " + address + ", " + method + ", " +
+                  std::to_string(s.type.params.size()) +
+                  (llvm_ ? ", reinterpret_cast<void*>(&lr_take_" + id + "), &lr_give_" + id + ", &lr_both_" + id + ", " +
+                           std::to_string(slot_align(*written)) : "") + "},\n";
     }
 
     Program finish() {
+        const std::string declared = program_.source; // by add_llvm
         program_.source = prelude();
+        if (llvm_) program_.source += "#define LR_LLVM\n";
         add_stubs(abi_, program_);
-        program_.source += kCallsRuntime;
+        program_.source += kCallsRuntime + declared;
+        if (llvm_) program_.llvm = llvm_prelude() + program_.llvm;
         for (const Enum* e : generator_.enums()) program_.source += define(*e);
         std::string late;
         for (const Record* r : generator_.records()) {
@@ -250,7 +277,7 @@ private:
     static std::string extra_text(const Signature& s) {
         std::string out;
         for (QualType t : s.extra) out += (out.empty() ? " with " : ", ") + spell(t);
-        return out;
+        return out + (s.discarded ? ", its result discarded" : "");
     }
 
     static std::string text(const std::string& bytes) {
@@ -267,9 +294,17 @@ private:
     static std::string value_row(const ArgPlan& a, size_t size, const std::string& bytes, const std::string& mask, QualType t) {
         const char* const mode = a.mode == ArgPlan::Ignore ? "LR_IGNORE" : a.mode == ArgPlan::Direct ? "LR_DIRECT" : "LR_POINTER";
         const bool reports = is_record(t) && t.type->record->dtor == Special::UserProvided;
+        if (a.mode == ArgPlan::Pointer) size = static_cast<size_t>(a.temporary_size); // lr_got compares it with sizeof
         return std::string("{") + mode + ", " + (a.callee_destroys ? "1" : "0") + ", " + std::to_string(size) + ", " +
                std::to_string(a.temporary_align) + ", " + bytes + ", " + mask + ", " +
                (reports ? "\"" + t.type->record->name + "\"" : "nullptr") + "}, ";
+    }
+
+    // What LLVM may rely on of the slot that a caller hands to it.
+    static uint64_t slot_align(const LlvmCall& call) {
+        for (const LlvmValue& v : call.params)
+            if (v.sret) return v.align;
+        return 1;
     }
 
     static std::string part_row(const std::string& arg, const Part& p) {
@@ -379,7 +414,7 @@ private:
             call = "reinterpret_cast<" + spell(context_.pointer(context_.function(s.type))) + ">(lr_target)(" + passed + ")";
         }
         const std::string done = "    lr_check_destroyed(false);\n";
-        if (s.type.result.type->kind == TypeKind::Void) call = "    " + call + ";\n" + done;
+        if (s.discarded || s.type.result.type->kind == TypeKind::Void) call = "    " + call + ";\n" + done;
         else call = "    " + spell(s.type.result) + " r = " + call + ";\n" + done + report(s.type.result, "r", "LR_RESULT");
         return "static void lr_caller_" + id + "() {\n" + setup + call + "}\n";
     }
@@ -418,6 +453,8 @@ private:
                out + "}\n";
     }
 
+    const bool llvm_;
+    const std::string mistake_;
     const Abi& abi_;  // asked for the answers under test
     const Abi& real_; // asked for what the compiler accepts
     Random random_;
@@ -429,10 +466,10 @@ private:
     std::set<const Record*> needed_;
 };
 
-template <size_t Count> bool doubles(const Record& r, const ArgPlan&) {
+template <size_t Count, TypeKind kind = TypeKind::Double> bool doubles(const Record& r, const ArgPlan&) {
     return r.tag != Tag::Union && r.bases.empty() && r.fields.size() == Count &&
            std::all_of(r.fields.begin(), r.fields.end(),
-                       [](const Field& f) { return f.type.type->kind == TypeKind::Double && !f.is_bitfield; });
+                       [](const Field& f) { return f.type.type->kind == kind && !f.is_bitfield; });
 }
 
 bool two_integers(const Record&, const ArgPlan& p) {
@@ -500,6 +537,7 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     g.every_long_double();
     g.every_with_base();
     inheritance = g.every_inheritance();
+    g.every_odd_size();
     const size_t before = chosen.size();
     take(0, 9);
     few.assign(chosen.begin() + before, chosen.end());
@@ -514,10 +552,9 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     take(0, 99);
     return chosen;
 }
-} // namespace
 
-Program check_calls(const Request& request) {
-    Calls calls(request);
+Program check(const Request& request, bool llvm) {
+    Calls calls(request, llvm);
     Context& c = calls.context();
     Random& random = calls.random();
     const AbiFacts& f = request.abi.facts;
@@ -560,6 +597,18 @@ Program check_calls(const Request& request) {
                 calls.add(s);
             }
 
+    // Room for a result that nobody wants. Compilers align it less than a variable, if the class asks for more than the stack has.
+    for (CallConv conv : std::set<CallConv>(convs.begin(), convs.end()))
+        for (QualType t : classes) {
+            Signature s;
+            s.type.conv = conv;
+            s.type.result = t;
+            s.type.params.push_back(integer);
+            s.discarded = true;
+            const Result<CallPlan> plan = call_plan(request.abi, s.type, nullptr, s.extra);
+            if (plan && plan->result.temporary_align > 16 && calls.returnable(t)) calls.add(s);
+        }
+
     // Each of them for `...`, too, with an integer behind it.
     const auto for_ellipsis = [&](QualType t) {
         Signature s;
@@ -592,6 +641,28 @@ Program check_calls(const Request& request) {
         }
         return integer;
     };
+    // Classes for which too few registers are left, and small values behind them, with a return slot, `this` and `...`.
+    {
+        const QualType large = first(CallConv::Default, [](const Record&, const ArgPlan& p) { return p.mode == ArgPlan::Pointer; });
+        const QualType floats = first(CallConv::Default, doubles<3, TypeKind::Float>);
+        const QualType bytes = first(CallConv::Default, [](const Record& r, const ArgPlan&) {
+            return r.fields.size() == 1 && r.fields[0].type.type->kind == TypeKind::Array && r.fields[0].type.type->count == 3;
+        });
+        for (unsigned way = 0; way < 16; ++way) {
+            Signature s;
+            s.type.result = way % 2 && calls.returnable(large) ? large : none;
+            s.member = way / 2 % 2;
+            s.type.variadic = way / 4 % 2;
+            s.type.params.assign(6, real);
+            s.type.params.insert(s.type.params.end(), {floats, c.scalar(TypeKind::Float), c.scalar(TypeKind::Float)});
+            s.type.params.insert(s.type.params.end(), way / 8 ? 7 : 5, integer);
+            s.type.params.insert(s.type.params.end(), {first(CallConv::Default, two_integers), c.scalar(TypeKind::Char), bytes,
+                                                       c.scalar(TypeKind::Short), floats, integer});
+            if (s.type.variadic) s.extra = {real, integer};
+            if (s.type.variadic && calls.variadic(floats)) s.extra.push_back(floats);
+            calls.add(s);
+        }
+    }
     // Values for which the registers run out in the middle, where compilers have rules, and bugs, of their own.
     for (CallConv conv : std::set<CallConv>(convs.begin(), convs.end())) {
         if (conv == CallConv::Default && f.call_rules == CallRules::Aapcs64) { // must it start at an even register?
@@ -708,6 +779,15 @@ Program check_calls(const Request& request) {
                 just.type.params.push_back(integer);
                 calls.add(just);
             }
+            // As the last ones, behind the sixth, where cl keeps room for them on the stack and writes to it.
+            for (unsigned late = 1; late < 4; ++late) {
+                Signature behind_all;
+                behind_all.type.conv = conv;
+                behind_all.type.result = none;
+                behind_all.type.params.assign(6, integer);
+                behind_all.type.params.insert(behind_all.type.params.end(), late, rows[0]);
+                calls.add(behind_all);
+            }
             // One of them as sixth argument, which may then have no position, and a double or a vector as seventh.
             for (QualType behind : {real, QualType(c.vector(real, 2))})
                 for (QualType result : {large, none})
@@ -813,5 +893,9 @@ Program check_calls(const Request& request) {
     }
     return calls.finish();
 }
+} // namespace
+
+Program check_calls(const Request& request) { return check(request, false); }
+Program check_llvm(const Request& request) { return check(request, true); }
 
 } // namespace verify

@@ -201,6 +201,67 @@ version with `-fclang-abi-compat=4` answers as it does, which is a way to look i
 library decline that type, or makes a program that does not compile; no layout can be wrong because of it.
 The register for a returned class (`abi_pod` with Microsoft's ABI) is shown by the calls check, not by this one.
 
+## The LLVM view of a call plan
+`llvm_call` says how to write a plan in LLVM IR. It works from the plan alone and keeps count of where LLVM will put each
+parameter (`Places` in `src/llvm_view.cpp`). That model of LLVM can be wrong by itself, so the llvm check looks at LLVM's places
+and not only at whether values arrive. For each signature of the calls check it writes three functions in LLVM IR and makes five calls:
+
+| Call | Shows |
+|---|---|
+| C++ calls LLVM, LLVM calls C++ | Every value and result arrives, with the real compiler on the other side |
+| LLVM is called by `lr_invoke`, LLVM calls `lr_capture` | The registers and stack that LLVM uses are those of the plan, with garbage in all others |
+| LLVM calls LLVM in one module | The same after inlining, with `-O2` |
+
+- Clang compiles the IR, also where the C++ is for cl or GCC. A Clang from 15 on compiles its own, which is how the LLVM versions
+  are tried; `llvm` in a row says which one it was.
+- **Where no program can run** (`compiled` in the row) Clang stops after instruction selection. There LLVM's code still says
+  from which register or stack offset a function reads each parameter and each result of a call, and to which it writes what it
+  passes and returns. `judge_places` in `run.py` compares all of them with the plan, and nothing may convert a value on the way.
+  What is asked for comes from the plan and not from the answer: every byte of every part, so that a piece the answer leaves out
+  is `undecided`.
+  Only programs that run show the copies LLVM makes for `byval` in a call (`uncompared` in the row), what is above a small integer, and `al` in System V
+  calls with `...`. Extended results only exist on Apple's arm64 here, so of these only a Mac shows them.
+  There is a row without optimization and one with it, because LLVM's instruction selectors each place and convert values on
+  their own: with `-O2` it is SelectionDAG, without it FastISel on x86-64 and GlobalISel on arm64.
+  A row says how many bytes have a place in the plans (`planned`) and how many it `compared`, counted apart from each other. With
+  the `uncompared` ones they have to add up, or the row fails, as it does when LLVM's code does not show a place (`undecided`).
+  Twice this check passed what it had not looked at: LLVM 18 writes its addresses in another form than 20, and most second pieces of
+  a value were asked for by nobody.
+- **Mistakes of its own in the self-test.** No fact leads to an answer that leaves out half of a value or swaps two pieces of a
+  result. `mistaken()` in `verify/calls.cpp` makes these answers (`MISTAKES` in `run.py`), and every row has to notice them.
+- **What LLVM relies on has to be true.** `sret ... align` is compared with the slots of real callers, and the driver gives slots
+  that are aligned to 16 and no more. Every C++ caller runs at two depths of the stack, 16 bytes apart, so that nothing is
+  aligned to 32 by chance. The number for `byval` comes from the stack's alignment, which the stubs hold every caller to.
+- **The argument area belongs to the callee.** `CallPlan::stack_used` is its size before rounding. Both stubs hold every
+  convention to it, in the calls check too: `lr_capture` overwrites all of it before returning, and `lr_invoke` guards every
+  byte behind it. If LLVM reserves less, an unoptimized cl function writes over the caller's return address. The one place where
+  a plan takes stack without a part is a homogeneous class of `__vectorcall` that comes after the registers for its position ran
+  out; `llvm_call` fills that with `Unused` parameters.
+- What `llvm_call` declines is counted here, what `call_plan` declines only by the calls check.
+- What comes for `...` in a function written in LLVM IR is not checked, as the library gives no answer about it.
+
+**LLVM and a float for `...` on Apple's arm64.** LLVM makes a double of every `float` it passes there (`CC_AArch64_DarwinPCS_VarArg`).
+C++ does that with an argument, but `struct { float a, b, c; }` keeps its bytes, so `llvm_call` passes such a piece as an `i32`. Seen
+in the code of LLVM 20: `call void (i32, ...) @f(i32 1, float %x)` gives `fcvt d0, s0`. Only SelectionDAG does
+it, so without optimization the `float` arrived as it was. An `i32` is right with every selector, which any answer has to be.
+
+**GCC and results aligned above 16.** Where a result is discarded (`f(1);`), GCC 13 for Windows aligns the slot to 16 with `-O2`,
+whatever the class asks for. An `sret ... align 32` let LLVM use instructions that crash there, so it never says more than 16.
+
+**LLVM and a long double on Windows.** LLVM returns an `x86_fp80` through a hidden slot there, also in an `x86_64_sysvcc` function,
+where System V has it in st(0). The slot takes rdi, so all arguments move on by one register. Clang for MinGW does the same to
+its own `sysv_abi` functions, so `call_plan` declines them (`sysv_x87_results_moved`). Seen in the code of LLVM 20:
+`clang --target=x86_64-w64-mingw32 -O2 -S` gives `movl $5, %esi` for
+
+```llvm
+declare x86_64_sysvcc x86_fp80 @a(i32)
+define void @call(ptr %p) {
+  %v = call x86_64_sysvcc x86_fp80 @a(i32 5)
+  store x86_fp80 %v, ptr %p
+  ret void
+}
+```
+
 ## Checks of symbols
 A symbol is visible in the object file, so these programs are compiled and never run. The generator only defines things
 and lists the symbols the library expects; `run.py` reads the object file with `llvm-nm` and compares one to one, so a
@@ -385,6 +446,8 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that
   `docker buildx imagetools inspect --raw gcc:17` lists for `amd64` and `arm64`.
+- A container that ends early, or gives no answer 30 s after a command had to be over, fails the rows that wait for it, and the
+  next command starts a new one. A row that compiled in the old one and only then runs fails, too: its program is gone.
 - Each toolchain gets one container for the whole run and only the standards it has. A container ends with `run.py`, also
   when that is killed. If one stays anyway: `docker ps --filter label=linkrule-verify`.
 - On Windows, downloads fill the memory WSL shares with Docker, and Windows does not get it back by itself.

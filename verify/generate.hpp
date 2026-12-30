@@ -71,6 +71,8 @@ public:
     void every_null();
     // Unions of a long double and something else, inside unions of one more long double, two doubles or two integers.
     void every_long_double();
+    // Three, five, six and seven bytes, alone and behind an integer of 8.
+    void every_odd_size();
     // alignas(16) to alignas(64) on classes of one integer, one double, or enough of them to fill it, and on their bases.
     // alignas(16) on an empty class that is a base or a [[no_unique_address]] member of two integers of 8 bytes.
     void every_aligned();

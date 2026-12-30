@@ -1,7 +1,6 @@
 # Backlog
 
 ## Working now
-- LLVM view of a call plan: two wrong answers of its first review corrected; second review and all versions of LLVM running
 - Evidence: the library only answers where a compiler confirmed that kind of answer (design in PLAN.md, first list below)
 - Constructors, destructors and arrays: hidden parameters, who destroys what, array cookies, which `operator new` and `delete`
 
@@ -59,6 +58,8 @@ Until Evidence is in, the library also answers for these: iOS, musl,
   classes with a bit-field wider than its type or with an `alignas` field after a bit-field
 - Record layout, unconfirmed: GCC on macOS, 32 bits, MSVC 19.30 to 19.42 and 19.51, MinGW GCC before 13, and every compiler
   newer than those seen (cl 19.52, GCC 16, Clang 22, Apple's 21), which gets the answers of the newest one
+- Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
+- Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions
 - Exceptions as returned results

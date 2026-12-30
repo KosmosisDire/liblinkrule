@@ -10,7 +10,8 @@
 Each case: linkrule-gen writes a C++ program holding the library's answers, the real compiler compiles it, and it runs.
 A check of symbols is judged on the object file instead: linkrule-gen lists what it must define, and nothing runs. Such a
 check also uses compilers for systems that are not here. So does the records check: there Clang's optimizer works out the
-comparisons ("compiled" in the name of the row), and the row fails if there is one that it cannot work out.
+comparisons ("compiled" in the name of the row), and the row fails if there is one that it cannot work out. The llvm check
+compares places in LLVM's own code there instead, by the same rule.
 The program and, after a failure, everything it printed stay in out/.
 A toolchain that is missing is listed as missing, never counted as passed. Prints JSON lines for `atrium run --live`.
 """
@@ -18,7 +19,9 @@ import argparse
 import collections
 import concurrent.futures
 import contextlib
+import functools
 import glob
+import itertools
 import json
 import os
 import pathlib
@@ -43,12 +46,17 @@ FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64
 # a pattern for "x86_64-linux-gnu gcc 12.5", with " compiled" behind it where the programs cannot run; whether an object file
 # is enough to judge the check, or the virtual tables in the assembly (tables), or Clang's optimizer (static); whether to compile its programs with optimization, too, because
 # only then a compiler uses what the ABI lets it assume (optimized); and whether a fact may change nothing for a target, which
-# linkrule-gen finds out (some_unused).
+# linkrule-gen finds out (some_unused); and which targets it is for, if not for all (targets).
+# A check with functions in LLVM IR (ir) has a second file for Clang, whatever compiler the C++ is for. Where programs cannot run,
+# the places in which LLVM finds the parameters are compared with those the library expects.
 ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
 RUN = "^(?!.*compiled)"
 MSVC, GCC, CLANG, APPLE = " msvc", " gcc", "^(?!.*compiled).* clang", "^(?!.*compiled).* appleclang"
 NOT_OLD_CL = "^(?!.*msvc 19[.]29)"
 NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
+# No facts, but mistakes in the answer of llvm_call(), which linkrule-gen makes: the last piece of a result left out, its later
+# pieces swapped, and half of every integer of 8 bytes left out.
+MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integers"]
 CHECKS = {
     "scalars": {"facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -70,6 +78,12 @@ CHECKS = {
         "sysv_int128_stays_whole", "vectorcall_returns_any_class",
         "homogeneous_counts_empty", "calls_ignore_moves", "has_trivial_abi", "vectorcall_heeds_copies",
         "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector"], "")},
+    # Of the plan only what llvm_call() reads as well: the rest is the calls check's to notice.
+    "llvm": {"targets": "^(?!aarch64-windows)", "optimized": True, "some_unused": True, "static": True, "ir": True, "facts": {**dict.fromkeys([
+        "call_rules", "stack_args_packed", "variadic_args_on_stack"], ""),
+        # What is above a small integer only shows in a program.
+        **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
+        "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(MISTAKES, "")}},
     "records": {"static": True, "facts": {
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
@@ -173,6 +187,7 @@ CHECKS = {
 DECLINED = {
     "scalars": [],
     "special": [],
+    "llvm": [],
     # Classes whose layout is declined, and results that the names of thunks are not known for.
     "vtables": [("", "", 0.01)],
     "tables": [("", "", 0.01)],
@@ -238,6 +253,12 @@ DECLINED = {
         ("this compiler's va_start miscounts a named class without data of this size", "^x86_64-.* gcc [0-7][.]", 4),
     ],
 }
+# What Clang calls the targets here.
+TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu": "x86_64-w64-mingw32",
+           "x86_64-linux-gnu": "x86_64-linux-gnu", "aarch64-linux-gnu": "aarch64-linux-gnu",
+           "x86_64-macos": "x86_64-apple-macos12", "aarch64-macos": "arm64-apple-macos12",
+           "aarch64-windows-msvc": "aarch64-pc-windows-msvc", "x86_64-android": "x86_64-linux-android24"}
+OLDEST_LLVM = 15  # pointers without a type
 # What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
 MISCOMPILED = {"casts": 0.0003}
 # Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
@@ -263,7 +284,7 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 #endif
 """
 # What the parts of a check are added up in.
-COUNTS = ["cases", "unsupported", "refused", "miscompiled", "not_built", "undecided", "tolerated"]
+COUNTS = ["cases", "unsupported", "refused", "miscompiled", "not_built", "undecided", "planned", "compared", "uncompared", "tolerated"]
 WINDOWS = os.name == "nt"
 # How many cases at once. No more than ten: a compiler can take 1 GB for the thousands of classes of one program. On GitHub
 # nobody else needs the processors.
@@ -275,6 +296,7 @@ MEMORY = max(5, JOBS * 3 // 2)
 # emulated compilers, Intel Macs and Clang's optimizer more than the time below; the sum of the parts takes no longer.
 PARTS = 8
 TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
+GRACE = 30  # seconds more until a container that does not say so itself is given up
 
 
 def output_of(command, timeout=TIMEOUT, **kw):
@@ -327,61 +349,101 @@ class Wsl(Elsewhere):
         return f"/mnt/{file.drive[0].lower()}{file.as_posix()[2:]}"
 
 
+class Unreachable(Exception):
+    """A command got no answer from its place. Never to be taken for a compiler that refuses something."""
+
+
 class Container(Elsewhere):
     """One Docker container for the whole run. Its only process is a shell that reads commands from us, because starting
     a process with `docker exec` takes longer than most compilations. When we end, however that happens, the shell reads
-    the end of its input, and the container stops and is removed."""
+    the end of its input, and the container stops and is removed. If it ends before, or its connection stops answering,
+    the rows that wait for it fail, and the next command starts a new one."""
+
+    names = itertools.count(1)
 
     def __init__(self, image, arch):
-        user = [] if WINDOWS else ["--user", f"{os.getuid()}:{os.getgid()}"]
-        self.docker = subprocess.Popen(
-            ["docker", "run", "--rm", "--interactive", "--pull", "never", "--platform", f"linux/{arch}", "--network", "none",
-             "--memory", f"{MEMORY}g", "--memory-swap", f"{MEMORY}g",
-             "--label", "linkrule-verify", "--volume", f"{OUT}:/out", "--workdir", "/tmp", *user, image, "sh"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
-        self.lock, self.waiting, self.count, self.ended = threading.Lock(), {}, 0, None
-        threading.Thread(target=self.listen, daemon=True).start()
-
-    def listen(self):
-        for line in self.docker.stdout:
-            number, code = line.split()
-            self.waiting.pop(int(number)).set_result(int(code))
+        self.image, self.arch = image, arch
+        self.lock, self.count, self.docker = threading.Lock(), 0, None
         with self.lock:
-            self.ended = "the container ended: " + self.docker.stderr.read().strip()[:300]
-            for answer in self.waiting.values():
-                answer.set_result(-1)
+            self.start()
+
+    def start(self):
+        user = [] if WINDOWS else ["--user", f"{os.getuid()}:{os.getgid()}"]
+        self.name = f"linkrule-{os.getpid()}-{next(self.names)}"
+        self.docker = subprocess.Popen(
+            ["docker", "run", "--rm", "--interactive", "--pull", "never", "--platform", f"linux/{self.arch}", "--network", "none",
+             "--memory", f"{MEMORY}g", "--memory-swap", f"{MEMORY}g", "--name", self.name,
+             "--label", "linkrule-verify", "--volume", f"{OUT}:/out", "--workdir", "/tmp", *user, self.image, "sh"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        # Writing has a lock of its own: it can block when nobody reads, and giving up must still be possible then.
+        self.waiting, self.writing = {}, threading.Lock()
+        threading.Thread(target=self.listen, args=(self.docker, self.waiting), daemon=True).start()
+
+    def listen(self, docker, waiting):
+        for line in docker.stdout:
+            number, code = line.split()
+            if answer := waiting.pop(int(number), None):
+                answer.set_result(int(code))
+        self.lose(docker, waiting, "the container ended: " + docker.stderr.read().strip()[:300])
+
+    def lose(self, docker, waiting, why):
+        """Everything that waits for this container fails. Whether it was still the one in use."""
+        with self.lock:
+            used = self.docker is docker
+            if used:
+                self.docker = None
+            while waiting:
+                waiting.popitem()[1].set_exception(Unreachable(why))
+        return used
 
     def execute(self, command, **kw):
         answer = concurrent.futures.Future()
         with self.lock:
-            if self.ended:
-                return -1, self.ended
+            if not self.docker:
+                self.start()
             self.count += 1
-            log = f".docker-{self.docker.pid}-{self.count}"
-            self.waiting[self.count] = answer
-            with contextlib.suppress(OSError):  # then listen() is about to find out, too
-                self.docker.stdin.write(f"{{ timeout {TIMEOUT} {shlex.join(command)} </dev/null >/out/{log} 2>&1; "
-                                        f"echo {self.count} $?; }} &\n")
-        code = answer.result()
-        if self.ended:
-            return -1, self.ended
+            docker, name, waiting, writing, number = self.docker, self.name, self.waiting, self.writing, self.count
+            waiting[number] = answer
+        log = f".docker-{name}-{number}"
+        with writing, contextlib.suppress(OSError):  # then listen() is about to find out, too
+            docker.stdin.write(f"{{ timeout {TIMEOUT} {shlex.join(command)} </dev/null >/out/{log} 2>&1; echo {number} $?; }} & #\n")  # Windows adds a \r, which is no command
+        limit = TIMEOUT + GRACE
+        try:
+            code = answer.result(limit)
+        except concurrent.futures.TimeoutError:
+            if self.lose(docker, waiting, f"no answer from the container after {limit} s: the connection to Docker may be broken"):
+                self.remove(docker, name)
+            code = answer.result()
         text = (OUT / log).read_text(errors="replace")
         (OUT / log).unlink()
-        return code, text
+        return code, f"stopped after {TIMEOUT} s: {text}" if code == 124 else text  # what `timeout` says
 
     def path(self, file):
         return "/out/" + pathlib.Path(file).resolve().relative_to(OUT).as_posix()
 
+    @staticmethod
+    def remove(docker, name):
+        docker.kill()
+        output_of(["docker", "rm", "--force", name], timeout=GRACE)
+
     def close(self):
+        with self.lock:
+            docker, name, self.docker = self.docker, self.name, None
+        if not docker:
+            return
         with contextlib.suppress(OSError):
-            self.docker.stdin.close()
-        self.docker.wait()
+            docker.stdin.close()
+        try:
+            docker.wait(GRACE)
+        except subprocess.TimeoutExpired:
+            self.remove(docker, name)
 
 
 class Toolchain:
     """One real compiler for one target, and the place where it and its programs run."""
 
-    def __init__(self, name, target, compiler, version, stds, command, place, env=None, object_only=False):
+    def __init__(self, name, target, compiler, version, stds, command, place, env=None, object_only=False, driver=()):
+        self.driver = driver  # of a GCC or Clang
         self.name, self.target, self.compiler, self.version = name, target, compiler, version
         self.stds, self.command, self.place, self.env, self.object_only = stds, command, place, env, object_only
 
@@ -396,8 +458,29 @@ class Toolchain:
         out = self.place.program(out) if kind == "program" else self.place.path(out)
         return self.place.execute([*self.command(self.place.path(src), out, std, kind), *flags], env=env, cwd=OUT)
 
+    def compile_ir(self, src, out, optimize, places=False):
+        """A file in LLVM IR to an object, or with `places` to LLVM's own code before it has registers. By this compiler itself
+        if it can, else by the Clang of this system. Also says with which LLVM."""
+        place, driver, version = self.place, self.driver, self.version
+        if self.compiler not in ("clang", "appleclang") or int(version.split(".")[0]) < OLDEST_LLVM:
+            place, driver, version = Here(), ["clang++", f"--target={TRIPLES[self.target]}"], host_clang()
+            if not version or int(version.split(".")[0]) < OLDEST_LLVM:
+                return -1, f"no Clang {OLDEST_LLVM} or later on this system for LLVM IR", ""
+        command = [*driver, *instructions(self.target), "-Wno-override-module", "-O2" if optimize else "-O0",
+                   *([] if "windows" in self.target else ["-fPIC"]),
+                   *(["-S", "-mllvm", "-stop-after=finalize-isel"] if places else ["-c"])]
+        if self.target.startswith("x86_64-linux") and not places:
+            # Or it writes R_X86_64_REX_GOTPCRELX for a global variable, which the linker beside GCC 5 and 6 does not know.
+            command.append("-Wa,-mrelax-relocations=no")
+        return *place.execute([*command, place.path(src), "-o", place.path(out)], cwd=OUT), version
+
     def run(self, exe):
         return self.place.run(exe)
+
+
+@functools.lru_cache(None)
+def host_clang():
+    return gnu_version(["clang++"], Here())
 
 
 def instructions(target):
@@ -522,6 +605,92 @@ def judge_object(obj, symbols, others, allowed=()):
     # The start of it is all that a report shows, so it has some of each.
     lines = sum(pairs[:3], []) + alone[:2] + others[:2] + sum(pairs[3:], []) + alone[2:] + others[2:]
     return [f"MISMATCH {len(missing)} missing, {len(extra)} extra of {len(symbols)}", *lines]
+
+
+# x86-64 registers that are no numbers, by their hardware number, without the letters around them that tell the size.
+NAMED_REGISTERS = {"a": 0, "c": 1, "d": 2, "b": 3, "sp": 4, "bp": 5, "si": 6, "di": 7}
+
+
+def place_named(register):
+    """("int", 7) for rdi, edi and dil, ("float", 3) for xmm3, d3 and q3."""
+    if number := re.fullmatch(r"([a-z]+?)(\d+)([dwb]?)", register):
+        return "int" if number[1] in ("x", "w", "r") else "x87" if number[1] == "fp" else "float", int(number[2])
+    named = re.fullmatch(r"[er]?([abcd])[xl]|[er]?(sp|bp|si|di)l?", register)
+    return ("int", NAMED_REGISTERS[named[1] or named[2]]) if named else (register, 0)
+
+
+def judge_places(code, expected):
+    """What is wrong with the places where LLVM's functions find what they get and leave what they give, how many bytes were compared,
+    and how many places could not be found, which fails a row as well. Every value they get is stored at an offset of its own in a variable, and every one they give is loaded from one:
+    from there back, or on, to a register or to the stack at the call. Nothing may convert it on the way."""
+    wanted = collections.defaultdict(list)
+    for line in expected.splitlines():
+        name, way, variable, offset, kind, number, size = line.split()
+        wanted[name].append((way, (variable, int(offset)), (kind, int(number)), int(size)))
+    variable_at = r" \((?:\w+ )*{} \([^()]+\) {} (?:@(\w+)|`[^`]*@(\w+), (?:i64 0, )?i64 (\d+)\)`)(?: \+ (\d+))?"
+    stored_to, loaded_from = (re.compile(variable_at.format(*words)) for words in [("store", "into"), ("load", "from")])
+    # `MOV32mr %sp, 1, $noreg, offset, $noreg, %value` or `STRXui %value, %sp, offset`
+    on_stack = re.compile(r"(?:\w+ (%\d+|\$rsp), 1, \$noreg, (\d+), \$noreg, |ST(U?R)\w+ (?:killed )?%\S+ (?:killed )?(%\d+), (\d+) ).*store \((?:<(\d+) x )?[sp](\d+)>?\)")
+    wrong, compared, unknown = [], 0, collections.Counter()
+    for function in code.split("\nname: ")[1:]:
+        name = function.split("\n", 1)[0].strip().strip("'\"").replace("\\01", "").replace("\\x01", "").replace("\x01", "")
+        if name not in wanted:
+            continue
+        stack = dict(re.findall(r"- \{ id: (\d+), type: \w+, offset: (-?\d+)", function.split("fixedStack:")[1].split("\nstack:")[0]))
+        comes_from, got, given, stack_pointers = {}, {}, {}, {"$rsp"}
+
+        def sources(text):
+            """The places and variables that an instruction's operands come from, and "converted" behind a conversion."""
+            converted = {"converted"} if re.search(r"\b[A-Z]*CVT", text) else set()
+            if loaded := loaded_from.search(text):
+                return {(loaded[1] or loaded[2], int(loaded[3] or 0) + int(loaded[4] or 0))} | converted
+            places = {("stack", int(stack[n]) + int(more or 0)) for n, more in re.findall(r"%fixed-stack\.(\d+)(?: \+ (\d+))?", text.split(" :: ")[-1])}
+            for register in re.findall(r"%(\d+)", text.split(" :: ")[0]):
+                places |= comes_from.get(register, set())
+            return places and places | converted
+
+        for line in function.split("\nbody:")[1].splitlines():
+            line = line.strip()
+            if copied := re.fullmatch(r"%(\d+):\S+ = COPY (?:killed )?\$(\w+)", line):
+                if copied[2] in ("sp", "rsp"):
+                    stack_pointers.add("%" + copied[1])
+                else:
+                    comes_from[copied[1]] = {place_named(copied[2])}
+            elif passed := re.match(r"\$(\w+) = (.*)", line):
+                kind, number = place_named(passed[1])
+                given[kind, number, 16] = sources(passed[2])
+            elif defined := re.match(r"(?:early-clobber |dead |renamable )*%(\d+):\S+ = (.*)", line):
+                comes_from[defined[1]] = sources(defined[2])
+            elif stored := stored_to.search(line):
+                got[stored[1] or stored[2], int(stored[3] or 0) + int(stored[4] or 0)] = sources(line)
+            elif (stored := on_stack.match(line)) and (stored[1] or stored[4]) in stack_pointers:
+                size = int(stored[6] or 1) * (int(stored[7]) or 64) // 8  # p0 is a pointer. AArch64 counts in it, except in STUR
+                given["stack", int(stored[2] or stored[5]) * (size if stored[3] == "R" else 1), size] = sources(line)
+            elif returned := re.match(r"RET \d+((?:, (?:killed )?%\d+)+)", line):  # x87
+                for i, register in enumerate(re.findall(r"%\d+", returned[1])):
+                    given["x87", i, 10] = sources(register)
+        for way, variable, place, bytes_there in wanted.pop(name):
+            if way == "gets":
+                found, right = got.get(variable), {place}
+            else:  # an integer can be put together from smaller loads, and one store can be about several pieces
+                kind, number = place
+                at, found = next(((start, from_) for (k, start, size), from_ in given.items()
+                                  if k == kind and (start == number or k == "stack" and start < number < start + size)), (0, None))
+                right = {(variable[0], variable[1] - (number - at))}
+                loads = sorted(f for f in found or () if f != "converted")
+                if loads and all(v == loads[0][0] and o - loads[0][1] < 16 for v, o in loads):
+                    found = {loads[0]} | (found & {"converted"})
+            if not found:
+                unknown[f"{way} {variable[0]}, {place[0]}"] += 1
+                continue
+            compared += bytes_there
+            if way == "gives" and found == got.get(variable):  # the address of the result, straight from where it came in
+                continue
+            if found != right:
+                other = ", ".join(sorted(f if isinstance(f, str) else f"{f[0]} {f[1]}" for f in found))
+                wrong.append(f"MISMATCH {name} {way} {variable[0]} + {variable[1]}: the library says {place[0]} {place[1]}, LLVM has {other}")
+    unknown.update({"functions that LLVM's code does not have": sum(map(len, wanted.values()))} if wanted else {})
+    return wrong + [f"UNDECIDED {many} like {kind}" for kind, many in unknown.most_common()], compared, sum(unknown.values())
 
 
 COMPARISON = re.compile(r'    (lr_equal|lr_pointer_at|lr_same_traits|LR_BITS)\("')
@@ -703,11 +872,14 @@ def discover(only="", every=False):
     def ask(name, target, compiler, driver, extra=(), place=here, env=None, object_only=False, numbered=True, tried=False):
         if compiler == "gcc":  # else GCC also defines the names that older versions gave, as aliases
             driver = [*driver, "-fabi-compat-version=0"]
-        version = gnu_version(driver, place, target.split("-")[0])
+        try:
+            version = gnu_version(driver, place, target.split("-")[0])
+        except Unreachable as why:
+            return f"{name} ({why})"
         if not version:
             return name
         tool = Toolchain(name + (f"-{version.split('.')[0]}" if numbered else ""), target, compiler, version,
-                         standards(compiler, version), gnu_compile(target, driver, *extra), place, env, object_only)
+                         standards(compiler, version), gnu_compile(target, driver, *extra), place, env, object_only, driver)
         if tried:  # it compiles without headers and libraries, but a program needs them
             src, exe = OUT / f"trial-{name}.cpp", OUT / f"trial-{name}.exe"
             src.write_text("#include <cxxabi.h>\n#include <typeinfo>\nint main() { try { throw 1; } catch (int) { return 0; } return 1; }\n")
@@ -748,10 +920,9 @@ def discover(only="", every=False):
     # Apple's systems, the library declines the others.
     mac = sys.platform == "darwin"
     clang = "appleclang" if mac else "clang"
-    for target, triple in [("x86_64-linux-gnu", "x86_64-linux-gnu"), ("aarch64-linux-gnu", "aarch64-linux-gnu"),
-                           ("x86_64-macos", "x86_64-apple-macos12"), ("aarch64-macos", "arm64-apple-macos12"),
-                           ("x86_64-windows-gnu", "x86_64-w64-mingw32"), ("aarch64-windows-msvc", "aarch64-pc-windows-msvc"),
-                           ("x86_64-android", "x86_64-linux-android24")]:
+    for target, triple in TRIPLES.items():
+        if target == "x86_64-windows-msvc":  # its programs run, or there is no Windows to ask
+            continue
         if mac and not target.endswith("macos"):
             continue
         add(f"object-{target}-{clang}", target, clang, ["clang++", f"--target={triple}"], object_only=True)
@@ -775,6 +946,8 @@ def why_not(code, text):
     """What a compiler said when it failed, shortened to its reasons: GCC's notes can be thousands of lines before them."""
     lines = text.strip().splitlines()
     reasons = [line for line in lines if re.search(r"\berror\b|\bKilled\b|\bterminated\b|out of memory|undefined reference", line)]
+    if len(reasons) == 1 and re.search(r"\bld returned \d+ exit status|linker command failed with exit code", reasons[0]):
+        reasons = [line for line in lines if re.match(r"(.*[/\\])?ld(\.\w+)*: ", line)][:3] + reasons  # the linker's own words
     return "\n".join(line[:300] for line in reasons[:4] or lines[-4:]) or f"exit code {code}" + (", out of time" if code == 124 else "")
 
 
@@ -800,7 +973,7 @@ def declined_too_much(check, tool, declined, cases):
 
 def generator(gen, check, tool, std, seed, count, broken):
     return [str(gen), check, "--target", tool.target, "--compiler", tool.compiler, "--version", tool.version, "--std", str(std),
-            "--seed", str(seed), "--count", str(count), *(["--sabotage", broken] if broken not in (None, "every_answer") else [])]
+            "--seed", str(seed), "--count", str(count), *([] if broken in (None, "every_answer") else ["--mistake" if broken in MISTAKES else "--sabotage", broken])]
 
 
 def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
@@ -819,7 +992,10 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
     total, unnoticed = {}, False
     parts = PARTS if check in ("records", "vtables", "casts") else 1
     for part in range(parts):
-        row = run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts)
+        try:
+            row = run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts)
+        except Unreachable as why:
+            return {**start_row(check, tool, std, optimize, broken), "result": "failed", "detail": str(why)}
         for key in COUNTS:
             if key in row:
                 row[key] += total.get(key, 0)
@@ -861,6 +1037,8 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
     tables, unused = (answer.pop(key, []) for key in ("tables", "unused_tables"))
     answer.pop("declined")
     same = answer.pop("same", False)
+    if not (CHECKS[check].get("ir") and kind == "static"):  # else the counts of places that judge_places looks at
+        answer.pop("planned", None), answer.pop("uncompared", None)
     row.update(answer)
     if row["cases"] == 0:
         return {**row, "result": "failed", "detail": "the program checks nothing"}
@@ -870,10 +1048,16 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
         for name, accepted in [("refused", False), ("parts", True)]:
             code, text = tool.compile(f"{src}.{i}.{name}.cpp", f"{src}.{i}.{name}.o", std, "object",
                                       ["-DLR_STATIC"] if kind == "static" else [])
-            if (code == 0) != accepted:
+            if code in (-1, 124) or (code == 0) != accepted:  # out of time is not refused
                 return {**row, "result": "failed", "detail": f"{name} {i}: the compiler does not agree: {why_not(code, text)}"}
     result = exe if kind == "program" else f"{stem}.o"
     flags = []
+    if CHECKS[check].get("ir"):
+        made = f"{stem}.ll.mir" if kind == "static" else f"{stem}.ll.o"
+        code, text, row["llvm"] = tool.compile_ir(f"{src}.ll", made, optimize, kind == "static")
+        if code != 0:
+            return {**row, "result": "failed", "detail": "LLVM does not compile it: " + why_not(code, text)}
+        flags.append(tool.place.path(made))
     if check == "records" and tool.compiler == "gcc":
         flags.append("-Wno-packed-bitfield-compat")  # notes about GCC 4.4 that -w keeps, ahead of any error
         if tool.target.startswith("x86_64"):
@@ -881,7 +1065,7 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
             flags.append("-mno-sse")
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
-    if check == "calls":
+    if check in ("calls", "llvm"):
         if tool.compiler == "gcc" and tool.target.startswith("x86_64"):
             if not optimize:  # or GCC forgets the room it made for an ms_abi call, if the caller holds something aligned above 16
                 flags.append("-maccumulate-outgoing-args")
@@ -892,13 +1076,20 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
             if code != 0:
                 return {**row, "result": "failed", "detail": "does not assemble: " + why_not(code, text)}
             flags.append(f"{stem}.asm.obj")
-    code, text = tool.compile(src, result, std, kind, flags)
+    if not (CHECKS[check].get("ir") and kind == "static"):  # there LLVM's own code is all there is to see
+        code, text = tool.compile(src, result, std, kind, flags)
     if code != 0:
         return {**row, "result": "failed", "detail": "does not compile: " + why_not(code, text)}
     if kind == "object":
         wrong = judge_object(result, symbols, others, allowed)
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
         code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
+    elif kind == "static" and CHECKS[check].get("ir"):
+        wrong, row["compared"], row["undecided"] = judge_places(pathlib.Path(made).read_text(encoding="utf-8"),
+                                                                pathlib.Path(f"{src}.places").read_text(encoding="utf-8"))
+        if not row["compared"] or row["compared"] + row["uncompared"] != row["planned"]:
+            wrong.append(f"UNDECIDED: {row['compared']} bytes compared and {row['uncompared']} left to programs, of {row['planned']} in the plans")
+        code, text = int(bool(wrong)), "\n".join(wrong)
     elif kind == "tables":
         text = pathlib.Path(result).read_text(encoding="utf-8", errors="replace")
         wrong, tolerated = judge_tables(text, tables, set(unused), CHECKS[check]["others"], set(allowed))
@@ -915,7 +1106,8 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
     else:
         code, text = tool.run(exe)
     if broken:
-        noticed = code != 0 and "MISMATCH" in text  # it may also crash later on
+        # It may also crash later on. An answer that leaves something out has nothing that could be compared.
+        noticed = code != 0 and ("MISMATCH" in text or broken in MISTAKES and "UNDECIDED" in text)
         if broken == "every_answer":
             noticed = "UNDECIDED 1 like lr_equal(\"open\"" in text and "lr_equal(\"lost\"" in text and "MISMATCH" not in text
         who, why = SILENT.get(broken, ("", "")) if CHECKS[check].get("some_unused") else ("", "")
@@ -994,6 +1186,7 @@ def check_all(args, found, missing):
         return 2
     jobs = [(c, t, s, o, None) for c in args.check or CHECKS for t in found
             if {"object", "static", "tables"} & CHECKS[c].keys() or not t.object_only for s in chosen_standards(args, t)
+            if re.search(CHECKS[c].get("targets", ""), str(t))
             for o in ([False, True] if CHECKS[c].get("optimized") else [False])]
     if args.self_test:
         jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in CHECKS[c]["facts"].items()

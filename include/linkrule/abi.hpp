@@ -99,6 +99,7 @@ struct ArgPlan {
     // Pointer: the alignment to give the temporary. Not to rely on above 16: MSVC and GCC give no more in Win64 calls, nor
     // does GCC for a result, or on arm64 (seen in GCC 5 to 16).
     uint64_t temporary_align = 0;
+    uint64_t temporary_size = 0;       // Pointer: how large the temporary is
     bool callee_destroys = false;      // the callee runs the destructor of the parameter
 };
 
@@ -112,9 +113,12 @@ struct CallPlan {
     std::vector<ArgPlan> args;  // one per parameter, then one per variadic argument: that one is about the promoted value
     ArgPlan result;             // Pointer: written to ReturnSlot, whose address also comes back in `parts` if any
     uint64_t stack_size = 0;    // argument area the caller reserves, any shadow space included
+    // How much of it the arguments take, before it is rounded up. It belongs to the function that is called, which may write to
+    // all of it, also where no part is: cl does. Behind it may be what the caller still needs.
+    uint64_t stack_used = 0;
     uint64_t stack_align = 16;  // of the stack pointer at the call instruction
     uint64_t callee_pops = 0;   // bytes of the argument area the callee removes
-    bool set_vector_count = false; // System V variadic calls: al holds the number of vector registers used
+    bool set_vector_count = false; // System V variadic calls: al holds the number of vector registers used. LLVM does it itself
 };
 
 // `self` is the class for a non-static member function, null otherwise. `variadic_args` are the types actually passed
@@ -122,6 +126,63 @@ struct CallPlan {
 // The value of a reference is the address it refers to.
 Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Record* self,
                            const std::vector<QualType>& variadic_args);
+
+// ---- Calls in LLVM IR ---------------------------------------------------------------------------------------
+// LLVM IR cannot name registers. This is the function type, with its attributes and calling convention, for which LLVM (15 and
+// later, with opaque pointers) uses the places of a plan: for a call, and for a function that the other side calls.
+
+struct LlvmType {
+    enum Kind {
+        Integer, // iN of any whole number of bytes: i8, i24, i64
+        Float,   // 32: float, 64: double, 80: x86_fp80
+        Vector,  // 128: <2 x double>, whatever the value is made of
+        Pointer, // ptr
+    };
+    Kind kind;
+    unsigned bits;
+};
+
+// One parameter, or one element of the result. Every attribute that has to be written is here; `size` and `align` are the
+// numbers in sret([size x i8]) align `align` and byval([size x i8]) align `align`.
+struct LlvmValue {
+    enum What {
+        Value,      // bytes of the value; of a reference it is the address
+        Address,    // the address of a temporary with the value: see ArgPlan. A plain ptr
+        ReturnSlot, // where the result is to be written
+        This,
+        Unused,     // only there so that LLVM leaves out a place, as the other side does: pass poison, and ignore it when called
+    };
+    What what;
+    size_t arg;        // Value and Address: which of CallPlan::args
+    LlvmType type;
+    unsigned count;    // 0, or the type is a struct of so many `type`, one after the other, also for one: { double }
+    uint64_t offset;   // Value: where its bytes start in the value,
+    uint64_t size;     // and how many there are, which can be fewer than `type` has: then go through memory of its size
+    // sret and byval only, else 0. What LLVM may rely on, and so has to be true. sret: never above 16, as some callers give no
+    // more; for a call the slot still has to have ArgPlan::temporary_align. byval: what its place on the stack has, which can
+    // be more than the class asks for, 16 for 12 chars: for a call the bytes must be at such an address as well.
+    uint64_t align;
+    Part::Extend extend; // signext or zeroext. As the attribute of the result, if that is what this is
+    bool inreg;
+    bool sret;
+    bool byval;        // the parameter is a ptr to the bytes: LLVM copies them to the stack for a call, and a function finds
+                       // them there
+};
+
+struct LlvmCall {
+    enum Conv { C = 0, SysV64 = 78, Win64 = 79, Vectorcall = 80 }; // llvm::CallingConv: ccc, x86_64_sysvcc, win64cc, x86_vectorcallcc
+    Conv conv = C; // of the function and of every call
+    std::vector<LlvmValue> params;
+    // The function type ends in `...`, and only the first `fixed` parameters are part of it. For a function that the other
+    // side calls, these are all the answer is about: how to read what comes for `...` is not in the plan.
+    bool variadic = false;
+    size_t fixed = 0;
+    std::vector<LlvmValue> result; // none: void, one: its type, several: a struct of them. None also with a ReturnSlot
+};
+
+// `plan` is the answer of call_plan() for `type`. LLVM adds "@@8" and the like to the name of a function with Vectorcall unless
+// it starts with '?' or '\1'.
+Result<LlvmCall> llvm_call(const Abi& abi, const FunctionType& type, const CallPlan& plan);
 
 // ---- Names --------------------------------------------------------------------------------------------------
 

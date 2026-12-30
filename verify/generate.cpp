@@ -1492,6 +1492,16 @@ void Generator::every_long_double() {
     }
 }
 
+void Generator::every_odd_size() {
+    for (bool behind : {false, true})
+        for (unsigned size : {3, 5, 6, 7}) {
+            Record* r = start(Tag::Struct);
+            if (behind) add_field(*r, context_.scalar(TypeKind::LongLong));
+            add_field(*r, context_.array(context_.scalar(TypeKind::UChar), size));
+            finish(r);
+        }
+}
+
 void Generator::every_aligned() {
     for (unsigned align : {16, 32, 64})
         for (TypeKind k : {TypeKind::Int, TypeKind::Double})

@@ -799,6 +799,7 @@ private:
     static ArgPlan address_of(const Shape& s, ArgPlan plan) {
         plan.mode = ArgPlan::Pointer;
         plan.temporary_align = s.align;
+        plan.temporary_size = s.size;
         plan.callee_destroys = s.callee_destroys;
         return plan;
     }
@@ -1023,9 +1024,11 @@ Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Recor
         if (rules->slot_comes_back) plan.result = results.place(address_shape(f));
         plan.result.mode = ArgPlan::Pointer;
         plan.result.temporary_align = result->align;
+        plan.result.temporary_size = result->size;
     }
     plan.stack_align = args.stack_align();
-    plan.stack_size = round_up(args.stack_used(), plan.stack_align);
+    plan.stack_used = args.stack_used();
+    plan.stack_size = round_up(plan.stack_used, plan.stack_align);
     plan.set_vector_count = type.variadic && rules->counts_vectors;
     return plan;
 }

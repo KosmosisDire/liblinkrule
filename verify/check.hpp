@@ -21,6 +21,7 @@ struct Request {
     // One program can be split into several, for a compiler that would take too long: each of them has the same classes and
     // asks its own share of the questions.
     unsigned part, parts;
+    std::string mistake; // a wrong answer on purpose that no fact leads to: see mistaken() in calls.cpp
 
     bool asks(size_t question) const { return question % parts == part; }
 };
@@ -28,6 +29,10 @@ struct Request {
 struct Program {
     std::string source;
     std::string assembly;     // for a compiler without inline assembly: a second file, for its assembler
+    std::string llvm;         // a second file in LLVM IR, see llvm.cpp
+    std::string places;       // and where LLVM has to find each parameter of its functions, one per line
+    uint64_t planned = 0;     // how many bytes of values have a place there, counted from the plans alone
+    uint64_t uncompared = 0;  // and those of them that only a program can compare
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
     std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
@@ -94,8 +99,15 @@ bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
 void add_stubs(const linkrule::Abi& abi, Program& program);
 
+// Adds the functions in LLVM IR for case `id` to the program, and what C++ has to know about them. All but the first
+// `fixed_args` of the plan are for `...`.
+void add_llvm(const std::string& id, const linkrule::CallPlan& plan, size_t fixed_args, const linkrule::LlvmCall& call,
+              Program& program);
+std::string llvm_prelude();
+
 Program check_scalars(const Request& request);
 Program check_calls(const Request& request);
+Program check_llvm(const Request& request);
 Program check_names(const Request& request);
 Program check_records(const Request& request);
 Program check_tables(const Request& request);  // what is in the virtual tables, read from the assembly

@@ -167,6 +167,7 @@ int main(int argc, char** argv) {
     const std::map<std::string, Check> checks = {
         {"scalars", verify::check_scalars},
         {"calls", verify::check_calls},
+        {"llvm", verify::check_llvm},
         {"names", verify::check_names},
         {"records", verify::check_records},
         {"special", verify::check_special},
@@ -195,16 +196,21 @@ int main(int argc, char** argv) {
     Result<Abi> abi = make_abi(*target);
     if (!abi) return fail(abi.error().message);
     const Abi real = *abi;
+    const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
+    if (!mistake.empty() && mistake != "last_result_piece" && mistake != "later_result_pieces" && mistake != "eight_byte_integers")
+        return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
                                static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
                                static_cast<unsigned>(std::atoi(options["--part"].c_str())),
-                               static_cast<unsigned>(std::atoi(options["--parts"].c_str()))};
+                               static_cast<unsigned>(std::atoi(options["--parts"].c_str())), mistake};
     if (request.part >= request.parts) return fail("--part must be below --parts");
     const verify::Program program = checks.at(argv[1])(request);
     verify::Request honest = request;
     honest.abi = real;
-    const bool same = options.count("--sabotage") && checks.at(argv[1])(honest).source == program.source;
+    honest.mistake.clear();
+    const verify::Program right = options.count("--sabotage") || !mistake.empty() ? checks.at(argv[1])(honest) : verify::Program();
+    const bool same = right.source == program.source && right.llvm == program.llvm;
 
     if (!program.wrong.empty()) return fail("the library is wrong about " + program.wrong);
 
@@ -221,12 +227,17 @@ int main(int argc, char** argv) {
             return fail("cannot write beside --out");
     }
     if (!program.assembly.empty() && !write(options["--out"] + ".asm", program.assembly)) return fail("cannot write beside --out");
+    if (!program.llvm.empty() && !(write(options["--out"] + ".ll", program.llvm) && write(options["--out"] + ".places", program.places)))
+        return fail("cannot write beside --out");
     std::string declined;
     for (const auto& reason : program.declined)
         declined += (declined.empty() ? "\"" : ",\"") + reason.first + "\":" + std::to_string(reason.second);
     std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"declined\":{%s}%s", program.cases,
                 program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled, declined.c_str(),
                 same ? ",\"same\":true" : "");
+    if (program.planned)
+        std::printf(",\"planned\":%llu,\"uncompared\":%llu", static_cast<unsigned long long>(program.planned),
+                    static_cast<unsigned long long>(program.uncompared));
     if (!program.symbols.empty())
         std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json_list(program.symbols).c_str(),
                     json_list(program.other_symbols).c_str(), json_list(program.allowed).c_str());

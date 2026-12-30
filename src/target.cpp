@@ -111,7 +111,8 @@ Result<AbiFacts> facts_for(const Target& t) {
     if (t.arch == Arch::AArch64 && !windows) f.call_rules = CallRules::Aapcs64;
     f.has_ms_abi = t.arch == Arch::X86_64 && t.compiler != Compiler::Msvc;
     // GCC 13 for Windows stops with an internal error in many functions that are or call sysv_abi, so nothing could
-    // confirm an answer.
+    // confirm an answer. Before this is ever true for it, llvm_call has to decline its x87 results: see sysv_x87_results_moved,
+    // which is LLVM's habit and not GCC's.
     f.has_sysv_abi = f.has_ms_abi && !(windows && t.compiler == Compiler::Gcc);
     f.has_vectorcall = x86 && t.env == Env::Msvc;
     // Seen in MSVC 19.43 and 19.50, and not in Clang 20.
@@ -125,7 +126,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.scoped_enums_extended = t.compiler != Compiler::Gcc; // GCC promotes the value, and these do not promote
     f.win64_float128_in_memory = t.compiler == Compiler::Gcc; // Clang 20: xmm0
     f.win64_long_double_in_memory = windows || t.compiler == Compiler::Gcc;
-    f.sysv_x87_results_moved = windows && any_clang; // so does LLVM with any other language: llvm_call would need it for GCC
+    f.sysv_x87_results_moved = windows && any_clang;
     f.win64_named_floats_twice = t.compiler != Compiler::Gcc;
     f.win64_unnamed_floats_once = t.compiler == Compiler::Gcc;
     // GCC 8: -fabi-version=12, "corrects the calling convention for classes with only empty members". Seen in GCC 5, 7, 8, 16.
