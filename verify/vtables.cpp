@@ -369,7 +369,9 @@ template <class T> LR_NOINLINE T* lr_some(T* p) {
     if (!count) memcpy(at, &one, 4);
     return p;
 }
-static int lr_miscompiled;
+)"
+// In two pieces: cl takes no literal above 16 KB.
+R"(static int lr_miscompiled;
 // cl can call the slot of another result (docs/verification.md). Only believed where the function itself is what was called:
 // what it returns needs no conversion then, the library's call gives that and C++'s own does not.
 static bool lr_is_lost(const LrCall& call, void* result, void* got) {
