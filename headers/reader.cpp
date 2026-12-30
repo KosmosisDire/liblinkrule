@@ -306,7 +306,8 @@ private:
                 if (info.withIsNoEscape(false) != clang::FunctionProtoType::ExtParameterInfo())
                     return unsupported("a parameter with an attribute that changes how it is passed, such as pass_object_size");
                 // It passes nothing differently, but Clang writes it into names, though not for the parameters of the function that is named.
-                if (info.isNoEscape() && !returns && cxx() && by_clang() && !microsoft()) return unsupported("a function type with a noescape parameter inside of another type");
+                // GCC does not know the attribute.
+                if (info.isNoEscape() && !returns && cxx() && !microsoft()) return unsupported("a function type with a noescape parameter inside of another type");
             }
         const Result<QualType> result = type(returns ? *returns : f.getReturnType());
         if (!result) return result.error();

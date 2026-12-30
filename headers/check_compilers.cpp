@@ -105,6 +105,9 @@ private:
 
     // Why a program cannot write this name; nothing if it can.
     static std::string unnameable(const clang::NamedDecl& d) {
+        bool found = false; // by looking the name up. A function that only a class has declared, as its friend, is not
+        for (const clang::Decl* one : d.redecls()) found = found || one->getFriendObjectKind() != clang::Decl::FOK_Undeclared;
+        if (clang::isa<clang::FunctionDecl>(d) && !found) return "a friend that only its arguments find";
         for (const clang::Decl* at = &d; at; ) {
             if (at->getAccess() == clang::AS_private || at->getAccess() == clang::AS_protected) return "private or protected";
             if (const auto* r = clang::dyn_cast<clang::CXXRecordDecl>(at)) {

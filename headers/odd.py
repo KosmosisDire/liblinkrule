@@ -13,6 +13,7 @@ EVERY = (MICROSOFT, GNU, CLANG)
 Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version", defaults=(17, {}, (), None, None, (), None))
 
 OTHER_ORDER = {MICROSOFT: ("a virtual function whose name the class first declares as something else",)}
+ASSIGNS = "a virtual assignment operator that is overridden by one that nobody wrote"
 TABLE_ORDER = (pathlib.Path(__file__).parent / "table_order.hpp").read_text(encoding="utf-8")
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
 ODD = [
@@ -31,8 +32,8 @@ ODD = [
     Odd("order, a class that is only mentioned does not count", BOTH, "struct S { struct f *p; " + ORDER, reasons=OTHER_ORDER),
     Odd("order, a template to convert does not count", BOTH, "struct S { template <class T> operator T(); virtual void g(); virtual operator int(); virtual void h(); };"),
     Odd("order, a template whose place changes nothing", BOTH, "struct S { virtual void f(int); template <class T> void f(T); virtual void g(); template <class T> void h(T); virtual void h(); };"),
-    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, reasons=OTHER_ORDER),
-    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, 20, {**OTHER_ORDER, GNU: ("the operator== of a virtual defaulted <=>",)}),
+    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, reasons={MICROSOFT: (*OTHER_ORDER[MICROSOFT], ASSIGNS), GNU: (ASSIGNS,)}),
+    Odd("order, every class of table_order.hpp in C++20", BOTH, TABLE_ORDER, 20, {MICROSOFT: (*OTHER_ORDER[MICROSOFT], ASSIGNS), GNU: (ASSIGNS, "the operator== of a virtual defaulted <=>")}),
     Odd("a virtual <=> brings ==", BOTH, "#include <compare>\nstruct C { int a; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20, {GNU: ("the operator== of a virtual defaulted <=>",)}),
     Odd("a virtual <=> beside another ==", BOTH, "#include <compare>\nstruct C { int a; bool operator==(int) const; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
@@ -40,9 +41,9 @@ ODD = [
     Odd("pure and deleted destructors in tables", BOTH, "struct A { virtual ~A() = 0; virtual void f() = 0; }; struct B { virtual ~B() = delete; virtual void g() = delete; }; struct C : A { ~C(); void f(); };"),
 
     # Clang writes noescape into the names of types, but not for the parameters of the function that is named.
-    Odd("noescape, parameters of functions", EVERY, "void f(int *p __attribute__((noescape))); extern \"C\" void g(int *p __attribute__((noescape))); struct S { virtual void m(int *p __attribute__((noescape))); static void s(int *p __attribute__((noescape))); }; template <class T> void t(T *p __attribute__((noescape))) {} template void t<int>(int*); template <void (*)(int*)> struct A { int a; }; void h(A<&g>);"),
-    Odd("noescape, in a type", EVERY, "void f(void (*p)(int *q __attribute__((noescape)))); struct S { void (*p)(int *q __attribute__((noescape))); }; void g(S*); template <class T> struct X { T *p; }; void h(X<void(int *q __attribute__((noescape)))>);", reasons={CLANG: ("a function type with a noescape parameter",)}),
-    Odd("noescape, in C", EVERY, "void f(int *p __attribute__((noescape))); void g(void (*p)(int *q __attribute__((noescape)))); struct S { void (*p)(int *q __attribute__((noescape))); };", "c"),
+    Odd("noescape, parameters of functions", (GNU, CLANG), "void f(int *p __attribute__((noescape))); extern \"C\" void g(int *p __attribute__((noescape))); struct S { virtual void m(int *p __attribute__((noescape))); static void s(int *p __attribute__((noescape))); }; template <class T> void t(T *p __attribute__((noescape))) {} template void t<int>(int *p __attribute__((noescape))); template <void (*)(int*)> struct A { int a; }; void h(A<&g>);"),
+    Odd("noescape, in a type", (GNU, CLANG), "void f(void (*p)(int *q __attribute__((noescape)))); struct S { void (*p)(int *q __attribute__((noescape))); }; void g(S*); template <class T> struct X { T *p; }; void h(X<void(int *q __attribute__((noescape)))>);", reasons=dict.fromkeys((GNU, CLANG), ("a function type with a noescape parameter",))),
+    Odd("noescape, in C", (GNU, CLANG), "void f(int *p __attribute__((noescape))); void g(void (*p)(int *q __attribute__((noescape)))); struct S { void (*p)(int *q __attribute__((noescape))); };", "c"),
 
     # The definition says whether a name has the tag of a class or a struct; without one, look at what cl does.
     Odd("tag, first a class", BOTH, "class X; struct X { int a; }; void f(X*);"),
@@ -74,7 +75,9 @@ ODD = [
     Odd("noexcept of the template itself", BOTH, "template <bool B> void dep(int) noexcept(B); extern template void dep<true>(int) noexcept;"),
 
     Odd("a vector of bool", CLANG, "typedef bool BV __attribute__((ext_vector_type(8))); struct S { BV v; }; void f(BV);", reasons={CLANG: ("the model has no type like",)}),
-    Odd("__m64", (GNU, CLANG), "#include <mmintrin.h>\nvoid f(__m64);", reasons={GNU: ("the model has no type like",)}),
+    # Clang's own header has more names than GCC's, so GCC is only given the type.
+    Odd("__m64", CLANG, "#include <mmintrin.h>\nvoid f(__m64);"),
+    Odd("__m64", GNU, "typedef long long M __attribute__((__vector_size__(8), __aligned__(8))); void f(M); struct S { int a; };", reasons={GNU: ("the model has no type like",)}),
     Odd("types that only GCC 13 has", GNU, "extern _Float32 a(const char*, char**); extern _Float64 b(_Float64); _Float128 c(); void d(_Float32x*); struct S { _Float64x x; }; template <class T> struct B {}; void e(B<_Float32>); inline bool f(_Float128 x) { return x == 0; } void g(int); namespace n { inline void h() { extern void i(); i(); } }",
         reasons={GNU: ("the model has no type like",)}, version="13.0"),
     Odd("no_unique_address on what is no class", BOTH, "enum class U : unsigned {}; struct S { int a; [[no_unique_address]] int b; }; struct T { char a; [[no_unique_address]] U b; [[no_unique_address]] char c[2]; }; void f(S, T);"),
