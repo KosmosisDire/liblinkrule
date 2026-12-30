@@ -116,13 +116,15 @@ std::string contradiction(const Record& r, const RecordLayout& layout, const Rec
     return "";
 }
 
-// The definition of a class after those of everything it uses.
+// The definition of a class after those of everything it uses. One in another class is written there and nowhere else.
 void define_all(const Record& r, std::set<const Record*>& done, std::string& out) {
+    const Record* const around = r.scope && r.scope->kind == ScopeKind::Record ? r.scope->record : nullptr;
+    if (around && !done.count(around)) return define_all(*around, done, out);
     if (!done.insert(&r).second) return;
     for (const Base& b : r.bases) define_all(*b.record, done, out);
     for (const Field& f : r.fields)
         if (const Record* record = record_of(f.type)) define_all(*record, done, out);
-    out += define(r);
+    if (!around) out += define(r);
 }
 
 // What an abstract class's own default constructor is only shows in a class below that builds the virtual base itself, with
@@ -441,7 +443,7 @@ Program check_records(const Request& request) {
         if (request.part != 0) break;
         std::string parts = prelude();
         for (const Enum* e : generator.enums()) parts += define(*e);
-        std::set<const Record*> done;
+        std::set<const Record*> done{r};
         for (const Base& b : r->bases) define_all(*b.record, done, parts);
         for (const Field& f : r->fields)
             if (const Record* record = record_of(f.type)) define_all(*record, done, parts);
