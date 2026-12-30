@@ -307,7 +307,8 @@ bool same_function(const Function& a, const Function& b) {
     if (a.kind == FunctionKind::Destructor || b.kind == FunctionKind::Destructor) return a.kind == b.kind;
     if (a.kind != b.kind || a.op != b.op || a.name != b.name) return false;
     if (a.kind == FunctionKind::Conversion && !same_type(a.type->result, b.type->result)) return false;
-    return same_parameters(*a.type, *b.type) && a.type->this_quals == b.type->this_quals && a.type->ref_qual == b.type->ref_qual;
+    // `__restrict` behind the parameters belongs to the definition alone: one without it overrides one with it.
+    return same_parameters(*a.type, *b.type) && !((a.type->this_quals ^ b.type->this_quals) & (QualConst | QualVolatile)) && a.type->ref_qual == b.type->ref_qual;
 }
 
 bool has_virtual_dtor(const Record& r) {

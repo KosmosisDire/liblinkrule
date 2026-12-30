@@ -147,6 +147,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         f.construction_base = f.construction_base == ConstructionBase::InFull ? ConstructionBase::Substituted : ConstructionBase::InFull;
     else if (fact == "has_vectorcall") f.has_vectorcall = !f.has_vectorcall;
     else if (fact == "intel_vectors_in_names") f.intel_vectors_in_names = !f.intel_vectors_in_names;
+    else if (fact == "restrict_in_function_types") f.restrict_in_function_types = !f.restrict_in_function_types;
     else if (fact == "restrict_tells_params") f.restrict_tells_params = !f.restrict_tells_params;
     else if (fact == "linkage_in_names") f.linkage_in_names = !f.linkage_in_names;
     else if (fact == "volatile_constants_marked") f.volatile_constants_marked = !f.volatile_constants_marked;

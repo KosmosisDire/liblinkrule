@@ -72,7 +72,7 @@ struct FunctionType {
     bool variadic = false;
     bool is_noexcept = false;
     CallConv conv = CallConv::Default;
-    unsigned this_quals = QualNone; // of a member function: const, volatile
+    unsigned this_quals = QualNone; // of a member function: const, volatile, restrict (`void f() __restrict`)
     RefQual ref_qual = RefQual::None;
 };
 
@@ -166,6 +166,7 @@ struct Variable {
     bool extern_c = false;
     Access access = Access::Public;
     bool is_thread_local = false;
+    bool no_thread_wrapper = false; // with it: __thread, __declspec(thread) or C's _Thread_local. No code sets it, so C++ makes no wrapper
     std::vector<std::string> abi_tags;
     std::string link_name;
 };

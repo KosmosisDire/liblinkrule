@@ -300,6 +300,33 @@ their thunks come from `virtual_tables`, those of base descriptors from `type_in
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`; only a failed row keeps its files.
 
+**`__restrict` behind a member function.** `void r() __restrict;` has the word in its name with cl and Clang for Windows (`?r@S@@QEIAAXXZ`, the `I`)
+and never with the Itanium ABI (`_ZN1S1rEv`). It does not matter for overriding: a function without it overrides one with it, and the other way
+round. In the type of a member function Clang writes it everywhere. cl and GCC do in some names and not in others, so the library declines
+those types for both, and for cl also templates of such functions (`restrict_in_function_types`). Asked of cl 19.43, GCC 11 and Clang 20:
+
+```cpp
+struct S { void r() __restrict; template <class T> void t(T) __restrict {} };
+typedef void (S::*P)() __restrict;
+typedef void F() __restrict;
+template <class T> struct X {};
+template <class T> void deduced(T) {}
+template <class T> void written(T) {}
+template <class T> void member(T S::*) {}
+```
+
+| | cl | GCC | Clang for Linux |
+|---|---|---|---|
+| `void pointer(P)` | no: `?pointer@@YAXP8S@@EAAXXZ@Z` | no: `_Z7pointerM1SFvvE` | `_Z7pointerM1SrFvvE` |
+| `void argument(X<P>)` | no: `?argument@@YAXU?$X@P8S@@EAAXXZ@@@Z` | no: `_Z8argument1XIM1SFvvEE` | `_Z8argument1XIM1SrFvvEE` |
+| `void bare(X<F>)` | yes: `?bare@@YAXU?$X@$$A8@@EIAAXXZ@@@Z` | yes: `_Z4bare1XIrFvvEE` | `_Z4bare1XIrFvvEE` |
+| `written<P>(&S::r)` | no: `??$written@P8S@@EAAXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z7writtenIM1SFvvEEvT_` | `_Z7writtenIM1SrFvvEEvT_` |
+| `deduced(&S::r)` | yes: `??$deduced@P8S@@EIAAXXZ@@YAXP8S@@EIAAXXZ@Z` | no: `_Z7deducedIM1SFvvEEvT_` | `_Z7deducedIM1SrFvvEEvT_` |
+| `member(&S::r)` | no: `??$member@$$A6AXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z6memberIFvvEEvM1ST_` | `_Z6memberIrFvvEEvM1ST_` |
+
+A template of a member function has the word for cl as well (`??$t@H@S@@QEIAAXH@Z`), but cl also takes an explicit instantiation that forgets
+it, `template void S::t<int>(int);`, and then the name is `??$t@H@S@@QEAAXH@Z`. Clang refuses that one. GCC and Clang for Linux have `_ZN1S1tIiEEvT_`.
+
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
 (`write` with `before_returns` in `src/names_itanium.cpp`; a name that is the same both ways is answered):

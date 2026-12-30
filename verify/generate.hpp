@@ -153,6 +153,8 @@ public:
     void every_implicit_equality();
     // The same order where a template of a conversion to a type that does not depend on it stands first.
     void every_early_conversion();
+    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round.
+    void every_restricted_override();
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
     void every_small_inheritance();
