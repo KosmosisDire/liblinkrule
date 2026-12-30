@@ -30,6 +30,7 @@ from odd import CLANG, GNU, ODD, SMALL  # noqa: E402  beside this file
 
 OUT = run.OUT / "headers"
 OUT.mkdir(parents=True, exist_ok=True)
+WORK = [OUT]  # main() gives each version of Clang a folder of its own, so that two can run at once
 
 # Why something may have no answer: by the reader, or by the core about what the reader gave it.
 KINDS = ("classes", "functions", "variables", "typedefs", "enumerations", "tables")  # what check_clang.cpp counts; tables: virtual ones
@@ -257,7 +258,7 @@ def ask_compiler(row, sample, stem):
 
     def compile_part(name, wanted, text_of, before, behind):
         """One file of questions, again without what is refused until the compiler takes it: (what it took, object file, refused, why not)."""
-        source, out, refused = OUT / f"{name}.{'c' if c else 'cpp'}", OUT / f"{name}.obj", []
+        source, out, refused = WORK[0] / f"{name}.{'c' if c else 'cpp'}", WORK[0] / f"{name}.obj", []
         lines = [*head, *before]
         while True:  # each round leaves at least one out
             source.write_text("\n".join([*lines, *map(text_of, wanted), *behind]) + "\n", encoding="utf-8")
@@ -365,7 +366,7 @@ def ask_compiler(row, sample, stem):
 
 def read(tool, row, mistake=None):
     stem = re.sub(r"[^a-zA-Z0-9.=+]+", "-", f"{row.name} {mistake or ''}").strip("-")
-    sample = None if row.compiler == "clang" or row.refused or not row.real else OUT / f"{stem}.json"
+    sample = None if row.compiler == "clang" or row.refused or not row.real else WORK[0] / f"{stem}.json"
     command = [str(tool), "--target", row.target, "--compiler", row.compiler, "--version", row.version, *row.paths, "--code", row.code]
     command += ["--c"] if row.std == "c" else ["--std", str(row.std)]
     command += [a for h in row.headers for a in ("--header", h)] + (["--mistake", mistake] if mistake else [])
@@ -600,7 +601,10 @@ def main():
     if not tool:
         sys.exit("build linkrule-headers-check first: cmake with -DLINKRULE_HEADERS=ON")
     tool = pathlib.Path(tool).resolve()
-    found, missing = rows(run.output_of([str(tool), "--clang-version"])[1].strip())
+    clang = run.output_of([str(tool), "--clang-version"])[1].strip()
+    WORK[0] = OUT / f"clang-{clang}"
+    WORK[0].mkdir(exist_ok=True)
+    found, missing = rows(clang)
     wanted = [row for row in found if row.small == options.self_test and options.only in row.name and not (options.skip and options.skip in row.name)]
     dlls = [v for v in sorted({row.version for row in found if row.compiler == "msvc"})
             if options.only in f"dll {v}" and not (options.skip and options.skip in f"dll {v}")]
