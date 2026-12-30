@@ -22,6 +22,7 @@ import argparse
 import collections
 import concurrent.futures
 import contextlib
+import ctypes
 import functools
 import glob
 import itertools
@@ -1498,6 +1499,8 @@ def main():
     parser.add_argument("--record", nargs="+", metavar=("SHA", "LOG"), help="keep in verify/covered.txt what runs of a commit covered")
     parser.add_argument("--thin", action="append", default=[], metavar="ROW", help="record this row although it compared little")
     args = parser.parse_args()
+    if os.name == "nt":  # what is started here inherits it: a crash opens no window, the exit code still tells
+        ctypes.windll.kernel32.SetErrorMode(0x8003)
     if args.record:
         return record(args.record[0], args.record[1:], args.thin)
 

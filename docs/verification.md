@@ -705,6 +705,8 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   | Every empty base at 0 under `empty_bases` | up to 17; not from 18 on |
   | Destructors for arrays in tables, and `delete[]` through them | from 22 on; not in 20 and 21 |
 - C++23 is `gnu++2b` from GCC 11 and Clang 13 on, and `/std:c++latest` from cl 19.43 on: in 19.29 that was still an unfinished C++20.
+- cl 19.30, 19.34 and 19.38 in C++20 do not compile `template <class T0> C::operator ::alpha::Box<T0>() {}` outside its class: 19.30 only where
+  another `alpha` is around `C`, the others already in `std::__cxx11`. `names` has no conversion templates there; in C++14 and 17 it has them.
 - musl is GCC 14 in an image made from Alpine (`...-musl`): Alpine's own has no compiler, and our containers have no network.
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that
