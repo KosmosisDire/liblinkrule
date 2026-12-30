@@ -365,7 +365,7 @@ def main():
     missed, known = collections.defaultdict(set), collections.defaultdict(set)  # names, as a library is read more than once
 
     def numbers(kind, c):
-        return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers{', ' + str(c['known']) + ' known to differ' if c['known'] else ''}), {c['declined']} declined, "
+        return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers{', ' + str(c['known']) + ' where the core is wrong' if c['known'] else ''}), {c['declined']} declined, "
                 f"{c['unlinked']} with nothing to link to, {c['unseen']} not looked at")
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
@@ -388,7 +388,7 @@ def main():
                 for kind in ("classes", "functions"):
                     c = sample[kind]
                     real[kind].update({k: c[k] for k in ("asked", "equal", "refused", "numbers")})
-                    print(f"       {row.compiler} {row.version} itself, {kind}: {c['equal']} of {c['asked']} equal ({c['numbers']} answers{', ' + str(c['known']) + ' known to differ' if c.get('known') else ''}); {c['refused']} it does not take"
+                    print(f"       {row.compiler} {row.version} itself, {kind}: {c['equal']} of {c['asked']} equal ({c['numbers']} answers{', ' + str(c['known']) + ' where the core is wrong' if c.get('known') else ''}); {c['refused']} it does not take"
                           + (f", as {'; '.join(c['why'][:3])[:200]}" if c["why"] else ""))
                 print("       no program can name: " + ", ".join(f"{n} {why}" for why, n in sorted(sample["skipped"].items(), key=lambda s: -s[1])))
             for p in problems[:options.problems]:
@@ -400,13 +400,17 @@ def main():
             print(f"    {n:6} {reason}   e.g. {examples[library, reason][:200]}")
     print("of these, what a library can have a symbol for (dllimport, extern template, or no body in the headers):")
     for (library, reason), names in sorted(missed.items()):
+        hollow = {n for n in names if "(a template without a body, " in n}
+        names -= hollow
+        if hollow:
+            print(f"    {len(hollow):6} {library}: templates without a body, as {min(hollow, key=len)[:100]}: {reason}")
         if names:
             print(f"    {len(names):6} {library}: {reason}")
             for name in sorted(names)[:options.problems]:
                 print(f"               {name[:260]}")
     for library, names in known.items():
         if names:
-            print(f"known to differ in {library}: " + "; ".join(sorted(names)))
+            print(f"the core is wrong in {library}: " + "; ".join(sorted(names)))
     for kind, c in total.items():
         print("all " + numbers(kind, c))
     for kind, c in real.items():

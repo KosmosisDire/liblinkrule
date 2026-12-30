@@ -204,7 +204,9 @@ private:
             if (f->isDeleted() || f->isDefaulted() || f->isConsteval()) return nullptr;
             if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return "extern template";
             const clang::FunctionDecl* written = f->getTemplateInstantiationPattern(false);
-            return f->isDefined() || (written && written->isDefined()) ? nullptr : "no body";
+            if (f->isDefined() || (written && written->isDefined())) return nullptr;
+            // Mostly like std::declval, only to be asked about. A library would have to instantiate it without the headers saying so.
+            return f->isTemplateInstantiation() ? "a template without a body" : "no body";
         }
         if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
             if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return "extern template";
