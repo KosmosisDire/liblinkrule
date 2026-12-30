@@ -100,7 +100,8 @@ protected:
         NameWriter& writer_;
         const Function* const before_;
     };
-    // Whether the template has a parameter with this index; fails when not.
+    // Whether the template has a parameter with this index; fails when not. Only what a name is made of is looked at: not the
+    // pattern in Microsoft names, not the real parameters of a template in Itanium ones, no signature behind extern "C".
     bool has_param(uint64_t index) {
         if (template_ && index < template_->template_args.size()) return true;
         fail(Error{Errc::InvalidInput, "a template parameter outside of a template's signature"});
