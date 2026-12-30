@@ -2,8 +2,8 @@
 // clang's MicrosoftMangle.cpp describes the same grammar.
 #include <algorithm>
 
+#include "member_pointers.hpp"
 #include "names.hpp"
-#include "records.hpp"
 
 namespace linkrule {
 
@@ -98,7 +98,23 @@ public:
     explicit Microsoft(const Abi& abi, bool raw = false, bool in_template_args = false)
         : abi_(abi), raw_(raw), as_written_(!raw && !in_template_args) {}
 
-    void text(const std::string& s) { out_ += s; }
+    void piece(const NamePiece& p) {
+        switch (p.kind) {
+        case NamePiece::Text: out_ += p.text; break;
+        case NamePiece::Type: type(p.type, Drop); break;
+        case NamePiece::TypeResult: type(p.type, Result); break;
+        case NamePiece::RecordName: name(*p.record); break;
+        case NamePiece::Function: encoding(*p.function, p.variant); break;
+        case NamePiece::FunctionName: name(*p.function, p.variant); break;
+        case NamePiece::Convention: convention(p.function->type->conv); break;
+        case NamePiece::FunctionType: type_of(*p.function, p.variant); break;
+        case NamePiece::Variable: encoding(*p.variable); break;
+        case NamePiece::VariableScope: scope(*p.variable); break;
+        case NamePiece::SourceName: compiler_name(p.text); break;
+        case NamePiece::ConstructionBase:
+        case NamePiece::VariableName: fail(invalid("this piece of a name only exists in the Itanium ABI"));
+        }
+    }
 
     enum Where {
         Drop,   // parameters and variables: qualifiers of the type itself are not written, except of pointers
@@ -497,15 +513,61 @@ private:
             template_arg(args[i], of_function);
         }
     }
-    // The form of a pointer to members of a class; Unknown, and refused, when names of it are not known.
-    Inheritance member_form(const Record& r) {
-        Records all(abi_);
-        const linkrule::Result<Inheritance> form = member_pointer_form(all, r);
-        if (!form) fail(form.error());
-        else if (*form != Inheritance::Single && *form != Inheritance::Multiple)
-            fail(unsupported("pointers to members of a class that has virtual bases or is not complete"));
-        else return *form;
-        return Inheritance::Unknown;
+    // A field of the class, also one in an unnamed struct or union in it, and where it is.
+    static const Field* field_named(Records& all, const Record& r, const std::string& name, uint64_t& offset) {
+        const linkrule::Result<ClassLayout>& layout = all.layout(r);
+        for (size_t i = 0; layout && i < r.fields.size(); ++i) {
+            const Field& f = r.fields[i];
+            const Field* found = f.name == name ? &f : nullptr;
+            if (f.name.empty() && f.type.type->kind == TypeKind::Record) found = field_named(all, *f.type.type->record, name, offset);
+            if (!found) continue;
+            offset += layout->field_bit_offsets[i] / 8;
+            return found;
+        }
+        return nullptr;
+    }
+    // The letter says how many fields a pointer to member has. Then come the function and the numbers.
+    void member_pointer(const TemplateArg& a, bool of_function) {
+        const Type& t = *a.type.type;
+        if (!t.member_of || !t.element.type) return fail(invalid("a pointer to member without a class or a type"));
+        const bool function = t.element.type->kind == TypeKind::FunctionProto, null = a.kind == TemplateArg::NullPointer;
+        TableContext context(abi_);
+        const linkrule::Result<std::vector<MemberPointerField>> fields = member_pointer_fields(context.records, *t.member_of, function);
+        if (!fields) return fail(fields.error());
+        std::vector<int64_t> numbers;
+        const std::string code = std::string("$") + (function ? "1HIJ" : "0FG")[fields->size() - 1];
+        if (null) {
+            if (of_function ? function || fields->size() > 1 || abi_.facts.null_data_member_by_template : function && fields->size() == 1) {
+                out_ += "$0A@";
+                return;
+            }
+            for (const MemberPointerField& f : *fields) numbers.push_back(f.null);
+            out_ += code;
+        } else {
+            const Scope* const scope = function ? a.function->scope : a.variable->scope;
+            if (!scope || scope->kind != ScopeKind::Record || scope->record != t.member_of)
+                return fail(invalid("a template argument that would have to be converted to a pointer to a member of another class"));
+            uint64_t offset = 0;
+            const Field* const field = function ? nullptr : field_named(context.records, *t.member_of, a.variable->name, offset);
+            if (!function && (!field || field->is_bitfield)) return fail(invalid("a template argument that points to no field of its class"));
+            const linkrule::Result<MemberPointerValue> value =
+                function ? member_pointer_value(context, *t.member_of, *a.function) : member_pointer_value(context, *t.member_of, *t.member_of, offset);
+            if (!value) return fail(value.error());
+            numbers = value->numbers;
+            out_ += code;
+            if (function) out_ += "?";
+            if (function && a.function->is_virtual) {
+                for (const NamePiece& p : virtual_call_thunk(abi_, *a.function, value->thunk.offset)) piece(p);
+            } else if (function) {
+                as_written_ = !raw_; // a declaration again
+                encoding(*a.function, StructorVariant::Base);
+                as_written_ = false;
+            }
+        }
+        for (size_t i = function ? 1 : 0; i < numbers.size(); ++i) {
+            const int64_t n = numbers[i]; // of a function an offset below 0 is written as 32 bits, but the -1 of a null pointer is not
+            out_ += n >= 0 || null || !function ? microsoft_number(static_cast<uint64_t>(n < 0 ? -n : n), n < 0) : microsoft_number(static_cast<uint32_t>(n), false);
+        }
     }
     void template_arg(const TemplateArg& a, bool of_function = false) {
         if (a.deduced_type) return fail(unsupported("a template parameter declared auto, or whose type depends on another"));
@@ -520,41 +582,22 @@ private:
             out_ += "$0" + microsoft_number(negative ? 0 - bits : bits, negative);
             return;
         }
-        case TemplateArg::NullPointer: {
-            if (!a.type.type || a.type.type->kind != TypeKind::MemberPointer) {
-                out_ += "$0A@";
-                return;
-            }
-            const Record& of = *a.type.type->member_of;
-            const Inheritance form = member_form(of);
-            if (form == Inheritance::Unknown) return;
-            if (a.type.type->element.type->kind == TypeKind::FunctionProto) {
-                out_ += form == Inheritance::Multiple && !of_function ? "$HA@" : "$0A@";
-                return;
-            }
-            const bool zero = (abi_.facts.null_data_member_by_class && has_virtual_functions(of)) ||
-                              (abi_.facts.null_data_member_by_template && of_function);
-            out_ += zero ? "$0A@" : "$0?0";
+        case TemplateArg::NullPointer:
+            if (a.type.type && a.type.type->kind == TypeKind::MemberPointer) return member_pointer(a, of_function);
+            out_ += "$0A@";
             return;
-        }
-        case TemplateArg::FunctionAddress: {
+        case TemplateArg::FunctionAddress:
             if (!a.function) return fail(invalid("a template argument points to nothing"));
-            const Record* const of = a.function->kind == FunctionKind::Method ? a.function->scope->record : nullptr;
-            if (of && a.function->is_virtual) return fail(unsupported("pointers to virtual members"));
-            const Inheritance form = of ? member_form(*of) : Inheritance::Single;
-            if (form == Inheritance::Unknown) return;
-            const bool multiple = form == Inheritance::Multiple;
-            out_ += multiple ? "$H?" : "$1?";
+            if (a.type.type && a.type.type->kind == TypeKind::MemberPointer) return member_pointer(a, of_function);
+            if (a.function->kind == FunctionKind::Method) return fail(invalid("a pointer to a member function that is not of such a type"));
+            out_ += "$1?";
             as_written_ = !raw_; // a declaration again
             encoding(*a.function, StructorVariant::Base); // in full, even for extern "C"
             as_written_ = false;
-            if (multiple) out_ += "A@"; // where the base with the function is: the class itself has it
             return;
-        }
         case TemplateArg::VariableAddress:
             if (!a.variable) return fail(invalid("a template argument points to nothing"));
-            if (a.type.type && a.type.type->kind == TypeKind::MemberPointer)
-                return fail(unsupported("pointers to data members, which are written as their offset"));
+            if (a.type.type && a.type.type->kind == TypeKind::MemberPointer) return member_pointer(a, of_function);
             out_ += abi_.facts.reference_args_differ && a.type.type && a.type.type->kind == TypeKind::LValueRef ? "$E?"
                                                                                                                 : "$1?";
             if (abi_.facts.static_members_start_over && a.variable->scope &&
@@ -593,22 +636,7 @@ std::string microsoft_number(uint64_t magnitude, bool negative) {
 
 Result<std::string> microsoft_name(const Abi& abi, const std::vector<NamePiece>& pieces) {
     Microsoft e(abi);
-    for (const NamePiece& p : pieces) {
-        switch (p.kind) {
-        case NamePiece::Text: e.text(p.text); break;
-        case NamePiece::Type: e.type(p.type, Microsoft::Drop); break;
-        case NamePiece::TypeResult: e.type(p.type, Microsoft::Result); break;
-        case NamePiece::RecordName: e.name(*p.record); break;
-        case NamePiece::Function: e.encoding(*p.function, p.variant); break;
-        case NamePiece::FunctionName: e.name(*p.function, p.variant); break;
-        case NamePiece::FunctionType: e.type_of(*p.function, p.variant); break;
-        case NamePiece::Variable: e.encoding(*p.variable); break;
-        case NamePiece::VariableScope: e.scope(*p.variable); break;
-        case NamePiece::SourceName: e.compiler_name(p.text); break;
-        case NamePiece::ConstructionBase:
-        case NamePiece::VariableName: return invalid("this piece of a name only exists in the Itanium ABI");
-        }
-    }
+    for (const NamePiece& p : pieces) e.piece(p);
     return e.result();
 }
 

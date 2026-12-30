@@ -15,7 +15,6 @@ const char* const kCallsRuntime = R"LR(
 #if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize("no-strict-aliasing") // GCC 7 to 16 at -O2: va_arg gives a class of vectors wrong bytes
 #endif
-#include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,7 +97,6 @@ static void lr_fail(int arg, const char* what, LrWord library, LrWord compiler) 
     printf("MISMATCH %s, %s: %s", lr_case->name, lr_side, name);
     if (arg < LR_VTT) printf(" %d", arg);
     printf(" %s: the library says %llx, the compiler says %llx\n", what, library, compiler);
-    fflush(stdout); // a wrong plan may crash the program soon after
 }
 static const LrValue& lr_value(int arg) { return lr_case->values[arg == LR_RESULT ? lr_case->arg_count : arg]; }
 
@@ -341,7 +339,6 @@ static void lr_drive(void* callee, bool destroys = true) {
 
 static void lr_crashed(int) {
     printf("CRASH in %s, %s\n", lr_case->name, lr_side);
-    fflush(stdout);
     _Exit(3);
 }
 // From two depths of the stack, 16 bytes apart, as every round adds its own: what a compiler does not align to 32 is so by
@@ -461,7 +458,7 @@ static void lr_give(LrTo to) {
 }
 #endif
 static void lr_run(const LrCase* cases, unsigned count) {
-    signal(SIGSEGV, lr_crashed);
+    lr_catch_crashes(lr_crashed);
     for (unsigned i = 0; i < count; ++i) {
         const LrCase& c = cases[i];
         lr_case = &c;

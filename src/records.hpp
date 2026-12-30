@@ -13,6 +13,8 @@ namespace linkrule {
 // number of extra 4-byte offsets in a pointer to a member function. Unknown is a class that is not complete.
 enum class Inheritance { Single, Multiple, Virtual, Unknown };
 Inheritance inheritance_of(const Record& record);
+// Record::member_pointers_needed, or what the fields and bases show if that is earlier.
+MemberPointersNeeded first_needed(const Record& record);
 bool has_virtual_bases(const Record& record);     // also those of its bases
 bool has_virtual_functions(const Record& record); // the same
 // Adds the class and all its bases; false when one was there already.
@@ -79,6 +81,7 @@ struct CallTraits {
 class Records {
 public:
     explicit Records(const Abi& abi) : abi_(abi), facts_(abi.facts) {}
+    const Abi& abi() const { return abi_; }
 
     const AbiFacts& facts() const { return facts_; }
 

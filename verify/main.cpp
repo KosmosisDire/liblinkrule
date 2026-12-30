@@ -65,7 +65,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(vector_arrays_lose_alignment), FLAG(vector_alignment_is_unknown),
         FLAG(has_overlapping_fields), FLAG(overlapping_class_fields_have_size),
         FLAG(overlapping_arrays_are_nothing),
-        FLAG(member_pointers_ask_offsets), FLAG(msvc_overlapping_fields),
+        FLAG(constant_conversions_lose_levels), FLAG(constant_conversions_lose_fields), FLAG(member_pointers_ask_offsets), FLAG(member_pointers_fixed_in_class), FLAG(converted_pointers_have_vbptr), FLAG(virtual_bit_in_offset), FLAG(operators_name_their_thunks), FLAG(msvc_overlapping_fields),
         FLAG(overlapping_fields_take_room), FLAG(overlapping_fields_see_inside),
         FLAG(args_extended_to_int), FLAG(results_extended_to_int), FLAG(win64_float128_in_memory),
         FLAG(win64_named_floats_twice), FLAG(win64_unnamed_floats_once), FLAG(win64_empty_args_skip_stack),
@@ -206,6 +206,8 @@ int main(int argc, char** argv) {
         {"special", verify::check_special},
         {"vtables", verify::check_vtables},
         {"tables", verify::check_tables},
+        {"member_constants", verify::check_member_constants},
+        {"member_pointers", verify::check_member_pointers},
         {"typeinfo", verify::check_typeinfo},
         {"casts", verify::check_casts},
     };
@@ -234,7 +236,7 @@ int main(int argc, char** argv) {
     const Abi real = *abi;
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size", "hidden_as_this", "returned_this_left_out", "last_result_piece",
-                                            "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
+                                            "later_result_pieces", "eight_byte_integers", "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "nothing_compared", "half_dropped",
                                             "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
                                             "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");

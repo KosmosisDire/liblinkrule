@@ -66,11 +66,14 @@ NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 # aligned to more than 8 declined, no word about the size in front of an array, and a size for one without a cookie.
 LLVM_MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integers", "hidden_as_this", "returned_this_left_out"]
 ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size"]
-MISTAKES = LLVM_MISTAKES + ARRAY_MISTAKES
+# Of the pointers to members: a number in one, the slot of a virtual function, a null value or a conversion.
+MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
+MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable"]
 # Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first three; with
 # `always_wrong` every single comparison has to fail, and `only_a_comment` is no mistake, so nothing may notice it; the others belong to one.
 LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "only_a_comment", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
           "tables_too_small", "vtt_not_compared", "base_places_moved"]
+AT_START = "GCC before 8 stores some converted pointers when the program starts"  # as the generator says it
 UNCOUNTED = ["calls", "llvm", "lifetime"]  # until their programs count, too
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
@@ -108,7 +111,7 @@ CHECKS = {
         "every_answer": " compiled", "objects_never_made": "",
         **dict.fromkeys(["member_pointers_ask_offsets", "vtordisp_ignores_defaulted",
                          "declared_empty_bases_hide_edges", "declared_empty_bases_start_at_zero", "max_register_class", "gnu_vectors"], MSVC + "|^x86_64-windows-msvc clang"),
-        **dict.fromkeys(["overriders_compare_classes", "empty_base_stays_inside",
+        **dict.fromkeys(["overriders_compare_classes", "empty_base_stays_inside", "member_pointers_fixed_in_class",
                          "declared_empty_bases_move_vbptr"], MSVC),
         "overlapping_class_fields_have_size": "^x86_64-windows-msvc clang",
         "packs_bases": "^x86_64-linux-gnu clang|^x86_64-macos|" + GCC,
@@ -158,6 +161,8 @@ CHECKS = {
                          "anonymous_names_marked"], ITANIUM),
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "windows_entry_points": "",
+        "operators_name_their_thunks": MICROSOFT,
+        "member_pointers_fixed_in_class": "msvc msvc ",
         "member_pointers_ask_offsets": "msvc msvc ", # breaking it for Clang only makes the library refuse more
         "volatile_constants_marked": " gcc",
         "functions_named_early": ITANIUM,
@@ -170,6 +175,16 @@ CHECKS = {
         "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang",
         "virtual_bases_declined": "", "tables_too_small": "", "vtt_not_compared": ITANIUM, "base_places_moved": "",
     }},
+    # The constants: of every target but cl, which makes most of them when the program starts. The programs: made, converted, compared and used, by C++ and as the library says.
+    "member_constants": {"tables": True, "others": r"_?lr_mp", "targets": "^(?!.* msvc )",
+                         "at_start": "^(x86_64-linux-gnu gcc [67]|aarch64-linux-gnu gcc 7)[.]", "facts": {  # they make these when the program starts, too: some converted there and back
+        **dict.fromkeys(MEMBER_MISTAKES, ""), "virtual_bit_in_offset": ITANIUM, "null_data_member_by_class": MICROSOFT,
+        "constant_conversions_lose_levels": "-windows-msvc clang ",
+        "constant_conversions_lose_fields": "-windows-msvc clang (?![78][.])"}},  # those stop at the constants and show nothing
+    "member_pointers": {"optimized": True, "facts": {
+        **dict.fromkeys(MEMBER_MISTAKES, ""), "member_conversion": "", "member_vbtable": MICROSOFT,
+        "virtual_bit_in_offset": ITANIUM, "null_data_member_by_class": MICROSOFT,
+        **dict.fromkeys(["member_pointers_ask_offsets", "member_pointers_fixed_in_class", "converted_pointers_have_vbptr", "overriders_compare_classes"], "msvc msvc ")}},
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets"], ITANIUM),
@@ -348,6 +363,8 @@ LIMITS = {
         ("skipped", "the name of an extern \"C\" function with __vectorcall has the size of its parameters", MICROSOFT, 0.00056),
     ],
     "special": [],
+    "member_constants": [],
+    "member_pointers": [],
 }
 # What Clang calls the targets here.
 TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu": "x86_64-w64-mingw32",
@@ -396,6 +413,8 @@ ANSWERS = {
     "virtual tables": {"compiled": ["tables"], "ran": ["tables", "vtables"]},
     "calls of virtual functions": {"ran": ["tables", "vtables"]},
     "type info": {"compiled": ["typeinfo"], "ran": ["typeinfo", "casts"]},
+    "pointers to members": {"compiled": ["member_constants"], "ran": ["member_pointers"]},
+    "uses of pointers to members": {"ran": ["member_pointers"]},
 }
 COVERED = ROOT / "verify" / "covered.txt"
 COUNTED = ROOT / "verify" / "counts.txt"
@@ -412,7 +431,7 @@ MEMORY = max(5, JOBS * 3 // 2)
 # 4684, 9368 and 18735 of them took Clang 20 18, 57 and 221 s, and Clang 15 19, 60 and 236 s (one processor, -O2), where an
 # object file of the first two took 3 and 6 s. In parts it is 28 s for all.
 PARTS = 8
-IN_PARTS = ("records", "vtables", "casts", "llvm")
+IN_PARTS = ("records", "vtables", "casts", "llvm", "member_pointers")
 TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
 GRACE = 30  # seconds more until a container that does not say so itself is given up
 
@@ -915,7 +934,7 @@ def read_tables(text):
             words = words[1:]
         size = sizes.get(words[0])
         if words[0] in (".zero", ".space", ".skip") and here is not None:
-            step = 4 if re.match(r"\?\?_(8|R[1-4])", name) else 8
+            step = 4 if re.match(r"\?\?_(8|R[1-4])|_?lr_mp", name) else 8
             for _ in range(int(words[1]) // step):
                 here[at], at = "0", at + step
             at += int(words[1]) % step
@@ -941,6 +960,17 @@ def read_tables(text):
     for symbol, table in tables.items():
         table["linking"] = "shared" if symbol in shared else "internal"
     return tables, names
+
+
+def stored_at_start(text):
+    """{"symbol offset"} for each word of a variable that GCC leaves empty and stores when the program starts, by the
+    stores in the function that does it, which .init_array has to name."""
+    start = re.search(r"^_Z41__static_initialization_and_destruction_0ii:\n(.*?)^\s*[.]size\s", text, re.M | re.S)
+    if not start or not re.search(r"[.]init_array\b.*\n(\s*[.]align.*\n)?\s*[.](xword|quad)\s+_GLOBAL__sub_I_", text):
+        return set()
+    arm64 = re.findall(r"\badd\s+(x\d+), \1, :lo12:(\w+)\n\s*str\s+x\d+, \[\1(?:, (\d+))?\]", start[1])
+    x64 = re.findall(r"\bmovq\s+[%$]\w+, (?:(\d+)\+)?(\w+)\(%rip\)", start[1])
+    return {f"{symbol} {offset or 0}" for symbol, offset in [(s, o) for _, s, o in arm64] + [(s, o) for o, s in x64]}
 
 
 def judge_tables(text, expected, unused, others, allowed):
@@ -970,6 +1000,8 @@ def judge_tables(text, expected, unused, others, allowed):
         has = {at - shift: value for at, value in found[symbol].items() if at != "linking"}
         if "linking" in entries:
             has["linking"] = found[symbol]["linking"]
+        if re.match("_?lr_mp", table):  # zeros are read as numbers of 4 bytes there: half of one of 8, or padding. A static_assert has the size
+            has = {at: value for at, value in has.items() if at in entries or value != "0"}
         if table.startswith("??_R2"):  # how many there are is said elsewhere; compilers leave room or a zero behind them
             has = {at: value for at, value in has.items() if at in entries}
         for at, value in entries.items():
@@ -1009,12 +1041,15 @@ def containers(only, every):
                 wanted.append((name, arch, "musl" if musl else "gnu", compiler, f"{tag.split(':')[0]}@{digest}"))
     if not wanted:
         return []
-    running = output_of(["docker", "version"])[0] == 0
+    code, text = output_of(["docker", "version"], timeout=10)  # one that hangs would never say so
+    running, silent = code == 0, code == -1 and "timed out" in text
+    if silent and every:  # these versions were asked for: a run without them must not look like a whole one
+        raise SystemExit("Docker does not answer, and --all-versions needs it")
 
     def start(item):
         name, arch, libc, compiler, image = item
         target = {"amd64": "x86_64", "arm64": "aarch64"}[arch] + f"-linux-{libc}"
-        place, why = None, "Docker is not running"
+        place, why = None, "Docker does not answer" if silent else "Docker is not running"
         if running:
             here = output_of(["docker", "image", "inspect", image])[0] == 0
             if not here and every:
@@ -1235,7 +1270,7 @@ def write_counts(gen, checks, only, more):
         tools.setdefault(tuple(tool), set()).add(std)
     for target, compiler, version in map(str.split, more):
         tools.setdefault(counted_as(Counted(target, compiler, version)), set()).update(standards(compiler, version))
-    asked = [(check, *tool, std) for check in checks for tool, stds in tools.items() if only in " ".join(tool) for std in stds]
+    asked = [(check, *tool, std) for check in checks for tool, stds in tools.items() if only in " ".join(tool) and re.search(CHECKS[check].get("targets", ""), " ".join(tool)) for std in stds]
 
     def count(key):
         check, target, compiler, version, std = key
@@ -1294,17 +1329,18 @@ def stem_of(check, tool, std, optimize, seed, broken):
 
 
 def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
-    """With `broken`, one fact is wrong on purpose and the row passes only if a program ran and found it, or if the library
-    then declines too much. A fact that changes no answer for this target is `unused`, as is one in SILENT: check_all() says
+    """With `broken`, one fact is wrong on purpose and the row passes only if a comparison found it, in any part of the check. Only in
+    the checks that do not count yet may a limit say so, and only after all comparisons found nothing. A fact that changes no answer for this target is `unused`, as is one in SILENT: check_all() says
     so when that is true of every toolchain here."""
-    if any(reason for reason, _, _ in DECLINED.get(check, [])):  # random cases would hide what is declined in the others
+    by_reason, too_much = any(reason for reason, _, _ in DECLINED.get(check, [])), ""
+    if by_reason:  # random cases would hide what is declined in the others
         src = OUT / f"{stem_of(check, tool, std, optimize, seed, broken)}-fixed.cpp"
         code, text = output_of([*generator(gen, check, tool, std, 1, 0, broken), "--out", str(src)])
         answer = json.loads(text) if code == 0 else {"declined": {}, "cases": 0}
         delete(OUT.glob(src.name + "*"))
         too_much = declined_too_much(check, tool, answer["declined"], answer["cases"])
-        if too_much:
-            return {**start_row(check, tool, std, optimize, broken), "result": "passed" if broken else "failed", "detail": too_much}
+        if too_much and not broken:
+            return {**start_row(check, tool, std, optimize, broken), "result": "failed", "detail": too_much}
     total, unnoticed = {}, None
     parts = PARTS if check in IN_PARTS else 1
     for part in range(parts):
@@ -1339,8 +1375,9 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
             for part in range(parts):
                 delete(OUT.glob(f"{stem}-{part}.*" if parts > 1 else f"{stem}.*"))
         return total
-    if not any(reason for reason, _, _ in DECLINED.get(check, [])) and (unnoticed or total["result"] == "passed"):
-        too_much = declined_too_much(check, tool, {"": total.get("unsupported", 0)}, total.get("cases", 0))
+    if unnoticed or not broken and total["result"] == "passed":  # the comparisons go first
+        if not by_reason:
+            too_much = declined_too_much(check, tool, {"": total.get("unsupported", 0)}, total.get("cases", 0))
         if too_much:
             total.update(result="passed" if broken else "failed", detail=too_much)
     return total
@@ -1367,12 +1404,11 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
 def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts, stem):
     kind = next((k for k in ("object", "tables") if CHECKS[check].get(k)), "static" if tool.object_only else "program")
     src, exe = f"{stem}.cpp", f"{stem}.exe"
-    row = start_row(check, tool, std, optimize, broken)
+    row, ended = start_row(check, tool, std, optimize, broken), False
     code, text = output_of([*generator(gen, check, tool, std, seed, count, broken), "--out", src, "--part", str(part),
                             "--parts", str(parts)])
-    if code != 0:  # the generator may see by itself that an answer is wrong
-        noticed = broken and check not in UNCOUNTED and "the library is wrong about" in text
-        return {**row, "result": "passed" if noticed else "failed", "detail": text.strip() or f"linkrule-gen ends with {code}"}
+    if code != 0:  # the generator itself may see that an answer is wrong
+        return {**row, "result": "passed" if broken and "the library is wrong about" in text else "failed", "detail": text.strip() or f"linkrule-gen ends with {code}"}
     if broken == "every_answer":
         program = pathlib.Path(src).read_text(encoding="utf-8")
         pathlib.Path(src).write_text(program.replace("void lr_run() {\n", "void lr_run() {\n" + EVERY_ANSWER), encoding="utf-8")
@@ -1415,6 +1451,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
     if broken == "always_wrong":
         flags.append("-DLR_SHIFT=1")
+    if check == "member_pointers" and tool.compiler == "gcc":
+        flags.append("-fno-access-control")  # GCC 11 lets the friend LrProbe take the address of a private member, but not of a protected one
     if check == "casts" and std == 23 and tool.target == "x86_64-windows-gnu":
         flags.append("-Wl,--allow-multiple-definition")  # GCC 13.2's typeinfo has an operator== for C++23 that its library has, too
     if check in ("calls", "llvm"):
@@ -1433,8 +1471,9 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             flags.append(f"{stem}.asm.obj")
     if not (CHECKS[check].get("ir") and kind == "static"):  # there LLVM's own code is all there is to see
         code, text = tool.compile(src, result, std, kind, flags)
-    if code != 0:
-        return {**row, "result": "failed", "detail": "does not compile: " + why_not(code, text)}
+    if code != 0:  # a size is compared by the compiler; cl 19.29 says only C2338. No other error counts as noticed
+        noticed = broken and re.search(r"(static.assert(ion)? failed.*|error C2338: )MISMATCH.*", text)
+        return {**row, "result": "passed" if noticed else "failed", "detail": noticed[0] if noticed else "does not compile: " + why_not(code, text)}
     if kind == "object":
         wrong, row["compared"], row["failed"] = judge_object(result, symbols, others, row["allowed"])
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
@@ -1447,6 +1486,9 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         code, text = int(bool(wrong)), "\n".join(wrong)
     elif kind == "tables":
         text = pathlib.Path(result).read_text(encoding="utf-8", errors="replace")
+        late = stored_at_start(text) if re.search(CHECKS[check].get("at_start", "^$"), str(tool)) else set()
+        if late:  # nothing to see in the file: not compared, and counted as that
+            tables = [f"{entry} unknown:{AT_START.replace(' ', '_')}" if entry in late else line for line in tables for entry in [line.rpartition(" ")[0]]]
         wrong, row["compared"], row["uncompared"], tolerated, row["failed"] = judge_tables(text, tables, set(unused), CHECKS[check]["others"], row["allowed"])
         if tolerated:
             row["tolerated"] = tolerated
@@ -1470,14 +1512,17 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
                 row[key] = plus(count, row.get(key)) if key in COUNTS else count
             text = "\n".join(said)
         elif check not in UNCOUNTED:
+            ended = True
             code, text = code or 1, f"{text.strip()}\nLOST: the program ended before it said how much it compared, with exit code {code}"
     if check not in UNCOUNTED and not broken and (unknown := [what for what, times in row["allowed"].items() if not times]):
         code, text = 1, f"{text.strip()}\nALLOWED: the compiler may write these and writes none, so nobody knows whether the names are right: {'; '.join(unknown)}"
     if check not in UNCOUNTED and (lost := settle(row)):
         code, text = code or 1, "\n".join([text.strip(), *lost]).strip()
     if broken:
-        # It may also crash later on. An answer that leaves something out has nothing that could be compared.
-        noticed = code != 0 and ("MISMATCH" in text or broken in MISTAKES and "UNDECIDED" in text or broken in LOSSES and "LOST" in text)
+        # Only a line that names the difference counts, never a CRASH alone: that says nothing about what was compared.
+        # An answer that leaves something out has nothing that could be compared.
+        named = [line for line in text.split("\n") if "MISMATCH" in line or broken in LLVM_MISTAKES and "UNDECIDED" in line or broken in LOSSES and "LOST" in line and not ended]
+        noticed = code != 0 and bool(named)
         if broken == "always_wrong":  # names that are wrong are not there, so none of them was compared
             noticed = row.get("failed", 0) == (row["planned"] if kind == "object" else row["compared"]) > 0
             if not noticed:
@@ -1489,8 +1534,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         who, why = SILENT.get(broken, ("", "")) if CHECKS[check].get("some_unused") else ("", "")
         if why and not noticed and re.search(who, str(tool)):
             return {**row, "result": "unused", "detail": why}
-        return {**row, "result": "passed" if noticed else "failed", "detail": text.strip().split("\n")[0]
-                if noticed else "not noticed: " + (text.strip()[:600] or "the check passes")}
+        return {**row, "result": "passed" if noticed else "failed", "detail": (named or text.strip().split("\n"))[0].strip()
+                if noticed else "not noticed: " + (text.strip()[:600] or ("the check passes" if code == 0 else f"it ended without a word, exit code {code}"))}
     good = code == 0 and "MISMATCH" not in text
     if not good and kind not in ("object", "tables"):
         pathlib.Path(f"{stem}.txt").write_text(text)

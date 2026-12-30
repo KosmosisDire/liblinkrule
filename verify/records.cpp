@@ -374,6 +374,7 @@ Program check_records(const Request& request) {
     generator.every_small_hierarchy();
     generator.every_small_overlap();
     generator.every_vector();
+    generator.every_own_pointer(true);
     generator.every_pair_of_empties();
     generator.every_base_in_field();
     generator.every_declared_empty_base();

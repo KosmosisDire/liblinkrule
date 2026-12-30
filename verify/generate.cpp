@@ -678,6 +678,81 @@ std::vector<const Record*> Generator::every_inheritance() {
     return all;
 }
 
+void Generator::every_own_pointer(bool in_bases) {
+    const auto made = [&](std::initializer_list<const Record*> bases, bool has_field, bool is_virtual) {
+        Record* r = start(Tag::Struct);
+        for (const Record* b : bases) add_base(*r, b, false);
+        if (has_field) add_field(*r, context_.scalar(TypeKind::Int));
+        if (is_virtual) add_virtual(*r, 0);
+        finish(r);
+        return static_cast<const Record*>(r);
+    };
+    const Record *plain = made({}, true, false), *other = made({}, true, false), *empty = made({}, false, false), *dynamic = made({}, true, true),
+                 *moved = made({plain}, true, true), *behind = made({empty, plain}, true, false);
+    FunctionType method;
+    method.result = context_.scalar(TypeKind::Int);
+    const std::vector<std::vector<const Record*>> all = {{}, {plain}, {empty}, {dynamic}, {moved}, {behind}, {plain, other}, {empty, plain}, {plain, dynamic}, {empty, dynamic}, {dynamic, moved}};
+    for (const std::vector<const Record*>& bases : all)
+        for (bool is_virtual : {false, true})
+            for (bool in_virtual_base : {false, true})
+                for (int how = 0; how < 7; ++how) {
+                    enum { Data, Method, Array, Nested, Earlier, Template, TemplateBase }; // the field, or what holds it
+                    if ((in_virtual_base && bases.size() != 1) || (how == TemplateBase && !in_bases)) continue;
+                    Record* r = start(Tag::Struct);
+                    const Type* pointer = context_.member_pointer(r, how == Data ? QualType(context_.scalar(TypeKind::Int)) : QualType(context_.function(method)));
+                    Record* holder = nullptr;
+                    if (how >= Nested) {
+                        holder = start(Tag::Struct);
+                        if (how >= Template) { // in the prelude
+                            holder->name = "LrHold";
+                            holder->is_template = true;
+                            TemplateArg arg;
+                            arg.type = context_.record(r);
+                            holder->template_args.push_back(arg);
+                        }
+                        if (how == Nested) holder->scope = context_.scope_of(r);
+                        add_field(*holder, pointer);
+                        if (how == Earlier) {
+                            r->complete = false; // as it is there
+                            finish(holder);
+                            r->complete = true;
+                        }
+                    }
+                    if (in_virtual_base) r->copy_ctor = Special::UserProvided; // see every_with_base
+                    for (const Record* b : bases) add_base(*r, b, in_virtual_base);
+                    if (how == TemplateBase) add_base(*r, holder, false);
+                    if (is_virtual) add_virtual(*r, 0);
+                    if (how != TemplateBase) add_field(*r, how == Array ? QualType(context_.array(pointer, 2)) : holder ? QualType(context_.record(holder)) : QualType(pointer));
+                    add_field(*r, context_.scalar(TypeKind::Int));
+                    finish(r);
+                }
+}
+
+void Generator::every_table_choice() {
+    typedef std::vector<std::pair<const Record*, bool>> Bases; // and whether they are virtual
+    const auto made = [&](const Bases& bases) {
+        Record* r = start(Tag::Struct);
+        for (const auto& b : bases) {
+            if (b.second) r->copy_ctor = Special::UserProvided; // see every_with_base
+            add_base(*r, b.first, b.second);
+        }
+        add_virtual(*r, 0);
+        add_field(*r, context_.scalar(TypeKind::Int));
+        finish(r);
+        return static_cast<const Record*>(r);
+    };
+    const Record *a = made({}), *b = made({});
+    for (int which = 0; which < 4; ++which) { // of a and b is virtual
+        const Record* both = made({{a, (which & 1) != 0}, {b, (which & 2) != 0}});
+        const Record* one = made({{b, false}});
+        made({{both, true}});
+        made({{both, true}, {b, true}});
+        made({{both, true}, {one, true}});
+        made({{one, true}, {both, true}});
+        made({{made({{both, false}}), true}});
+    }
+}
+
 void Generator::every_destroyed() {
     for (unsigned size : {4, 8, 16, 24})
         for (Special copy : {Special::Implicit, Special::UserProvided})
@@ -2469,8 +2544,9 @@ void Generator::random_record(const Features& features) {
         if (random_.chance(15)) add_virtual(*r, 4);
         if (random_.chance(25)) {
             const std::vector<const Record*> results = results_for(*r);
-            Function* f = add_converting(*r, random_.pick(results)); // two draws, one after the other: which of one statement's is first is the compiler's choice
-            f->is_pure = random_.chance(5);
+            const bool pure = random_.chance(5); // the order of two draws in one expression is the compiler's, and a seed has to give the same everywhere
+            const Record* const result = random_.pick(results);
+            add_converting(*r, result)->is_pure = pure;
         }
     }
     if (features.specials) {

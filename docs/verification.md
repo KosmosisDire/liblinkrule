@@ -24,6 +24,8 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    takes it for one fails (`only_a_comment`). Where they apply: no object ever made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
    looks at, and names that a compiler may write but none does.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here.
+   The programs write what they find at once and catch every crash in one place (`lr_catch_crashes`), as a wrong answer can end them in any way.
+   Only a line that names the difference counts as noticing, not a crash.
    The programs of the calls and vtables checks are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
    Leaving out is held to account as well: exactly in the cases that are always made (`verify/counts.txt`), within `LIMITS` in what
    the seed draws (for `calls` and `llvm` still `DECLINED`). A limit alone never counts as noticing a mistake.
@@ -74,7 +76,7 @@ Neighbours do differ (cl 19.50 and 19.52, Clang 17 and 18, 21 and 22), so what l
 version of GCC or Clang, such as 13.3, counts as seen with its major one: no check has found two that differ, and `facts_for` tells none apart.
 
 Calls, and constructors, destructors and arrays, need programs that ran; the plan of a constructor or destructor needs both. The other answers may be confirmed by what a compiler wrote, for systems whose programs cannot run here.
-So may LLVM views: they say how LLVM puts a plan's places into code, and that code can be read. The plan is a question of its own, so
+So may how a pointer to member is stored, made and converted, but not how it is used. So may LLVM views: they say how LLVM puts a plan's places into code, and that code can be read. The plan is a question of its own, so
 on a system where nothing ran there is a view only for a caller who accepts unverified plans.
 
 ## Function calls: what compilers get wrong
@@ -405,6 +407,147 @@ struct D : virtual V { D(); virtual ~D(); int d; };  // ((I*)&d)->f(): right wit
 **Declined as well:** with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some of them
 converts its result (one on all of them, such as the last of a diamond, is answered; Clang refuses some of these
 classes itself), and everywhere an assignment operator nobody wrote that overrides a virtual one.
+
+## Pointers to members
+Two checks on the classes of the virtual tables checks and those of `every_inheritance()`, `every_own_pointer()` and `every_table_choice()`. On Windows the
+program needs the size of a pointer before the class for every fifth class, which gives it the largest form, and between the
+braces for others, among them at least two of five of those where that matters.
+
+- **`member_constants`** compares the bytes of constants with the assembly: a pointer to every public field and every function of
+  a class and its bases, the same converted back to the base, and null pointers. Not for cl, which makes most of them when the
+  program starts and stops with an internal error at others. `uncompared` are numbers that mean nothing (all but the address in a null
+  pointer to a function of Microsoft's ABI) and what Clang converts wrongly, see below.
+  GCC 6 and 7 for x64 and GCC 7 for arm64 make no constant of some function pointers that are converted to a derived class and back (GCC 5
+  and 8 do; GCC 6 for arm64 was not tried): the file has 0, and its start function stores the numbers. Those words count as `uncompared`, too, each only if that store is in the assembly, and only
+  as many as have been converted back; `member_pointers` compares such conversions when the program runs.
+- **`member_pointers`** is a program, run unoptimized and optimized, that takes every member of every class that can be made, in its own class
+  and in each base: C++ makes the pointer, converts it and uses it; so does the program with nothing but the library's
+  numbers, on bytes. Both must have the same numbers and reach the same field, or the same function with the same `this` and result,
+  C++ also with ours and we with C++'s. Bytes that no field has are garbage in ours. Where C++ has a thunk
+  (`??_9`), ours points to machine code of the program itself. Null pointers go both ways through every conversion, and `==`
+  of C++ is compared with ours on pairs that differ in one number. Every comparison counts: 6 for each member, and up to 9 more for a field, a thunk
+  and the conversions. The pairs of `==` are one of them, and whether each of these pointers is null another.
+
+**Null differs between cl and Clang.** For a class with virtual functions and one field in the pointer, a null pointer to a data member
+is 0 for Clang and for cl up to 19.42, as the vtable pointer is there, and -1 for cl from 19.43 on (`null_data_member_by_class`). A null
+pointer passed between files of the two is not null on the other side. Seen in cl 19.29, 19.30,
+19.34, 19.36, 19.38, 19.40, 19.42 (0) and 19.43, 19.44, 19.50, 19.52 (-1), wherever
+the size was first needed (the largest form has 0, 0, -1 in all of them), made at run time, as a constant, in zeroed memory and
+converted from a base. The
+name of a null pointer as a template argument is no sign of it: it has 0 (`$0A@`) in all of them.
+
+**Which table.** Several tables can have a function, and the numbers of a pointer to it say which. All of them work; only the right
+one is equal to C++'s. Clang takes the one that needs no virtual base, then the first in the object. cl takes the first in the object
+of those that need no virtual base, too. If there is none, it takes what it would take for the first base that has any, though
+another can be in front of that in the object:
+
+```cpp
+struct A { virtual void f(); }; struct B { virtual void f(); }; struct C : virtual A, B { void f(); };
+struct D : virtual C { void f(); }; // cl: the B in C; Clang: the A, which is in front of C
+```
+
+That is not all of cl's rule. It was asked about 3600 random hierarchies, 2889 of them with several tables, and no rule tried fits
+them all. The library declines where the simple one can be wrong (`Unsupported`), always with virtual bases: if the class that brings
+the chosen table is also in a virtual base; and if every table is in one, for a class that brings two of them, a class between that
+has several and does not override the function, and a base that is also a base of the one next to it. Of the 2889, 1297 are answered,
+all right, among them all 805 without a virtual base. Virtual calls are not concerned: for them any table will do.
+
+```cpp
+struct A { virtual void f(); }; struct B { virtual void f(); };
+struct C : virtual A, virtual B { void f(); };
+struct D : virtual B, virtual C { void f(); }; // &D::f is declined, &C::f is not
+```
+
+**A number that nothing reads.** In the largest form without an entry in the vbtable, the place of the vbtable pointer does not
+matter, but `==` compares it. cl writes one if it converts between two classes with virtual bases and has anything to change: that of the derived class, or of the new one if the old type had no such number. Else it writes 0; Clang always
+0 (`converted_pointers_have_vbptr`). So with cl a pointer that went to a derived class and back is not equal to the one it was.
+
+**Bugs, not rules**, counted as `miscompiled`. The program proves each one: the compiler's own pointer leads elsewhere, the library's to
+the member in the same run.
+- cl 19.43 and 19.50, unoptimized and optimized, can forget where the offset counts from if one of the classes has virtual bases:
+
+  ```cpp
+  struct A { int a; }; struct B : virtual A { int b; }; struct Q { virtual void q(); int r; };
+  struct D : Q, B { int d; };
+  int D::*to = &Q::r;                            // right
+  int Q::*volatile back = static_cast<int Q::*>(to); // leads 32 bytes in front of r
+  ```
+- cl 19.43 and 19.50, unoptimized and optimized, can keep the old class's entry of the vbtable though the new class has another
+  place for that virtual base. Seen where a class in between has a virtual function of its own:
+
+  ```cpp
+  struct X { virtual int f(); }; struct E : virtual X { int e; };
+  struct A { virtual int f(); }; struct B : virtual A { int b; int f(); };
+  struct M : B { virtual void g(); int m; }; struct D : E, M {};
+  int (B::*own)() = &B::f;  // entry 4
+  int (D::*to)() = own;     // still 4, which is X in D: calls X::f. With 8, as the library says, cl calls B::f
+  ```
+  Without `g` cl writes 8, too. In the generated classes this is `v0` of R1089 in R2503 and R2532, and `w` of R498 in R2705.
+- cl has an internal error (C1001) at converting from the largest form of a class without virtual bases to a class that has
+  some, except for functions if both have the largest form. That side of C++ is left out and counted, too.
+- Clang (20) for Windows forgets the offset inside a virtual base. The pointer calls another function:
+
+  ```cpp
+  struct X { virtual void x(); int f; }; struct W { virtual void w(); };
+  struct V : X, W { void w(); }; struct B : virtual V { void w(); }; struct D : B {};
+  void (B::*own)() = &B::w;       // right
+  void (D::*converted)() = own;   // calls X::x
+  ```
+- Clang 7 to 16 for Windows (x64 and arm64) loses the offset if it works out a conversion over two or more levels of bases as a constant,
+  as for a global, a static or a `constexpr` one. 17 to 20 have it right, and so has every version for a local pointer and one
+  converted when the program runs:
+
+  ```cpp
+  struct N { int i; }; struct V : N { virtual void v(); }; struct D : V {};
+  int D::*wrong = &N::i;                       // 0, the vtable pointer
+  int D::*right(int N::*p) { return p; }       // adds 8
+  int V::*one_level = &N::i;                   // 8
+  ```
+  So one pointer has two values in one program, which are not equal. The library declines such a conversion, and a pointer made with one,
+  if the way is not 0 (`constant_conversions_lose_levels`): 1454 of the generated ones.
+- Clang 7 and 8 for Windows also stop, or write a wrong number, at such constants of data members, over one level too, if one of the two types has
+  several fields and a number or the count of fields changes. Declined, too (`constant_conversions_lose_fields`): 1588 with Clang 8.
+- The wrong slot of cl, see below: a pointer to such a function has it, too. The library names the same table and the slot that is right in it.
+
+**The form is fixed where the size is first needed**, for cl also between the braces of the class. There the class has no vtable pointer of its
+own yet, whether its virtual functions are in front of that place or behind it:
+
+```cpp
+struct N { int i; void n(); };
+struct T : N { typedef void (T::*H)(); static const H table[2]; int k; virtual void f(); void g(); };
+// sizeof(T::H) is 8, also after the class, and 16 without the table
+void (T::*lost)() = &N::n; // compiles, and calls n with a `this` 8 bytes in front of the N
+```
+
+What was tried between the braces of `struct U : N`, with `typedef void* (U::*H)();` there (cl 19.43 and 19.50):
+
+| Needs the size: `InsideClass` | Does not: `AfterClass` |
+|---|---|
+| a field, a static array `static H h[2];` | a static member without a value, `static H one;`, and an array of holders, `static Hold<U> h[2];` |
+| `sizeof(H)`, also in a `static_assert` | `alignof(H)`, `alignas(alignof(H))`, `noexcept(sizeof(H) == 8)` |
+| an array type, `typedef H Pair[2];`, also as a parameter, `void take(H a[2]);` | a typedef, a parameter, a result, a pointer or reference to one |
+| a template argument, `typedef Nt<U, &U::u1> OnClick;` or `Nt<U, nullptr>* q;` | inline bodies, default arguments, initializers of fields |
+| `static constexpr H none = nullptr;`, also `static inline` | nested templates, nested classes of a template, a nested class defined behind the braces |
+| all that in a class nested at any depth | |
+| only cl 19.43: `decltype(&U::u1)`, `static constexpr H one = &U::u1;` | only cl 19.50: the same two |
+
+**The table is not complete, and the last row shows that it depends on the version.** To be sure, ask the compiler in question behind the class
+for `sizeof(void (U::*)())` and take the value with which `layout_of` gives that size: for the classes where it matters 8 is
+`InsideClass`, 16 `AfterClass` and 24 `BeforeClass` on x64. A `static_assert` keeps it so. It matters only if the class is the first
+with virtual functions and all its bases are at offset zero without them (`member_pointers_fixed_in_class`).
+
+A field that holds such a pointer shows it: one of a nested class or of a template (`Hold<T>`) is inside, one of a plain class is before,
+as that class was there first, and so is a base, even `Hold<T>`. The library works that out (`first_needed`), but takes every template for
+one made inside: for a field of an explicit specialization in front of the class (`template <> struct Hold<T> {...};`) say `BeforeClass`. For the rest the caller has to say it in
+`Record::member_pointers_needed`, or gets the wrong form. What such a pointer cannot say, as `lost` above, is declined. Clang refuses the class
+if the place is in front of the first virtual function, and counts the vtable pointer behind it, so there the form is that after the class. Null of a
+data member does not depend on the place.
+
+**No choice by keyword.** `struct __multiple_inheritance C;` is an error in cl and Clang if the class would have another form anyway. The one
+that a header can choose is the largest, by needing the size of a pointer before the class (`MemberPointersNeeded::BeforeClass`).
+Targets that are only compiled for have nothing but `member_constants`: the numbers, their places and null are compared, but not how one is
+used or compared (`MemberPointerUse`). A mistake there shows only where a program runs, so that is a question of its own:
+`member_pointer_use` answers only where `member_pointers` ran, the others also where `member_constants` passed.
 
 ## Type info
 Two checks again, on every way to inherit from up to two classes that share a base (`every_small_inheritance()`), and on random

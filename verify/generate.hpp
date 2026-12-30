@@ -58,6 +58,11 @@ public:
     // Classes whose member pointers are larger than others in Microsoft's ABI: with two bases, a virtual base, and none yet,
     // and classes that hold such pointers.
     std::vector<const linkrule::Record*> every_inheritance();
+    // Classes that hold a pointer to a member of themselves, as a field and inside others, with every kind of base. With `in_bases`
+    // also those whose base holds it.
+    void every_own_pointer(bool in_bases);
+    // Classes with one virtual function in several tables, of which a pointer to it names one.
+    void every_table_choice();
     // Classes with a destructor of their own, alone and with a copy or a move, of 4 to 24 bytes.
     void every_destroyed();
     // Classes of one or two numbers or vectors whose copy constructor or destructor is their own, and classes that hold

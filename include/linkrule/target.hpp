@@ -296,7 +296,17 @@ struct AbiFacts {
     // because it has several empty ones itself. Since then, and with Microsoft's, that one is where it takes the room.
     bool declared_empty_bases_start_at_zero;
     bool declared_empty_bases_hide_edges; // a class with __declspec(empty_bases) never starts or ends with something empty
+    bool virtual_bit_in_offset;         // Itanium, Arm and WebAssembly: a pointer to member function marks a virtual one in
+                                        // the lowest bit of the offset, not of the address, which may be odd there
+    bool null_data_member_by_class;     // Microsoft ABI: a null pointer to a data member of a class that has virtual
+                                        // functions is 0, where the vtable pointer is, not -1. Not if it has several fields
+    bool converted_pointers_have_vbptr; // Microsoft's compiler: a pointer to member converted between two classes with virtual
+                                        // bases has the place of the vbtable pointer also where nothing reads it
+    // Clang for Microsoft's ABI works out a wrong pointer to member where it needs a constant, though it converts right when the
+    // program runs: it loses the way over several levels of bases, and between data pointers with several fields any way at all.
+    bool constant_conversions_lose_levels, constant_conversions_lose_fields;
     bool member_pointers_ask_offsets;   // Microsoft ABI: several bases that all sit at offset zero count as one
+    bool member_pointers_fixed_in_class; // of that: a use inside the class decides the form, before a new vtable pointer moves the bases
     // [[msvc::no_unique_address]] as Microsoft's compiler itself does it, which Clang only approximates.
     bool msvc_overlapping_fields;
     bool overlapping_fields_see_inside; // of that: an empty field also avoids its type inside other fields and those of bases
@@ -328,9 +338,8 @@ struct AbiFacts {
     unsigned longest_name;         // a longer symbol is replaced by its hash
     bool reference_args_differ;    // a variable that a template argument refers to is $E, not $1 as for a pointer to it
     DeducedResults deduced_results;
-    // As a template argument, a null pointer to a data member is written as 0 where one of these says so, else as -1.
-    bool null_data_member_by_class;    // for a class that has virtual functions
-    bool null_data_member_by_template; // for a function template, whatever the class
+    bool null_data_member_by_template; // as an argument of a function template a null pointer to a data member is always 0
+    bool operators_name_their_thunks;  // the thunk behind a pointer to a virtual operator starts with its name, not with ??_9
     bool compiler_names_counted;       // $TSS0 and $RT1 are names that later ones refer back to, as they do to any other
     bool guards_follow_linkage; // a thread_local is not shared if the outermost function, or one around a class in the template
                                 // arguments, is in one file: cl only looks at the function itself
