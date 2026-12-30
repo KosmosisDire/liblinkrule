@@ -95,6 +95,11 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     // that of a C library have headers of the same names that only their own compiler understands.
     for (const std::string& path : request.cxx_library_paths) args.push_back("-stdlib++-isystem" + path);
     each("-idirafter", request.system_include_paths);
+    if (request.c && t.compiler == Compiler::Gcc && t.compiler_major >= 7) { // words of the language there, which Clang does not know
+        const bool x87 = t.arch == Arch::X86_64 || t.arch == Arch::X86;
+        for (const char* same : {"_Float32=float", "_Float64=double", "_Float32x=double", "_Float64x=long double"}) args.push_back(std::string("-D") + same);
+        args.push_back(std::string("-D_Float128=") + (x87 ? "__float128" : "long double"));
+    }
     each("-D", request.defines);
     args.insert(args.end(), request.flags.begin(), request.flags.end());
     args.push_back(kFile);

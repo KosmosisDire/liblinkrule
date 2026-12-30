@@ -548,6 +548,7 @@ private:
         if (last.isMultiVersion()) return unsupported("a function in several versions for different processors");
         if (last.hasAttr<clang::EnableIfAttr>()) return unsupported("a function with enable_if, which is in its name");
         if (!cxx() && last.hasAttr<clang::OverloadableAttr>()) return unsupported("a C function with overloads");
+        if (d.isExternC() && !d.getDeclName().isIdentifier()) return unsupported("an operator declared extern \"C\"");
         if (d.getTrailingRequiresClause()) return unsupported("a function with a `requires` of its own, which some compilers have in its name");
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) return scope.error();

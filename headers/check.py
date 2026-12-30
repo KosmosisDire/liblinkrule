@@ -17,6 +17,7 @@ import json
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 
@@ -39,6 +40,7 @@ DECLINED = [
     "a typedef that lowers the alignment",
     "a function with a `requires` of its own",
     "a function with enable_if",
+    "an operator declared extern",
     "a consteval function",
     "Clang found a mistake in it",
     "Clang finds a mistake when it works out",
@@ -92,13 +94,6 @@ def linux_headers():
             return None
         (there / "done").touch()
     return there
-
-
-# Differences whose reason is known: (what it says, where, why, how many at most in one row). Not hidden: every run counts them.
-KNOWN = [
-    ("trivially copyable: the library says 1, Clang says 0", r"^std::sub_match<|_ResultHolder<std::pair<", "a base or field like Microsoft's "
-     "std::pair is copied with an operator= that is a template, because its real one takes const volatile&: Record::copy_assign cannot say it", 6),
-]
 
 
 def libcxx_headers():
@@ -172,7 +167,7 @@ def rows():
         library("sdl", "gnu", linux / "SDL2", "c", ["SDL.h"], more=["--include", str(linux / "x86_64-linux-gnu")])
         library("spdlog", "gnu", linux, 17, ["spdlog/spdlog.h", "spdlog/sinks/basic_file_sink.h"])
         library("bullet", "gnu", linux / "bullet", 14, ["btBulletDynamicsCommon.h"])
-        library("eigen", "gnu", linux / "eigen3", 14, ["Eigen/Dense"], "template class Eigen::Matrix<float, 4, 4>; typedef Eigen::MatrixXd M1; typedef Eigen::Quaternionf M2;")
+        library("eigen", "gnu", linux / "eigen3", 14, ["Eigen/Dense"], "typedef Eigen::Matrix4f M0; typedef Eigen::MatrixXd M1; typedef Eigen::Quaternionf M2;")
         library("opencv", "gnu", linux / "opencv4", 14, ["opencv2/core.hpp", "opencv2/imgproc.hpp"])
         library("gtest", "gnu", linux, 14, ["gtest/gtest.h"])
     if run.WINDOWS:
@@ -184,16 +179,103 @@ def rows():
     return found, missing
 
 
+# In front of the numbers about each class in the object file. Nothing of the libraries is run: only this is read.
+MARK = struct.pack("<2Q", 0x6c696e6b72756c65, 0x6865616465727321)
+
+
+def real_compiler(row):
+    """The compiler that the headers of this row were read for: (place, command, how to say where the object file goes), or nothing."""
+    folders = [p for flag, p in zip(row.paths, row.paths[1:]) if flag == "--include"]
+    if row.compiler == "msvc":
+        cl, env = next((cl, env) for cl, version, env in run.msvc_toolchains() if version == row.version)
+        command = [cl, "/nologo", "/c", "/w", "/EHsc", "/bigobj", f"/std:c++{row.std}", *(f"/I{p}" for p in folders)]
+        return lambda source, out: run.output_of([*command, f"/Fo{out}", str(source)], env=env)
+    if row.compiler == "gcc":
+        place = run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()
+        root = str(linux_headers())  # a copy of what this compiler has itself
+        command = ["g++", "-c", "-w", f"-std=c++{row.std}", *(f"-I{p.replace(root, '/usr/include')}".replace("\\", "/") for p in folders)]
+        return lambda source, out: place.execute([*command, "-o", place.path(out), place.path(source)])
+    return None
+
+
+def ask_compiler(row, sample):
+    """What cl or GCC says to the questions of check.cpp's class Sample. What it refuses is left out and counted, as Clang's side of
+    `#ifdef __clang__`."""
+    compile_file = real_compiler(row)
+    # In front of the headers is nothing of ours: they are to be read as the library's users read them.
+    head = [*(f"#include <{h}>" for h in row.headers), *row.code.splitlines(), "#include <cstddef>", "#include <type_traits>",
+            *sample["prelude"].splitlines(), "template <class T> void lr_use(T);"]
+    stem = re.sub(r"[^a-zA-Z0-9.]+", "-", row.name)
+    result = {"skipped": sample["skipped"], "differences": []}
+
+    def compiled(kind, wanted, text_of, before, behind):
+        source, out = OUT / f"{stem}-{kind}.cpp", OUT / f"{stem}-{kind}.obj"
+        refused, why = 0, []
+        for _ in range(25):  # cl stops after 100 mistakes
+            lines = [*head, *before]
+            source.write_text("\n".join([*lines, *map(text_of, wanted), *behind]) + "\n", encoding="utf-8")
+            code, text = compile_file(source, out)
+            if code == 0:
+                result[kind] = {"asked": len(wanted), "refused": refused, "why": why[:5]}
+                return wanted, out
+            bad = {int(n) - len(lines) - 1 for n in re.findall(re.escape(source.name) + r"[:(](\d+)", text)} & set(range(len(wanted)))
+            if not bad:
+                break
+            refused += len(bad)
+            why += [wanted[i]["name"] for i in sorted(bad)]
+            wanted = [w for i, w in enumerate(wanted) if i not in bad]
+        result["differences"].append(f"{source.name} does not compile: {run.why_not(code, text)[:900]}")
+        result[kind] = {"asked": 0, "refused": refused, "why": why[:5]}
+        return [], None
+
+    marks = "0x6c696e6b72756c65, 0x6865616465727321"
+    for i, c in enumerate(sample["classes"]):
+        c["at"] = i
+    asked, out = compiled("classes", sample["classes"], lambda c: (
+        f"namespace lr_{c['at']} {{ typedef {c['type']} LrT; extern const unsigned long long is[]; "
+        f"const unsigned long long is[] = {{ {marks}, {c['at']}, {len(c['asked'])}, {', '.join(c['asked'])} }}; }}"), [], [])
+    found, numbers = {}, 0
+    data = out.read_bytes() if out else b""
+    at = data.find(MARK)
+    while at >= 0:
+        which, count = struct.unpack_from("<2Q", data, at + 16)
+        found[which] = struct.unpack_from(f"<{count}Q", data, at + 32)
+        at = data.find(MARK, at + 16)
+    equal = 0
+    for c in asked:
+        theirs = found.get(c["at"])
+        if theirs is None:
+            result["differences"].append(f"{c['name']}: its numbers are not in the object file")
+            continue
+        numbers += len(theirs)
+        wrong = [f"{what.replace('LrT', c['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(c["asked"], c["answers"], theirs) if ours != their]
+        equal += not wrong
+        result["differences"] += wrong
+    result["classes"].update(equal=equal, numbers=numbers)
+
+    asked, out = compiled("functions", sample["functions"], lambda f: f"lr_use({f['text']});", ["void lr_all() {"], ["}"])
+    symbols = set(re.findall(r"\S+$", run.output_of(["llvm-nm", str(out)])[1], re.M)) if out else set()
+    missing = [f for f in asked if f["symbol"] not in symbols and "__imp_" + f["symbol"] not in symbols]
+    result["differences"] += [f"{f['name']}: the library says {f['symbol']}, which the compiler does not use" for f in missing]
+    result["functions"].update(equal=len(asked) - len(missing), numbers=len(asked))
+    return result
+
+
 def read(tool, row, mistake=None):
+    sample = None if mistake or row.std == "c" or row.compiler == "clang" else OUT / (re.sub(r"[^a-zA-Z0-9.]+", "-", row.name) + ".json")
     command = [str(tool), "--target", row.target, "--compiler", row.compiler, "--version", row.version, *row.paths, "--code", row.code]
     command += ["--c"] if row.std == "c" else ["--std", str(row.std)]
     command += [a for h in row.headers for a in ("--header", h)] + (["--mistake", mistake] if mistake else [])
+    command += ["--sample", str(sample)] if sample else []
     try:
         done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=120)
     except subprocess.TimeoutExpired:
         return None, "no end after two minutes"
     try:
-        return json.loads(done.stdout), done.stderr
+        answer = json.loads(done.stdout)
+        if sample:
+            answer["sample"] = ask_compiler(row, json.loads(sample.read_text(encoding="utf-8")))
+        return answer, done.stderr
     except ValueError:
         return None, (done.stderr or "").strip() or f"exit code {done.returncode & 0xffffffff:#x}"
 
@@ -205,19 +287,17 @@ def wrong_with(answer, said):
     problems = [f"Clang: {e}" for e in answer["errors"][:5]]
     for kind in ("classes", "functions", "variables"):
         c = answer[kind]
-        fresh = list(c["differences"])
-        for what, where, _, most in KNOWN:
-            same = [d for d in fresh if what in d and re.search(where, d)]
-            if len(same) <= most:
-                fresh = [d for d in fresh if d not in same]
-                c["known"] = c.get("known", 0) + len(same)
-        problems += fresh
-        if c["compared"] - c["equal"] != c.get("known", 0) and not fresh:
+        problems += c["differences"]
+        if c["compared"] - c["equal"] != c["known"] and not c["differences"]:
             problems.append(f"{c['compared'] - c['equal']} {kind} differ")
         if c["compared"] + c["declined"] + c["unlinked"] + c["unseen"] != c["there"]:
             problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['unseen']} unseen")
         problems += [f"declined for a reason that is not expected: {n} {kind}, {c['examples'][reason]}" for reason, n in c["reasons"].items()
                      if not any(reason.startswith(("'...' ", "")) and known in reason for known in DECLINED)]
+    if "sample" in answer:
+        problems += ["the real compiler: " + d for d in answer["sample"]["differences"]]
+        if not answer["sample"]["classes"]["numbers"]:
+            problems.append("the real compiler was asked nothing")
     if not answer["functions"]["compared"]:
         problems.append("nothing was compared")
     return problems
@@ -261,10 +341,11 @@ def main():
     if options.self_test:
         sys.exit(1 if self_test(tool, wanted) else 0)
     failed, total = 0, {kind: collections.Counter() for kind in ("classes", "functions", "variables")}
+    real = {"classes": collections.Counter(), "functions": collections.Counter()}
     reasons, examples = collections.defaultdict(collections.Counter), {}
 
     def numbers(kind, c):
-        return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers{', ' + str(c['known']) + ' known to differ' if c.get('known') else ''}), {c['declined']} declined, "
+        return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers{', ' + str(c['known']) + ' known to differ' if c['known'] else ''}), {c['declined']} declined, "
                 f"{c['unlinked']} with nothing to link to, {c['unseen']} not looked at")
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
@@ -280,6 +361,14 @@ def main():
                     print(f"           {n:6} {reason}")
                     reasons[row.name.split()[0]][reason] += n
                     examples.setdefault((row.name.split()[0], reason), c["examples"][reason])
+            if answer and "sample" in answer:
+                sample = answer["sample"]
+                for kind in ("classes", "functions"):
+                    c = sample[kind]
+                    real[kind].update({k: c[k] for k in ("asked", "equal", "refused", "numbers")})
+                    print(f"       {row.compiler} {row.version} itself, {kind}: {c['equal']} of {c['asked']} equal ({c['numbers']} answers); {c['refused']} it does not take"
+                          + (f", as {'; '.join(c['why'][:3])[:200]}" if c["why"] else ""))
+                print("       no program can name: " + ", ".join(f"{n} {why}" for why, n in sorted(sample["skipped"].items(), key=lambda s: -s[1])))
             for p in problems[:options.problems]:
                 print(f"       ! {p[:700]}")
             print(json.dumps({"done": at + 1, "total": len(wanted)}), flush=True)
@@ -289,6 +378,8 @@ def main():
             print(f"    {n:6} {reason}   e.g. {examples[library, reason][:200]}")
     for kind, c in total.items():
         print("all " + numbers(kind, c))
+    for kind, c in real.items():
+        print(f"all {kind} asked of the real compiler: {c['equal']} of {c['asked']} equal ({c['numbers']} answers), {c['refused']} it does not take")
     for name in missing:
         print(f"not here: {name}")
     print(f"{len(wanted) - failed} of {len(wanted)} rows passed")

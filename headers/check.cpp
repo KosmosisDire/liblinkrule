@@ -33,6 +33,7 @@ struct Count {
     unsigned declined = 0; // what the reader or the core cannot do
     unsigned unlinked = 0; // kNothingToLink
     unsigned unseen = 0;   // there, but the reader does not mention it
+    unsigned known = 0;    // of the different ones: see copied_by_template()
     unsigned answers = 0;  // single numbers and names that were compared
     std::map<std::string, unsigned> reasons;
     std::map<std::string, std::string> examples; // one for each reason
@@ -157,6 +158,7 @@ private:
     struct One {
         std::string wrong;
         unsigned answers = 0;
+        bool known = false; // why it is wrong
         template <class A, class B> void same(const std::string& what, const A& ours, const B& clangs) {
             ++answers;
             if (ours == clangs || !wrong.empty()) return;
@@ -170,6 +172,10 @@ private:
         c.answers += one.answers;
         if (one.wrong.empty()) {
             ++c.equal;
+            return;
+        }
+        if (one.known) {
+            ++c.known;
             return;
         }
         if (c.differences.size() < 400) c.differences.push_back(d.name + " (" + d.file + ":" + std::to_string(d.line) + "): " + one.wrong);
@@ -216,10 +222,34 @@ private:
         one.same("abstract", t->abstract, c.isAbstract());
         one.same("empty", t->empty, !c.isUnion() && c.isEmpty()); // as std::is_empty
         one.same("standard layout", t->standard_layout, c.isStandardLayout());
-        one.same("trivially copyable", t->trivially_copyable, type.isTriviallyCopyableType(ast_));
+        const bool copyable = type.isTriviallyCopyableType(ast_);
+        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = copied_by_template(c);
+        one.same("trivially copyable", t->trivially_copyable, copyable);
         one.same("trivial destructor", t->dtor.trivial, c.hasTrivialDestructor());
         // Clang does not work it out for an anonymous union, which nothing can pass.
         if (!c.isAnonymousStructOrUnion()) one.same("passed like a C struct", t->trivial_for_calls, c.canPassInRegisters());
+    }
+
+    // Whether a base or field is assigned by an operator= that is a template, as its real one is deleted: Microsoft's std::pair has
+    // `operator=(const volatile pair&) = delete`. Record::copy_assign can only say Deleted then, and the core takes the class around it
+    // for one that is not assigned at all, which would leave it trivially copyable. Nothing about places or calls depends on it.
+    bool copied_by_template(const clang::CXXRecordDecl& c) {
+        const auto by_template = [&](clang::QualType t) {
+            clang::CXXRecordDecl* const part = ast_.getBaseElementType(t)->getAsCXXRecordDecl();
+            if (!part || !part->getDefinition()) return false;
+            bool deleted = false;
+            for (const clang::CXXMethodDecl* m : part->getDefinition()->methods()) deleted |= m->isCopyAssignmentOperator() && m->isDeletedAsWritten();
+            if (deleted) {
+                const clang::CXXMethodDecl* const used = parsed_.sema.LookupCopyingAssignment(part, clang::Qualifiers::Const, false, 0);
+                if (used && !used->isDeleted() && used->getPrimaryTemplate()) return true;
+            }
+            return copied_by_template(*part->getDefinition());
+        };
+        for (const clang::CXXBaseSpecifier& b : c.bases())
+            if (by_template(b.getType())) return true;
+        for (const clang::FieldDecl* f : c.fields())
+            if (by_template(f->getType())) return true;
+        return false;
     }
 
     std::string mangled(clang::GlobalDecl d) {
@@ -264,6 +294,144 @@ private:
         One one;
         one.same("name", *name, mangled(clang::GlobalDecl(&v)));
         settle(variables, d, one);
+    }
+};
+
+// Questions for the real compiler that the headers were read for, about everything that a program can name. check.py makes a program of
+// them. `answers` are the core's for that compiler.
+class Sample {
+public:
+    Sample(const Abi& abi, const Parsed& parsed) : abi_(abi), parsed_(parsed) {}
+
+    llvm::json::Object all() {
+        for (size_t i = 0; i < parsed_.declarations.size(); ++i) {
+            const Declaration& d = parsed_.declarations[i];
+            if (!d.model) continue;
+            if (d.model->record && d.model->record->complete) add(d, *clang::cast<clang::RecordDecl>(parsed_.from[i]));
+            if (d.model->function) add(d, *clang::cast<clang::FunctionDecl>(parsed_.from[i]));
+        }
+        llvm::json::Object skipped;
+        for (const auto& s : skipped_) skipped[s.first] = s.second;
+        return llvm::json::Object{{"prelude", verify::declaration_prelude()}, {"classes", std::move(classes_)},
+                                  {"functions", std::move(functions_)}, {"skipped", std::move(skipped)}};
+    }
+
+private:
+    const Abi& abi_;
+    const Parsed& parsed_;
+    llvm::json::Array classes_, functions_;
+    std::map<std::string, unsigned> skipped_;
+
+    // Why a program cannot write this name; nothing if it can.
+    static std::string unnameable(const clang::NamedDecl& d) {
+        for (const clang::Decl* at = &d; at; ) {
+            if (at->getAccess() == clang::AS_private || at->getAccess() == clang::AS_protected) return "private or protected";
+            if (const auto* r = clang::dyn_cast<clang::CXXRecordDecl>(at)) {
+                if (r->isLambda()) return "a lambda";
+                if (const auto* s = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(r)) {
+                    const std::string why = unnameable(s->getTemplateArgs().asArray());
+                    if (!why.empty()) return why;
+                }
+            }
+            const auto* named = clang::dyn_cast<clang::NamedDecl>(at);
+            const auto* tag = clang::dyn_cast<clang::TagDecl>(at);
+            if (tag && !tag->getIdentifier() && !tag->getTypedefNameForAnonDecl()) return "without a name";
+            // `typedef struct {...} X __attribute__((aligned));`: X is more aligned than the class, which has no other name.
+            if (tag && !tag->getIdentifier() && tag->getTypedefNameForAnonDecl()->getMaxAlignment()) return "named by a typedef with an alignment of its own";
+            const clang::DeclContext* around = at->getDeclContext()->getRedeclContext();
+            if (around->isFunctionOrMethod()) return "inside a function";
+            if (tag && tag->getIdentifier())
+                for (const clang::NamedDecl* other : around->lookup(named->getDeclName()))
+                    if (!clang::isa<clang::TypeDecl>(other) && !clang::isa<clang::ClassTemplateDecl>(other)) return "hidden by a function or variable";
+            if (const auto* space = clang::dyn_cast<clang::NamespaceDecl>(around))
+                if (space->isAnonymousNamespace()) return "in an anonymous namespace";
+            at = around->isTranslationUnit() ? nullptr : clang::cast<clang::Decl>(around);
+        }
+        return "";
+    }
+    static std::string unnameable(llvm::ArrayRef<clang::TemplateArgument> args) {
+        for (const clang::TemplateArgument& a : args) {
+            std::string why;
+            if (a.getKind() == clang::TemplateArgument::Type) why = unnameable(a.getAsType());
+            if (a.getKind() == clang::TemplateArgument::Integral) why = unnameable(a.getIntegralType());
+            if (a.getKind() == clang::TemplateArgument::Declaration) why = unnameable(*a.getAsDecl());
+            if (a.getKind() == clang::TemplateArgument::Template) why = unnameable(*a.getAsTemplate().getAsTemplateDecl());
+            if (a.getKind() == clang::TemplateArgument::Pack) why = unnameable(a.pack_elements());
+            if (!why.empty()) return why;
+        }
+        return "";
+    }
+    static std::string unnameable(clang::QualType t) {
+        t = t.getCanonicalType();
+        if (const auto* tag = t->getAsTagDecl()) return unnameable(*tag);
+        if (const auto* f = t->getAs<clang::FunctionProtoType>()) {
+            std::string why = unnameable(f->getReturnType());
+            for (clang::QualType p : f->param_types())
+                if (why.empty()) why = unnameable(p);
+            return why;
+        }
+        if (const auto* m = t->getAs<clang::MemberPointerType>()) {
+            const std::string why = unnameable(*m->getMostRecentCXXRecordDecl());
+            return why.empty() ? unnameable(m->getPointeeType()) : why;
+        }
+        if (!t->getPointeeType().isNull()) return unnameable(t->getPointeeType());
+        if (const auto* a = t->getAsArrayTypeUnsafe()) return unnameable(a->getElementType());
+        return "";
+    }
+    bool can(const std::string& why) {
+        if (!why.empty()) ++skipped_[why];
+        return why.empty();
+    }
+
+    void add(const Declaration& d, const clang::RecordDecl& from) {
+        const clang::RecordDecl& def = *from.getDefinition();
+        if (!can(unnameable(def))) return;
+        const Record& r = *d.model->record;
+        const Result<RecordLayout> layout = record_layout(abi_, r);
+        const Result<RecordTraits> traits = record_traits(abi_, r);
+        if (!layout || !traits) return void(can("declined: " + general((layout ? traits.error() : layout.error()).message)));
+        const std::string type = verify::spell(d.model->type);
+        llvm::json::Array asked{"sizeof(LrT)", "LR_ALIGNOF(LrT)"}, answers{layout->size, layout->align};
+        const auto ask = [&](const std::string& what, uint64_t answer) {
+            asked.push_back(what);
+            answers.push_back(answer);
+        };
+        ask("std::is_empty<LrT>::value", traits->empty);
+        ask("std::is_polymorphic<LrT>::value", traits->polymorphic);
+        ask("std::is_abstract<LrT>::value", traits->abstract);
+        ask("std::is_standard_layout<LrT>::value", traits->standard_layout);
+        ask("std::is_trivially_copyable<LrT>::value", traits->trivially_copyable);
+        size_t i = 0;
+        for (const clang::FieldDecl* f : def.fields()) {
+            const Field& field = r.fields[i];
+            const uint64_t at = layout->field_bit_offsets[i++];
+            if (f->getAccess() == clang::AS_private || f->getAccess() == clang::AS_protected || field.is_bitfield || field.name.empty() ||
+                f->getType()->isReferenceType())
+                continue;
+            ask("offsetof(LrT, " + field.name + ")", at / 8);
+        }
+        classes_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(asked)}, {"answers", std::move(answers)}});
+    }
+
+    // The address of a function that the headers only declare makes its symbol appear in the object file.
+    void add(const Declaration& d, const clang::FunctionDecl& f) {
+        const Function& ours = *d.model->function;
+        const auto* method = clang::dyn_cast<clang::CXXMethodDecl>(&f);
+        const bool ordinary = ours.kind == FunctionKind::Free || ours.kind == FunctionKind::Method || ours.kind == FunctionKind::StaticMethod;
+        if (!ordinary || ours.op != Operator::None || ours.is_template || f.isDefined() || f.getMostRecentDecl()->isInlined() || f.isDeleted() ||
+            f.getBuiltinID() || (method && (method->isVirtual() || clang::isa<clang::ClassTemplateSpecializationDecl>(method->getParent()))))
+            return;
+        std::string why = unnameable(f);
+        if (why.empty()) why = unnameable(f.getType());
+        if (!can(why)) return;
+        const Result<std::string> symbol = symbol_name(abi_, ours, StructorVariant::Complete);
+        if (!symbol) return void(can("declined: " + general(symbol.error().message)));
+        FunctionType type = *ours.type;
+        std::string name = d.name, spelled;
+        Context c;
+        if (ours.kind == FunctionKind::Method) spelled = verify::spell(c.member_pointer(ours.scope->record, c.function(type)));
+        else spelled = verify::spell(c.pointer(c.function(type)));
+        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", "static_cast<" + spelled + ">(&::" + name + ")"}, {"symbol", *symbol}});
     }
 };
 
@@ -346,7 +514,7 @@ llvm::json::Object to_json(const Count& c) {
     for (const auto& r : c.reasons) reasons[r.first] = r.second;
     llvm::json::Object examples;
     for (const auto& e : c.examples) examples[e.first] = e.second;
-    return llvm::json::Object{{"examples", std::move(examples)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
+    return llvm::json::Object{{"examples", std::move(examples)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"known", c.known}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
                               {"answers", c.answers}, {"reasons", std::move(reasons)}, {"differences", c.differences}};
 }
 
@@ -354,12 +522,12 @@ llvm::json::Object to_json(const Count& c) {
 
 int main(int argc, char** argv) {
     HeaderRequest request;
-    std::string mistake, compiler = "clang", version, target = "x86_64-linux-gnu";
+    std::string mistake, sample, compiler = "clang", version, target = "x86_64-linux-gnu";
     int std_version = 17;
     const std::map<std::string, std::vector<std::string>*> lists = {{"--header", &request.headers}, {"--include", &request.include_paths},
                                                                     {"--cxx-library", &request.cxx_library_paths}, {"--system", &request.system_include_paths},
                                                                     {"--define", &request.defines}, {"--flag", &request.flags}};
-    const std::map<std::string, std::string*> texts = {{"--code", &request.code}, {"--mistake", &mistake}, {"--target", &target},
+    const std::map<std::string, std::string*> texts = {{"--code", &request.code}, {"--mistake", &mistake}, {"--sample", &sample}, {"--target", &target},
                                                        {"--compiler", &compiler}, {"--version", &version}};
     for (int i = 1; i < argc; ++i) {
         const std::string name = argv[i];
@@ -390,6 +558,9 @@ int main(int argc, char** argv) {
     const Result<Abi> abi = make_abi(ourselves);
     if (!abi) return std::cerr << abi.error().message << "\n", 2;
 
+    const Result<Abi> theirs = make_abi(request.target);
+    if (!theirs) return std::cerr << theirs.error().message << "\n", 2;
+
     Context context;
     llvm::json::Object out;
     bool known = true;
@@ -400,6 +571,11 @@ int main(int argc, char** argv) {
         out["classes"] = to_json(c.classes);
         out["functions"] = to_json(c.functions);
         out["variables"] = to_json(c.variables);
+        if (!sample.empty()) {
+            std::error_code failed;
+            llvm::raw_fd_ostream file(sample, failed);
+            file << llvm::json::Value(Sample(*theirs, parsed).all());
+        }
     });
     if (!read) return std::cerr << read.error().message << "\n", 1;
     if (!known) return std::cerr << "no such mistake: " << mistake << "\n", 2;
