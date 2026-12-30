@@ -18,13 +18,15 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    garbage, and the programs also run optimized, as only then does a compiler rely on what the ABI promises.
 4. **The checks are checked.** `run.py --self-test` makes one fact wrong at a time. A check that does not notice fails. It must
    notice by the cases that are always made: `--count 0` leaves out what the seed draws, and has to find the same facts.
-   It also plants mistakes of the checks themselves (`LOSSES`): nothing compared, every second comparison dropped, no object ever
-   made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
+   It also plants mistakes of the checks themselves (`LOSSES`). In every check: nothing compared, every second comparison dropped, a
+   whole group of questions never asked, and every answer of the compiler shifted by one, where every single comparison has to fail
+   (`always_wrong`: a comparison that always says yes does not). A program with one more comment is no mistake, and a check that
+   takes it for one fails (`only_a_comment`). Where they apply: no object ever made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
    looks at, and names that a compiler may write but none does.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here.
    The programs of the calls and vtables checks are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
-   Declining is held to account as well: `LIMITS` in `run.py` (for `calls` and `llvm` still `DECLINED`) lists what each check may decline, for which compiler
-   and versions, and how often. One reason more, or one too often, and the check fails.
+   Leaving out is held to account as well: exactly in the cases that are always made (`verify/counts.txt`), within `LIMITS` in what
+   the seed draws (for `calls` and `llvm` still `DECLINED`). A limit alone never counts as noticing a mistake.
 5. **Real libraries.** Used end to end from the library's answers alone.
 6. **Nothing unverified is answered by default.** A question that no passing check has asked for a target returns
    `Errc::Unverified`, unless the caller sets `Target::accept_unverified`. See below.
@@ -42,12 +44,21 @@ asks with `how_seen()`. The rows are checked, not trusted:
   `calls`, `llvm` and `lifetime` says it itself: `planned` comparisons are `compared`, `uncompared` or `miscompiled`, or the row fails with LOST.
   A program counts while it runs and prints the numbers last, so one that ends early fails, too.
 - What is left out has a reason and a limit. `declined` is what the library does not answer, `skipped` what the check cannot ask,
-  `uncompared` what was planned and cannot be seen, `miscompiled` what the compiler is known to get wrong. `LIMITS` in `run.py` has
-  the most of each, just above what there is today; a reason without a line there may not happen at all. An answer `InvalidInput`
+  `uncompared` what was planned and cannot be seen, `miscompiled` what the compiler is known to get wrong. An answer `InvalidInput`
   to a question that is right fails the row.
+- The cases that are always made have exact numbers in `verify/counts.txt`, for every compiler release and standard in
+  `covered.txt`: how much each check plans, declines, skips, and may find uncompared or miscompiled. So a group of questions that
+  is gone shows, though it is gone from what was planned and from what was compared. Every run begins by asking the
+  generator for them, for all targets and without a compiler (the row `counts`, some 20 s), and each row compares its own again. When a
+  change is meant, `python verify/run.py --write-counts` writes them anew, and the difference is part of the commit; for a new
+  compiler, `--write-counts "x86_64-linux-gnu gcc 17"`.
+- `LIMITS` in `run.py` is only for what the seed adds to that: a share of all questions, twice the largest seen with seeds 1 to 20,
+  and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
+  than the generator says of that program (`may_leave`).
+- A name that a compiler only may write (`allowed` in `names`, `special` and `typeinfo`) has to be written at least once for each kind, or the
+  row fails with ALLOWED: nobody would know whether the names are right.
 - The largest is in `tables` and `typeinfo`: tables that the generator lists by name as ones a compiler may leave out
-  (`unused_tables`), if it did. They belong to classes that no object can be made of (abstract, or without a usable constructor or
-  destructor): 20 to 21 % of the planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 % (seed 1; other seeds reach 24, 13 and 8 %).
+  (`unused_tables`), if it did. They belong to classes that nothing here makes an object of (abstract, or that can neither be built nor copied): 20 to 21 % of the planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 % (seed 1; other seeds reach 24, 13 and 8 %).
   Any other table that is missing fails the row.
 - `cases` counts questions and is what `--record` compares with other rows; it is not the number of comparisons.
 - A run says how many rows it planned before the first and how many have a result after the last; a difference fails, and `--record`

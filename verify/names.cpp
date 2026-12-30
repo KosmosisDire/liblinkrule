@@ -1864,7 +1864,7 @@ private:
         SpecialSymbol table; // Clang makes it together with the destructor
         table.kind = SpecialKind::VirtualBaseTable;
         table.record = r;
-        program_.allowed["a virtual table"].push_back(*symbol_name(abi_, table));
+        if (itanium_ || abi_.target.compiler == Compiler::Clang) program_.allowed["a virtual table"].push_back(*symbol_name(abi_, table));
         text_ += in_namespaces(r->scope, "struct " + r->name + " : virtual ::" + base->name + " { ~" + r->name + "(); };");
         text_ += definition(*f, kBody);
         type.params = {c_.pointer(c_.record(r))};

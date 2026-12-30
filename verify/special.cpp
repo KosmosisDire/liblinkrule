@@ -108,7 +108,7 @@ private:
         may(constructor ? "a constructor" : destructor ? "a destructor" : "a function", symbol_name(abi_, f, StructorVariant::Complete));
         if (constructor || destructor) may("a constructor or destructor of a base", symbol_name(abi_, f, StructorVariant::Base));
         if (destructor) may("a deleting destructor", symbol_name(abi_, f, StructorVariant::Deleting));
-        if (destructor && !itanium_) may("a destructor for delete[]", symbol_name(abi_, f, StructorVariant::VectorDeleting));
+        if (destructor && !itanium_ && abi_.target.compiler == Compiler::Clang && abi_.target.compiler_major >= 22) may("a destructor for delete[]", symbol_name(abi_, f, StructorVariant::VectorDeleting));
     }
     Result<std::string> name(const SpecialSymbol& s) const { return symbol_name(abi_, s); }
 
@@ -510,8 +510,8 @@ private:
                 const Result<std::string> wrapper = name(of(SpecialKind::ThreadWrapper, t)), init = name(of(SpecialKind::ThreadInit, t));
                 if (itanium_) {
                     must(wrapper);
-                    if (p.internal) may("the initialization of a thread_local variable that only this file has", init);
-                    else must(init);
+                    if (!p.internal) must(init);
+                    else if (abi_.target.compiler != Compiler::Gcc) may("the initialization of a thread_local variable that only this file has", init);
                 } else program_.refuse("a thread wrapper", wrapper);
             }
         const Variable *r = variable(p.scope, fresh("r"), reference_to(made_)), *two = variable(p.scope, fresh("two"), QualType(c_.record(made_twice_), QualConst));

@@ -267,8 +267,8 @@ DECLINED = {
 }
 # What a check may leave out, so that it cannot leave out more unnoticed: `declined` by the library, which is never wrong then,
 # `skipped` by the check, or planned and then `uncompared` or `miscompiled`. For each the reason, the targets and compilers as in
-# CHECKS (the first line that fits counts), and how much at most, as a part of everything the check set out to ask: just above what
-# there is with any of ten seeds. What has no line here may not happen at all.
+# CHECKS (the first line that fits counts), and how much at most a seed may add to the numbers of counts.txt, as a part of
+# everything the check set out to ask, and 3 more: twice what any of the seeds 1 to 20 adds. What has no line here no seed may add.
 LIMITS = {
     "scalars": [],
     "records": [
@@ -1247,7 +1247,7 @@ def write_counts(gen, checks, only, more):
         check, target, compiler, version, std = key
         return fixed_cases(gen, check, Counted(target, compiler, version), std)
 
-    with concurrent.futures.ThreadPoolExecutor(min(JOBS, 4)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         for n, (key, numbers) in enumerate(zip(asked, pool.map(count, asked)), 1):
             if not numbers:
                 print("refused, the generator finds something wrong: " + " ".join(map(str, key)), file=sys.stderr)

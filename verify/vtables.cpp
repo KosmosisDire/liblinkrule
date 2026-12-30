@@ -27,7 +27,8 @@ bool can_be_built(const Abi& abi, const Record& r) {
 
 bool can_be_copied(const Abi& abi, const Record& r) {
     const Result<RecordTraits> t = record_traits(abi, r);
-    return t && t->dynamic && !t->abstract && t->copy_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
+    const bool defined = r.copy_ctor != Special::UserProvided; // else the tables are where its copy constructor is, and that is nowhere
+    return t && t->dynamic && !t->abstract && defined && t->copy_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
 }
 
 const char* why_no_object(const Abi& abi, const Record& r) {
@@ -585,6 +586,8 @@ public:
                 continue;
             }
             const int c = class_of(base);
+            asking.skipped(kTwice, left_.at(&base).twice); // for each object: a class is in several parts
+            asking.skipped("nothing can call a deleted function", left_.at(&base).deleted);
             if (c < 0) {
                 asking.skipped("a base without a virtual function that can be called");
                 continue;
@@ -671,6 +674,8 @@ private:
     std::vector<unsigned> counts_;
     std::vector<std::string> runs_; // one for each object
     std::map<std::string, int> ways_;
+    struct Left { unsigned twice = 0, deleted = 0; };
+    std::map<const Record*, Left> left_; // what class_of() can call no function for
     int steps_ = 0, calls_ = 0, bases_ = 0, words_ = 0, tables_ = 0, vtordisps_ = 0, parts_ = 0, builts_ = 0;
     std::string value_, code_, functions_, steps_text_, calls_text_, classes_text_, bases_text_, words_text_, tables_text_, vtordisps_text_, objects_, parts_text_, builts_text_;
 
@@ -765,19 +770,20 @@ private:
         const auto known = known_.find(&r);
         if (known != known_.end()) return known->second;
         const int first = calls_;
+        left_[&r]; // nothing yet
         const Subobjects all(r);
         const std::map<const Record*, unsigned> times = all.copies();
         for (const Subobjects::Node& node : all.nodes) {
             const Record& base = *node.record;
             if (times.at(&base) != 1) {
-                Asking(program_, base.name).skipped(kTwice);
+                ++left_[&r].twice;
                 continue;
             }
             bool written = false;
             for (const Function* f : base.methods) {
                 if (!f->is_virtual) continue;
                 if (f->is_deleted) {
-                    Asking(program_, f->name).skipped("nothing can call a deleted function");
+                    ++left_[&r].deleted;
                     continue;
                 }
                 const bool destructor = f->kind == FunctionKind::Destructor;

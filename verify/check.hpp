@@ -108,7 +108,7 @@ public:
         else program_.is_wrong(what_ + ": " + error.message);
     }
     void skipped(const std::string& reason, unsigned times = 1) {
-        ended_ = true;
+        ended_ = ended_ || times;
         if (times) program_.skipped[reason] += times;
     }
     // Its comparisons are those of something that others ask for, too, and were counted there.
