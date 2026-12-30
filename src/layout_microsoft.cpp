@@ -28,7 +28,7 @@ public:
 
         place_nonvirtual_bases();
         bases_end_ = size_;
-        for (const Field& f : r_.fields) compares_ |= all_.overlaps(f);
+        for (const Field& f : r_.fields) compares_ |= all_.overlapping_class(f) != nullptr;
         if (facts_.msvc_overlapping_fields) remember_bases();
         // Newer versions of Microsoft's compiler take bit-fields of the bases, also of virtual ones, for its own.
         if (facts_.msvc_overlapping_fields && !facts_.overlapping_fields_take_room && compares_)
@@ -551,7 +551,7 @@ private:
 static bool holds_overlapping(Records& all, const Record& r) {
     if (!all.layout(r)->no_data) return false;
     for (const Field& f : r.fields)
-        if (all.overlaps(f) || (f.is_bitfield && !all.facts().unnamed_bitfields_are_nothing) ||
+        if (all.overlapping_class(f) || (f.is_bitfield && !all.facts().unnamed_bitfields_are_nothing) ||
             (record_of(f.type) && holds_overlapping(all, *record_of(f.type)))) return true;
     for (const Base& b : r.bases)
         if (holds_overlapping(all, *b.record)) return true;

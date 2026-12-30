@@ -572,6 +572,7 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     g.every_destroyed();
     g.every_aligned();
     g.every_trivial_abi();
+    g.every_overlapping_type(true);
     take(0, 9);
     g.every_special_member();
     take(request.count / 2, 0);

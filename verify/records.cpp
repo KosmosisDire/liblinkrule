@@ -372,6 +372,7 @@ Program check_records(const Request& request) {
     generator.every_small_packing();
     generator.every_small_hierarchy();
     generator.every_small_overlap();
+    generator.every_overlapping_type(false);
     generator.every_vector();
     generator.every_own_pointer(true);
     generator.every_pair_of_empties();
@@ -488,6 +489,10 @@ Program check_records(const Request& request) {
                 body += "    LR_BITS(\"bits of " + n + "::" + f.name + "\", " + n + ", " + f.name + ", (" + spell(f.type) + ")-1, " +
                         std::to_string(layout->field_bit_offsets[i]) + ", " +
                         std::to_string(std::min<uint64_t>(f.bit_width, bits)) + ");\n";
+                continue;
+            }
+            if (is_reference(f.type) && request.real.target.compiler == Compiler::Msvc) { // its offsetof says 0 for every reference
+                ++program.unasked;
                 continue;
             }
             equal("offset of " + n + "::" + f.name, layout->field_bit_offsets[i] / 8,

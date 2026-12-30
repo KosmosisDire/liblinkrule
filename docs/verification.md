@@ -824,6 +824,23 @@ The records check makes such unions and structs always and at random, written wi
 field follow a class with `T x[]` (GCC 15 insists on it), and cl none after one with `T x[0]` either, so there its data size is not
 asked; `unasked` in a row counts them.
 
+**`[[no_unique_address]]` on a field that is no class** (a number, an enumeration, a pointer, a reference, a vector, an array, also
+one of classes) moves nothing in the class itself: such a field takes all its room. For GCC the class around it is no plain data
+any more, so what follows it as a base or as such a field goes into its tail padding. For Clang an empty field further on then keeps
+away from every empty class in such an array, not only from the first. cl changes nothing at all. On a
+bit-field GCC ignores the attribute, the others refuse it.
+
+```cpp
+struct S { int a; [[no_unique_address]] int b; };             // as without the attribute, everywhere; <chrono> of GCC 13 has one
+struct P { char a; [[no_unique_address]] int b; char c; };    // 12 bytes everywhere
+struct D : P { char d; };                                     // GCC: d at 9 and 12 bytes; Clang on Linux: d at 12 and 16 bytes
+struct E {}; struct W { [[no_unique_address]] E e; };
+struct A { [[no_unique_address]] E a; [[no_unique_address]] W b[2]; [[no_unique_address]] E c; char d; };  // Clang for Windows: c at 3, without the one on b at 1
+```
+
+The records check puts it on each of these types, always and at random, and the calls check passes some by value. cl's `offsetof`
+says 0 for every reference, so there only the field behind it and the size are asked (`unasked`).
+
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so
 writing one destroys the other. The library declines these classes. With every version: an ordinary field after such an empty
 one, with bases that take room (data, a vtable pointer, or two empty bases, which take a byte together); it is put on top of the

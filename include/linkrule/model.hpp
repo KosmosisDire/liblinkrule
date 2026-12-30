@@ -176,7 +176,8 @@ struct Field {
     bool is_bitfield = false;
     unsigned bit_width = 0;
     unsigned align = 0; // alignas, 0 for none
-    bool no_unique_address = false; // the attribute the compiler acts on: [[msvc::no_unique_address]] for Microsoft
+    bool no_unique_address = false; // the attribute the compiler acts on: [[msvc::no_unique_address]] for Microsoft.
+                                    // Only a class can share its room, so on other types it changes little: docs/verification.md
     bool has_initializer = false;   // = value or {value} where it is declared
 };
 

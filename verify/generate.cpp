@@ -1214,6 +1214,87 @@ void Generator::every_small_overlap() {
         }
 }
 
+void Generator::every_overlapping_type(bool few) {
+    const bool gcc = abi_.target.compiler == Compiler::Gcc;
+    const QualType letter = context_.scalar(TypeKind::Char), integer = context_.scalar(TypeKind::Int);
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    Record* data = start(Tag::Struct); // not plain data, and with tail padding
+    data->default_ctor = Special::UserProvided;
+    add_field(*data, integer);
+    add_field(*data, letter);
+    finish(data);
+    FunctionType method;
+    method.result = integer;
+    const QualType vector = context_.vector(context_.scalar(TypeKind::Float), 4);
+    std::vector<QualType> types = {integer, letter, context_.scalar(TypeKind::Float), context_.scalar(TypeKind::Double),
+                                   context_.pointer(integer), context_.member_pointer(data, integer),
+                                   context_.member_pointer(data, context_.function(method)), vector,
+                                   context_.array(integer, 2), context_.array(context_.scalar(TypeKind::Float), 2),
+                                   context_.array(context_.record(empty), 2), context_.array(context_.record(data), 2)};
+    for (const Enum* e : enums_) types.push_back(context_.enumeration(e));
+    if (!few) {
+        types.push_back(context_.array(vector, 2));
+        types.push_back(context_.array(context_.array(context_.record(empty), 1), 1));
+        types.push_back(context_.lvalue_ref(integer));
+        Record* nameless = start(Tag::Struct);
+        add_field(*nameless, integer);
+        nameless->fields[0].is_bitfield = true;
+        nameless->fields[0].bit_width = 5;
+        nameless->fields[0].name.clear();
+        Record* holder = start(Tag::Struct); // empty because of the attribute
+        add_field(*holder, context_.record(empty));
+        holder->fields[0].no_unique_address = true;
+        for (Record* r : {nameless, holder}) {
+            if (!finish(r)) continue;
+            types.push_back(context_.record(r));
+            types.push_back(context_.array(context_.record(r), 2));
+        }
+    }
+    const auto add = [&](Record& r, QualType type, unsigned bits = 0) {
+        add_field(r, type);
+        r.fields.back().no_unique_address = true;
+        r.fields.back().is_bitfield = bits != 0;
+        r.fields.back().bit_width = bits;
+    };
+    const auto surround = [&](const Record* part) { // a class below it and one with such a field
+        if (few || !part) return;
+        for (bool below : {true, false}) {
+            if (below && part->tag == Tag::Union) continue;
+            Record* r = start(Tag::Struct);
+            if (below) add_base(*r, part, false);
+            else add(*r, context_.record(part));
+            add_field(*r, letter);
+            finish(r);
+        }
+    };
+    for (const QualType& type : types)
+        for (unsigned shape = 0; shape < (few ? 3u : 11u); ++shape) {
+            if (shape == 10 && is_reference(type)) continue; // no field of a union
+            Record* r = start(shape == 10 ? Tag::Union : Tag::Struct);
+            if (shape == 4) add_base(*r, empty, false);
+            if (shape == 5) add_base(*r, data, false);
+            if (shape == 6) r->pack = 2;
+            if (shape == 7) add_virtual(*r, 0);
+            if (shape == 8) add(*r, context_.record(empty));
+            if (shape == 9) add_field(*r, integer), r->fields.back().is_bitfield = true, r->fields.back().bit_width = 3;
+            if (shape == 2 || shape == 3 || shape == 6 || shape == 10) add_field(*r, few ? integer : letter);
+            add(*r, type);
+            if (shape == 1) add(*r, type);
+            if (shape == 4) add_field(*r, context_.record(empty));
+            if (shape == 8) add(*r, context_.record(empty));
+            if (shape && shape != 10 && !few) add_field(*r, letter);
+            surround(finish(r) ? r : nullptr);
+        }
+    if (!gcc || few) return; // the others take none on a bit-field
+    for (unsigned bits : {3u, 17u}) {
+        Record* r = start(Tag::Struct);
+        add_field(*r, letter);
+        add(*r, integer, bits);
+        surround(finish(r) ? r : nullptr);
+    }
+}
+
 void Generator::every_base_in_field() {
     Record* empty = start(Tag::Struct);
     finish(empty);
@@ -2824,6 +2905,7 @@ void Generator::random_record(const Features& features) {
             f.bit_width = random_.chance(10) ? 0 : 1 + random_.below(type.type->kind == TypeKind::Bool ? 1 : bits);
             if (wide && random_.chance(5)) f.bit_width = bits + random_.below(100);
             if (!f.bit_width || random_.chance(8)) f.name.clear();
+            if (features.no_unique_address && abi_.target.compiler == Compiler::Gcc) f.no_unique_address = random_.chance(10);
         } else {
             add_field(*r, random_type(0));
             Field& f = r->fields.back();
@@ -2832,8 +2914,7 @@ void Generator::random_record(const Features& features) {
             // #pragma pack of the class around it has misaligned.
             if (features.specials && !is_union && !record && random_.chance(5))
                 f.has_initializer = layout_of(abi_, f.type)->align <= 8;
-            if (features.no_unique_address && record && f.type.type->kind == TypeKind::Record && random_.chance(60))
-                f.no_unique_address = true;
+            if (features.no_unique_address) f.no_unique_address = random_.chance(f.type.type->kind == TypeKind::Record ? 60 : 15);
             if (features.alignment && random_.chance(12))
                 f.align = static_cast<unsigned>(layout_of(abi_, f.type)->align) << random_.below(3);
         }
