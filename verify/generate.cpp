@@ -2298,7 +2298,7 @@ void Generator::every_own_empty_array() {
     for (int kind = 0; kind < 5; ++kind) {
         for (int shape = 0; shape < 4; ++shape) // of 4 bytes, of 24, before another field, and of a class of which there is then none
             for (bool unsized : {false, true}) {
-                if ((shape == 2 && (unsized || last_only)) || (shape == 3 && kind)) continue;
+                if ((shape == 2 && (unsized || last_only)) || (shape == 3 && (kind || unsized))) continue; // GCC 15 cannot destroy a `T x[]`
                 QualType element = shape == 1 ? letter : integer;
                 if (shape == 3) {
                     Record* part = start(Tag::Struct);
