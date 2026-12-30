@@ -391,6 +391,10 @@ struct X : virtual N { X() { ((B*)this)->h(); } ~X(); int x; }; // ?h@N@@$4..., 
 struct Y : virtual B, virtual P, virtual X { Y(); };            // N::h gets a wrong `this` in X()
 ```
 
+Seen with `tables`, where every entry was as the rule says: with cl 19.50 on 160 seeds at `--count 1000`, by a generator built with Clang and by one
+built with cl, which make other classes of a seed (11.7 million entries), and with cl 19.43 on 40 seeds at 1000 and 20 at 200 (1.8 million). The
+entries are all those of the tables, not only thunks.
+
 `tables` finds this, no program of `vtables` does: it calls functions of complete objects, where every vtordisp is 0 and all ways
 lead to the same place. The shapes above are in `every_vtordisp()`, and `random_vtordisps()` makes families of them.
 
