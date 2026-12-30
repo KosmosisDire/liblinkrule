@@ -1,4 +1,4 @@
-#include "linkrule/target.hpp"
+#include "evidence.hpp"
 
 #include <vector>
 
@@ -75,10 +75,14 @@ Result<AbiFacts> facts_for(const Target& t) {
     if (t.compiler == Compiler::Msvc && t.env != Env::Msvc) return invalid("MSVC only targets the msvc environment");
     if (t.compiler == Compiler::Gcc && t.env == Env::Msvc) return unsupported("GCC has no msvc environment");
     if (t.compiler == Compiler::AppleClang && !apple) return unsupported("Apple's Clang for a system that is not Apple's");
+    if (t.compiler != Compiler::Msvc && t.flags.permissive != Flag::Default) return invalid("/permissive is a flag of MSVC");
     if (t.cxx_std < 11) return unsupported("C++ before C++11");
 
     // Microsoft's version as one number: 19.29 is 1929. Zero for the others.
     const unsigned msvc = t.compiler == Compiler::Msvc ? t.compiler_major * 100 + t.compiler_minor : 0;
+
+    // What follows it, and not the standard. That was asked of 19.43 and 19.50 for each fact of cl's that differs between standards.
+    const bool strict_msvc = msvc && !is_permissive(t.flags, t.cxx_std);
 
     AbiFacts f;
     f.cxx_abi = t.env == Env::Msvc ? CxxAbi::Microsoft : CxxAbi::Itanium;
@@ -247,8 +251,8 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.inherited_pure = gcc ? InheritedPure::UnknownToDefaulted : InheritedPure::UnknownToCopies; // GCC 7 to 16, Clang 7 to 22
     // GCC 12 stopped dropping them early.
     f.zero_bitfields_are_fields = t.compiler != Compiler::Msvc && (!gcc || t.compiler_major >= 12);
-    f.unnamed_bitfields_are_nothing = msvc > 1929 && t.cxx_std < 20;
-    f.own_unnamed_bitfields_are_fields = t.compiler != Compiler::Msvc || t.cxx_std >= 20;
+    f.unnamed_bitfields_are_nothing = msvc > 1929 && !strict_msvc;
+    f.own_unnamed_bitfields_are_fields = !msvc || strict_msvc;
     f.alignas_ends_empty = msvc && msvc <= 1929; // not observed from 19.30 to 19.42
     f.unnamed_bitfields_leave_empty = apple_clang || f.unnamed_bitfields_are_nothing;
     f.empty_bases_with_fields = gcc                              ? EmptyBases::CountDirectly
@@ -270,7 +274,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.vector_arrays_lose_alignment = clang_for_microsoft && t.compiler_major < 11; // seen in 7 to 12 and 16
     f.vector_alignment_is_unknown = clang_for_microsoft && t.compiler_major < 8;
     f.vtordisp_ignores_defaulted = t.compiler == Compiler::Msvc;
-    f.unnamed_bitfields_have_access = gcc || (t.compiler == Compiler::Msvc && t.cxx_std >= 20);
+    f.unnamed_bitfields_have_access = gcc || strict_msvc;
     f.pod_asks_access_of_unnamed_bitfields = gcc || t.compiler == Compiler::Msvc;
     f.packs_wide_bitfields = gcc;
     f.nearly_empty_by_parts = gcc;
@@ -303,7 +307,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.constant_conversions_lose_fields = clang_for_microsoft && t.compiler_major < 9;  // seen in 7 and 8, right in 9 to 20
     f.member_pointers_ask_offsets = f.member_pointers_fixed_in_class = t.compiler == Compiler::Msvc;
     f.msvc_overlapping_fields = t.compiler == Compiler::Msvc;
-    f.overlapping_fields_see_inside = t.compiler == Compiler::Msvc && t.cxx_std >= 20;
+    f.overlapping_fields_see_inside = strict_msvc;
     f.overlapping_fields_take_room = msvc && msvc < 1950;
     f.deleted_copies_by_address = !gcc || t.compiler_major >= 8; // GCC 8: -fabi-version=12. Apple: calls_ignore_moves
     f.const_members_move_by_code = t.compiler != Compiler::Msvc && !gcc;

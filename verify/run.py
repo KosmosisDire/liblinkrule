@@ -72,7 +72,7 @@ MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversio
             "lost_slot",  # only where cl calls a wrong slot itself
             "own_empty_arrays_declined",  # those of which only the address is passed
             "moved_table_answered",  # tables that Clang for Windows can crash at
-            "part_copies_unsaid", "volatile_unsaid", "vtordisp_pragma_unsaid", "earlier_names_unsaid"]
+            "part_copies_unsaid", "volatile_unsaid", "vtordisp_pragma_unsaid", "flags_unsaid", "earlier_names_unsaid"]
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -101,7 +101,7 @@ CHECKS = {
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
-        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid"], ""), "vtordisp_pragma_unsaid": MICROSOFT, **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
+        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid"], ""), "vtordisp_pragma_unsaid": MICROSOFT, "flags_unsaid": "/permissive", **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
         "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
@@ -597,14 +597,14 @@ def gnu_compile(target, driver, *extra):
     return lambda src, out, std, kind: [*driver, *instructions(target), f"-std=gnu++{'2b' if std == 23 else std}", *kinds[kind], src, "-o", out]
 
 
-def cl_compile(cl):
+def cl_compile(cl, *flags):  # behind the standard, which sets /permissive- itself from C++20 on
     # cl has no switch below C++14: that mode is what C++11 code gets built with.
     def command(src, out, std, kind):
         if kind == "assembly":
             return [cl.replace("cl.exe", "ml64.exe"), "/nologo", "/c", f"/Fo{out}", src]
         kinds = {"object": ["/c", f"/Fo{out}"], "tables": ["/c", "/FA", f"/Fa{out}", f"/Fo{out}.obj"],
                  "program": [f"/Fe{out}", f"/Fo{out}.obj"]}
-        return [cl, "/nologo", "/w", "/EHsc", "/bigobj", "/std:c++latest" if std == 23 else f"/std:c++{max(std, 14)}", src, *kinds[kind]]
+        return [cl, "/nologo", "/w", "/EHsc", "/bigobj", "/std:c++latest" if std == 23 else f"/std:c++{max(std, 14)}", *flags, src, *kinds[kind]]
     return command
 
 
@@ -1035,6 +1035,9 @@ def discover(only="", every=False):
         for cl, version, env in msvc:
             found.append(Toolchain(f"windows-x64-msvc-{version}", "x86_64-windows-msvc", "msvc", version,
                                    [14, 17, 20] + [23] * (version >= "19.43"), cl_compile(cl), here, env=env))
+            # The other setting of /permissive than cl has by itself, as Visual Studio's projects have it before C++20.
+            for name, flag, stds in [("strict", "/permissive-", [14, 17]), ("permissive", "/permissive", [20])] if version >= "19.43" else []:
+                found.append(Toolchain(f"windows-x64-msvc-{version}-{name}", "x86_64-windows-msvc", "msvc", version + flag, stds, cl_compile(cl, flag), here, env=env))
         if not msvc:
             missing.append("windows-x64-msvc")
         add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"],
@@ -1214,8 +1217,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         if tool.target.startswith("x86_64"):
             # Its own constructors use aligned SSE stores even on a base that `packed` put at an address that is not aligned.
             flags.append("-mno-sse")
-    if check == "records" and tool.compiler == "msvc" and std < 20:
-        flags.append("/Zc:referenceBinding")  # as from C++20 on: `T&` takes no temporary, see docs/verification.md
+    if check == "records" and tool.compiler == "msvc":
+        flags.append("/Zc:referenceBinding")  # as with /permissive-: `T&` takes no temporary, see docs/verification.md
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
         if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:
@@ -1415,9 +1418,10 @@ def add_answers(covered, asked, commit):
 
 
 def release(compiler, version):
-    """What src/evidence.cpp counts versions in: the major one, for cl 1944 for 19.44."""
-    major, _, minor = version.partition(".")
-    return int(major) * 100 + int(minor) if compiler == "msvc" else int(major)
+    """What src/evidence.cpp counts versions in: the major one, for cl 1944 for 19.44. With the flag it was given, if any."""
+    number, slash, flag = version.partition("/")
+    major, _, minor = number.partition(".")
+    return f"{int(major) * 100 + int(minor) if compiler == 'msvc' else int(major)}{slash}{flag}"
 
 
 def not_covered(claims, covered):
@@ -1429,7 +1433,7 @@ def not_covered(claims, covered):
     for claim in claims:
         for number in range(claim["first"], claim["last"] + 1):
             for std in claim["standards"]:
-                key = (claim["target"], claim["compiler"], number, std)
+                key = (claim["target"], claim["compiler"], f"{number}{claim['flag']}", std)
                 for how in ("ran", "compiled"):
                     for question in claim[how]:
                         claimed.add((key, question, how))
@@ -1461,9 +1465,9 @@ def check_evidence(gen, self_test):
         for i, claim in enumerate(claims):
             for more in ({"last": claim["last"] + 1}, {"first": claim["first"] - 1}, {"standards": [*claim["standards"], 98]},
                          {"compiled": [*claim["compiled"], "function calls"]}):
-                others = {(c["target"], c["compiler"], n) for c in claims for n in range(c["first"], c["last"] + 1)}
+                others = {(c["target"], c["compiler"], n, c["flag"]) for c in claims for n in range(c["first"], c["last"] + 1)}
                 at = more.get("last", more.get("first"))
-                if at and (claim["target"], claim["compiler"], at) in others:
+                if at and (claim["target"], claim["compiler"], at, claim["flag"]) in others:
                     continue  # seen, only not with the same standards
                 if not not_covered([*claims[:i], {**claim, **more}, *claims[i + 1:]], covered)[0]:
                     wrong.append(f"not noticed: {claim['target']} {claim['compiler']} with {more}")
@@ -1524,6 +1528,8 @@ def chosen_standards(args, tool):
         return [s for s in tool.stds if s in args.std]
     if isinstance(tool.place, Container) and not args.all_versions:  # one is enough for a run that should not take long
         return [max(s for s in tool.stds if s <= 17)]
+    if "/" in tool.version and not args.all_versions:  # a flag of a compiler that is here without it, too
+        return tool.stds[-1:]
     return tool.stds
 
 
@@ -1567,7 +1573,7 @@ def check_all(args, found, missing):
             for o in optimizations(c, t.object_only)]
     if args.self_test:
         jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs for fact, who in CHECKS[c]["facts"].items()
-                if s == SELF_TEST_STANDARD.get(fact, 17) and re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
+                if (s == SELF_TEST_STANDARD.get(fact, 17) or t.stds == [s]) and ("/" in t.version) == ("/" in who) and re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)
     failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()

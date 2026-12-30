@@ -2365,7 +2365,7 @@ void Generator::every_overlap_above_a_base() {
                 if (as) add_field(*r, context_.record(holder));
                 fill(*r, {Int});
                 if (shape == 1) add_virtual(*r, 0);
-                const bool counts = holder == overlapping || target.cxx_std >= 20;
+                const bool counts = holder == overlapping || abi_.facts.overlapping_fields_see_inside;
                 if (cl >= 1943) finish(r, !shape || cl < 1950 || !counts);
                 else finish(r);
             }

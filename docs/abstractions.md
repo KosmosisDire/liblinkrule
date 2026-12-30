@@ -2,7 +2,7 @@
 
 | Part | Where | Owns | Used by | Should also be used by |
 |---|---|---|---|---|
-| Facts | `src/target.cpp`, `facts_for` | Every decision that depends on processor, OS, compiler, version or C++ standard. Nothing else may look at them | all rules | |
+| Facts | `src/target.cpp`, `facts_for` | Every decision that depends on processor, OS, compiler, version, C++ standard or a compiler flag (`Target::flags`; `is_permissive` says what cl does without one). Nothing else may look at them | all rules | |
 | Declaration model | `include/linkrule/model.hpp` | What C and C++ declarations look like, without any target | all rules, `verify/` | headers module |
 | Comparing types | `src/model.cpp`, `same_type`, `same_parameters` | Whether two types are one, and whether two functions take the same parameters. Pointers to types say less: function types keep qualifiers as written | overriding, results in virtual tables | headers module |
 | What was confirmed | `src/evidence.cpp`, `confirmed` and `how_seen`; `may_answer` in `src/evidence.hpp` | Which questions may be answered for a target, and what the refusal says. Every public function asks once, under its own name; rules use each other's internal functions (`Records`, `traits_of`, `way_to_call`, `name_of`), which never ask | every public question | every new one: `Question`, `ANSWERS` in `run.py`, `verify/evidence.cpp` |

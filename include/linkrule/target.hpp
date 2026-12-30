@@ -16,6 +16,15 @@ enum class OS { Windows, Linux, MacOS, Android, IOS, Wasi };
 enum class Env { Msvc, Gnu, Musl, None }; // Windows: Msvc or Gnu (MinGW). Linux: Gnu or Musl.
 enum class Compiler { Msvc, Clang, Gcc, AppleClang }; // clang-cl is Clang with Env::Msvc
 
+enum class Flag { Default, Off, On };
+
+// Compiler flags that change answers. Default is what the compiler does by itself with that standard.
+struct Flags {
+    // MSVC: On is /permissive, Off is /permissive-, which it has by itself from C++20 on and new Visual Studio projects in every standard.
+    // It changes the size of some classes with unnamed bit-fields or [[msvc::no_unique_address]].
+    Flag permissive = Flag::Default;
+};
+
 struct Target {
     Arch arch = Arch::X86_64;
     OS os = OS::Linux;
@@ -24,6 +33,7 @@ struct Target {
     int compiler_major = 0; // MSVC: the _MSC_VER form, 19.44 is major 19 minor 44
     int compiler_minor = 0;
     int cxx_std = 17; // 11, 14, 17, 20, 23, 26: the standard the OTHER side was compiled with
+    Flags flags;      // and its flags
     // Answer also where no compiler has confirmed this kind of answer (evidence.hpp), such as for one that is newer than this
     // library. Without it that is Errc::Unverified. What is known to be wrong stays declined with it, too.
     bool accept_unverified = false;

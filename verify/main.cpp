@@ -32,6 +32,11 @@ bool compiler_named(const std::string& name, Compiler& out) { // as compiler_tex
     return true;
 }
 
+bool flag_named(const std::string& name, Flags& out) { // as flag_of() in evidence.cpp writes them
+    out.permissive = name == "/permissive" ? Flag::On : Flag::Off;
+    return name == "/permissive" || name == "/permissive-";
+}
+
 // Another answer to a question that has several.
 template <class Enum> void change(Enum& value, int answers) {
     value = static_cast<Enum>((static_cast<int>(value) + 1) % answers);
@@ -202,6 +207,8 @@ int main(int argc, char** argv) {
     const size_t dot = version.find('.');
     if (dot != std::string::npos) target->compiler_minor = std::atoi(version.c_str() + dot + 1);
     target->cxx_std = std::atoi(options["--std"].c_str());
+    const size_t flag = version.find('/'); // "19.50/permissive-"
+    if (flag != std::string::npos && !flag_named(version.substr(flag), target->flags)) return fail("unknown flag in --version");
 
     target->accept_unverified = true; // a check is what confirms
 
@@ -211,10 +218,15 @@ int main(int argc, char** argv) {
     static const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size",
                                                    "hidden_as_this", "returned_this_left_out", "last_result_piece", "later_result_pieces", "eight_byte_integers",
                                                    "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot",
-                                                   "own_empty_arrays_declined", "moved_table_answered", "part_copies_unsaid", "volatile_unsaid", "vtordisp_pragma_unsaid", "earlier_names_unsaid"};
+                                                   "own_empty_arrays_declined", "moved_table_answered", "part_copies_unsaid", "volatile_unsaid", "vtordisp_pragma_unsaid", "flags_unsaid", "earlier_names_unsaid"};
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
+    if (mistake == "flags_unsaid") {
+        target->flags = Flags();
+        abi = make_abi(*target);
+        if (!abi) return fail(abi.error().message);
+    }
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
                                static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
                                static_cast<unsigned>(std::atoi(options["--part"].c_str())),

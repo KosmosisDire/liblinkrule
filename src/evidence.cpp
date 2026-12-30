@@ -25,6 +25,10 @@ std::string release_text(Compiler c, int release) {
     return std::to_string(release / 100) + "." + (release % 100 < 10 ? "0" : "") + std::to_string(release % 100);
 }
 
+std::string mode_text(const Flags& flags) {
+    return flags.permissive == Flag::Default ? "" : flags.permissive == Flag::On ? " with /permissive" : " with /permissive-";
+}
+
 std::string listed(const std::vector<std::string>& items) {
     std::string s;
     for (size_t i = 0; i < items.size(); ++i) s += (!i ? "" : i + 1 < items.size() ? ", " : " and ") + items[i];
@@ -32,6 +36,7 @@ std::string listed(const std::vector<std::string>& items) {
 }
 
 template <class T> bool has(const std::vector<T>& all, const T& one) { return std::find(all.begin(), all.end(), one) != all.end(); }
+bool same_mode(const Confirmed& row, const Target& t, int cxx_std) { return is_permissive(row.flags, cxx_std) == is_permissive(t.flags, cxx_std); }
 bool answers(const Confirmed& row, Question q) { return has(row.ran, q) || has(row.compiled, q); }
 
 // "5 to 9, 11 and 12"
@@ -232,12 +237,14 @@ const char* question_name(Question question) {
     return "";
 }
 
+bool is_permissive(const Flags& flags, int cxx_std) { return flags.permissive == Flag::Default ? cxx_std < 20 : flags.permissive == Flag::On; }
+
 Seen how_seen(const std::vector<Confirmed>& table, const Target& target, Question question) {
     const std::string name = target_name(target);
     const int release = release_of(target);
     for (const Confirmed& row : table)
         if (row.compiler == target.compiler && row.first <= release && release <= row.last && has(row.standards, target.cxx_std) &&
-            answers(row, question) && name == row.target)
+            same_mode(row, target, target.cxx_std) && answers(row, question) && name == row.target)
             return has(row.ran, question) ? Seen::Ran : Seen::Compiled;
     return Seen::Never;
 }
@@ -256,9 +263,10 @@ Error unverified(const Target& t, Question question) {
             continue;
         }
         here[row.compiler].push_back(std::make_pair(row.first, row.last));
-        if (has(row.standards, t.cxx_std)) here_so[row.compiler].push_back(std::make_pair(row.first, row.last));
+        if (has(row.standards, t.cxx_std) && same_mode(row, t, t.cxx_std)) here_so[row.compiler].push_back(std::make_pair(row.first, row.last));
         if (row.compiler == t.compiler && row.first <= release && release <= row.last)
-            for (int std : row.standards) standards[std] = true;
+            for (int std : row.standards)
+                if (same_mode(row, t, std)) standards[std] = true;
     }
     std::vector<std::string> seen;
     if (!standards.empty()) {
@@ -266,7 +274,7 @@ Error unverified(const Target& t, Question question) {
         seen = {"in C++" + listed(seen)};
     } else if (here.count(t.compiler)) {
         const bool so = here_so.count(t.compiler) != 0;
-        seen = {"with " + releases(t.compiler, (so ? here_so : here)[t.compiler]) + (so ? "" : " in other standards")};
+        seen = {"with " + releases(t.compiler, (so ? here_so : here)[t.compiler]) + (so ? "" : t.flags.permissive == Flag::Default ? " in other standards" : " without that flag")};
     } else if (!here.empty()) {
         for (const std::pair<const Compiler, std::vector<std::pair<int, int>>>& c : here)
             seen.push_back("with " + compiler_text(c.first) + " " + releases(c.first, c.second));
@@ -274,7 +282,7 @@ Error unverified(const Target& t, Question question) {
         seen = {"on " + listed(elsewhere)};
     }
     return Error{Errc::Unverified, std::string(question_name(question)) + " for " + compiler_text(t.compiler) + " " +
-                                       release_text(t.compiler, release) + " on " + name + " in C++" + std::to_string(t.cxx_std) +
+                                       release_text(t.compiler, release) + " on " + name + " in C++" + std::to_string(t.cxx_std) + mode_text(t.flags) +
                                        " were never confirmed: " + (seen.empty() ? "no compiler was asked" : "seen " + listed(seen)) +
                                        " (Target::accept_unverified skips this check)"};
 }

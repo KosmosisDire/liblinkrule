@@ -749,6 +749,19 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   | Every empty base at 0 under `empty_bases` | up to 17; not from 18 on |
   | Destructors for arrays in tables, and `delete[]` through them | from 22 on; not in 20 and 21 |
 - C++23 is `gnu++2b` from GCC 11 and Clang 13 on, and `/std:c++latest` from cl 19.43 on: in 19.29 that was still an unfinished C++20.
+- cl with the setting of `/permissive` that it does not have by itself is a toolchain of its own: `windows-x64-msvc-19.50-strict` with
+  `/permissive-` in C++14 and 17, and `...-permissive` with `/permissive` in C++20 (`Target::flags`). Only its last standard is asked, unless
+  `--std` or `--all-versions` names more. `verify/covered.txt` has the flag behind the version, and `src/evidence.cpp` rows of their own, so a
+  setting that no run covered is refused. Four facts follow the flag and not the standard: `unnamed_bitfields_are_nothing`,
+  `own_unnamed_bitfields_are_fields`, `unnamed_bitfields_have_access` and `overlapping_fields_see_inside`. The cookies of arrays, the aligned
+  `operator new` and `noexcept` in names follow the standard. On the command line the later one counts: `/permissive /std:c++20` is strict.
+
+  ```cpp
+  struct alignas(4) E {};
+  struct U { int : 3; };                                               // std::is_empty: 1 with /permissive, 0 with /permissive-
+  struct S { [[msvc::no_unique_address]] E e; int : 0; int i; };       // 4 bytes, or 8
+  struct L { int a; private: int : 3; };                               // standard layout, or not
+  ```
 - musl is GCC 14 in an image made from Alpine (`...-musl`): Alpine's own has no compiler, and our containers have no network.
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that
