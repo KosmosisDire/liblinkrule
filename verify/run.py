@@ -1020,8 +1020,13 @@ def discover(only="", every=False):
                 return f"{name} (no program of it runs here: {why_not(code, text).splitlines()[0]})"
         return tool
 
-    def add(*args, **kw):
-        asked.append(pool.submit(ask, *args, **kw))
+    # Only the toolchains that `only` can mean: one that does not answer (WSL, Docker) would hold up a run that has no use for it. The
+    # version that ends most names is not known before it answers.
+    stem = re.sub(r"-?\d*$", "", only)
+
+    def add(name, *args, numbered=True, **kw):
+        if only in name or (numbered and name.endswith(stem)):
+            asked.append(pool.submit(ask, name, *args, numbered=numbered, **kw))
 
     if WINDOWS:
         msvc = msvc_toolchains()
