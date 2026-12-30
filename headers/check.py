@@ -31,6 +31,7 @@ OUT = run.OUT / "headers"
 OUT.mkdir(parents=True, exist_ok=True)
 
 # Why something may have no answer: by the reader, or by the core about what the reader gave it.
+KINDS = ("classes", "functions", "variables", "typedefs", "enumerations", "tables")  # what check_clang.cpp counts; tables: virtual ones
 DECLINED = [
     "a variable made from a template",
     "a template parameter declared auto, or whose type depends on another",
@@ -226,7 +227,7 @@ def real_compiler(row):
 
 
 def ask_compiler(row, sample):
-    """What cl or GCC says to the questions of check.cpp's class Sample. What it refuses is left out and counted, as Clang's side of
+    """What cl or GCC says to the questions of check_compilers.cpp. What it refuses is left out and counted, as Clang's side of
     `#ifdef __clang__`."""
     compile_file = real_compiler(row)
     # In front of the headers is nothing of ours: they are to be read as the library's users read them.
@@ -285,12 +286,10 @@ def ask_compiler(row, sample):
             continue
         numbers += len(theirs)
         answers = c["answers"]
-        known += bool(c["known"])  # large_union_for_cl() and odd_copy_for_cl() in check.cpp
+        known += bool(c["known"])  # odd_copy_for_cl() in check_clang.cpp
         if c["known"] == "copy":
             answers = [a if q != "std::is_trivially_copyable<LrT>::value" else 1 - a for q, a in zip(c["asked"], answers)]
         wrong = [f"{what.replace('LrT', c['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(c["asked"], answers, theirs) if ours != their]
-        if c["known"] == "size":
-            wrong = [] if wrong else [f"{c['name']}: known to have another size, but the compiler agrees"]
         equal += not wrong and not c["known"]
         result["differences"] += wrong
     result["classes"].update(equal=equal, numbers=numbers, known=known)
@@ -327,7 +326,7 @@ def wrong_with(answer, said):
     if answer is None:
         return [f"no answer: {said[-600:]}"]
     problems = [f"Clang: {e}" for e in answer["errors"][:5]]
-    for kind in ("classes", "functions", "variables"):
+    for kind in KINDS:
         c = answer[kind]
         problems += c["differences"]
         if c["compared"] - c["equal"] != c["known"] and not c["differences"]:
@@ -453,7 +452,7 @@ def self_test(tool, wanted):
     """Every mistake is made in a row that has something of that kind, and the comparison has to notice.
     By a difference: neither a crash nor what is known to be wrong without the mistake counts."""
     chosen = {row.name.split()[0]: row for row in wanted}
-    mistakes = re.findall(r'^\s*\{"(lost_\w+)"', (ROOT / "headers" / "check.cpp").read_text(), re.M)
+    mistakes = re.findall(r'^\s*\{"(\w+)", \[', (ROOT / "headers" / "check.cpp").read_text(), re.M)
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         jobs = {(m, name): pool.submit(read, tool, row, m) for m in mistakes for name, row in chosen.items()}
@@ -462,10 +461,10 @@ def self_test(tool, wanted):
             for name in chosen:
                 answer, said = jobs[mistake, name].result()
                 made = re.search(r"(\d+) times", said or "")
-                if made and int(made[1]) and answer and any(answer[k]["compared"] - answer[k]["equal"] > answer[k]["known"] for k in ("classes", "functions", "variables")):
-                    noticed.append(name)
+                if made and int(made[1]) and answer and (kinds := [k for k in KINDS if answer[k]["compared"] - answer[k]["equal"] > answer[k]["known"]]):
+                    noticed.append(f"{name} ({', '.join(kinds)})")
             elsewhere = not noticed and mistake in FOR_MICROSOFT and not any(row.compiler == "msvc" for row in chosen.values())
-            print(f"{'noticed' if noticed else 'not here' if elsewhere else 'MISSED ':8} {mistake:24} {', '.join(noticed)}", flush=True)
+            print(f"{'noticed' if noticed else 'not here' if elsewhere else 'MISSED ':8} {mistake:32} {', '.join(noticed)}", flush=True)
             failed += not noticed and not elsewhere
     return failed
 
@@ -498,7 +497,7 @@ def main():
         print(f"{'FAILED' if problems else 'passed'} dll {version}: {names} names linked with a DLL and an object file")
         for p in problems:
             print(f"       ! {p}")
-    failed, total = 0, {kind: collections.Counter() for kind in ("classes", "functions", "variables")}
+    failed, total = 0, {kind: collections.Counter() for kind in KINDS}
     real = {"classes": collections.Counter(), "functions": collections.Counter()}
     reasons, examples = collections.defaultdict(collections.Counter), {}
     missed, known = collections.defaultdict(set), collections.defaultdict(set)  # names, as a library is read more than once

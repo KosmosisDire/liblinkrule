@@ -1,0 +1,616 @@
+// What the reader made of the headers against what Clang has, kind by kind. The walk through Clang's side is written here once more and
+// uses nothing of reader.cpp: a mistake there must not be made here as well.
+#include <algorithm>
+#include <cstring>
+#include <set>
+#include <sstream>
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/Attr.h>
+#include <clang/AST/DeclTemplate.h>
+#include <clang/AST/Mangle.h>
+#include <clang/AST/RecordLayout.h>
+#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/VTableBuilder.h>
+#include <clang/Basic/TargetInfo.h>
+#include <clang/Sema/Sema.h>
+
+#include "headers/check.hpp"
+#include "headers/check_types.hpp"
+#include "headers/clang_version.hpp"
+
+namespace linkrule {
+
+namespace {
+
+struct Count {
+    unsigned there = 0;    // by a walk of our own through what Clang has
+    unsigned compared = 0; // = equal + different
+    unsigned equal = 0;
+    unsigned declined = 0; // what the reader or the core cannot do
+    unsigned unlinked = 0; // kNothingToLink
+    unsigned unseen = 0;   // there, but the reader does not mention it
+    unsigned known = 0;    // of the different ones: see odd_copy_inside()
+    unsigned answers = 0;  // single numbers and names that were compared
+    std::map<std::string, unsigned> reasons;
+    std::map<std::string, std::string> examples; // one for each reason
+    std::map<std::string, std::vector<std::string>> missed; // by reason, the declined ones that a library can have a symbol for
+    std::vector<std::string> known_names;
+    std::vector<std::string> differences; // the first ones, all are counted
+};
+
+class Comparison {
+public:
+    Comparison(const Abi& abi, const Parsed& parsed)
+        : abi_(abi), parsed_(parsed), ast_(parsed.sema.Context), types_(parsed), mangler_(ast_.createMangleContext()) {}
+
+    Count classes, functions, variables, typedefs, enumerations, tables; // tables: the virtual ones, one for each class with any
+
+    void all() {
+        count();
+        for (size_t i = 0; i < parsed_.declarations.size(); ++i) {
+            const Declaration& d = parsed_.declarations[i];
+            const clang::Decl* const from = parsed_.from[i];
+            if (d.kind == Declaration::Class) {
+                const auto* def = clang::cast<clang::RecordDecl>(from)->getDefinition();
+                if (!def) continue; // nothing to ask about
+                known_.insert(def->getCanonicalDecl());
+                const auto* with_tables = clang::dyn_cast<clang::CXXRecordDecl>(def);
+                if (with_tables && !with_tables->isDynamicClass()) with_tables = nullptr;
+                if (!d.model) {
+                    decline(classes, d, d.model.error());
+                    if (with_tables) decline(tables, d, d.model.error());
+                } else {
+                    compare(d, *def);
+                    if (with_tables) compare_tables(d, *with_tables);
+                }
+            } else if (d.kind == Declaration::Function) {
+                known_.insert(from->getCanonicalDecl());
+                if (!d.model) decline(functions, d, d.model.error(), from);
+                else compare(d, labelled(*clang::cast<clang::FunctionDecl>(from)));
+            } else if (d.kind == Declaration::Variable) {
+                known_.insert(from->getCanonicalDecl());
+                if (!d.model) decline(variables, d, d.model.error(), from);
+                else compare(d, labelled(*clang::cast<clang::VarDecl>(from)));
+            } else if (d.kind == Declaration::Typedef) {
+                known_.insert(from->getCanonicalDecl());
+                if (!d.model) decline(typedefs, d, d.model.error());
+                else compare(d, *clang::cast<clang::TypedefNameDecl>(from));
+            } else if (d.kind == Declaration::Enumeration) {
+                known_.insert(from->getCanonicalDecl());
+                if (!d.model) decline(enumerations, d, d.model.error());
+                else compare(d, *clang::cast<clang::EnumDecl>(from));
+            }
+        }
+        unseen(classes, there_.classes);
+        unseen(functions, there_.functions);
+        unseen(variables, there_.variables);
+        unseen(typedefs, there_.typedefs);
+        unseen(enumerations, there_.enumerations);
+        unseen(tables, there_.tables);
+    }
+
+private:
+    const Abi& abi_;
+    const Parsed& parsed_;
+    clang::ASTContext& ast_;
+    Types types_;
+    Context context_;
+    std::unique_ptr<clang::MangleContext> mangler_;
+    std::set<const clang::Decl*> known_;
+
+    // Everything that Clang has, found by its own visitor and not by the reader's walk.
+    struct There : clang::RecursiveASTVisitor<There> {
+        std::set<const clang::Decl*> classes, functions, variables, typedefs, enumerations, tables;
+        bool shouldVisitTemplateInstantiations() const { return true; }
+        bool VisitRecordDecl(clang::RecordDecl* r) {
+            if (r->isThisDeclarationADefinition() && !r->isDependentContext() && !r->isImplicit() && !inside(*r)) {
+                classes.insert(r->getCanonicalDecl());
+                const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(r);
+                if (c && c->isDynamicClass()) tables.insert(r->getCanonicalDecl());
+            }
+            return true;
+        }
+        bool VisitTypedefNameDecl(clang::TypedefNameDecl* t) {
+            const auto* alias = clang::dyn_cast<clang::TypeAliasDecl>(t);
+            if (!t->getDeclContext()->isDependentContext() && !t->isImplicit() && !(alias && alias->getDescribedAliasTemplate()) && !inside(*t))
+                typedefs.insert(t->getCanonicalDecl());
+            return true;
+        }
+        bool VisitEnumDecl(clang::EnumDecl* e) {
+            if (!e->getDeclContext()->isDependentContext() && !e->isImplicit() && !inside(*e)) enumerations.insert(e->getCanonicalDecl());
+            return true;
+        }
+        bool VisitFunctionDecl(clang::FunctionDecl* f) {
+            const bool guide = clang::isa<clang::CXXDeductionGuideDecl>(f);
+            if (!f->isDependentContext() && !f->isImplicit() && !guide && !f->getDescribedFunctionTemplate() && !inside(*f)) functions.insert(f->getCanonicalDecl());
+            return true;
+        }
+        bool VisitVarDecl(clang::VarDecl* v) {
+            if (v->hasGlobalStorage() && !v->isStaticLocal() && !v->getDeclContext()->isDependentContext() && !v->isImplicit() && !v->getDescribedVarTemplate() &&
+                !clang::isa<clang::VarTemplatePartialSpecializationDecl>(v) && !inside(*v))
+                variables.insert(v->getCanonicalDecl());
+            return true;
+        }
+        // In the body of a function, a lambda also in an initializer: not what a header offers.
+        static bool inside(const clang::Decl& d) {
+            const auto* r = clang::dyn_cast<clang::CXXRecordDecl>(&d);
+            if (r && r->isLambda()) return true;
+            for (const clang::DeclContext* c = d.getDeclContext(); c; c = c->getParent()) {
+                const auto* around = clang::dyn_cast<clang::CXXRecordDecl>(c);
+                if (c->isFunctionOrMethod() || (around && around->isLambda())) return true;
+            }
+            return false;
+        }
+    } there_;
+
+    void count() {
+        there_.TraverseDecl(ast_.getTranslationUnitDecl());
+        classes.there = static_cast<unsigned>(there_.classes.size());
+        functions.there = static_cast<unsigned>(there_.functions.size());
+        variables.there = static_cast<unsigned>(there_.variables.size());
+        typedefs.there = static_cast<unsigned>(there_.typedefs.size());
+        enumerations.there = static_cast<unsigned>(there_.enumerations.size());
+        tables.there = static_cast<unsigned>(there_.tables.size());
+    }
+    void unseen(Count& c, const std::set<const clang::Decl*>& all) {
+        for (const clang::Decl* d : all) {
+            if (known_.count(d)) continue;
+            if (!c.unseen++ || c.unseen < 4) {
+                std::string name;
+                llvm::raw_string_ostream(name) << clang::cast<clang::NamedDecl>(d)->getQualifiedNameAsString();
+                c.differences.push_back("not in the reader's list: " + name);
+            }
+        }
+    }
+
+    // How a library can have the symbol of a function or variable, as not every file that uses it makes its own; else null.
+    static const char* in_a_library(const clang::Decl& d) {
+        if (d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>()) return "dllimport";
+        if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) {
+            if (f->isDeleted() || f->isDefaulted() || f->isConsteval()) return nullptr;
+            if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return "extern template";
+            const clang::FunctionDecl* written = f->getTemplateInstantiationPattern(false);
+            if (f->isDefined() || (written && written->isDefined())) return nullptr;
+            // Mostly like std::declval, only to be asked about. A library would have to instantiate it without the headers saying so.
+            return f->isTemplateInstantiation() ? "a template without a body" : "no body";
+        }
+        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
+            if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return "extern template";
+            const clang::VarDecl* written = v->getTemplateInstantiationPattern();
+            for (const clang::VarDecl* one : {v, written}) // a constant with its value in the class needs no symbol to be used
+                if (one && (one->hasDefinition() != clang::VarDecl::DeclarationOnly || one->getAnyInitializer())) return nullptr;
+            return "no definition";
+        }
+        return nullptr;
+    }
+
+    static void decline(Count& c, const Declaration& d, const Error& why, const clang::Decl* from = nullptr) {
+        if (why.message == kNothingToLink) {
+            ++c.unlinked;
+            return;
+        }
+        ++c.declined;
+        if (!c.reasons[general(why.message)]++) c.examples[general(why.message)] = d.name + ": " + why.message;
+        if (const char* how = from ? in_a_library(*from) : nullptr) c.missed[general(why.message)].push_back(d.name + " (" + how + ", " + d.file.substr(d.file.find_last_of("/\\") + 1) + ":" + std::to_string(d.line) + ")");
+    }
+
+    // The answers about one declaration. It counts once, whatever is wrong with it.
+    struct One {
+        std::string wrong;
+        unsigned answers = 0;
+        bool known = false; // why it is wrong
+        template <class A, class B> void same(const std::string& what, const A& ours, const B& clangs) {
+            ++answers;
+            if (ours == clangs || !wrong.empty()) return;
+            std::ostringstream s;
+            s << what << ": the library says " << ours << ", Clang says " << clangs;
+            wrong = s.str();
+        }
+    };
+    static std::string name_of(Access a) { return a == Access::Public ? "public" : a == Access::Protected ? "protected" : "private"; }
+    static std::string name_of(clang::AccessSpecifier a) { return a == clang::AS_private ? "private" : a == clang::AS_protected ? "protected" : "public"; }
+    static std::string name_of(Tag t) { return t == Tag::Struct ? "struct" : t == Tag::Class ? "class" : "union"; }
+
+    static void settle(Count& c, const Declaration& d, const One& one) {
+        ++c.compared;
+        c.answers += one.answers;
+        if (one.wrong.empty()) {
+            ++c.equal;
+            return;
+        }
+        if (one.known) {
+            ++c.known;
+            c.known_names.push_back(d.name);
+            return;
+        }
+        if (c.differences.size() < 400) c.differences.push_back(d.name + " (" + d.file + ":" + std::to_string(d.line) + "): " + one.wrong);
+    }
+
+    // The first declaration makes the name, unless a later one has an asm label.
+    template <class D> static const D& labelled(const D& d) {
+        const D& last = *d.getMostRecentDecl();
+        return last.template hasAttr<clang::AsmLabelAttr>() ? last : *d.getCanonicalDecl();
+    }
+
+    void compare(const Declaration& d, const clang::RecordDecl& def) {
+        const Record& r = *d.model->record;
+        const Result<RecordLayout> ours = record_layout(abi_, r);
+        if (!ours) return decline(classes, d, ours.error());
+        One one;
+        const clang::ASTRecordLayout& theirs = ast_.getASTRecordLayout(&def);
+        one.same("size", ours->size, static_cast<uint64_t>(theirs.getSize().getQuantity()));
+        one.same("alignment", ours->align, static_cast<uint64_t>(theirs.getAlignment().getQuantity()));
+        one.same("number of fields", ours->field_bit_offsets.size(), static_cast<size_t>(theirs.getFieldCount()));
+        for (unsigned i = 0; i < theirs.getFieldCount() && i < ours->field_bit_offsets.size(); ++i)
+            one.same("offset of field " + std::to_string(i) + " '" + r.fields[i].name + "' in bits", ours->field_bit_offsets[i], theirs.getFieldOffset(i));
+        size_t at_field = 0;
+        for (const clang::FieldDecl* f : def.fields()) {
+            if (at_field == r.fields.size()) break;
+            const Field& field = r.fields[at_field++];
+            const std::string what = "field '" + f->getNameAsString() + "', ";
+            one.same(what + "name", field.name, f->getNameAsString());
+            type(one, what + "type", field.type, f->getType());
+            one.same(what + "access", name_of(field.access), name_of(f->getAccess()));
+            one.same(what + "bit-field", field.is_bitfield, f->isBitField());
+            if (f->isBitField()) one.same(what + "width", field.bit_width, bit_width_of(*f));
+            one.same(what + "initializer", field.has_initializer, f->hasInClassInitializer());
+        }
+        one.same("struct, class or union", name_of(r.tag), std::string(clang::TypeWithKeyword::getTagTypeKindName(def.getTagKind())));
+        one.same("final", r.is_final, def.hasAttr<clang::FinalAttr>());
+        if (const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&def)) {
+            one.same("number of bases", ours->base_offsets.size(), static_cast<size_t>(c->getNumBases()));
+            size_t i = 0;
+            for (const clang::CXXBaseSpecifier& b : c->bases()) {
+                const clang::CXXRecordDecl* const of = b.getType()->getAsCXXRecordDecl();
+                const auto at = b.isVirtual() ? theirs.getVBaseClassOffset(of) : theirs.getBaseClassOffset(of);
+                if (i < ours->base_offsets.size()) one.same("offset of base " + std::to_string(i), ours->base_offsets[i], static_cast<uint64_t>(at.getQuantity()));
+                if (i < r.bases.size()) {
+                    const std::string what = "base " + std::to_string(i) + ", ";
+                    type(one, what + "class", QualType(context_.record(r.bases[i].record)), b.getType());
+                    one.same(what + "virtual", r.bases[i].is_virtual, b.isVirtual());
+                    one.same(what + "access", name_of(r.bases[i].access), name_of(b.getAccessSpecifier()));
+                }
+                ++i;
+            }
+            one.same("number of virtual bases", ours->virtual_bases.size(), static_cast<size_t>(c->getNumVBases()));
+            compare_members(one, r, *c);
+            compare_member_pointers(one, r, *c);
+            compare_type_name(one, d.model->type, ast_.getRecordType(c));
+            compare_traits(one, r, *c);
+        }
+        settle(classes, d, one);
+    }
+
+    // Which special members somebody wrote, and how.
+    void compare_members(One& one, const Record& r, const clang::CXXRecordDecl& c) {
+        std::map<std::string, std::string> wrote;
+        bool others = false;
+        for (const clang::Decl* d : c.decls()) {
+            const auto* t = clang::dyn_cast<clang::FunctionTemplateDecl>(d);
+            if (t && clang::isa<clang::CXXConstructorDecl>(t->getTemplatedDecl())) others = true;
+            const auto* m = clang::dyn_cast<clang::CXXMethodDecl>(d);
+            if (!m || m->isImplicit() || m->isIneligibleOrNotSelected()) continue;
+            const char* const how = m->isDeletedAsWritten() ? "deleted" : m->isExplicitlyDefaulted() && !m->isUserProvided() ? "defaulted" : "written";
+            const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
+            const char* const what = clang::isa<clang::CXXDestructorDecl>(m) ? "destructor"
+                                     : m->isCopyAssignmentOperator()         ? "copy assignment"
+                                     : m->isMoveAssignmentOperator()         ? "move assignment"
+                                     : !made                                 ? ""
+                                     : made->isDefaultConstructor()          ? "default constructor"
+                                     : made->isCopyConstructor()             ? "copy constructor"
+                                     : made->isMoveConstructor()             ? "move constructor"
+                                                                             : "other";
+            others |= !std::strcmp(what, "other");
+            wrote[what] = how;
+        }
+        const std::pair<const char*, Special> ours[] = {{"destructor", r.dtor}, {"copy assignment", r.copy_assign}, {"move assignment", r.move_assign},
+            {"default constructor", r.default_ctor}, {"copy constructor", r.copy_ctor}, {"move constructor", r.move_ctor}};
+        static const char* const names[] = {"", "defaulted", "written", "deleted"};
+        for (const auto& s : ours) one.same(s.first, std::string(names[static_cast<int>(s.second)]), wrote[s.first]);
+        one.same("other constructors", r.has_other_ctors, others);
+    }
+
+    // How large Clang makes `void (C::*)()`: Microsoft's compiler has four forms.
+    void compare_member_pointers(One& one, const Record& r, const clang::CXXRecordDecl& c) {
+        const clang::QualType function = ast_.getFunctionType(ast_.VoidTy, {}, clang::FunctionProtoType::ExtProtoInfo(ast_.getDefaultCallingConvention(false, true)));
+        const clang::QualType theirs = ast_.getMemberPointerType(function, ast_.getRecordType(&c).getTypePtr());
+        if (!parsed_.sema.isCompleteType(c.getLocation(), theirs) || theirs->isIncompleteType()) return;
+        FunctionType nothing;
+        nothing.result = QualType(context_.scalar(TypeKind::Void));
+        const Result<SizeAlign> ours = layout_of(abi_, QualType(context_.member_pointer(&r, QualType(context_.function(nothing)))));
+        one.same("size of a pointer to its member functions", ours ? ours->size : 0, static_cast<uint64_t>(ast_.getTypeSizeInChars(theirs).getQuantity()));
+    }
+
+    // The name of a class or enumeration as others have it in theirs, by its type info.
+    void compare_type_name(One& one, QualType ours, clang::QualType theirs) {
+        if (!ast_.getLangOpts().CPlusPlus || !theirs->getAsTagDecl()->isExternallyVisible() || !theirs->getAsTagDecl()->hasNameForLinkage()) return;
+        SpecialSymbol s;
+        s.kind = SpecialKind::TypeInfo;
+        s.type = ours;
+        const Result<std::string> name = symbol_name(abi_, s);
+        if (!name) return; // the core says why where the name is needed
+        std::string text;
+        llvm::raw_string_ostream out(text);
+        mangler_->mangleCXXRTTI(theirs, out);
+        out.flush();
+        one.same("name of its type info", *name, as_symbol(text));
+    }
+
+    // They show whether the special members and virtual functions were read right, which the places of fields often do not.
+    void compare_traits(One& one, const Record& r, const clang::CXXRecordDecl& c) {
+        const Result<RecordTraits> t = record_traits(abi_, r);
+        if (!t) return;
+        const clang::QualType type = ast_.getRecordType(&c);
+        one.same("polymorphic", t->polymorphic, c.isPolymorphic());
+        one.same("abstract", t->abstract, c.isAbstract());
+        one.same("empty", t->empty, !c.isUnion() && c.isEmpty()); // as std::is_empty
+        one.same("standard layout", t->standard_layout, c.isStandardLayout());
+        const bool copyable = type.isTriviallyCopyableType(ast_);
+        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = odd_copy_inside(c) || copied_like_its_anonymous_union(c);
+        one.same("trivially copyable", t->trivially_copyable, copyable);
+        one.same("trivial destructor", t->dtor.trivial, c.hasTrivialDestructor());
+        // Clang does not work it out for an anonymous union, which nothing can pass.
+        if (!c.isAnonymousStructOrUnion()) one.same("passed like a C struct", t->trivial_for_calls, c.canPassInRegisters());
+    }
+
+    std::string as_symbol(const std::string& s) const {
+        if (!s.empty() && s[0] == '\1') return s.substr(1); // exactly this one
+        return ast_.getTargetInfo().getUserLabelPrefix() + s;
+    }
+    std::string mangled(clang::GlobalDecl d) {
+        const auto* named = clang::cast<clang::NamedDecl>(d.getDecl());
+        std::string s;
+        llvm::raw_string_ostream out(s);
+        if (mangler_->shouldMangleDeclName(named)) mangler_->mangleName(d, out);
+        else out << named->getIdentifier()->getName();
+        out.flush();
+        return as_symbol(s);
+    }
+
+    void compare(const Declaration& d, const clang::FunctionDecl& f) {
+        const Function& ours = *d.model->function;
+        std::vector<std::pair<StructorVariant, clang::GlobalDecl>> variants;
+        const bool microsoft = abi_.facts.cxx_abi == CxxAbi::Microsoft;
+        if (const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(&f)) {
+            variants.push_back({StructorVariant::Complete, clang::GlobalDecl(made, clang::Ctor_Complete)});
+            if (!microsoft) variants.push_back({StructorVariant::Base, clang::GlobalDecl(made, clang::Ctor_Base)});
+        } else if (const auto* ended = clang::dyn_cast<clang::CXXDestructorDecl>(&f)) {
+            variants.push_back({StructorVariant::Base, clang::GlobalDecl(ended, clang::Dtor_Base)});
+            // Microsoft's is the same function unless there are virtual bases to destroy.
+            const bool same = microsoft && !ended->getParent()->getNumVBases();
+            variants.push_back({StructorVariant::Complete, clang::GlobalDecl(ended, same ? clang::Dtor_Base : clang::Dtor_Complete)});
+            if (ended->isVirtual()) variants.push_back({StructorVariant::Deleting, clang::GlobalDecl(ended, clang::Dtor_Deleting)});
+        } else {
+            variants.push_back({StructorVariant::Complete, clang::GlobalDecl(&f)});
+        }
+        One one;
+        one.same("dllimport", d.dll_import, f.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
+        for (const auto& v : variants) {
+            const Result<std::string> name = symbol_name(abi_, ours, v.first);
+            if (!name) return decline(functions, d, name.error(), &f);
+            one.same("name", *name, mangled(v.second));
+        }
+        compare_declared(one, ours, f);
+        settle(functions, d, one);
+    }
+
+    void compare_declared(One& one, const Function& ours, const clang::FunctionDecl& any) {
+        const clang::FunctionDecl& f = *any.getCanonicalDecl();
+        const clang::FunctionDecl& last = *f.getMostRecentDecl();
+        const auto* m = clang::dyn_cast<clang::CXXMethodDecl>(&f);
+        // C can declare `int f();` first and say later what it takes.
+        const clang::QualType theirs = f.getType()->getAs<clang::FunctionProtoType>() ? f.getType() : last.getType();
+        const std::string wrong = types_.function(*ours.type, *theirs->castAs<clang::FunctionProtoType>(), m && !m->isStatic());
+        one.same("type", wrong, std::string());
+        const char* const kind = clang::isa<clang::CXXConstructorDecl>(f) ? "constructor" : clang::isa<clang::CXXDestructorDecl>(f) ? "destructor"
+                                 : clang::isa<clang::CXXConversionDecl>(f) ? "conversion" : f.getLiteralIdentifier() ? "literal"
+                                 : !m ? "function" : m->isStatic() ? "static member" : "member";
+        static const char* const kinds[] = {"function", "member", "static member", "constructor", "destructor", "conversion", "literal"};
+        one.same("kind", std::string(kinds[static_cast<int>(ours.kind)]), std::string(kind));
+        one.same("access", name_of(ours.access), name_of(f.getAccess()));
+        one.same("virtual", ours.is_virtual, m && m->isVirtual());
+        one.same("pure", ours.is_pure, m && m->isPureVirtual());
+        one.same("final", ours.is_final, m && m->hasAttr<clang::FinalAttr>());
+        one.same("deleted", ours.is_deleted, f.isDeleted());
+        one.same("inline", ours.is_inline, last.isInlined());
+        one.same("extern \"C\"", ours.extern_c, !ast_.getLangOpts().CPlusPlus || f.isExternC());
+        one.same("a specialization", ours.is_template, f.getPrimaryTemplate() != nullptr);
+        one.same("deduced result", ours.deduced_result, f.getDeclaredReturnType()->getContainedDeducedType() != nullptr);
+    }
+
+    // What the type is, and how large the core makes it.
+    void type(One& one, const std::string& what, QualType ours, clang::QualType theirs) {
+        one.same(what, types_.differs(ours, theirs), std::string());
+        if (!one.wrong.empty() || theirs->isIncompleteType() || theirs->isFunctionType() || theirs->isVoidType() || theirs->isReferenceType()) return;
+        const Result<SizeAlign> size = layout_of(abi_, ours);
+        if (size) one.same(what + ", its size", size->size, static_cast<uint64_t>(ast_.getTypeSizeInChars(theirs).getQuantity()));
+    }
+
+    void compare(const Declaration& d, const clang::TypedefNameDecl& t) {
+        One one;
+        type(one, "type", d.model->type, t.getUnderlyingType());
+        settle(typedefs, d, one);
+    }
+
+    void compare(const Declaration& d, const clang::EnumDecl& any) {
+        const clang::EnumDecl& e = any.getDefinition() ? *any.getDefinition() : any;
+        const Enum& ours = *d.model->enumeration;
+        One one;
+        type(one, "type", d.model->type, ast_.getEnumType(&e));
+        type(one, "underlying type", ours.underlying, e.getIntegerType());
+        one.same("scoped", ours.scoped, e.isScoped());
+        compare_type_name(one, d.model->type, ast_.getEnumType(&e));
+        settle(enumerations, d, one);
+    }
+
+    // ---- Virtual tables ---------------------------------------------------------------------------------------------------------
+
+    // One line for each entry, as both sides write it.
+    std::string line(const VtableEntry& e) const {
+        const std::string at = "";
+        switch (e.kind) {
+        case VtableEntry::VcallOffset: return "vcall offset " + std::to_string(e.value);
+        case VtableEntry::VbaseOffset: return "offset of a virtual base " + std::to_string(e.value);
+        case VtableEntry::OffsetToTop: return "offset to top " + std::to_string(e.value);
+        case VtableEntry::TypeInfo: return "type info";
+        case VtableEntry::Pure: return "pure " + plain_name(e);
+        case VtableEntry::Deleted: return "deleted " + plain_name(e);
+        case VtableEntry::Zero: return "nothing";
+        case VtableEntry::Function: break;
+        }
+        const Result<std::string> name = symbol_name(abi_, e);
+        return name ? *name : "no name: " + name.error().message;
+    }
+    std::string plain_name(const VtableEntry& e) const {
+        const Result<std::string> name = symbol_name(abi_, *e.function, e.variant);
+        return name ? *name : "no name: " + name.error().message;
+    }
+    std::string line(const clang::VTableComponent& c, const clang::ThunkInfo* thunk) {
+        typedef clang::VTableComponent C;
+        switch (c.getKind()) {
+        case C::CK_VCallOffset: return "vcall offset " + std::to_string(c.getVCallOffset().getQuantity());
+        case C::CK_VBaseOffset: return "offset of a virtual base " + std::to_string(c.getVBaseOffset().getQuantity());
+        case C::CK_OffsetToTop: return "offset to top " + std::to_string(c.getOffsetToTop().getQuantity());
+        case C::CK_RTTI: return "type info";
+        case C::CK_UnusedFunctionPointer: return "nothing";
+        default: break;
+        }
+        const clang::GlobalDecl d = c.getGlobalDecl();
+        const auto* m = clang::cast<clang::CXXMethodDecl>(d.getDecl());
+        if (m->isPureVirtual()) return "pure " + mangled(d);
+        if (m->isDeleted()) return "deleted " + mangled(d);
+        if (!thunk || thunk->isEmpty()) return mangled(d);
+        std::string s;
+        llvm::raw_string_ostream out(s);
+        mangle_thunk(*mangler_, d, *thunk, out);
+        out.flush();
+        return as_symbol(s);
+    }
+    void lines(const clang::VTableLayout& layout, std::vector<std::string>& out) {
+        std::map<uint64_t, const clang::ThunkInfo*> thunks;
+        for (const auto& t : layout.vtable_thunks()) thunks[t.first] = &t.second;
+        uint64_t i = 0;
+        for (const clang::VTableComponent& c : layout.vtable_components()) {
+            const auto thunk = thunks.find(i++);
+            out.push_back(line(c, thunk == thunks.end() ? nullptr : thunk->second));
+        }
+    }
+    static void same_lines(One& one, const std::string& where, const std::vector<std::string>& ours, const std::vector<std::string>& theirs) {
+        for (size_t i = 0; i < std::max(ours.size(), theirs.size()); ++i)
+            one.same(where + "entry " + std::to_string(i), i < ours.size() ? ours[i] : "no more", i < theirs.size() ? theirs[i] : "no more");
+    }
+
+    void compare_tables(const Declaration& d, const clang::CXXRecordDecl& c) {
+        const Result<VirtualTables> ours = virtual_tables(abi_, *d.model->record);
+        if (!ours) return decline(tables, d, ours.error());
+        One one;
+        clang::VTableContextBase* const context = ast_.getVTableContext();
+        if (auto* itanium = clang::dyn_cast<clang::ItaniumVTableContext>(context)) {
+            std::vector<std::string> mine, clangs;
+            for (const Vtable& t : ours->vtables)
+                for (const VtableEntry& e : t.entries) mine.push_back(line(e));
+            lines(itanium->getVTableLayout(&c), clangs);
+            same_lines(one, "", mine, clangs);
+        } else {
+            auto& microsoft = *clang::cast<clang::MicrosoftVTableContext>(context);
+            std::map<uint64_t, const clang::VPtrInfo*> theirs; // by where the pointer to it is
+            for (const auto& info : microsoft.getVFPtrOffsets(&c)) theirs[info->FullOffsetInMDC.getQuantity()] = info.get();
+            one.same("number of tables", ours->vtables.size(), theirs.size());
+            for (const Vtable& t : ours->vtables) {
+                const auto found = theirs.find(t.vptr_offset);
+                const std::string where = "table at " + std::to_string(t.vptr_offset) + ", ";
+                one.same(where + "there", true, found != theirs.end());
+                if (found == theirs.end()) continue;
+                std::vector<std::string> mine, clangs;
+                for (const VtableEntry& e : t.entries) mine.push_back(line(e));
+                lines(microsoft.getVFTableLayout(&c, found->second->FullOffsetInMDC), clangs);
+                same_lines(one, where, mine, clangs);
+            }
+        }
+        settle(tables, d, one);
+    }
+
+    void compare(const Declaration& d, const clang::VarDecl& v) {
+        const Result<std::string> name = symbol_name(abi_, *d.model->variable);
+        if (!name) return decline(variables, d, name.error(), &v);
+        One one;
+        one.same("dllimport", d.dll_import, v.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
+        one.same("name", *name, mangled(clang::GlobalDecl(&v)));
+        type(one, "type", d.model->variable->type, v.getCanonicalDecl()->getType());
+        one.same("access", name_of(d.model->variable->access), name_of(v.getAccess()));
+        one.same("extern \"C\"", d.model->variable->extern_c, !ast_.getLangOpts().CPlusPlus || v.isExternC());
+        const clang::ThreadStorageClassSpecifier thread = v.getTSCSpec();
+        one.same("thread_local", d.model->variable->is_thread_local, thread == clang::TSCS_thread_local || thread == clang::TSCS__Thread_local);
+        settle(variables, d, one);
+    }
+};
+
+llvm::json::Object to_json(const Count& c) {
+    llvm::json::Object reasons;
+    for (const auto& r : c.reasons) reasons[r.first] = r.second;
+    llvm::json::Object examples;
+    for (const auto& e : c.examples) examples[e.first] = e.second;
+    llvm::json::Object missed;
+    for (const auto& m : c.missed) missed[m.first] = m.second;
+    return llvm::json::Object{{"examples", std::move(examples)}, {"missed", std::move(missed)}, {"known_names", c.known_names}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"known", c.known}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
+                              {"answers", c.answers}, {"reasons", std::move(reasons)}, {"differences", c.differences}};
+}
+
+} // namespace
+
+std::string general(const std::string& reason) {
+    std::string s;
+    bool quoted = false;
+    for (char c : reason) {
+        if (c == '\'') {
+            if (!quoted) s += "'...'";
+            quoted = !quoted;
+        } else if (!quoted) {
+            s += c;
+        }
+    }
+    const size_t inner = s.rfind("by value: "), mistake = s.find("Clang finds a mistake");
+    if (mistake != std::string::npos) return s.substr(0, s.find(':', mistake)); // the rest is Clang's own message
+    return inner == std::string::npos ? s : "by value: " + s.substr(inner + 10);
+}
+
+bool odd_copy_inside(const clang::CXXRecordDecl& c) {
+    const auto odd = [](clang::QualType t) {
+        const clang::CXXRecordDecl* part = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+        if (!part || !(part = part->getDefinition())) return false;
+        for (const clang::CXXMethodDecl* m : part->methods()) {
+            const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
+            if (m->isDeletedAsWritten() && (m->isCopyAssignmentOperator() || (made && made->isCopyConstructor())) &&
+                m->getParamDecl(0)->getType().getNonReferenceType().getCVRQualifiers() != clang::Qualifiers::Const)
+                return true;
+        }
+        return odd_copy_inside(*part);
+    };
+    for (const clang::CXXBaseSpecifier& b : c.bases())
+        if (odd(b.getType())) return true;
+    for (const clang::FieldDecl* f : c.fields())
+        if (odd(f->getType())) return true;
+    return false;
+}
+bool odd_copy_for_cl(clang::Sema& sema, clang::CXXRecordDecl& c) {
+    if (!odd_copy_inside(c)) return false;
+    const clang::CXXMethodDecl* const used = sema.LookupCopyingAssignment(&c, clang::Qualifiers::Const, false, 0);
+    return used && !used->isDeleted() && !used->getPrimaryTemplate() && !used->isTrivial();
+}
+
+bool copied_like_its_anonymous_union(const clang::CXXRecordDecl& c) {
+    for (const clang::FieldDecl* f : c.fields())
+        if (f->isAnonymousStructOrUnion() && !f->getType()->getAsCXXRecordDecl()->getDefinition()->isTriviallyCopyable()) return true;
+    return false;
+}
+
+
+llvm::json::Object compare_with_clang(const Abi& abi, const Parsed& parsed) {
+    Comparison c(abi, parsed);
+    c.all();
+    return llvm::json::Object{{"classes", to_json(c.classes)}, {"functions", to_json(c.functions)}, {"variables", to_json(c.variables)},
+                              {"typedefs", to_json(c.typedefs)}, {"enumerations", to_json(c.enumerations)}, {"tables", to_json(c.tables)}};
+}
+
+} // namespace linkrule

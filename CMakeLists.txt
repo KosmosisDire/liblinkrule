@@ -94,7 +94,7 @@ if(LINKRULE_HEADERS)
   target_link_libraries(linkrule-headers PUBLIC linkrule PRIVATE clangFrontend clangSema clangAST clangBasic)
 
   if(LINKRULE_BUILD_VERIFY)
-    add_executable(linkrule-headers-check headers/check.cpp verify/emit.cpp)
+    add_executable(linkrule-headers-check headers/check.cpp headers/check_clang.cpp headers/check_compilers.cpp headers/check_types.cpp verify/emit.cpp)
     linkrule_with_clang(linkrule-headers-check)
     target_link_libraries(linkrule-headers-check PRIVATE linkrule-headers clangFrontend clangSema clangAST clangBasic)
   endif()

@@ -1,6 +1,8 @@
 // What Clang 18 and Clang 20 write differently. The only place in the headers module that looks at Clang's version.
 #pragma once
 #include <clang/AST/Decl.h>
+#include <clang/AST/Mangle.h>
+#include <clang/AST/VTableBuilder.h>
 #include <clang/Basic/Version.h>
 #include <clang/Frontend/CompilerInstance.h>
 #include <llvm/Support/VirtualFileSystem.h>
@@ -28,6 +30,17 @@ inline void create_diagnostics(clang::CompilerInstance& compiler, clang::Diagnos
     compiler.createDiagnostics(*llvm::vfs::getRealFileSystem(), &consumer, false);
 #else
     compiler.createDiagnostics(&consumer, false);
+#endif
+}
+
+inline void mangle_thunk(clang::MangleContext& mangler, clang::GlobalDecl d, const clang::ThunkInfo& thunk, llvm::raw_ostream& out) {
+    const auto* dtor = clang::dyn_cast<clang::CXXDestructorDecl>(d.getDecl());
+#if CLANG_VERSION_MAJOR >= 20
+    if (dtor) mangler.mangleCXXDtorThunk(dtor, d.getDtorType(), thunk, true, out);
+    else mangler.mangleThunk(clang::cast<clang::CXXMethodDecl>(d.getDecl()), thunk, true, out);
+#else
+    if (dtor) mangler.mangleCXXDtorThunk(dtor, d.getDtorType(), thunk.This, out);
+    else mangler.mangleThunk(clang::cast<clang::CXXMethodDecl>(d.getDecl()), thunk, out);
 #endif
 }
 
