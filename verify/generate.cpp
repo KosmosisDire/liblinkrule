@@ -1283,6 +1283,41 @@ void Generator::every_small_hierarchy() {
         }
 }
 
+void Generator::every_moved_part() {
+    const bool msvc = abi_.target.compiler == Compiler::Msvc; // has no packed
+    const auto make = [&](std::initializer_list<const Record*> bases, std::initializer_list<QualType> fields) {
+        Record* r = start(Tag::Struct);
+        for (const Record* b : bases) add_base(*r, b, false);
+        for (QualType type : fields) add_field(*r, type);
+        finish(r);
+        return static_cast<const Record*>(r);
+    };
+    const QualType character = context_.scalar(TypeKind::Char);
+    const Record *empty = make({}, {}), *other = make({empty}, {}), *third = make({empty}, {});
+    const Record *front = make({other}, {character}), *numbers = make({}, {character, character, character});
+    const Record* const parts[] = {make({empty}, {character}), make({empty}, {context_.scalar(TypeKind::Short), character}),
+                                   make({empty}, {context_.scalar(TypeKind::Int)}), make({empty}, {context_.scalar(TypeKind::Double)}),
+                                   third};
+    // What is in front: the empty class at 0, that and a byte, three bytes and the empty class behind them.
+    const std::vector<std::vector<const Record*>> fronts = {{other}, {front}, {numbers, other}};
+    for (const Record* part : parts)
+        for (const std::vector<const Record*>& bases : fronts)
+            for (unsigned pack = 0; pack < 5; ++pack) // #pragma pack(1), (2), (4) and packed
+                for (int shape = 0; shape < 6; ++shape) { // a field, one with alignas, an array, behind a byte, a base, a virtual one
+                    if (msvc && pack == 4) continue;
+                    Record* r = start(Tag::Struct);
+                    r->packed = pack == 4;
+                    r->pack = pack && pack < 4 ? 1u << (pack - 1) : 0;
+                    for (const Record* b : bases) add_base(*r, b, false);
+                    if (shape >= 4) add_base(*r, part, shape == 5);
+                    if (shape == 3) add_field(*r, character);
+                    if (shape < 4) add_field(*r, shape == 2 ? context_.array(context_.record(part), 2) : context_.record(part));
+                    if (shape == 1) r->fields.back().align = 8;
+                    add_field(*r, character);
+                    finish(r);
+                }
+}
+
 void Generator::every_small_packing() {
     const bool msvc = abi_.target.compiler == Compiler::Msvc; // has no packed
     const bool wide = abi_.facts.cxx_abi == CxxAbi::Itanium && abi_.facts.bitfields != BitFields::MicrosoftByClang;

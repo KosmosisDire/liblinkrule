@@ -860,6 +860,18 @@ answer `false`. So they are not asked for the traits of a class in which somethi
 type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions
 also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((aligned))`, which the model does not have.
 
+**Two empty classes in a packed class** (`moved_parts_ignore_packing`). Where a field or base would bring an empty class to the address of
+another of its type, it moves on. GCC goes on by the alignment that the type has without packing, Clang by the one it has in this
+class. Ours was Clang's for both until `records` with seed 3 met it in GCC 15; GCC 11 agrees, and `every_moved_part()` makes them now.
+
+```cpp
+struct E {};
+struct I : E { int i; };
+#pragma pack(push, 1)
+struct N : E { I f; };                                    // E is at 0, so f cannot be: at 4 with GCC, at 1 with Clang
+#pragma pack(pop)
+```
+
 **A bug of GCC with virtual bases.** With `-O2`, GCC 13 to 16 (11 with `-O3`) stores two vtable pointers at once in a constructor, with an instruction for
 memory aligned to 16, because the virtual base it stores them in has that alignment as a class of its own. Inside another class it does not: there
 its own part, one pointer, may be at any multiple of 8. The object is where it should be and the program crashes. The vectorizer does it, which
