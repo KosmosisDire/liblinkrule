@@ -147,6 +147,8 @@ public:
     void every_earlier_name();
     // The operator== that a virtual defaulted <=> brings, among other functions, below a base and beside a virtual destructor.
     void every_implicit_equality();
+    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round.
+    void every_restricted_override();
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
     void every_small_inheritance();

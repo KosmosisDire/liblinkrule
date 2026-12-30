@@ -2865,6 +2865,26 @@ void Generator::every_implicit_equality() {
             }
 }
 
+// `__restrict` behind a function says nothing about what it overrides: one with it and one without it, both ways round.
+void Generator::every_restricted_override() {
+    with_tables_ = true;
+    const auto restricted = [&](Record& r, unsigned name) {
+        Function* const f = add_virtual(r, name);
+        FunctionType type = *f->type;
+        type.this_quals |= QualRestrict;
+        f->type = context_.function(type)->function;
+    };
+    Record *const r = start(Tag::Struct), *const below = start(Tag::Struct);
+    restricted(*r, 0);
+    add_virtual(*r, 2);
+    add_field(*r, context_.scalar(TypeKind::Int));
+    if (!finish(r)) return;
+    add_base(*below, r, false);
+    restricted(*below, 2);
+    add_virtual(*below, 0);
+    finish(below);
+}
+
 void Generator::every_small_table() {
     with_tables_ = true;
     // The order in one class, with a name that a function that is not virtual had first, and below it.
