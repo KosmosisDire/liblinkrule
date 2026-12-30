@@ -369,13 +369,11 @@ Program check_typeinfo(const Request& request) {
     for (const Record* r : generator.records()) {
         program.source += define(*r);
         const bool built = can_be_built(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
-        // An abstract class is only made as part of another, and compilers allow none below one with `T x[]`, nor cl below one with `T x[0]`.
-        const bool made = built && !(abstract && holds_empty_array(*r, request.real.target.compiler != Compiler::Msvc));
+        const bool made = built && (!abstract || can_be_base(request.real, *r));
         program.unasked += built && !made;
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
-        if (made && abstract) program.source += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
-        else if (made) program.source += "void lr_make_" + r->name + "(void* p) { new (LrPlace{p}) " + r->name + "; }\n";
+        if (made) program.source += making(*r, abstract);
     }
     Types types(request.abi);
     types.make();

@@ -26,6 +26,9 @@ struct Request {
     bool asks(size_t question) const { return question % parts == part; }
 };
 
+// The tables, and where the library does not know a thunk of cl the one that does all, as Clang's: right in a finished object.
+linkrule::Result<linkrule::VirtualTables> whole_tables(const linkrule::Abi& abi, const linkrule::Record& record);
+
 struct Program {
     std::string source;
     std::string assembly;     // for a compiler without inline assembly: a second file, for its assembler
@@ -99,6 +102,11 @@ std::string declaration_prelude();
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
+// Whether the compiler allows a class below this one. Clang does not below one with `T x[]`, and cl neither below one with `T x[0]`;
+// GCC (13 to 15) allows both. An abstract class can only be made as part of another, so a check leaves such a one out and counts it as `unasked`.
+bool can_be_base(const linkrule::Abi& abi, const linkrule::Record& record);
+// C++ that needs all tables of the class: a function that makes one, or for an abstract class a class below it.
+std::string making(const linkrule::Record& record, bool abstract);
 // Clang for Windows makes broken virtual tables for a class with a deleted function, or a base with one.
 bool has_broken_tables(const linkrule::Abi& abi, const linkrule::Record& record);
 
