@@ -322,7 +322,8 @@ def wrong_with(answer, said):
 
 
 def self_test(tool, wanted):
-    """Every mistake is made in a row that has something of that kind, and the comparison has to notice."""
+    """Every mistake is made in a row that has something of that kind, and the comparison has to notice.
+    By a difference: neither a crash nor what is known to be wrong without the mistake counts."""
     chosen = {row.name.split()[0]: row for row in wanted}
     mistakes = re.findall(r'^\s*\{"(lost_\w+)"', (ROOT / "headers" / "check.cpp").read_text(), re.M)
     failed = 0
@@ -333,7 +334,7 @@ def self_test(tool, wanted):
             for name in chosen:
                 answer, said = jobs[mistake, name].result()
                 made = re.search(r"(\d+) times", said or "")
-                if made and int(made[1]) and (answer is None or any(answer[k]["compared"] != answer[k]["equal"] for k in ("classes", "functions", "variables"))):
+                if made and int(made[1]) and answer and any(answer[k]["compared"] - answer[k]["equal"] > answer[k]["known"] for k in ("classes", "functions", "variables")):
                     noticed.append(name)
             print(f"{'noticed' if noticed else 'MISSED ':8} {mistake:24} {', '.join(noticed)}", flush=True)
             failed += not noticed
