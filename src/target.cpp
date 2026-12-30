@@ -250,7 +250,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.overriders_compare_classes = t.compiler == Compiler::Msvc;
     f.constructions_keep_own_slots = f.converting_slots_follow_their_class = f.unusable_destructors_are_zero = gcc;
     f.constructions_have_vcall_offsets = !gcc;
-    f.vtordisp_thunks_are_partial = f.covariant_ways_are_unknown = msvc != 0;
+    f.vtordisp_thunks_are_partial = f.covariant_ways_are_mixed_up = msvc != 0;
     f.covariant_slots_repeat = f.cxx_abi == CxxAbi::Microsoft && !msvc;
     f.tables_have_scalar_destructors = f.covariant_slots_repeat && t.compiler_major < 22; // seen in 20, 21 and 22
     const bool clang_for_microsoft = t.compiler == Compiler::Clang && f.cxx_abi == CxxAbi::Microsoft;

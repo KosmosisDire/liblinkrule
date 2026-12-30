@@ -368,8 +368,8 @@ vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, and the 
 
 - It goes through the vbtable only if two classes are virtual bases: that of the function, by name, so of two copies it takes the virtual one;
   and the one that declared the function first. It looks for that one step by step (`origin_by_steps`): in each class it takes those
-  functions of the bases that no other one there overrides, and of these the one with the lowest `this`. Otherwise the distance is
-  a constant.
+  functions of the bases that no other one there overrides, and of these the one with the lowest `this`, but nothing that is inside a
+  base it has gone through before. Otherwise the distance is a constant.
 - It does without the vtordisp in a slot that the class adds for its own converted result, and in an entry that comes from a base without
   that vtordisp (`forgets_vtordisp`): the first base that has the table still has the virtual base's own function there, and a
   later one overrides it. Below that class the entry is as it should be, if a base has the vtordisp by then.
@@ -412,13 +412,23 @@ struct D : virtual V { D(); virtual ~D(); int d; };  // ((I*)&d)->f(): right wit
 ```
 
 **Several ways to a virtual base** (Microsoft's ABI). The classes on the way from the last one to the one that brings the pointer decide
-which converted results get slots. Clang lists the ways in the order of the bases, drops each whose classes are all on another one, and
-takes the first. So `struct NC : Circle, Named` is answered, where both have a virtual `Shape` and only `Circle` converts `clone()`.
+which converted results get slots. Clang (seen in 8, 11, 14 and 20) lists the ways in the order of the bases, drops each whose classes are all
+on another one, and takes the first. cl (19.43 and 19.50) agrees if every class that converts is on the first way of all. If not, it goes through the
+functions of the last class again for another way (`covariant_ways_are_mixed_up`). Then a result converted once more has its last slot twice, which
+does no harm; if the last class returns what the class on the way does, the slot of the first result loses the conversion, and a program
+gets a wrong pointer. No rule for all such classes is known, so they are declined:
+
+```cpp
+struct Shape { virtual Shape* clone(); }; struct Named : virtual Shape { virtual void name(); };
+struct Circle : virtual Shape { Circle* clone(); };
+struct First : Circle, Named { First* clone(); };   // answered for both
+struct Second : Named, Circle { Second* clone(); }; // answered for Clang, declined for cl, which has four slots instead of three
+```
 
 **Declined as well:** a function of the class that brings the pointer, if a class on only some of the ways left converts its result (one on
-all of them, such as the last of a diamond, is answered; Clang refuses some of these classes itself). For cl no rule is known for which way
-it takes, so there all ways count, and the functions of every class between that one and the last (`covariant_ways_are_unknown`). Some of what
-that declines would be right, but only by the order of the bases. And everywhere an assignment operator nobody wrote that overrides a virtual one.
+all of them, such as the last of a diamond, is answered; Clang refuses some of these classes itself). For cl that is any
+class off the first way, and it counts for the functions of every class between that one and the last. Also a new function in the table of a
+base that `__declspec(empty_bases)` and an empty base have moved: calling it crashes with cl and with Clang. And everywhere an assignment operator nobody wrote that overrides a virtual one.
 
 ## Type info
 Two checks again, on every way to inherit from up to two classes that share a base (`every_small_inheritance()`), and on random

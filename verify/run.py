@@ -167,7 +167,7 @@ CHECKS = {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets"], ITANIUM),
         **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors"], MICROSOFT),
-        "covariant_ways_are_unknown": MSVC,  # breaking it for Clang only makes the library refuse more
+        "covariant_ways_are_mixed_up": "^x86_64-windows-msvc clang",  # for cl no class is made that is declined because of it
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
     }},
@@ -282,7 +282,7 @@ TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu"
            "aarch64-android": "aarch64-linux-android24", "aarch64-ios": "arm64-apple-ios15"}
 OLDEST_LLVM = 15  # pointers without a type
 # What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
-MISCOMPILED = {"casts": 0.0003}
+MISCOMPILED = {"casts": 0.0003, "vtables": 0.002}
 # Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),

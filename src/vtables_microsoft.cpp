@@ -182,23 +182,24 @@ int64_t wanted_this(TableContext& context, const Record& r, int64_t offset, cons
 
 // The class that cl takes for the one that first declared a function, when it asks whether that is a virtual base. It goes there one
 // override at a time: in each class to those functions in its bases that no other one there overrides, and on from the lowest `this`.
+// What is in a base that it has gone through before is not looked at again.
 const Record* origin_by_steps(TableContext& context, const Record& r, const Function& f) {
     const PlacedSubobjects own(context, r, 0, r);
-    std::vector<size_t> overridden;
+    std::vector<size_t> overridden, last;
     for (size_t n = 1; n < own.nodes.size(); ++n)
         if (context.same_in(own.record(n), f)) overridden.push_back(n);
-    const Record* best = &r;
-    int64_t at = 0;
-    for (size_t o : overridden) {
-        if (std::any_of(overridden.begin(), overridden.end(), [&](size_t other) { return own.contains(other, o); })) continue;
+    for (size_t o : overridden)
+        if (std::none_of(overridden.begin(), overridden.end(), [&](size_t other) { return own.contains(other, o); })) last.push_back(o);
+    size_t best = 0;
+    for (size_t o : last) {
         const Record* origin = origin_by_steps(context, own.record(o), f);
-        for (size_t n = 1; n < own.nodes.size(); ++n)
-            if (&own.record(n) == origin && (n == o || own.contains(o, n)) && (best == &r || own.offsets[n] < at)) {
-                best = origin;
-                at = own.offsets[n];
-            }
+        for (size_t n = 1; n < own.nodes.size(); ++n) {
+            if (&own.record(n) != origin || (n != o && !own.contains(o, n))) continue;
+            if (std::any_of(last.begin(), last.end(), [&](size_t before) { return before < o && own.contains(before, n); })) continue;
+            if (!best || own.offsets[n] < own.offsets[best]) best = n;
+        }
     }
-    return best;
+    return best ? &own.record(best) : &r;
 }
 
 class Table {
@@ -247,13 +248,15 @@ private:
                 }))
                 kept.push_back(w);
         way_ = kept[0];
-        // The way decides which results get slots of their own. A class that is on all of them has the same say on each.
-        const bool unknown = c_.facts().covariant_ways_are_unknown;
-        const std::vector<std::vector<size_t>>& asked = unknown ? ways : kept;
+        // The way decides which results get slots of their own. A class that is on all of them has the same say on each. cl goes by
+        // the first one of all, and mixes them up where a class on another one converts.
+        const bool first_only = c_.facts().covariant_ways_are_mixed_up;
+        const std::vector<std::vector<size_t>>& asked = first_only ? ways : kept;
         for (const std::vector<size_t>& w : asked)
             for (size_t n : w) {
+                if (first_only && ways[0] == way_ && is_on(n, way_)) continue;
                 if (std::all_of(asked.begin(), asked.end(), [&](const std::vector<size_t>& other) { return is_on(n, other); })) continue;
-                for (size_t above : unknown ? way_ : std::vector<size_t>(1, node))
+                for (size_t above : first_only ? way_ : std::vector<size_t>(1, node))
                     for (const Function* f : c_.functions(all_.record(above)))
                         if (const Function* o = all_.contains(n, above) ? c_.same_in(all_.record(n), *f) : nullptr)
                             if (!c_.result_shift(*o, *f).empty())
@@ -270,6 +273,13 @@ private:
             visited.push_back(&all_.record(next));
         }
         for (const Function* f : table_order(c_, r)) add_function(node, *f, visited);
+    }
+
+    // Whether the class shares the pointer, so that its new functions belong in this table.
+    bool extends(size_t node) const {
+        while (node != way_[0])
+            if (!(node = Classes::primary_of(c_, all_, node))) return false;
+        return true;
     }
 
     void add_function(size_t node, const Function& f, const std::vector<const Record*>& visited) {
@@ -295,7 +305,9 @@ private:
         } else {
             std::set<const Record*> origins;
             find_origins(r, f, origins);
-            if (all_.offsets[node] != at_ || !origins.count(&r)) return;
+            if (!extends(node) || !origins.count(&r)) return;
+            // cl and Clang both look for the table where the class starts, so calling the function crashes; Clang leaves it out, too.
+            if (all_.offsets[node] != at_) c_.fail(unsupported("a new function in the table of a base that an empty one has moved"));
         }
         slots[&f] = Slot{entries.size(), false};
         if (extra) extra_.insert(&f);

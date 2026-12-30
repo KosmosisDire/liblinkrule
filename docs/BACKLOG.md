@@ -56,7 +56,8 @@ what counts (`linkrule-gen evidence`):
   and destroys a variable (`??__E`, `??__F`), throw info (`_TI`, `_CT`)
 
 - Virtual tables, declined: with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
-  of them converts its result, and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md); an assignment operator that
+  of them converts its result (with cl also `struct Second : Named, Circle` with
+  `clone()`, a shape that libraries have: cl writes the last slot twice, which could be answered once a rule for more than this shape is known), and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md); an assignment operator that
   nobody wrote and that overrides a virtual one
 - Virtual tables, not answered: which file has an Itanium table (the key function). `Function::is_inline` does not say whether
   a function became inline in the class or only at its definition, and compilers and systems treat the second differently

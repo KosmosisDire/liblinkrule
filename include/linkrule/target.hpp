@@ -258,8 +258,9 @@ struct AbiFacts {
     // its own converted result or takes from a base without the vtordisp, and the way over the vbtable unless both classes
     // that count are virtual bases (docs/verification.md).
     bool vtordisp_thunks_are_partial = false;
-    // cl: where a virtual base is reached in several ways, which of them decides the slots for converted results.
-    bool covariant_ways_are_unknown = false;
+    // cl: where a virtual base is reached in several ways and a class off the first one converts a result, a slot is there twice or
+    // loses its conversion. Such classes are declined.
+    bool covariant_ways_are_mixed_up = false;
     // Microsoft: once an override has got a slot of its own because its result needs converting, each one below gets another.
     // Without this only one whose result is another type.
     bool covariant_slots_repeat = false;

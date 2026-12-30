@@ -2416,7 +2416,7 @@ void Generator::every_vtordisp() {
     }
     // A diamond in which one side converts the result, as clone() does, and the last class converts it again or not; and the
     // same base reached directly and through the side.
-    const Record* shape = derive({{derive({}, false, {0}), false}}, false, {5});
+    const Record* shape = derive({{derive({}, false, {3, 0}), false}}, false, {5});
     for (bool constructor : {false, true}) {
         const Record *circle = derive({{shape, true}}, constructor, {5}, 1), *named = derive({{shape, true}}, constructor, {1});
         for (unsigned result : {1u, 3u})
@@ -2424,6 +2424,31 @@ void Generator::every_vtordisp() {
                 derive({{circle, false}, {second, second == shape}}, constructor, {5}, result);
                 derive({{second, second == shape}, {circle, false}}, constructor, {5}, result);
             }
+    }
+    // The origin of v0() is in the base that comes first, not in the one whose origin does: that one is in a virtual base in front.
+    const Record *plain = derive({}, false, {0}), *in_front = derive({}, false, {0});
+    for (bool constructor : {false, true}) {
+        const Record* first = derive({{plain, false}, {in_front, true}}, constructor, {0});
+        const Record* second = derive({{in_front, true}}, constructor, {0});
+        for (const Record* both : {derive({{first, true}, {second, true}}, constructor, {0}), derive({{second, true}, {first, true}}, constructor, {0}),
+                                   derive({{first, false}, {second, true}}, constructor, {0}), derive({{second, false}, {first, false}}, constructor, {0})})
+            derive({{both, true}}, true, {1});
+    }
+    // cl calls w() of the last one by the wrong slot: one of the table of `other`, where a function was added.
+    const Record* added = derive({{derive({{one, true}, {other, false}}, true, {0, 5}), false}}, false, {2});
+    derive({{added, true}}, false, {5}, 3);
+    // A base with a table that cl moves because of an empty one, and a new function in that table.
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    for (bool is_virtual : {false, true}) {
+        Record* r = start(Tag::Struct);
+        r->empty_bases = true;
+        add_base(*r, plain, false);
+        add_base(*r, empty, false);
+        if (is_virtual) add_base(*r, in_front, true);
+        add_virtual(*r, 0);
+        add_virtual(*r, 1);
+        finish(r);
     }
     // A function of a class between the one with the pointer and the last, whose result only one of two ways converts.
     const Record* between = derive({{derive({}, false, {0}), false}}, false, {5});
