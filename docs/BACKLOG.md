@@ -7,6 +7,8 @@
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
   whichever compiler built the generator
+- A wrong thunk name with Microsoft's compiler: a function that returns another class, in a class with several virtual bases, got a
+  name that cl does not write. Found with seed 2, so the other checks now run with more seeds, too
 
 ## Next
 - Headers module: see PLAN.md, step 5; starts when all of the above are in
@@ -15,6 +17,8 @@
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
   refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
   commit: those have to be recorded again
+- Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed the thunk
+  name above
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
