@@ -925,6 +925,10 @@ answer `false`. So they are not asked for the traits of a class in which somethi
 type or without a destructor that everybody can use. Their sizes, offsets and how they are passed are compared like all others. These versions
 also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((aligned))`, which the model does not have.
 
+**GCC 15** stops with "is private within this context" where `__is_constructible(T, const T&)` or `(T, T&&)` should be `false`, for some
+classes with a private copy or move and not for others that are alike: `struct S { S(); S(const S&) = default; private: S(S&&); };`. GCC 10
+to 14 and 16 answer. So with GCC 15 no class with a special member that is not public is asked for its traits, only those around it.
+
 **Two empty classes in a packed class** (`moved_parts_ignore_packing`). Where a field or base would bring an empty class to the address of
 another of its type, it moves on. GCC goes on by the alignment that the type has without packing, Clang by the one it has in this
 class. Ours was Clang's for both until `records` with seed 3 met it in GCC 15; GCC 11 agrees, and `every_moved_part()` makes them now.

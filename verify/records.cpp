@@ -328,9 +328,18 @@ bool writes_nothing(const Request& request, const RecordLayout& layout, uint64_t
 }
 
 // GCC 5 and 6 make some special members only to find that they cannot exist, and call that an error instead of answering:
-// where something is packed, const or cannot be destroyed, or not by everybody.
+// where something is packed, const or cannot be destroyed, or not by everybody. GCC 15 does the same for some classes with a private copy
+// or move and answers for others that are just like them, so none with a special member that is not public is asked about there.
 bool asking_is_an_error(const Request& request, const Record& r) {
     const Target& target = request.real.target;
+    if (target.compiler == Compiler::Gcc && target.compiler_major == 15) {
+        for (Access a : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.copy_assign_access, r.move_assign_access, r.dtor_access})
+            if (a != Access::Public) return true;
+        for (const std::vector<CopyFunction>* more : {&r.more_copy_ctors, &r.more_assigns})
+            for (const CopyFunction& f : *more)
+                if (f.access != Access::Public) return true;
+        return false;
+    }
     if (target.compiler != Compiler::Gcc || target.compiler_major >= 7) return false;
     if (r.packed || r.dtor == Special::Deleted || r.dtor_access != Access::Public) return true;
     for (const Base& b : r.bases)
