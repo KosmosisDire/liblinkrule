@@ -3,12 +3,12 @@
 ## Working now
 - Constructors, destructors and arrays: hidden parameters, who destroys what, array cookies, which `operator new` and `delete`
 - Member pointers: how one is stored, made, compared, converted and called through
-
-## Next
 - Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
-  whichever compiler built the generator. Starts when Evidence is in, which changes the same places
+  whichever compiler built the generator
+
+## Next
 - Headers module: see PLAN.md, step 5; starts when all of the above are in
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
 - Last full run of everything on one commit of main: empty `verify/covered.txt` first and `--record` all of it, so that no answer is
