@@ -502,12 +502,16 @@ Program check_records(const Request& request) {
                 const_cast<Record*>(part)->more_assigns.clear();
             }
         }
-        Record told = *r;
+        // Changed in place for the question: a copy would be another class, of which nobody is a friend.
+        Record& asked = const_cast<Record&>(*r);
+        const std::vector<Field> fields = r->fields;
+        const Vtordisps vtordisps = r->vtordisps;
         if (request.mistake == "volatile_unsaid")
-            for (Field& f : told.fields) f.type.quals &= ~unsigned(QualVolatile);
-        if (request.mistake == "vtordisp_pragma_unsaid") told.vtordisps = Vtordisps::Default;
-        const Result<RecordLayout> layout = record_layout(abi, told);
-        const Result<RecordTraits> traits = record_traits(abi, told);
+            for (Field& f : asked.fields) f.type.quals &= ~unsigned(QualVolatile);
+        if (request.mistake == "vtordisp_pragma_unsaid") asked.vtordisps = Vtordisps::Default;
+        const Result<RecordLayout> layout = record_layout(abi, *r);
+        const Result<RecordTraits> traits = record_traits(abi, *r);
+        asked.fields = fields, asked.vtordisps = vtordisps;
         definitions += define(*r);
         if (!request.asks(question++)) continue;
         const auto wrong = [](const Error& error) { return error.code != Errc::Unsupported; };
