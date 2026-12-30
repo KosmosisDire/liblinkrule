@@ -170,6 +170,7 @@ std::vector<const Function*> table_order(TableContext& context, const Record& r)
                 context.fail(invalid("an earlier name of '" + r.name + "' is of no function"));
                 continue;
             }
+            if (earlier.before > r.methods.size()) context.fail(invalid("an earlier name of '" + r.name + "' is behind the end of its functions"));
             const bool in_class = std::find(all.begin(), all.end(), earlier.function) != all.end(); // or only below it
             if (earlier.what == EarlierName::UsedType && in_class && context.facts().used_types_hide_functions)
                 context.fail(unsupported("the virtual tables of a class with a virtual function named like a type that a using-declaration brings: this compiler loses the function"));

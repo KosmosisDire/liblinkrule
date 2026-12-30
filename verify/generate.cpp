@@ -805,6 +805,59 @@ void Generator::every_copy_function(bool pairs) {
             }
 }
 
+void Generator::every_volatile_field() {
+    struct Part { const Record* record; bool from_const; }; // whether a defaulted `const T&` around it is C++ at all
+    std::vector<Part> parts;
+    const auto add_part = [&](bool from_const, const std::function<void(Record&)>& write) {
+        Record* r = start(Tag::Struct);
+        write(*r);
+        add_field(*r, context_.scalar(TypeKind::Int));
+        if (finish(r)) parts.push_back(Part{r, from_const});
+    };
+    add_part(true, [](Record&) {});
+    for (Special Record::*which : kSpecials)
+        for (Special written : kWritten)
+            if (written != Special::Implicit) add_part(true, [&](Record& r) { r.*which = written; });
+    for (int takes = CopyFunction::ConstRef; takes <= CopyFunction::ConstMovedRef; ++takes)
+        for (Special written : {Special::UserProvided, Special::Deleted})
+            for (bool is_template : {false, true})
+                for (bool assigns : {false, true})
+                    for (bool usual : {false, true}) { // beside `const T&`
+                        CopyFunction f;
+                        f.takes = static_cast<CopyFunction::Takes>(takes), f.written = written, f.is_template = is_template;
+                        if (!is_template && (f.takes == CopyFunction::ConstRef || f.takes == CopyFunction::MovedRef)) continue; // above
+                        if (!assigns && f.takes == CopyFunction::Value) continue;
+                        const bool only_other = !usual && !is_template && (f.takes == CopyFunction::Ref || f.takes == CopyFunction::VolatileRef);
+                        add_part(!only_other, [&](Record& r) {
+                            r.default_ctor = Special::Defaulted;
+                            if (usual) r.copy_ctor = r.copy_assign = Special::Defaulted;
+                            (assigns ? r.more_assigns : r.more_copy_ctors).push_back(f);
+                        });
+                    }
+    parts.push_back(Part{nullptr, true}); // a number
+    for (const Part& part : parts) {
+        const QualType type = part.record ? context_.record(part.record) : context_.scalar(TypeKind::Int);
+        for (unsigned quals : {unsigned(QualVolatile), unsigned(QualConst | QualVolatile)})
+            for (int shape = 0; shape < 4; ++shape) { // a field, an array, in a union, with copies that are asked for
+                if (shape == 3 && !part.from_const) continue;
+                Record* holder = start(shape == 2 ? Tag::Union : Tag::Struct);
+                if (shape == 3) holder->default_ctor = holder->copy_ctor = holder->copy_assign = holder->move_ctor = holder->move_assign = Special::Defaulted;
+                const QualType field(type.type, quals);
+                add_field(*holder, shape == 1 ? QualType(context_.array(field, 2)) : field);
+                if (!finish(holder)) continue;
+                Record* outer = start(Tag::Struct);
+                add_field(*outer, context_.record(holder));
+                finish(outer);
+                Record* derived = start(Tag::Struct); // in the tail padding, unless the base is plain data
+                derived->default_ctor = Special::Defaulted;
+                if (shape == 2) continue;
+                add_base(*derived, holder, false);
+                add_field(*derived, context_.scalar(TypeKind::Char));
+                finish(derived);
+            }
+    }
+}
+
 void Generator::every_homogeneous() {
     const QualType real = context_.scalar(TypeKind::Float), wide = context_.scalar(TypeKind::Double);
     std::vector<QualType> types = {real, wide, context_.scalar(TypeKind::LongDouble), QualType(context_.vector(real, 4)),

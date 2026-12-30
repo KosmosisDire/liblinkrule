@@ -50,6 +50,8 @@ public:
     // Every way to take an object of the class itself, as a constructor or an assignment, written, defaulted, deleted or from a
     // template, and with `pairs` every two of them; and classes that hold such a one, derive from it, and hold one that holds it.
     void every_copy_function(bool pairs);
+    // Fields of class type that are volatile: only a copy from a volatile object copies them, and no assignment reaches them.
+    void every_volatile_field();
     // Anonymous unions and structs, in each other, too, around numbers, bit-fields and classes with every kind of copy.
     void every_anonymous();
     // Special members that are private or protected, with and without friends, and classes that hold or derive from those.

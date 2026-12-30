@@ -404,6 +404,7 @@ Program check_records(const Request& request) {
     generator.every_small_record();
     generator.every_special_member();
     generator.every_copy_function(true);
+    generator.every_volatile_field();
     generator.every_anonymous();
     generator.every_unreachable();
     generator.every_assigned_value();
@@ -501,7 +502,10 @@ Program check_records(const Request& request) {
             }
         }
         const Result<RecordLayout> layout = record_layout(abi, *r);
-        const Result<RecordTraits> traits = record_traits(abi, *r);
+        Record told = *r;
+        if (request.mistake == "volatile_unsaid")
+            for (Field& f : told.fields) f.type.quals &= ~unsigned(QualVolatile);
+        const Result<RecordTraits> traits = record_traits(abi, told);
         definitions += define(*r);
         if (!request.asks(question++)) continue;
         const auto wrong = [](const Error& error) { return error.code != Errc::Unsupported; };

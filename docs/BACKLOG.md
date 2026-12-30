@@ -10,8 +10,6 @@
 - Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
   `/permissive-`, which new Visual Studio projects set;
   the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
-- Class traits, wrong: a class with a `volatile` field of class type (`struct V { volatile E e; }`) cannot be copied or moved with any compiler
-  unless `E` has copies from `volatile`; the library says it can, and cl passes `V` by address
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 

@@ -278,6 +278,7 @@ struct Record {
     // one is copied by whichever C++ chooses among all of them. `template <class U> T& operator=(U&&)` gives three: for Ref,
     // MovedRef and ConstMovedRef; leave out one that its constraints forbid. They change no other rule: a function here
     // that is no template still keeps the compiler from writing a copy or a move of its own.
+    // An assignment that is itself `volatile` has no place here, so a class with a `volatile` field of this one is never assignable.
     // For cl before C++20 the answers are those with /Zc:referenceBinding, or `T&` would take a temporary, too.
     std::vector<CopyFunction> more_copy_ctors;
     std::vector<CopyFunction> more_assigns;

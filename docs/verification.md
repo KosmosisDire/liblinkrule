@@ -792,6 +792,17 @@ struct HA { A a; };                                   // by value
 
 So `Record` has to say the order: `more_copy_ctors` as declared, and `CopyFunction::before_usual` for those before `const T&`.
 
+**A `volatile` field of class type** is copied from a volatile object, so only a function that takes one copies it, which `const T&` does
+not; and nothing assigns to it. All compilers agree on that, and on the traits that follow. cl passes the class around it by address,
+whatever the field's class has: only a copy written by hand can take it. A `volatile` number changes nothing. `every_volatile_field()` makes them.
+
+```cpp
+struct E { int x; };
+struct V { volatile E e; };                               // cannot be copied, moved or assigned; trivially copyable for GCC only
+struct F { int x; F(const F&) = default; F(const volatile F&) {} };
+struct W { volatile F f; };                               // can be copied, and is by address for cl
+```
+
 **Copies that a class around cannot reach** (`Record::copy_ctor_access` and its siblings, `CopyFunction::access`, `Record::friends`). For
 the class around it a private function is as good as a deleted one, in all three compilers; a protected one is reached from a class below
 it, and all are from a friend. The class itself is not changed by it. `every_unreachable()` makes them.
