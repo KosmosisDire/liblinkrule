@@ -680,7 +680,8 @@ than 64 bits; signatures that depend on a parameter through an expression; `requ
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; `#pragma vtordisp`;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
 `_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
-`_Float64x`, which are types of their own for GCC from version 13 on; `regparm`, `pass_object_size`; C functions without a prototype;
+`_Float64x`, which are types of their own for GCC from version 13 on; `regparm`, `pass_object_size`; for Clang outside of Windows, a type
+inside of another that is a function with a `noescape` parameter, because its name says so (for a function itself, neither its name nor its calls do); C functions without a prototype;
 Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
 (`pointers_to_members`, `__virtual_inheritance`), and the classes behind such a pragma; `noexcept` that depends on a parameter, in a function type
 inside of a signature; for Microsoft, a virtual function whose name the class first declares as a template, by `using` or as a nested

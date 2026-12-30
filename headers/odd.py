@@ -39,6 +39,11 @@ ODD = [
 
     Odd("pure and deleted destructors in tables", BOTH, "struct A { virtual ~A() = 0; virtual void f() = 0; }; struct B { virtual ~B() = delete; virtual void g() = delete; }; struct C : A { ~C(); void f(); };"),
 
+    # Clang writes noescape into the names of types, but not for the parameters of the function that is named.
+    Odd("noescape, parameters of functions", EVERY, "void f(int *p __attribute__((noescape))); extern \"C\" void g(int *p __attribute__((noescape))); struct S { virtual void m(int *p __attribute__((noescape))); static void s(int *p __attribute__((noescape))); }; template <class T> void t(T *p __attribute__((noescape))) {} template void t<int>(int*); template <void (*)(int*)> struct A { int a; }; void h(A<&g>);"),
+    Odd("noescape, in a type", EVERY, "void f(void (*p)(int *q __attribute__((noescape)))); struct S { void (*p)(int *q __attribute__((noescape))); }; void g(S*); template <class T> struct X { T *p; }; void h(X<void(int *q __attribute__((noescape)))>);", reasons={CLANG: ("a function type with a noescape parameter",)}),
+    Odd("noescape, in C", EVERY, "void f(int *p __attribute__((noescape))); void g(void (*p)(int *q __attribute__((noescape)))); struct S { void (*p)(int *q __attribute__((noescape))); };", "c"),
+
     # The definition says whether a name has the tag of a class or a struct; without one, look at what cl does.
     Odd("tag, first a class", BOTH, "class X; struct X { int a; }; void f(X*);"),
     Odd("tag, first a struct", BOTH, "struct X; class X { int a; }; void f(X*);"),

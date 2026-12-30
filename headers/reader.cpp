@@ -293,8 +293,8 @@ private:
         }
     }
 
-    Result<FunctionType> signature(const clang::FunctionProtoType& f, bool member) { return signature(f, member, f.getReturnType()); }
-    Result<FunctionType> signature(const clang::FunctionProtoType& f, bool member, clang::QualType returns) {
+    // `returns`: for the signature of a function itself; without it, f is a type somewhere inside of another.
+    Result<FunctionType> signature(const clang::FunctionProtoType& f, bool member, const clang::QualType* returns = nullptr) {
         FunctionType out;
         const Result<CallConv> conv = convention(f, member);
         if (!conv) return conv.error();
@@ -302,10 +302,13 @@ private:
         if (f.getHasRegParm()) return unsupported("a function with regparm");
         if (f.getExtInfo().getProducesResult() || f.getExtInfo().getCmseNSCall()) return unsupported("a function type with an attribute that the model does not have");
         if (f.hasExtParameterInfos())
-            for (const auto& info : f.getExtParameterInfos())
-                if (info != clang::FunctionProtoType::ExtParameterInfo())
+            for (const auto& info : f.getExtParameterInfos()) {
+                if (info.withIsNoEscape(false) != clang::FunctionProtoType::ExtParameterInfo())
                     return unsupported("a parameter with an attribute that changes how it is passed, such as pass_object_size");
-        const Result<QualType> result = type(returns);
+                // It passes nothing differently, but Clang writes it into names, though not for the parameters of the function that is named.
+                if (info.isNoEscape() && !returns && cxx() && by_clang() && !microsoft()) return unsupported("a function type with a noescape parameter inside of another type");
+            }
+        const Result<QualType> result = type(returns ? *returns : f.getReturnType());
         if (!result) return result.error();
         out.result = *result;
         for (clang::QualType p : f.param_types()) {
@@ -644,7 +647,8 @@ private:
             if (!fine) return fine.error();
         }
         if (!proto || d.getMostRecentDecl()->getReturnType()->isUndeducedType()) return unsupported("a deduced result of a function without a body");
-        const Result<FunctionType> s = signature(*proto, method && !method->isStatic());
+        const clang::QualType returns = proto->getReturnType();
+        const Result<FunctionType> s = signature(*proto, method && !method->isStatic(), &returns);
         if (!s) return s.error();
         f.type = context_.function(*s)->function;
 
@@ -668,7 +672,8 @@ private:
         const bool before = in_pattern_;
         in_pattern_ = true;
         const auto* method = clang::dyn_cast<clang::CXXMethodDecl>(&written);
-        const Result<FunctionType> s = signature(*proto, method && !method->isStatic(), written.getDeclaredReturnType());
+        const clang::QualType returns = written.getDeclaredReturnType();
+        const Result<FunctionType> s = signature(*proto, method && !method->isStatic(), &returns);
         in_pattern_ = before;
         return s ? context_.function(*s)->function : nullptr;
     }
