@@ -244,11 +244,7 @@ private:
             const std::string typed = unnameable(f->getType()).empty() ? is_type("&((LrT*)0)->" + field.name, field.type) : "";
             if (!typed.empty()) a.ask(typed, 1);
         }
-        const bool cl = abi_.target.compiler == Compiler::Msvc, clang = abi_.target.compiler == Compiler::Clang || abi_.target.compiler == Compiler::AppleClang;
-        auto* in_cxx = const_cast<clang::CXXRecordDecl*>(clang::dyn_cast<clang::CXXRecordDecl>(&def)); // Sema may add its implicit members
-        const char* const known = !in_cxx || !traits->trivially_copyable ? ""
-                                  : (cl && odd_copy_for_cl(parsed_.sema, *in_cxx)) || (clang && (odd_copy_inside(*in_cxx) || copied_like_its_anonymous_union(*in_cxx))) ? "copy" : "";
-        add(d, spell(d.model->type), a, known);
+        add(d, spell(d.model->type), a);
     }
 
     // The address of a function that the headers only declare makes its symbol appear in the object file.

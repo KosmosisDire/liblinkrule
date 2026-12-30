@@ -13,29 +13,28 @@ EVERY = (MICROSOFT, GNU, CLANG)
 # called: functions in the code of which the core has to say how they are called.
 Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called", defaults=(17, {}, (), None, None, (), None, ()))
 
-OTHER_ORDER = {MICROSOFT: ("a virtual function whose name the class first declares as something else",)}
 ASSIGNS = "a virtual assignment operator that is overridden by one that nobody wrote"
 TABLE_ORDER = (pathlib.Path(__file__).parent / "table_order.hpp").read_text(encoding="utf-8")
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
 ODD = [
     # Microsoft puts a virtual function where the class first declares anything of its name.
-    Odd("order, a template first", BOTH, "struct S { template <class T> void f(T); " + ORDER, reasons=OTHER_ORDER),
-    Odd("order, a static template first", BOTH, "struct S { template <class T> static void f(T); " + ORDER, reasons=OTHER_ORDER),
-    Odd("order, a template first in a template", BOTH, "template <class U> struct S { template <class T> void f(T); " + ORDER + " void use(S<int>); template struct S<int>;", reasons=OTHER_ORDER),
-    Odd("order, using first", BOTH, "struct B { void f(); }; struct S : B { using B::f; " + ORDER, reasons=OTHER_ORDER),
-    Odd("order, using a virtual one first", BOTH, "struct B { virtual void f(); }; struct S : B { using B::f; " + ORDER, reasons=OTHER_ORDER),
-    Odd("order, a nested class first", BOTH, "struct S { struct f {}; " + ORDER, reasons=OTHER_ORDER),
-    Odd("order, a nested class only declared first", BOTH, "struct S { struct f; " + ORDER, reasons=OTHER_ORDER),
-    Odd("order, a nested enumeration first", BOTH, "struct S { enum class f { one }; " + ORDER, reasons=OTHER_ORDER),
-    Odd("order, a template that is an operator first", BOTH, "struct S { template <class T> void operator+(T); virtual void g(); virtual void operator+(int); };", reasons=OTHER_ORDER),
+    Odd("order, a template first", BOTH, "struct S { template <class T> void f(T); " + ORDER),
+    Odd("order, a static template first", BOTH, "struct S { template <class T> static void f(T); " + ORDER),
+    Odd("order, a template first in a template", BOTH, "template <class U> struct S { template <class T> void f(T); " + ORDER + " void use(S<int>); template struct S<int>;"),
+    Odd("order, using first", BOTH, "struct B { void f(); }; struct S : B { using B::f; " + ORDER),
+    Odd("order, using a virtual one first", BOTH, "struct B { virtual void f(); }; struct S : B { using B::f; " + ORDER),
+    Odd("order, a nested class first", BOTH, "struct S { struct f {}; " + ORDER),
+    Odd("order, a nested class only declared first", BOTH, "struct S { struct f; " + ORDER),
+    Odd("order, a nested enumeration first", BOTH, "struct S { enum class f { one }; " + ORDER),
+    Odd("order, a template that is an operator first", BOTH, "struct S { template <class T> void operator+(T); virtual void g(); virtual void operator+(int); };"),
     Odd("order, a function that is not virtual first", BOTH, "struct S { void f(); " + ORDER),
     Odd("order, friends do not count", BOTH, "void f(int); struct S { friend void f(int); template <class T> friend void h(T); friend struct g; " + ORDER),
-    Odd("order, a class that is only mentioned does not count", BOTH, "struct S { struct f *p; " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, a class that is only mentioned does not count", BOTH, "struct S { struct f *p; " + ORDER),
     Odd("order, a template to convert does not count", BOTH, "struct S { template <class T> operator T(); virtual void g(); virtual operator int(); virtual void h(); };"),
     Odd("order, a template whose place changes nothing", BOTH, "struct S { virtual void f(int); template <class T> void f(T); virtual void g(); template <class T> void h(T); virtual void h(); };"),
-    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, reasons={MICROSOFT: (*OTHER_ORDER[MICROSOFT], ASSIGNS), GNU: (ASSIGNS,)}),
-    Odd("order, every class of table_order.hpp in C++20", BOTH, TABLE_ORDER, 20, {MICROSOFT: (*OTHER_ORDER[MICROSOFT], ASSIGNS), GNU: (ASSIGNS, "the operator== of a virtual defaulted <=>")}),
-    Odd("a virtual <=> brings ==", BOTH, "#include <compare>\nstruct C { int a; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20, {GNU: ("the operator== of a virtual defaulted <=>",)}),
+    Odd("order, every class of table_order.hpp", BOTH, TABLE_ORDER, reasons={MICROSOFT: (ASSIGNS,), GNU: (ASSIGNS,)}),
+    Odd("order, every class of table_order.hpp in C++20", BOTH, TABLE_ORDER, 20, {MICROSOFT: (ASSIGNS,), GNU: (ASSIGNS,)}),
+    Odd("a virtual <=> brings ==", BOTH, "#include <compare>\nstruct C { int a; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("a virtual <=> beside another ==", BOTH, "#include <compare>\nstruct C { int a; bool operator==(int) const; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
 
@@ -43,6 +42,21 @@ ODD = [
 
     # libc++'s has an array without elements inside, and the core once declined it for that.
     Odd("std::string by value", EVERY, "#include <string>\nstd::string given(std::string); void taken(int, std::string);", called=("given", "taken")),
+
+    # Every way to take an object of the class, also as a field, a base and through a private one.
+    Odd("copies, not const", EVERY, "struct X { X(); X(X&); X& operator=(X&); }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, both", EVERY, "struct X { X(); X(X&); X(const X&); X& operator=(X&) = delete; X& operator=(const X&) = default; }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, volatile", EVERY, "struct X { X(); X(const volatile X&) = delete; X& operator=(const volatile X&) = delete; int i; }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, a constant that is moved", EVERY, "struct X { X(); X(const X&&); X& operator=(const X&&); int i; }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, assigned by value", EVERY, "struct X { X(); X(const X&); X& operator=(X); }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, a template that takes all", EVERY, "struct X { X(); template <class U> X(U&&); template <class U> X& operator=(U&&); }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, a deleted template", EVERY, "struct X { X(); template <class U> X(U&&) = delete; template <class U> X& operator=(U&&) = delete; int i; }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, only deleted constructors", EVERY, "struct X { X(); X(int) = delete; X(const char*) = delete; int i; }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, explicit ones", EVERY, "struct X { X(); explicit X(const X&) = default; explicit X(int); X& operator=(const X&) = default; int i; }; struct HX { X x; }; struct DX : X {};"),
+    Odd("copies, only for some templates", EVERY, "#include <type_traits>\nstruct X { X(); template <class U, class = typename std::enable_if<!std::is_const<typename std::remove_reference<U>::type>::value>::type> X& operator=(U&&); const int &r; }; struct H { X x; };"),
+    Odd("copies, behind the parameters", EVERY, "struct X { X& operator=(const X&) & = default; X& operator=(const X&) && = default; int i; }; struct H { X x; };"),
+    Odd("copies that are not public", EVERY, "class P { P(const P&) = default; P& operator=(const P&) = default; int i; friend struct F; template <class T> friend struct G; public: P(); }; struct F { P p; }; struct N { P p; }; template <class T> struct G { P p; }; void f(G<int>*); template struct G<int>; class Q { protected: Q(const Q&) = default; ~Q() = default; }; struct D : Q { int i; }; struct E { E(); Q *q; };"),
+    Odd("copies in an anonymous union", EVERY, "struct M { M(M&&); M& operator=(M&&); int i; }; struct A { union { M m; int j; }; A(); ~A(); }; struct B { union U { M m; int j; U(); ~U(); } u; };"),
 
     # Clang writes noescape into the names of types, but not for the parameters of the function that is named.
     Odd("noescape, parameters of functions", (GNU, CLANG), "void f(int *p __attribute__((noescape))); extern \"C\" void g(int *p __attribute__((noescape))); struct S { virtual void m(int *p __attribute__((noescape))); static void s(int *p __attribute__((noescape))); }; template <class T> void t(T *p __attribute__((noescape))) {} template void t<int>(int *p __attribute__((noescape))); template <void (*)(int*)> struct A { int a; }; void h(A<&g>);"),
@@ -127,6 +141,9 @@ int f(int) noexcept; extern "C" int cf(int, char); void takes(Fn); unsigned take
 namespace n { int g(); } extern thread_local int tl; extern int ntl;
 template <class A, class B> struct T2 { A a; B b; }; void t(T2<int, char>); inline int in() { return 1; }
 struct Em {}; struct N { NO_ADDRESS Em e; int i; };
+class Pr { Pr(const Pr&) = default; Pr& operator=(const Pr&) = default; int i; friend struct Fr; public: Pr(); explicit Pr(int); }; struct Fr { Pr p; }; struct Np { Pr p; };
+struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; };
+struct Or { template <class T> void f(T); virtual void g(); virtual void f(int); };
 """
 _C = """struct s { int a; char b; unsigned bits : 3; }; typedef struct s s; typedef struct { char b[3]; int i; } t;
 #pragma pack(push, 1)

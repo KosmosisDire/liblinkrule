@@ -79,6 +79,7 @@ public:
             Declaration& d = out_.declarations[i];
             if (d.kind == Declaration::Class && d.model && !d.model->record->complete) d.model = class_model(*clang::cast<clang::RecordDecl>(found_[i].second));
         }
+        add_friends_of_templates();
     }
 
 private:
@@ -100,6 +101,7 @@ private:
     std::map<const clang::Decl*, Result<const Variable*>> variables_;
     std::map<const clang::Decl*, const Scope*> namespaces_, function_scopes_;
     std::map<const clang::Type*, const Record*> dependent_; // Box<T> in the signature of a template
+    std::vector<std::pair<Record*, const clang::ClassTemplateDecl*>> friend_templates_;
     std::set<const clang::Decl*> seen_;
     std::set<const clang::Decl*> walked_; // what was looked into this time: a friend can lead back to where it is declared
     std::vector<std::pair<Declaration::Kind, const clang::NamedDecl*>> found_; // everything to say, in order
@@ -838,12 +840,89 @@ private:
         if (d.isUserProvided()) return Special::UserProvided;
         return d.isDeletedAsWritten() ? Special::Deleted : Special::Defaulted;
     }
-    // A class can have several of one kind: X(X&) and X(const X&).
     static bool add(Special& all, const clang::CXXMethodDecl& d) {
         const Special one = written(d);
         const bool fits = all == Special::Implicit || all == one;
         all = one;
         return fits;
+    }
+
+    // How a function takes an object of its class; false if it takes something else, or in a way that the model does not have.
+    bool takes(const clang::CXXRecordDecl& of, clang::QualType parameter, CopyFunction::Takes& out) const {
+        const clang::QualType bare = parameter.getNonReferenceType();
+        if (!ast_.hasSameUnqualifiedType(bare, ast_.getRecordType(&of))) return false;
+        if (!parameter->isReferenceType()) return out = CopyFunction::Value, true;
+        const bool is_const = bare.isConstQualified(), is_volatile = bare.isVolatileQualified();
+        if (parameter->isRValueReferenceType()) return out = is_const ? CopyFunction::ConstMovedRef : CopyFunction::MovedRef, !is_volatile;
+        out = is_const ? (is_volatile ? CopyFunction::ConstVolatileRef : CopyFunction::ConstRef) : is_volatile ? CopyFunction::VolatileRef : CopyFunction::Ref;
+        return true;
+    }
+    // One that is written as a copy or a move of the class.
+    Result<bool> add_copy(Record& r, const clang::CXXRecordDecl& of, const clang::CXXMethodDecl& m) {
+        const bool made = clang::isa<clang::CXXConstructorDecl>(m);
+        CopyFunction f;
+        if (!takes(of, m.getParamDecl(0)->getType(), f.takes)) return unsupported("a copy or a move that takes a volatile T&&");
+        f.written = written(m);
+        f.access = access_of(m.getAccess());
+        const bool moves = f.takes == CopyFunction::MovedRef;
+        std::vector<CopyFunction>& more = made ? r.more_copy_ctors : r.more_assigns;
+        Special& usual = made ? (moves ? r.move_ctor : r.copy_ctor) : moves ? r.move_assign : r.copy_assign;
+        Access& access = made ? (moves ? r.move_ctor_access : r.copy_ctor_access) : moves ? r.move_assign_access : r.copy_assign_access;
+        bool fits = true;
+        if (moves || f.takes == CopyFunction::ConstRef) {
+            fits = usual == Special::Implicit || (usual == f.written && access == f.access); // `&` and `&&` behind the parameters
+            if (made && !moves)
+                for (CopyFunction& earlier : more) earlier.before_usual |= earlier.takes != CopyFunction::ConstMovedRef;
+            usual = f.written;
+            access = f.access;
+        } else {
+            for (const CopyFunction& other : more)
+                if (other.takes == f.takes) fits &= other.written == f.written && other.access == f.access;
+            more.push_back(f);
+        }
+        if (!fits) return unsupported("two constructors or assignments that take the class in the same way, and are not written the same way");
+        return true;
+    }
+    // Templates that give a constructor or assignment which is chosen for an object of the class. Clang is asked what it would choose.
+    Result<bool> add_copies_of_templates(Record& r, const clang::CXXRecordDecl& def, bool constructors) {
+        auto& of = const_cast<clang::CXXRecordDecl&>(def); // Sema may add its implicit members
+        std::vector<CopyFunction>& more = constructors ? r.more_copy_ctors : r.more_assigns;
+        for (unsigned quals : {0u, static_cast<unsigned>(clang::Qualifiers::Const)})
+            for (bool moved : {false, true}) {
+                const clang::CXXMethodDecl* chosen = nullptr;
+                const Result<bool> fine = asked("how it is copied", [&] {
+                    if (constructors) chosen = moved ? sema_.LookupMovingConstructor(&of, quals) : sema_.LookupCopyingConstructor(&of, quals);
+                    else chosen = moved ? sema_.LookupMovingAssignment(&of, quals, false, 0) : sema_.LookupCopyingAssignment(&of, quals, false, 0);
+                });
+                if (!fine) return fine;
+                const clang::FunctionTemplateDecl* const made = chosen ? chosen->getPrimaryTemplate() : nullptr;
+                CopyFunction f;
+                if (!made || !takes(def, chosen->getParamDecl(0)->getType(), f.takes)) continue;
+                f.written = chosen->isDeleted() ? Special::Deleted : Special::UserProvided;
+                f.is_template = true;
+                f.access = access_of(made->getAccess());
+                bool known = false;
+                for (const CopyFunction& other : more) known |= other.is_template && other.takes == f.takes;
+                if (!known) more.push_back(f);
+            }
+        return true;
+    }
+    // Who else may use what is not public. All that a template will ever make are only known at the end.
+    void add_friends(Record& r, const clang::CXXRecordDecl& def) {
+        for (const clang::FriendDecl* one : def.friends()) {
+            if (const clang::TypeSourceInfo* t = one->getFriendType()) {
+                if (const clang::CXXRecordDecl* c = t->getType()->getAsCXXRecordDecl()) r.friends.push_back(class_of(*c).record);
+            } else if (const auto* made = clang::dyn_cast_or_null<clang::ClassTemplateDecl>(one->getFriendDecl())) {
+                friend_templates_.push_back({&r, made->getCanonicalDecl()});
+            }
+        }
+    }
+    void add_friends_of_templates() {
+        for (const auto& one : friend_templates_)
+            for (const auto& c : classes_) {
+                const auto* made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(c.first);
+                if (made && made->getSpecializedTemplate()->getCanonicalDecl() == one.second) one.first->friends.push_back(c.second.record);
+            }
     }
 
     Result<bool> fill_cxx(Record& r, const clang::CXXRecordDecl& def) {
@@ -867,38 +946,101 @@ private:
         std::set<clang::DeclarationName> virtuals;
         for (const clang::CXXMethodDecl* m : def.methods())
             if (m->isVirtual()) virtuals.insert(m->getDeclName());
-        if (microsoft() && other_order(def, virtuals))
-            return unsupported("a virtual function whose name the class first declares as something else, which decides its place in Microsoft's table");
+        const std::set<clang::DeclarationName> is_virtual_name = virtuals; // `virtuals` keeps those that are still to come
+        // What is no function and has the name of a virtual one that comes later.
+        std::vector<std::pair<clang::DeclarationName, EarlierName>> claimed;
+        const auto claim = [&](clang::DeclarationName name, EarlierName::What what) {
+            if (!virtuals.count(name)) return;
+            EarlierName out;
+            out.before = r.methods.size();
+            out.what = what;
+            claimed.push_back({name, out});
+        };
+        const Function* brought = nullptr;
+        const clang::UsingDecl* last_using = nullptr;
+        bool templates_of_ctors = false, templates_of_assigns = false, others_usable = false, deleted_templates = false;
         for (const clang::Decl* one : def.decls()) {
             if (const auto* t = clang::dyn_cast<clang::FunctionTemplateDecl>(one)) {
-                r.has_other_ctors |= clang::isa<clang::CXXConstructorDecl>(t->getTemplatedDecl());
+                const clang::FunctionDecl& f = *t->getTemplatedDecl();
+                if (const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(&f)) {
+                    r.has_other_ctors = templates_of_ctors = true;
+                    r.has_explicit_ctor |= is_explicit(*made);
+                    (f.isDeletedAsWritten() ? deleted_templates : others_usable) = true;
+                }
+                templates_of_assigns |= f.getOverloadedOperator() == clang::OO_Equal;
+                claim(t->getDeclName(), EarlierName::Declared);
                 continue;
             }
             const auto* m = clang::dyn_cast<clang::CXXMethodDecl>(one);
+            if (!m) {
+                if (const auto* used = clang::dyn_cast<clang::UsingShadowDecl>(one)) {
+                    const auto* from = clang::dyn_cast<clang::UsingDecl>(used->getIntroducer());
+                    if (from && from == last_using) continue; // each overload has one
+                    last_using = from;
+                    claim(used->getDeclName(), clang::isa<clang::TypeDecl>(used->getTargetDecl()) ? EarlierName::UsedType : EarlierName::Declared);
+                } else if (const auto* f = clang::dyn_cast<clang::FieldDecl>(one)) {
+                    if (const clang::TagDecl* first = first_mentioned(*f)) claim(first->getDeclName(), EarlierName::Mentioned);
+                } else if ((clang::isa<clang::TagDecl>(one) || clang::isa<clang::ClassTemplateDecl>(one)) &&
+                           one->getDeclContext()->getPrimaryContext() == def.getPrimaryContext()) {
+                    claim(clang::cast<clang::NamedDecl>(one)->getDeclName(), EarlierName::Declared);
+                }
+                continue;
+            }
             // Nobody writes the operator== that a virtual defaulted <=> brings, and it has a place in the table like any other.
-            const bool brought = m && m->isImplicit() && m->isVirtual() && m->getOverloadedOperator() == clang::OO_EqualEqual;
-            if (brought && !microsoft() && !by_clang()) return unsupported("the operator== of a virtual defaulted <=>, whose place in the table depends on the compiler");
-            if (!m || (m->isImplicit() && !brought) || m->isIneligibleOrNotSelected()) continue;
-            bool fits = true;
-            if (const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m)) {
-                if (made->isDefaultConstructor()) fits = add(r.default_ctor, *m);
-                else if (made->isCopyConstructor()) fits = add(r.copy_ctor, *m);
-                else if (made->isMoveConstructor()) fits = add(r.move_ctor, *m);
-                else r.has_other_ctors = true;
+            if (m->isImplicit() && m->isVirtual() && m->getOverloadedOperator() == clang::OO_EqualEqual) {
+                const Result<const Function*> f = function_of(*m);
+                if (!f) return Error{f.error().code, "the operator== of its virtual <=>: " + f.error().message};
+                brought = *f;
+                continue;
+            }
+            if (m->isImplicit() || m->isIneligibleOrNotSelected()) continue;
+            Result<bool> fits = true;
+            const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
+            if (made) {
+                r.has_explicit_ctor |= is_explicit(*made);
+                if (made->isDefaultConstructor()) {
+                    fits = add(r.default_ctor, *m);
+                    r.default_ctor_access = access_of(m->getAccess());
+                } else if (made->isCopyOrMoveConstructor()) {
+                    fits = add_copy(r, def, *m);
+                } else {
+                    r.has_other_ctors = true;
+                    others_usable |= !m->isDeletedAsWritten();
+                }
             } else if (clang::isa<clang::CXXDestructorDecl>(m)) {
                 fits = add(r.dtor, *m);
-            } else if (m->isCopyAssignmentOperator()) {
-                fits = add(r.copy_assign, *m);
-            } else if (m->isMoveAssignmentOperator()) {
-                fits = add(r.move_assign, *m);
+                r.dtor_access = access_of(m->getAccess());
+            } else if (m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) {
+                fits = add_copy(r, def, *m);
             }
-            if (!fits) return unsupported("two constructors or assignments that copy it, or move it, and are not written the same way");
-            if (clang::isa<clang::CXXConstructorDecl>(m) || (clang::isa<clang::CXXDestructorDecl>(m) && !m->isVirtual())) continue;
+            if (!fits) return fits;
+            if (!*fits) return unsupported("two default constructors or destructors that are not written the same way");
+            if (made || (clang::isa<clang::CXXDestructorDecl>(m) && !m->isVirtual())) continue;
             const Result<const Function*> f = function_of(*m);
-            if (f) r.methods.push_back(*f);
+            if (f) {
+                r.methods.push_back(*f);
+                if (m->isVirtual() && virtuals.erase(m->getDeclName()))
+                    for (auto& c : claimed)
+                        if (c.first == m->getDeclName()) c.second.function = *f;
+            }
             // One that is not virtual is only here for the order of those that are.
-            else if (virtuals.count(m->getDeclName())) return Error{f.error().code, "its virtual function '" + m->getNameAsString() + "': " + f.error().message};
+            else if (is_virtual_name.count(m->getDeclName())) return Error{f.error().code, "its virtual function '" + m->getNameAsString() + "': " + f.error().message};
         }
+        if (brought) r.methods.push_back(brought);
+        for (const auto& c : claimed) r.earlier_names.push_back(c.second);
+        if (r.has_other_ctors && !others_usable)
+            r.other_ctors = deleted_templates ? OtherCtors::DeletedTemplates : OtherCtors::Deleted;
+        for (bool constructors : {true, false}) {
+            if (!(constructors ? templates_of_ctors : templates_of_assigns)) continue;
+            const Result<bool> done = add_copies_of_templates(r, def, constructors);
+            if (!done) return done;
+        }
+        bool all_public = true;
+        for (Access a : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.copy_assign_access, r.move_assign_access, r.dtor_access})
+            all_public &= a == Access::Public;
+        for (const auto* more : {&r.more_copy_ctors, &r.more_assigns})
+            for (const CopyFunction& f : *more) all_public &= f.access == Access::Public;
+        if (!all_public) add_friends(r, def);
         if (r.trivial_abi)
             for (const clang::CXXConstructorDecl* made : def.ctors())
                 if (made->isCopyOrMoveConstructor() && made->getDefinition() && made->getDefinition()->isOutOfLine())
@@ -907,23 +1049,18 @@ private:
         return true;
     }
 
-    // Whether a name is declared in front of the first virtual function that has it, as a template, by `using`, or as a nested class or
-    // enumeration, so that the functions of the class alone would give another order. Clang also counts a class that is only mentioned.
-    static bool other_order(const clang::CXXRecordDecl& def, const std::set<clang::DeclarationName>& virtuals) {
-        std::vector<clang::DeclarationName> functions, all, mentioned;
-        const auto add = [&](std::vector<clang::DeclarationName>& to, clang::DeclarationName name) {
-            if (virtuals.count(name) && std::find(to.begin(), to.end(), name) == to.end()) to.push_back(name);
-        };
-        for (const clang::Decl* d : def.decls()) {
-            const auto* named = clang::dyn_cast<clang::NamedDecl>(d);
-            if (!named) continue;
-            const auto* used = clang::dyn_cast<clang::UsingShadowDecl>(d);
-            if (used && clang::isa<clang::TypeDecl>(used->getTargetDecl()) && virtuals.count(named->getDeclName())) return true; // cl loses the function
-            add(mentioned, named->getDeclName());
-            if (d->getDeclContext()->getPrimaryContext() == def.getPrimaryContext()) add(all, named->getDeclName());
-            if (clang::isa<clang::CXXMethodDecl>(d)) add(functions, named->getDeclName());
-        }
-        return functions != all || functions != mentioned;
+    // Written at all, also where it depends on something and is not decided.
+    static bool is_explicit(const clang::CXXConstructorDecl& d) {
+        const clang::ExplicitSpecifier s = d.getExplicitSpecifier();
+        return s.isSpecified() && s.getKind() != clang::ExplicitSpecKind::ResolvedFalse;
+    }
+
+    // The class f of a field `struct f *p;` that is the first to say that there is one.
+    static const clang::TagDecl* first_mentioned(const clang::FieldDecl& f) {
+        const auto* pointer = clang::dyn_cast<clang::PointerType>(f.getType().getTypePtr());
+        const auto* named = pointer ? clang::dyn_cast<clang::ElaboratedType>(pointer->getPointeeType().getTypePtr()) : nullptr;
+        const clang::TagDecl* const tag = named ? named->getOwnedTagDecl() : nullptr;
+        return tag && tag->isFirstDecl() && !tag->isThisDeclarationADefinition() ? tag : nullptr;
     }
 
     // Microsoft's `struct X abstract`, with no function that says so.

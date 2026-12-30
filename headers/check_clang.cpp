@@ -305,33 +305,87 @@ private:
         compare_traits(one, r, *c);
     }
 
-    // Which special members somebody wrote, and how.
+    static std::string shape(const Special& s, Access a) {
+        static const char* const names[] = {"", "defaulted", "written", "deleted"};
+        return s == Special::Implicit ? "" : std::string(names[static_cast<int>(s)]) + ", " + name_of(a);
+    }
+    // Which special members somebody wrote, how, and who may use them.
     void compare_members(One& one, const Record& r, const clang::CXXRecordDecl& c) {
         std::map<std::string, std::string> wrote;
-        bool others = false;
+        std::set<std::string> more, ours_more;
+        bool others = false, usable = false, templates = false, words = false, hidden = false;
+        clang::SourceLocation usual;
+        for (const clang::CXXConstructorDecl* made : c.ctors())
+            if (made->isCopyConstructor() && !made->isImplicit() && !made->isIneligibleOrNotSelected() && taken(*made) == "const T&") usual = made->getLocation();
         for (const clang::Decl* d : c.decls()) {
             const auto* t = clang::dyn_cast<clang::FunctionTemplateDecl>(d);
-            if (t && clang::isa<clang::CXXConstructorDecl>(t->getTemplatedDecl())) others = true;
+            const auto* made = clang::dyn_cast_or_null<clang::CXXConstructorDecl>(t ? t->getTemplatedDecl() : d);
+            if (made && !made->isImplicit() && !made->isIneligibleOrNotSelected()) {
+                const std::string word = said_explicit(*made);
+                words |= !word.empty() && word != "explicit(false)";
+            }
+            if (t && made) {
+                others = true;
+                (made->isDeletedAsWritten() ? templates : usable) = true;
+            }
             const auto* m = clang::dyn_cast<clang::CXXMethodDecl>(d);
             if (!m || m->isImplicit() || m->isIneligibleOrNotSelected()) continue;
-            const char* const how = m->isDeletedAsWritten() ? "deleted" : m->isExplicitlyDefaulted() && !m->isUserProvided() ? "defaulted" : "written";
-            const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
-            const char* const what = clang::isa<clang::CXXDestructorDecl>(m) ? "destructor"
-                                     : m->isCopyAssignmentOperator()         ? "copy assignment"
-                                     : m->isMoveAssignmentOperator()         ? "move assignment"
-                                     : !made                                 ? ""
-                                     : made->isDefaultConstructor()          ? "default constructor"
-                                     : made->isCopyConstructor()             ? "copy constructor"
-                                     : made->isMoveConstructor()             ? "move constructor"
-                                                                             : "other";
-            others |= !std::strcmp(what, "other");
-            wrote[what] = how;
+            const std::string how = std::string(m->isDeletedAsWritten() ? "deleted" : m->isExplicitlyDefaulted() && !m->isUserProvided() ? "defaulted" : "written") + ", " + name_of(m->getAccess());
+            const bool copies = made ? made->isCopyOrMoveConstructor() : m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator();
+            std::string what = clang::isa<clang::CXXDestructorDecl>(m) ? "destructor" : made && made->isDefaultConstructor() ? "default constructor" : "";
+            if (copies) {
+                const std::string how_taken = taken(*m), name = made ? "constructor" : "assignment";
+                if (how_taken == "const T&") what = "copy " + name;
+                else if (how_taken == "T&&") what = "move " + name;
+                else {
+                    const bool before = made && usual.isValid() && made->isCopyConstructor() && ast_.getSourceManager().isBeforeInTranslationUnit(m->getLocation(), usual);
+                    more.insert(name + " " + how_taken + ", " + how + (before ? ", before the usual one" : ""));
+                }
+            }
+            hidden |= (copies || !what.empty()) && m->getAccess() != clang::AS_public;
+            if (made && !copies && what.empty()) {
+                others = true;
+                usable |= !m->isDeletedAsWritten();
+            }
+            if (!what.empty()) wrote[what] = how;
         }
-        const std::pair<const char*, Special> ours[] = {{"destructor", r.dtor}, {"copy assignment", r.copy_assign}, {"move assignment", r.move_assign},
-            {"default constructor", r.default_ctor}, {"copy constructor", r.copy_ctor}, {"move constructor", r.move_ctor}};
-        static const char* const names[] = {"", "defaulted", "written", "deleted"};
-        for (const auto& s : ours) one.same(s.first, std::string(names[static_cast<int>(s.second)]), wrote[s.first]);
-        one.same("other constructors", r.has_other_ctors, others);
+        const std::pair<const char*, std::string> ours[] = {{"destructor", shape(r.dtor, r.dtor_access)}, {"copy assignment", shape(r.copy_assign, r.copy_assign_access)},
+            {"move assignment", shape(r.move_assign, r.move_assign_access)}, {"default constructor", shape(r.default_ctor, r.default_ctor_access)},
+            {"copy constructor", shape(r.copy_ctor, r.copy_ctor_access)}, {"move constructor", shape(r.move_ctor, r.move_ctor_access)}};
+        for (const auto& s : ours) one.same(s.first, s.second, wrote[s.first]);
+        static const char* const takes[] = {"const T&", "T&", "volatile T&", "const volatile T&", "T", "T&&", "const T&&"};
+        for (bool made : {true, false})
+            for (const CopyFunction& f : made ? r.more_copy_ctors : r.more_assigns)
+                if (!f.is_template) ours_more.insert((made ? "constructor " : "assignment ") + std::string(takes[f.takes]) + ", " + shape(f.written, f.access) + (f.before_usual ? ", before the usual one" : ""));
+        const auto listed = [](const std::set<std::string>& all) { return all.empty() ? std::string("none") : llvm::join(all, "; "); };
+        one.same("other copies and moves", listed(ours_more), listed(more));
+        const auto kind = [](bool any, bool written, bool of_templates) { return std::string(!any ? "none" : written ? "written" : of_templates ? "deleted templates" : "deleted"); };
+        one.same("other constructors", kind(r.has_other_ctors, r.other_ctors == OtherCtors::Written, r.other_ctors == OtherCtors::DeletedTemplates), kind(others, usable, templates));
+        one.same("an explicit constructor", r.has_explicit_ctor, words);
+        if (!hidden) return;
+        std::set<std::string> friends, theirs;
+        for (const Record* f : r.friends) friends.insert(f->name);
+        for (const clang::FriendDecl* f : c.friends()) {
+            const clang::CXXRecordDecl* of = f->getFriendType() ? f->getFriendType()->getType()->getAsCXXRecordDecl() : nullptr;
+            const auto* made = clang::dyn_cast_or_null<clang::ClassTemplateDecl>(f->getFriendDecl());
+            if (of) theirs.insert(of->getNameAsString());
+            // Of a template all that were ever made, and there may be none.
+            if (made && made->spec_begin() == made->spec_end()) friends.erase(made->getNameAsString());
+            else if (made && friends.count(made->getNameAsString())) theirs.insert(made->getNameAsString());
+        }
+        one.same("friends", listed(friends), listed(theirs));
+    }
+    // What a copy or a move takes, as it is written, with T for the class.
+    static std::string taken(const clang::CXXMethodDecl& m) {
+        const clang::QualType t = m.getParamDecl(0)->getType();
+        const clang::QualType bare = t.getNonReferenceType().getCanonicalType();
+        return std::string(bare.isConstQualified() && t->isReferenceType() ? "const " : "") + (bare.isVolatileQualified() && t->isReferenceType() ? "volatile " : "") + "T" +
+               (t->isLValueReferenceType() ? "&" : t->isRValueReferenceType() ? "&&" : "");
+    }
+    static std::string said_explicit(const clang::CXXConstructorDecl& d) {
+        const auto s = d.getExplicitSpecifier();
+        if (!s.isSpecified()) return "";
+        return !s.getExpr() ? "explicit" : s.getKind() == clang::ExplicitSpecKind::ResolvedFalse ? "explicit(false)" : "explicit(...)";
     }
 
     // How large Clang makes `void (C::*)()`: Microsoft's compiler has four forms.
@@ -370,7 +424,6 @@ private:
         one.same("empty", t->empty, !c.isUnion() && c.isEmpty()); // as std::is_empty
         one.same("standard layout", t->standard_layout, c.isStandardLayout());
         const bool copyable = type.isTriviallyCopyableType(ast_);
-        if (one.wrong.empty() && t->trivially_copyable && !copyable) one.known = odd_copy_inside(c) || copied_like_its_anonymous_union(c);
         one.same("trivially copyable", t->trivially_copyable, copyable);
         one.same("trivial destructor", t->dtor.trivial, c.hasTrivialDestructor());
         // Clang does not work it out for an anonymous union, which nothing can pass.
@@ -608,37 +661,6 @@ std::string general(const std::string& reason) {
     if (mistake != std::string::npos) return s.substr(0, s.find(':', mistake)); // the rest is Clang's own message
     return inner == std::string::npos ? s : "by value: " + s.substr(inner + 10);
 }
-
-bool odd_copy_inside(const clang::CXXRecordDecl& c) {
-    const auto odd = [](clang::QualType t) {
-        const clang::CXXRecordDecl* part = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
-        if (!part || !(part = part->getDefinition())) return false;
-        for (const clang::CXXMethodDecl* m : part->methods()) {
-            const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
-            if (m->isDeletedAsWritten() && (m->isCopyAssignmentOperator() || (made && made->isCopyConstructor())) &&
-                m->getParamDecl(0)->getType().getNonReferenceType().getCVRQualifiers() != clang::Qualifiers::Const)
-                return true;
-        }
-        return odd_copy_inside(*part);
-    };
-    for (const clang::CXXBaseSpecifier& b : c.bases())
-        if (odd(b.getType())) return true;
-    for (const clang::FieldDecl* f : c.fields())
-        if (odd(f->getType())) return true;
-    return false;
-}
-bool odd_copy_for_cl(clang::Sema& sema, clang::CXXRecordDecl& c) {
-    if (!odd_copy_inside(c)) return false;
-    const clang::CXXMethodDecl* const used = sema.LookupCopyingAssignment(&c, clang::Qualifiers::Const, false, 0);
-    return used && !used->isDeleted() && !used->getPrimaryTemplate() && !used->isTrivial();
-}
-
-bool copied_like_its_anonymous_union(const clang::CXXRecordDecl& c) {
-    for (const clang::FieldDecl* f : c.fields())
-        if (f->isAnonymousStructOrUnion() && !f->getType()->getAsCXXRecordDecl()->getDefinition()->isTriviallyCopyable()) return true;
-    return false;
-}
-
 
 llvm::json::Object compare_with_clang(const Abi& abi, const Parsed& parsed) {
     Comparison c(abi, parsed);

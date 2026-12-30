@@ -76,6 +76,20 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed) {
              r.dtor = r.copy_ctor = Special::Implicit;
              return any;
          }},
+        {"lost_other_copies", [](Record& r) {
+             const bool any = !r.more_copy_ctors.empty() || !r.more_assigns.empty();
+             r.more_copy_ctors.clear();
+             r.more_assigns.clear();
+             return any;
+         }},
+        {"lost_access_of_copies", [](Record& r) {
+             const bool any = r.copy_ctor_access != Access::Public || r.copy_assign_access != Access::Public;
+             r.copy_ctor_access = r.copy_assign_access = Access::Public;
+             return any;
+         }},
+        {"lost_friends", [](Record& r) { return !r.friends.empty() && (r.friends.clear(), true); }},
+        {"lost_earlier_names", [](Record& r) { return !r.earlier_names.empty() && (r.earlier_names.clear(), true); }},
+        {"lost_explicit", [](Record& r) { return r.has_explicit_ctor && (r.has_explicit_ctor = false, true); }},
         {"lost_template_argument", [](Record& r) { return r.template_args.size() > 1 && (r.template_args.pop_back(), true); }},
         {"other_order_of_virtual_functions", [](Record& r) {
              std::vector<size_t> at;
