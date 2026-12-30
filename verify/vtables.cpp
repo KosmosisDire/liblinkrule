@@ -381,7 +381,8 @@ static bool lr_is_lost(const LrCall& call, void* result, void* got) {
     return false;
 #endif
 }
-LR_NOINLINE static void lr_put_tables(const LrObject& o) {
+)"  // cl takes no longer literal
+R"(LR_NOINLINE static void lr_put_tables(const LrObject& o) {
     int slot = 0, next = 0, values = 0;
     for (int t = o.table; t < o.table + o.tables; ++t) {
         const LrTable& table = lr_tables[t];

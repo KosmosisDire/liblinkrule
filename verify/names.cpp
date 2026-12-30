@@ -1599,7 +1599,7 @@ private:
         info.type = info_name.type = c_.record(registered);
         if (expect({symbol_name(abi_, *id), symbol_name(abi_, info), symbol_name(abi_, info_name)})) {
             const Result<std::string> guarded = symbol_name(abi_, of_id); // a guard has the name of the variable in spite of a label
-            program_.symbols.push_back(guarded ? *guarded : "<" + guarded.error().message + ">");
+            if (expect({guarded})) --program_.cases; // a part of the case of its function
             body += "if (::" + registers + "<Registered>::id) lr_touch(&::" + registers + "<Registered>::id); ";
         }
         return body + "return ::Marked(); }";

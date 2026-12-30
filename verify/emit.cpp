@@ -352,6 +352,7 @@ std::string prelude() {
 #include <stddef.h>
 #ifndef LR_STATIC
 #include <stdio.h>
+#include <string.h>
 #endif
 )" + declaration_prelude() +
            R"(template <class T> struct Member { char before; T value; };
@@ -395,9 +396,14 @@ static void lr_equal(const char* what, unsigned long long library, unsigned long
 // Comparisons that were planned and cannot be made: "uncompared", or "miscompiled" where the compiler's own code is wrong.
 static struct LrLeft { const char *field, *reason; unsigned long long count; } lr_left[8];
 static void lr_leave(const char* field, const char* reason, unsigned long long count) {
-    int i = 0;
-    while (lr_left[i].count && lr_left[i].reason != reason) ++i;
-    lr_left[i].field = field, lr_left[i].reason = reason, lr_left[i].count += count;
+    if (!count) return;
+    for (LrLeft& left : lr_left) {
+        if (left.count && (strcmp(left.reason, reason) || strcmp(left.field, field))) continue;
+        left.field = field, left.reason = reason, left.count += count;
+        return;
+    }
+    ++lr_failures;
+    printf("LOST: no room to count another reason, %s\n", reason);
 }
 // The last line of every program.
 static int lr_finish() {
