@@ -1155,12 +1155,16 @@ def generator(gen, check, tool, std, seed, count, broken):
             "--seed", str(seed), "--count", str(count), *([] if broken in (None, "every_answer") else ["--mistake" if broken in MISTAKES + LOSSES else "--sabotage", broken])]
 
 
+def stem_of(check, tool, std, optimize, seed, broken):
+    return f"{check}-{tool.name}-{std}{'-opt' if optimize else ''}-{seed}{'-' + broken if broken else ''}"
+
+
 def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
     """With `broken`, one fact is wrong on purpose and the row passes only if a program ran and found it, or if the library
     then declines too much. A fact that changes no answer for this target is `unused`, as is one in SILENT: check_all() says
     so when that is true of every toolchain here."""
     if any(reason for reason, _, _ in DECLINED.get(check, [])):  # random cases would hide what is declined in the others
-        src = OUT / f"{check}-{tool.name}-{std}{'-opt' if optimize else ''}-{seed}{'-' + broken if broken else ''}-fixed.cpp"
+        src = OUT / f"{stem_of(check, tool, std, optimize, seed, broken)}-fixed.cpp"
         code, text = output_of([*generator(gen, check, tool, std, 1, 0, broken), "--out", str(src)])
         answer = json.loads(text) if code == 0 else {"declined": {}, "cases": 0}
         delete(OUT.glob(src.name + "*"))
@@ -1182,6 +1186,10 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
         too_much = left_out_too_much(check, tool, total) if (unnoticed if broken else total["result"] == "passed") else ""
         if too_much:
             total.update(result="passed" if broken else "failed", detail=too_much)
+        if broken and total["result"] != "failed":  # the parts that did not notice by themselves
+            stem = stem_of(check, tool, std, optimize, seed, broken)
+            for part in range(parts):
+                delete(OUT.glob(f"{stem}-{part}.*" if parts > 1 else f"{stem}.*"))
         return total
     if not any(reason for reason, _, _ in DECLINED.get(check, [])) and (unnoticed or total["result"] == "passed"):
         too_much = declined_too_much(check, tool, {"": total.get("unsupported", 0)}, total.get("cases", 0))
@@ -1201,8 +1209,7 @@ def start_row(check, tool, std, optimize, broken):
 
 def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
     """Keeps its files in out/ only if it failed: those of a whole run are many GB."""
-    stem = OUT / (f"{check}-{tool.name}-{std}{'-opt' if optimize else ''}-{seed}{'-' + broken if broken else ''}"
-                  f"{f'-{part}' if parts > 1 else ''}")
+    stem = OUT / (stem_of(check, tool, std, optimize, seed, broken) + (f"-{part}" if parts > 1 else ""))
     row = judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts, stem)
     if row["result"] != "failed":
         delete(OUT.glob(stem.name + ".*"))
