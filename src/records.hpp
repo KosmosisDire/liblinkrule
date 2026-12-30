@@ -93,6 +93,7 @@ struct CopyFunctions {
         bool is_template;
         RecordTraits::Member member;
         Access access;
+        bool is_explicit; // it passes nothing by value
     };
     std::vector<Candidate> candidates;
     // Of assignments that take a value, for each CopySource: whether a constructor of the class takes that at all, as far as the
@@ -112,11 +113,12 @@ struct CopyFunctions {
     Access part_access = Access::Public; // of the first of the two
 
     // The one that C++ chooses, null if there is none or no best one. Nothing else may decide which function copies a class.
-    const Candidate* chosen(CopySource from) const;
-    Access access(CopySource from) const; // of that one
+    // With `passes` among those that can make an argument ([over.match.copy]).
+    const Candidate* chosen(CopySource from, bool passes = false) const;
+    Access access(CopySource from, bool passes = false) const; // of that one
     // What it is. Absent if none takes that, and Deleted if there is no best one.
-    RecordTraits::Member used(CopySource from) const;
-    bool accepts(const Candidate& c, CopySource from) const;
+    RecordTraits::Member used(CopySource from, bool passes = false) const;
+    bool accepts(const Candidate& c, CopySource from, bool passes = false) const;
     bool takes_const() const; // whether one that is no move and no template takes an object that is const
     // Whether one that needs code can be chosen for something.
     bool may_run_code() const;

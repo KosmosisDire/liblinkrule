@@ -105,7 +105,7 @@ void generate(Generator& generator, const Request& request) {
 }
 
 // What Record::earlier_names cannot mean has to be refused, not left out: a name behind the end, and one of no function.
-std::string refusals(const Abi& abi) {
+std::string refusals(const Abi& abi, const Abi& real) {
     if (abi.facts.cxx_abi != CxxAbi::Microsoft) return "";
     Context context;
     FunctionType type;
@@ -125,6 +125,11 @@ std::string refusals(const Abi& abi) {
         if (shape < 2 ? bool(tables) : !tables && tables.error().code == Errc::InvalidInput) continue;
         wrong += "earlier name " + std::to_string(shape) + (tables ? " is accepted" : ": " + tables.error().message) + "\n";
     }
+    EarlierName used;
+    used.function = &f, used.what = EarlierName::Used;
+    r.earlier_names.assign(1, used);
+    const Result<VirtualTables> tables = virtual_tables(abi, r); // cl has no slot for f then
+    if (bool(tables) == (real.target.compiler == Compiler::Msvc)) wrong += std::string("a used name is ") + (tables ? "answered\n" : "declined\n");
     return wrong;
 }
 
@@ -214,9 +219,10 @@ Program check_tables(const Request& request) {
     Context context;
     Generator generator(context, request.real, request.seed);
     generate(generator, request);
+    generator.every_early_conversion();
     generator.every_implicit_equality(); // not where programs run: nothing of its body could say who it is
     Program program;
-    program.wrong = generator.wrong() + refusals(request.real);
+    program.wrong = generator.wrong() + refusals(request.abi, request.real);
     program.source = prelude();
     if (request.real.target.cxx_std >= 20) program.source += R"(
 #if defined(_MSC_VER) && !defined(__clang__)

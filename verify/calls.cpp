@@ -1036,7 +1036,8 @@ Program check(const Request& request, bool llvm) {
         crowd_results = {none, two, large, large, large};
     }
 
-    for (unsigned n = 0; n < request.count; ++n) {
+    // For a target whose convention the library does not know nothing is worth combining.
+    for (unsigned n = 0; n < (known.empty() ? 0 : request.count); ++n) {
         const auto any = [&] { return random.chance(25) ? random.pick(classes) : random.pick(known); };
         Signature s;
         const QualType result = any();
