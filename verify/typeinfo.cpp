@@ -28,20 +28,27 @@ public:
     std::deque<One> all;
     std::string wrong; // set when the library says no to something that there is
 
-    explicit Gathered(const Abi& abi) : abi_(abi) {}
+    Gathered(const Abi& abi, const std::string& mistake) : abi_(abi), nothing_public_(mistake == "bases_not_public") {}
 
-    // False if the library declines it, or something that it refers to.
-    bool add(QualType type) {
-        const Result<TypeInfo> info = type_info_of(abi_, type);
-        if (!info) {
-            if (info.error().code != Errc::Unsupported) wrong = "the type info of " + spell(type) + ": " + info.error().message;
-            return false;
-        }
+    // Fails if the library declines it, or something that it refers to.
+    Result<bool> add(QualType type) {
+        Result<TypeInfo> info = type_info_of(abi_, type);
+        if (!info) return info.error();
+        if (nothing_public_)
+            for (TypeInfoObject& o : info->objects)
+                for (TypeInfoField& f : o.fields) {
+                    if (f.kind == TypeInfoField::BaseOffset) f.value &= ~2;
+                    if (f.kind == TypeInfoField::Attributes) f.value |= 13; // not to be seen, not public, nor in the whole object
+                }
         const std::string first = text_of(symbol_name(abi_, info->objects[0].symbol));
-        const auto known = types_.insert(std::make_pair(first, true));
+        const auto known = types_.insert(std::make_pair(first, Result<bool>(true)));
         if (!known.second) return known.first->second;
         owned_.push_back(info->owned);
-        bool good = true;
+        Result<bool> good = true;
+        const auto needs = [&](QualType t) {
+            const Result<bool> part = add(t);
+            if (!part && good) good = part;
+        };
         for (const TypeInfoObject& o : info->objects) {
             const std::string symbol = text_of(symbol_name(abi_, o.symbol));
             const auto at = index_.insert(std::make_pair(symbol, all.size()));
@@ -54,10 +61,10 @@ public:
         if (info->objects[0].linking == Linking::Runtime) return true;
         for (const TypeInfoObject& o : info->objects)
             for (const TypeInfoField& f : o.fields) {
-                if (f.symbol.kind == SpecialKind::TypeInfo && f.symbol.type.type) good &= add(f.symbol.type);
-                if (f.symbol.kind == SpecialKind::ClassHierarchy && f.symbol.record) good &= add(context_.record(f.symbol.record));
+                if (f.symbol.kind == SpecialKind::TypeInfo && f.symbol.type.type) needs(f.symbol.type);
+                if (f.symbol.kind == SpecialKind::ClassHierarchy && f.symbol.record) needs(context_.record(f.symbol.record));
             }
-        return types_[first] = good;
+        return types_.at(first) = good;
     }
     // Its place in `all`, or -1.
     int find(const std::string& symbol) const {
@@ -73,8 +80,9 @@ public:
 
 private:
     const Abi& abi_;
+    const bool nothing_public_; // a mistake: every base is private
     Context context_;
-    std::map<std::string, bool> types_;
+    std::map<std::string, Result<bool>> types_;
     std::map<std::string, size_t> index_;
     std::vector<std::shared_ptr<const void>> owned_;
 
@@ -96,17 +104,26 @@ public:
     std::vector<QualType> all, made; // there is an object of those `made`, so they have everything
     std::string source;
     std::string wrong;
+    std::vector<std::string> skipped; // for which reasons
+    bool drops_group = false;         // a mistake: no arrays
 
     void make() {
         const QualType i = scalar(TypeKind::Int), nothing = scalar(TypeKind::Void);
         for (int kind = 0; kind <= static_cast<int>(TypeKind::LastScalar); ++kind) {
             const TypeKind k = static_cast<TypeKind>(kind);
-            if (!has_scalar(abi_.target, k) || (k == TypeKind::Float16 && abi_.facts.cxx_abi == CxxAbi::Microsoft)) continue; // its name is declined
+            if (!has_scalar(abi_.target, k)) continue;
+            if (k == TypeKind::Float16 && abi_.facts.cxx_abi == CxxAbi::Microsoft) {
+                skipped.push_back("the name of _Float16 is declined in the Microsoft ABI");
+                continue;
+            }
             around(scalar(k), nullptr, k == TypeKind::Void);
         }
         const Scope* hidden = add_scope(nullptr, "");
         for (const Scope* scope : {static_cast<const Scope*>(nullptr), hidden}) {
-            if (scope && abi_.facts.cxx_abi == CxxAbi::Microsoft) continue; // the names there are of this file only
+            if (scope && abi_.facts.cxx_abi == CxxAbi::Microsoft) {
+                skipped.push_back("names in an anonymous namespace have a hash of the file in the Microsoft ABI");
+                continue;
+            }
             const std::string n = scope ? "Hidden" : "Seen";
             Record *whole = new_record(scope, Tag::Struct, n + "Whole", {}), *part = new_record(scope, Tag::Struct, n + "Part", {}),
                    *either = new_record(scope, Tag::Union, n + "Either", {});
@@ -173,8 +190,8 @@ private:
         for (unsigned quals : {0u, unsigned(QualConst), unsigned(QualVolatile), unsigned(QualConst | QualVolatile)}) all.push_back(c_.pointer(QualType(t.type, quals)));
         const QualType pointer = c_.pointer(t);
         for (unsigned quals : {0u, unsigned(QualConst), unsigned(QualRestrict)}) all.push_back(c_.pointer(QualType(pointer.type, quals)));
-        all.push_back(c_.array(QualType(pointer.type, QualConst), 2));
-        if (!nothing && !incomplete) {
+        if (!drops_group) all.push_back(c_.array(QualType(pointer.type, QualConst), 2));
+        if (!nothing && !incomplete && !drops_group) {
             all.push_back(c_.array(t, 3));
             all.push_back(c_.pointer(c_.array(c_.array(QualType(t.type, QualConst), 3), 2)));
         }
@@ -266,14 +283,16 @@ private:
 
 class Objects {
 public:
-    Objects(const Abi& abi, Program& program) : abi_(abi), program_(program), gathered_(abi) {}
+    Objects(const Abi& abi, Program& program, const std::string& mistake) : abi_(abi), program_(program), gathered_(abi, mistake) {}
 
     // An object of a class that is `made` needs its virtual tables, and they need all of this.
     void add(QualType type, bool made) {
-        if (!gathered_.add(type)) {
-            ++program_.unsupported;
+        Asking asking(program_, "the type info of " + spell(type));
+        const Result<bool> good = gathered_.add(type);
+        if (!good) {
+            asking.declined(good.error());
             declined(type);
-        }
+        } else if (gathered_.find(type) >= 0) asking.shared();
         const Type& t = *type.type;
         if (made && t.kind == TypeKind::Record) use(*t.record);
     }
@@ -292,11 +311,14 @@ private:
     // What the compiler has all the same.
     void declined(QualType type) {
         for (SpecialKind kind : {SpecialKind::TypeInfo, SpecialKind::TypeInfoName}) {
+            if (kind == SpecialKind::TypeInfoName && abi_.facts.cxx_abi == CxxAbi::Microsoft) continue; // has none
             SpecialSymbol s;
             s.kind = kind;
             s.type = type;
             const Result<std::string> name = symbol_name(abi_, s);
-            if (name) program_.allowed.push_back(*name);
+            Asking asking(program_, "the name of the type info of " + spell(type));
+            if (name) program_.allowed["type info that the library declines"].push_back(*name), asking.shared();
+            else asking.declined(name.error());
         }
         if (type.type->element.type) declined(type.type->element);
         if (type.type->member_of) declined(context_.record(type.type->member_of));
@@ -325,6 +347,7 @@ private:
     void row(const std::string& symbol, const std::string& at, const std::string& value) {
         program_.tables.push_back(symbol + " " + at + " " + value);
         ++program_.cases;
+        ++program_.planned;
     }
     void object(const Gathered::One& one) {
         const TypeInfoObject& o = one.object;
@@ -334,7 +357,7 @@ private:
         if (with_table && std::none_of(one.of.begin(), one.of.end(), [&](const Record* r) { return have.count(r) != 0; })) program_.unused_tables.push_back(one.symbol);
         // Clang gives the descriptor of a base the linking of the class for which it needs it first in a file.
         const bool by_order = one.also_internal && o.symbol.kind == SpecialKind::BaseDescriptor && abi_.target.compiler == Compiler::Clang;
-        row(one.symbol, "linking", by_order ? "?" : o.linking == Linking::Shared ? "shared" : "internal");
+        row(one.symbol, "linking", by_order ? "unknown:Clang_links_the_descriptor_of_a_base_as_the_class_that_needs_it_first" : o.linking == Linking::Shared ? "shared" : "internal");
         unsigned end = 0;
         for (const TypeInfoField& f : o.fields) {
             std::string value = std::to_string(f.value);
@@ -360,24 +383,25 @@ Program check_typeinfo(const Request& request) {
     generator.random_records(request.count, features);
     generator.every_moved_base();
     Program program;
-    program.wrong = generator.wrong();
-    program.unsupported = generator.unsupported();
+    generator.tell(request, program);
     program.source = prelude() + declare_type_info(request.abi) + "void lr_touch(const volatile void*) noexcept;\n";
     for (const Enum* e : generator.enums()) program.source += define(*e);
-    Objects objects(request.abi, program);
+    Objects objects(request.abi, program, request.mistake);
     std::string uses;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
         const bool built = can_be_built(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
-        const bool made = built && (!abstract || can_be_base(request.real, *r));
-        program.unasked += built && !made;
+        const bool copied = !built && can_be_copied(request.real, *r), made = copied || (built && (!abstract || can_be_base(request.real, *r)));
+        if (built && !made) Asking(program, r->name).skipped(kNoBase);
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
-        if (made) program.source += making(*r, abstract);
+        if (made) program.source += making(*r, abstract, copied);
     }
     Types types(request.abi);
+    types.drops_group = request.drops_group();
     types.make();
     if (!types.wrong.empty()) program.wrong = types.wrong;
+    for (const std::string& why : types.skipped) Asking(program, "types").skipped(why);
     for (QualType t : types.all) objects.add(t, false);
     for (QualType t : types.made) objects.add(t, true);
     program.source += types.source + "void lr_classes() {\n" + uses + "}\n";
@@ -479,7 +503,6 @@ LR_NOINLINE static void lr_make(const LrClass& c, unsigned char* at, bool ours) 
     if (ours) lr_put(c, at);
 }
 static const std::type_info& lr_info(int at) { return *reinterpret_cast<const std::type_info*>(lr_ours + at); }
-static int lr_miscompiled;
 #ifndef _MSC_VER
 // libstdc++ crashes in some casts between classes with several ways to a virtual base, in any C++ program: what crashes with
 // the compiler's own type info is not asked with ours.
@@ -503,10 +526,10 @@ static void lr_crashed(int number) {
     _Exit(1);
 }
 static void lr_wrong(const char* what, const char* name, long long found, long long wanted) {
-    if (++lr_failures < 40) printf("MISMATCH %s, %s %s%s: %lld, the compiler's own gives %lld\n", lr_now->name, what, name, lr_part_now, found, wanted);
+    if (lr_failures < 40) printf("MISMATCH %s, %s %s%s: %lld, the compiler's own gives %lld\n", lr_now->name, what, name, lr_part_now, found, wanted);
 }
 static void lr_same(const char* what, const char* name, long long found, long long wanted) {
-    if (found != wanted) lr_wrong(what, name, found, wanted);
+    if (!lr_look(found + LR_SHIFT == wanted)) lr_wrong(what, name, found, wanted);
 }
 static long long lr_place(const void* found, const void* object) { // or that there is nothing
     return found ? static_cast<const char*>(found) - static_cast<const char*>(object) : -1;
@@ -562,7 +585,7 @@ static LONG CALLBACK lr_swap(EXCEPTION_POINTERS* e) {
         bool found = !strcmp(name, ".PEAX"); // void* is no type of ours
         for (const LrText* t = lr_texts; t->text && !found; ++t)
             if ((found = !strcmp(t->text, name))) next->type = static_cast<int>(lr_ours + t->at - 16 - image), ++lr_swapped;
-        if (!found) ++lr_failures, printf("MISMATCH %s: no type info for %s\n", lr_now->name, name);
+        if (!found) lr_look(false), printf("MISMATCH %s: no type info for %s\n", lr_now->name, name);
         types[i] = static_cast<int>(reinterpret_cast<unsigned char*>(next) - image);
     }
     r.ExceptionInformation[2] = reinterpret_cast<ULONG_PTR>(made);
@@ -630,7 +653,7 @@ static void lr_check(const LrClass& c) {
 #ifndef _MSC_VER
         if (sigsetjmp(lr_back, 1)) {
             lr_is_native = false;
-            ++lr_miscompiled;
+            lr_leave("miscompiled", "libstdc++ crashes in this cast in any program", 1 + (!LR_BY_ADDRESS || cast.to < 0) + (cast.to >= 0));
             continue;
         }
         lr_is_native = true;
@@ -680,14 +703,21 @@ static void lr_check(const LrClass& c) {
 // Everything from the library lies in one row of bytes: type info, virtual tables and tables of virtual bases.
 class Casts {
 public:
-    Casts(const Abi& abi, const Abi& real, Program& program) : abi_(abi), real_(real), program_(program), gathered_(abi) {}
+    bool drops_group = false; // a mistake: no class that has nothing to do with the object
 
-    void add(const Record& r) {
+    Casts(const Abi& abi, const Abi& real, Program& program, const std::string& mistake)
+        : abi_(abi), real_(real), program_(program), gathered_(abi, mistake) {}
+
+    // `other`: the class made before this one, or null. The caller knows it, as in a part of the check it is not the last one added here.
+    void add(const Record& r, const Record* other) {
         const Result<VirtualTables> tables = virtual_tables(abi_, r);
         const Result<RecordLayout> layout = record_layout(real_, r);
-        if (!tables || !layout || layout->size > kSize || !gathered_.add(context_.record(&r)) || !gathered_.add(context_.pointer(context_.record(&r)))) {
-            ++program_.unsupported;
-            return;
+        Asking asking(program_, "casts of " + r.name);
+        if (!tables || !layout) return asking.declined(tables ? layout.error() : tables.error());
+        if (layout->size > kSize) return program_.is_wrong(r.name + ", or the program is too small for it: raise kSize");
+        for (QualType type : {context_.record(&r), context_.pointer(context_.record(&r))}) {
+            const Result<bool> good = gathered_.add(type);
+            if (!good) return asking.declined(good.error());
         }
         std::string puts;
         int put_count = 0;
@@ -719,24 +749,34 @@ public:
             if (classes.insert(n.record).second) in_order.push_back(n.record);
         for (const Record* one : in_order) gathered_.add(context_.pointer(context_.record(one)));
         std::vector<const Record*> targets = in_order;
-        if (last_ && !classes.count(last_)) targets.push_back(last_); // a class that has nothing to do with it, or is derived from the same
+        // A class that has nothing to do with it, or is derived from the same.
+        if (other && !classes.count(other) && !drops_group && gathered_.add(context_.pointer(context_.record(other)))) targets.push_back(other);
         std::string casts;
         int cast_count = 0;
+        // What the program compares: everything a second time in the Microsoft ABI, and less where type info is told apart by its address.
+        const Target& target = real_.target;
+        const bool itanium = real_.facts.cxx_abi == CxxAbi::Itanium, by_name = !(target.os == OS::MacOS && target.arch == Arch::X86_64);
+        unsigned comparisons = 1 + by_name + (is_apple(target) && target.arch == Arch::AArch64 ? 2 : 0);
         for (size_t node = 0; node < all.nodes.size(); ++node) {
             const Record& from = all.record(node);
-            if (!has_virtual_functions(from)) continue;
+            if (!has_virtual_functions(from)) {
+                asking.skipped("dynamic_cast needs a class with virtual functions");
+                continue;
+            }
             const Subobjects inside(from);
             const auto cast = [&](const Record* to) {
                 const std::string type = to ? to->name : "const volatile void";
                 casts += "    {\"" + from.name + "* at " + std::to_string(all.offsets[node]) + " to " + (to ? type : "void") + "*\", lr_cast<" + from.name + ", " + type + ">, lr_type<" + from.name + ">, " +
                          std::to_string(all.offsets[node]) + ", " + place(context_.record(&from)) + ", " + (to ? place(context_.record(to)) : "-1") + ", lr_static<" + from.name + ">, " + (to ? "lr_static<" + type + ">" : "nullptr") + "},\n";
                 ++cast_count;
+                comparisons += 1 + (by_name || !to) + (itanium && to);
             };
             cast(nullptr);
             for (const Record* to : targets) {
                 bool upwards = false;
                 for (const Subobjects::Node& n : inside.nodes) upwards |= n.record == to;
                 if (!upwards) cast(to);
+                else asking.skipped("a cast to a base does not look at the object");
             }
         }
         std::string handlers;
@@ -748,6 +788,8 @@ public:
             handlers += "    {\"" + to->name + "\", " + (thrown ? "lr_catch_reference<" + to->name + ">" : "nullptr") + ", " + (by_value ? "lr_catch_value<" + to->name + ">" : "nullptr") + ", lr_catch_pointer<" + to->name +
                         ">, lr_static<" + to->name + ">, " + place(context_.record(to)) + ", " + place(context_.pointer(context_.record(to))) + "},\n";
             ++handler_count;
+            if (!by_value) asking.skipped("a class that C++ cannot copy cannot be thrown or caught by value");
+            comparisons += (thrown + by_value + 1) * 2 * by_name + (itanium ? (thrown + 1) * (1 + 2 * by_name) : 0);
         }
         const std::string& n = r.name;
         code_ += "static void lr_make_" + n + "(void* p) { new (LrPlace{p}) " + n + "; }\n";
@@ -761,10 +803,16 @@ public:
         casts_ += cast_count;
         handlers_ += handler_count;
         program_.cases += static_cast<unsigned>(1 + 2 * cast_count + (thrown ? 3 : 1) * handler_count);
-        last_ = &r;
+        asking.compare("", comparisons * passes());
+        names_.push_back(n);
     }
 
-    std::string finish(const std::string& classes) {
+    std::string finish(const Request& request, const std::string& classes) {
+        std::vector<std::string> runs;
+        for (unsigned pass = 0; pass < passes(); ++pass)
+            for (size_t i = 0; i < names_.size(); ++i)
+                runs.push_back((i ? "" : pass ? "    lr_part_now = \" without the flag for repeated classes\";\n    lr_build(true);\n" : "    lr_build(false);\n") +
+                               std::string("    lr_check(lr_classes[") + std::to_string(i) + "]);\n");
         if (!gathered_.wrong.empty()) program_.wrong = gathered_.wrong;
         std::vector<int> places;
         for (const Gathered::One& one : gathered_.all) {
@@ -803,24 +851,8 @@ public:
         return prelude() + "#define LR_OURS " + std::to_string(end_ + 64) + "\n#define LR_SIZE " + std::to_string(kSize) + "\n" + kRunner + classes + code_ + runtime_code_ +
                table("void* const", "lr_runtime", runtime_text_, "nullptr") + table("LrField", "lr_fields", fields_, "{-1, 0, 0, 0, 0}") + table("LrText", "lr_texts", texts, "{0, nullptr}") +
                table("LrPut", "lr_puts", puts_text_, "{0, 0}") + table("LrCast", "lr_casts", placed(casts_text_, places), "{}") + table("LrHandler", "lr_handlers", placed(handlers_text_, places), "{}") +
-               table("LrClass", "lr_classes", placed(classes_, places), "{}") + R"(
-int main() {
-    lr_catch_crashes(lr_crashed);
-#ifdef _MSC_VER
-    AddVectoredExceptionHandler(1, lr_swap);
-    const int passes = 2;
-#else
-    const int passes = 1;
-#endif
-    for (int pass = 0; pass < passes; ++pass) {
-        lr_build(pass == 1);
-        if (pass) lr_part_now = " without the flag for repeated classes";
-        for (const LrClass* c = lr_classes; c->name; ++c) lr_check(*c);
-    }
-    if (lr_miscompiled) printf("{\"miscompiled\":%d}\n", lr_miscompiled);
-    return lr_failures != 0;
-}
-)";
+               table("LrClass", "lr_classes", placed(classes_, places), "{}") +
+               run_all(request, runs, "    lr_catch_crashes(lr_crashed);\n#ifdef _MSC_VER\n    AddVectoredExceptionHandler(1, lr_swap);\n#endif\n");
     }
 
 private:
@@ -833,9 +865,10 @@ private:
     Program& program_;
     Gathered gathered_;
     Context context_;
-    const Record* last_ = nullptr;
     std::vector<Waiting> waiting_; // entries of virtual tables, for the place of an object
     std::map<std::string, int> runtimes_;
+    std::vector<std::string> names_; // of the classes, in the order of their rows
+    unsigned passes() const { return real_.facts.cxx_abi == CxxAbi::Microsoft ? 2 : 1; }
     int end_ = 0, puts_ = 0, casts_ = 0, handlers_ = 0;
     std::string code_, runtime_code_, runtime_text_, fields_, puts_text_, casts_text_, handlers_text_, classes_;
 
@@ -905,18 +938,26 @@ Program check_casts(const Request& request) {
     generator.random_families(request.count * 3);
     generator.every_moved_base();
     Program program;
-    program.wrong = generator.wrong();
-    if (request.part == 0) program.unsupported = generator.unsupported();
+    generator.tell(request, program);
     std::string classes;
-    Casts casts(request.abi, request.real, program);
+    Casts casts(request.abi, request.real, program, request.mistake);
+    casts.drops_group = request.drops_group();
     size_t question = 0;
+    const Record* before = nullptr;
     for (const Enum* e : generator.enums()) classes += define(*e);
     for (const Record* r : generator.records()) {
         classes += define(*r);
-        if (!has_virtual_functions(*r) || !can_be_built(request.real, *r) || record_traits(request.real, *r)->abstract || !request.asks(question++)) continue;
-        casts.add(*r);
+        if (!has_virtual_functions(*r)) continue; // nothing looks at what its objects are
+        if (const char* why = why_no_object(request.real, *r)) {
+            if (request.part == 0) Asking(program, r->name).skipped(why);
+            continue;
+        }
+        const Record* const other = before;
+        before = r;
+        if (!request.asks(question++)) continue;
+        casts.add(*r, other);
     }
-    program.source = casts.finish(classes);
+    program.source = casts.finish(request, classes);
     return program;
 }
 
