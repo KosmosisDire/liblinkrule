@@ -2,6 +2,7 @@
 #include "evidence.hpp"
 #include "overriders.hpp"
 
+#include <algorithm>
 #include <set>
 
 namespace linkrule {
@@ -54,15 +55,28 @@ unsigned quals_of(CopyFunction::Takes t) {
     }
 }
 
-bool takes(CopyFunction::Takes t, CopySource from) {
-    switch (t) {
-    case CopyFunction::ConstRef: case CopyFunction::Value: return true;
-    case CopyFunction::Ref: return from == CopySource::Object;
-    case CopyFunction::VolatileRef: return from == CopySource::Object;
-    case CopyFunction::ConstVolatileRef: return from == CopySource::Object || from == CopySource::Const;
-    case CopyFunction::MovedRef: return from == CopySource::Moved;
-    default: return from == CopySource::Moved || from == CopySource::MovedConst;
+bool is_moved(CopySource s) {
+    return s == CopySource::MovedConst || s == CopySource::Moved || s == CopySource::MovedConstVolatile || s == CopySource::MovedVolatile;
+}
+unsigned quals_of(CopySource s) {
+    switch (s) {
+    case CopySource::Object: case CopySource::Moved: return QualNone;
+    case CopySource::Const: case CopySource::MovedConst: return QualConst;
+    case CopySource::Volatile: case CopySource::MovedVolatile: return QualVolatile;
+    default: return QualConst | QualVolatile;
     }
+}
+CopySource source_with(unsigned quals, bool moved) {
+    if (quals & QualVolatile)
+        return quals & QualConst ? (moved ? CopySource::MovedConstVolatile : CopySource::ConstVolatile) : moved ? CopySource::MovedVolatile : CopySource::Volatile;
+    return quals & QualConst ? (moved ? CopySource::MovedConst : CopySource::Const) : moved ? CopySource::Moved : CopySource::Object;
+}
+
+// Whether a reference binds to it ([dcl.init.ref]): no qualifier may get lost, and only `const T&` takes what is moved from as well.
+bool takes(CopyFunction::Takes t, CopySource from) {
+    if (t == CopyFunction::Value) return true;
+    if (quals_of(from) & ~quals_of(t)) return false;
+    return is_moved(from) ? is_move(t) || t == CopyFunction::ConstRef : !is_move(t);
 }
 
 // [over.match.best] for two functions that both accept the source.
@@ -75,10 +89,13 @@ bool is_better(const CopyFunctions::Candidate& a, const CopyFunctions::Candidate
     return closer(a.takes, b.takes) || (!closer(b.takes, a.takes) && b.is_template && !a.is_template);
 }
 
-bool is_const(QualType type) {
-    while (type.type->kind == TypeKind::Array && !(type.quals & QualConst)) type = type.type->element;
-    return (type.quals & QualConst) != 0;
+// Of a field: const and volatile, which an array has from its elements.
+unsigned quals_of(QualType type) {
+    unsigned quals = type.quals;
+    for (; type.type->kind == TypeKind::Array; quals |= type.quals) type = type.type->element;
+    return quals & (QualConst | QualVolatile);
 }
+bool is_const(QualType type) { return (quals_of(type) & QualConst) != 0; }
 
 // Unnamed bit-fields are not members: they are never initialized or copied.
 bool is_member(const Field& f) { return !(f.is_bitfield && f.name.empty()); }
@@ -489,12 +506,12 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
         const bool moves = from == CopySource::Moved;
         bool possible = assigns || parts_destroyed, trivial = plain;
         for (const Piece& p : parts) {
-            const bool constant = p.field && is_const(p.field->type);
-            if (assigns && (constant || (p.field && is_reference(p.field->type)))) possible = false;
+            const unsigned quals = p.field ? quals_of(p.field->type) : 0u;
+            if (assigns && ((quals & QualConst) || (p.traits && quals) || (p.field && is_reference(p.field->type)))) possible = false;
             if (p.field && p.field->type.type->kind == TypeKind::RValueRef && !moves) possible = false;
             if (!p.traits) continue;
-            // An object that is const can only be copied from.
-            const CopySource source = !constant || assigns ? from : moves ? CopySource::MovedConst : CopySource::Const;
+            // The part has its own qualifiers and those of the object.
+            const CopySource source = source_with(quals_of(from) | (assigns ? quals & QualVolatile : quals), moves);
             const CopyFunctions& own = assigns ? p.copies->assigns : p.copies->ctors;
             const CopyFunctions::Candidate* const chosen = own.chosen(source);
             (assigns ? template_assigns : template_constructs) |= chosen && chosen->is_template;
@@ -576,11 +593,12 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
     Copies& copies = copies_[&r];
     copies.ctors = functions(false);
     copies.assigns = functions(true);
-    for (CopySource from : {CopySource::Const, CopySource::Object, CopySource::MovedConst, CopySource::Moved}) {
-        const Member made = copies.ctors.used(from);
+    for (CopySource from : {CopySource::Const, CopySource::Object, CopySource::MovedConst, CopySource::Moved, CopySource::ConstVolatile,
+                            CopySource::Volatile, CopySource::MovedConstVolatile, CopySource::MovedVolatile}) {
+        const Member ctor = copies.ctors.used(from);
         CopyFunctions::Argument& argument = copies.assigns.arguments[static_cast<int>(from)];
-        argument.taken = made.state != Member::Absent || !facts_.assigned_values_ask_ctors;
-        argument.made = usable(made) && copies.ctors.access(from) == Access::Public;
+        argument.taken = ctor.state != Member::Absent || !facts_.assigned_values_ask_ctors;
+        argument.made = usable(ctor) && copies.ctors.access(from) == Access::Public;
         if (facts_.assigned_values_are_destroyed) argument.made &= usable(settle(r.dtor, destroy, false)) && r.dtor_access == Access::Public;
     }
     if (nested_too_deep)
@@ -589,7 +607,9 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
         bool quiet = plain && written != Special::Deleted && written != Special::UserProvided;
         for (const Piece& p : parts) {
             quiet &= !p.field || p.field->type.type->kind != TypeKind::RValueRef;
-            quiet &= !p.traits || !p.field || !is_const(p.field->type) || p.copies->ctors.takes_const();
+            const unsigned quals = p.traits && p.field ? quals_of(p.field->type) : 0u;
+            quiet &= !(quals & QualConst) || p.copies->ctors.takes_const();
+            quiet &= !(quals & QualVolatile); // only a function written by hand takes that
             quiet &= !p.traits || (p.copies->ctors.part_is_quiet && within_reach(*p.record, p.copies->ctors.part_access, r, !p.field));
         }
         return quiet;
@@ -736,9 +756,9 @@ Result<CallTraits> Records::work_out_calls(const Record& r) {
             if (used && (used->member.trivial || used->is_template)) return used->member.trivial;
             return used && is_move(used->takes) ? move : copy;
         };
-        const bool is_const_field = field && is_const(field->type);
-        inside.copy &= quiet(from_const || is_const_field ? CopySource::Const : CopySource::Object);
-        inside.move &= quiet(is_const_field ? CopySource::MovedConst : CopySource::Moved);
+        const unsigned quals = field ? quals_of(field->type) : 0u;
+        inside.copy &= quiet(source_with(from_const ? quals | QualConst : quals, false));
+        inside.move &= quiet(source_with(quals, true));
         inside.dtor &= c->dtor;
         inside.by_value &= c->by_value;
         return true;

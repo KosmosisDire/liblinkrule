@@ -860,6 +860,7 @@ private:
     // One that is written as a copy or a move of the class.
     Result<bool> add_copy(Record& r, const clang::CXXRecordDecl& of, const clang::CXXMethodDecl& m) {
         const bool made = clang::isa<clang::CXXConstructorDecl>(m);
+        if (m.isVolatile() && !m.isDeleted()) return unsupported("an assignment that is itself volatile");
         CopyFunction f;
         if (!takes(of, m.getParamDecl(0)->getType(), f.takes)) return unsupported("a copy or a move that takes a volatile T&&");
         f.written = written(m);
@@ -926,9 +927,10 @@ private:
     }
 
     Result<bool> fill_cxx(Record& r, const clang::CXXRecordDecl& def) {
-        if (microsoft() && def.getNumVBases())
-            if (const auto* a = def.getAttr<clang::MSVtorDispAttr>())
-                if (a->getVtorDispMode() != clang::MSVtorDispMode::ForVBaseOverride) return unsupported("#pragma vtordisp");
+        if (const auto* a = def.getAttr<clang::MSVtorDispAttr>()) {
+            const clang::MSVtorDispMode mode = a->getVtorDispMode();
+            r.vtordisps = mode == clang::MSVtorDispMode::Never ? Vtordisps::None : mode == clang::MSVtorDispMode::ForVFTable ? Vtordisps::All : Vtordisps::Needed;
+        }
         if (forced_member_pointers(def)) return unsupported("a class whose pointers to members have a form that a pragma or keyword chose");
         if (abstract_by_word(def)) return unsupported("`abstract` behind the name of a class");
         for (const clang::CXXBaseSpecifier& b : def.bases()) {

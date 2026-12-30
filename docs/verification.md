@@ -389,6 +389,24 @@ struct B : A { R1* w(); };                       // two slots in both
 struct C : B { R1* w(); virtual void last(); };  // `last` is the third function with cl, the fourth with Clang
 ```
 
+**`#pragma vtordisp(n)`** (`Record::vtordisps`). It says which virtual bases get the four bytes in front of them, for the classes written
+under it. A class that is derived later keeps those that a base has, also under 0, and goes by its own value for the rest. With 2 every
+virtual base with a table for virtual functions gets them, without a constructor and without an override; one whose only table is in a
+virtual base of its own does not, though that one does. cl 19.43, 19.50 and Clang agree on `every_vtordisp_pragma()`, in the layout and in
+every table entry that the library names.
+
+```cpp
+struct A { virtual void f(); int a; };
+struct N : virtual A { int n; };                                  // no vtordisp: no constructor, no override
+#pragma vtordisp(push, 2)
+struct T : virtual A { int t; };                                  // one in front of A
+#pragma vtordisp(pop)
+#pragma vtordisp(push, 0)
+struct U : virtual A { U(); void f(); int u; };                   // none
+struct K : T { K(); void f(); int k; };                           // the one that T has
+#pragma vtordisp(pop)
+```
+
 **What cl leaves out of a thunk.** While a base with a vtordisp is under construction, only the object knows how far it is from the
 function's class. So a thunk has to take the vtordisp off (`$4` in its name) and, to get to another virtual base, go through the
 vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, which is a bug: the function can get a wrong `this` from a constructor.
@@ -743,12 +761,6 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 - **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
   reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
   fails, and so do a difference, a row that compared nothing, a run whose `--only` chose no row, and a real compiler that refuses more than a fifth of the questions.
-- **Known to differ**, until the core is repaired. These are counted apart, and the compiler has to disagree about each:
-  - A class around one with a deleted copy that is not written `const X&` (Microsoft's `std::pair` has
-    `operator=(const volatile pair&) = delete`). `Record` can only say Deleted, so the core calls it trivially copyable, as GCC does. Clang
-    never does, and cl does not where assigning calls a template.
-  - Clang alone: a class with an anonymous union whose member has copy or move functions of its own is not trivially copyable, although
-    its own are deleted. With a named union it is, and for the core with both.
 - **DLLs:** `Declaration::dll_import` says what is reached through `__imp_`. A program that knows only the symbols and this bool is linked with a
   DLL made for it (the row `dll`): every address has to be the one the DLL gives, a function also works by its own symbol, and a variable must
   not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.
@@ -763,19 +775,19 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 With a reason, also for everything that has it by value: variable templates; template parameters declared `auto` or with a type that
 depends on others, in a function's pattern; template arguments that are alias templates, class values, floating-point numbers or wider
 than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
-as a declared parameter; functions in several versions for different processors; things in an inner block of a function; `#pragma vtordisp`;
+as a declared parameter; functions in several versions for different processors; things in an inner block of a function; an assignment that is itself
+`volatile`, unless it is deleted;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
 `_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
 `_Float64x`, which are types of their own for GCC from version 13 on; `regparm`, `pass_object_size`; outside of Windows, a type
 inside of another that is a function with a `noescape` parameter, because Clang's name says so and GCC's does not (for a function itself, neither its name nor its calls do); C functions without a prototype;
 Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
 (`pointers_to_members`, `__virtual_inheritance`), and the classes behind such a pragma; `noexcept` that depends on a parameter, in a function type
-inside of a signature; for Microsoft, a virtual function whose name the class first declares as a template, by `using` or as a nested
-class or enumeration: cl puts it into the table where that name is first, and `Record::methods` has no place for it.
+inside of a signature.
 
 With a reason unless the target is Clang, because Clang understands it in another way than the compiler of the library: `#pragma pack` between the
 braces of a class; an alignment on a declaration in front of the class (cl forgets it); an alias template with an alignment (GCC keeps
-it); a virtual defaulted `<=>`, whose `operator==` GCC puts elsewhere; a template that is declared once as `class` and once as `struct`, as a template
+it); a template that is declared once as `class` and once as `struct`, as a template
 argument for cl.
 
 Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
@@ -788,6 +800,7 @@ Without one, because sizes, places and names do not depend on it, but whoever li
 
 ### What the model can say and Clang does not show
 
+- Templates in `Record::more_copy_ctors` and `more_assigns`: only those that Clang chooses for a `T&`, `const T&`, `T&&` or `const T&&`.
 - `Record::member_pointers_needed`: Clang decides it by its own rules. Which uses count for cl depends on cl's version, so the reader
   looks for uses between the braces itself, and the rest is Clang's view.
 - Words only GCC knows (`_Float32` and so on in C) are given to Clang as defines.
@@ -875,6 +888,17 @@ struct HA { A a; };                                   // by value
 ```
 
 So `Record` has to say the order: `more_copy_ctors` as declared, and `CopyFunction::before_usual` for those before `const T&`.
+
+**A `volatile` field of class type** is copied from a volatile object, so only a function that takes one copies it, which `const T&` does
+not; and nothing assigns to it. All compilers agree on that, and on the traits that follow. cl passes the class around it by address,
+whatever the field's class has: only a copy written by hand can take it. A `volatile` number changes nothing. `every_volatile_field()` makes them.
+
+```cpp
+struct E { int x; };
+struct V { volatile E e; };                               // cannot be copied, moved or assigned; trivially copyable for GCC only
+struct F { int x; F(const F&) = default; F(const volatile F&) {} };
+struct W { volatile F f; };                               // can be copied, and is by address for cl
+```
 
 **Copies that a class around cannot reach** (`Record::copy_ctor_access` and its siblings, `CopyFunction::access`, `Record::friends`). For
 the class around it a private function is as good as a deleted one, in all three compilers; a protected one is reached from a class below

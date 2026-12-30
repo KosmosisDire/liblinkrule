@@ -89,6 +89,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed) {
          }},
         {"lost_friends", [](Record& r) { return !r.friends.empty() && (r.friends.clear(), true); }},
         {"lost_earlier_names", [](Record& r) { return !r.earlier_names.empty() && (r.earlier_names.clear(), true); }},
+        {"lost_vtordisps", [](Record& r) { return r.vtordisps != Vtordisps::Default && (r.vtordisps = Vtordisps::Default, true); }},
         {"lost_explicit", [](Record& r) { return r.has_explicit_ctor && (r.has_explicit_ctor = false, true); }},
         {"lost_template_argument", [](Record& r) { return r.template_args.size() > 1 && (r.template_args.pop_back(), true); }},
         {"other_order_of_virtual_functions", [](Record& r) {

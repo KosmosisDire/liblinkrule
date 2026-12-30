@@ -202,7 +202,7 @@ void Generator::override_rest(Record& r, const Record& from) {
                 continue;
             }
             Function* own = add_virtual(r, 0);
-            own->name = f->name;
+            own->name = f->name, own->op = f->op;
             own->type = f->type;
             own->is_deleted = f->is_deleted;
         }
@@ -803,6 +803,59 @@ void Generator::every_copy_function(bool pairs) {
                     finish(above);
                 }
             }
+}
+
+void Generator::every_volatile_field() {
+    struct Part { const Record* record; bool from_const; }; // whether a defaulted `const T&` around it is C++ at all
+    std::vector<Part> parts;
+    const auto add_part = [&](bool from_const, const std::function<void(Record&)>& write) {
+        Record* r = start(Tag::Struct);
+        write(*r);
+        add_field(*r, context_.scalar(TypeKind::Int));
+        if (finish(r)) parts.push_back(Part{r, from_const});
+    };
+    add_part(true, [](Record&) {});
+    for (Special Record::*which : kSpecials)
+        for (Special written : kWritten)
+            if (written != Special::Implicit) add_part(true, [&](Record& r) { r.*which = written; });
+    for (int takes = CopyFunction::ConstRef; takes <= CopyFunction::ConstMovedRef; ++takes)
+        for (Special written : {Special::UserProvided, Special::Deleted})
+            for (bool is_template : {false, true})
+                for (bool assigns : {false, true})
+                    for (bool usual : {false, true}) { // beside `const T&`
+                        CopyFunction f;
+                        f.takes = static_cast<CopyFunction::Takes>(takes), f.written = written, f.is_template = is_template;
+                        if (!is_template && (f.takes == CopyFunction::ConstRef || f.takes == CopyFunction::MovedRef)) continue; // above
+                        if (!assigns && f.takes == CopyFunction::Value) continue;
+                        const bool only_other = !usual && !is_template && (f.takes == CopyFunction::Ref || f.takes == CopyFunction::VolatileRef);
+                        add_part(!only_other, [&](Record& r) {
+                            r.default_ctor = Special::Defaulted;
+                            if (usual) r.copy_ctor = r.copy_assign = Special::Defaulted;
+                            (assigns ? r.more_assigns : r.more_copy_ctors).push_back(f);
+                        });
+                    }
+    parts.push_back(Part{nullptr, true}); // a number
+    for (const Part& part : parts) {
+        const QualType type = part.record ? context_.record(part.record) : context_.scalar(TypeKind::Int);
+        for (unsigned quals : {unsigned(QualVolatile), unsigned(QualConst | QualVolatile)})
+            for (int shape = 0; shape < 4; ++shape) { // a field, an array, in a union, with copies that are asked for
+                if (shape == 3 && !part.from_const) continue;
+                Record* holder = start(shape == 2 ? Tag::Union : Tag::Struct);
+                if (shape == 3) holder->default_ctor = holder->copy_ctor = holder->copy_assign = holder->move_ctor = holder->move_assign = Special::Defaulted;
+                const QualType field(type.type, quals);
+                add_field(*holder, shape == 1 ? QualType(context_.array(field, 2)) : field);
+                if (!finish(holder)) continue;
+                Record* outer = start(Tag::Struct);
+                add_field(*outer, context_.record(holder));
+                finish(outer);
+                Record* derived = start(Tag::Struct); // in the tail padding, unless the base is plain data
+                derived->default_ctor = Special::Defaulted;
+                if (shape == 2) continue;
+                add_base(*derived, holder, false);
+                add_field(*derived, context_.scalar(TypeKind::Char));
+                finish(derived);
+            }
+    }
 }
 
 void Generator::every_homogeneous() {
@@ -3087,6 +3140,39 @@ void Generator::every_small_table() {
 }
 
 // What cl does in a thunk to a function in one virtual base when it is called through another that has a vtordisp.
+void Generator::every_vtordisp_pragma() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    const auto make = [&](std::initializer_list<const Record*> bases, bool is_virtual, bool constructor, int function, Vtordisps pragma) {
+        Record* r = start(Tag::Struct);
+        for (const Record* b : bases) add_base(*r, b, is_virtual);
+        if (constructor) r->default_ctor = Special::UserProvided;
+        if (function >= 0) add_virtual(*r, static_cast<unsigned>(function));
+        r->vtordisps = pragma;
+        add_field(*r, context_.scalar(TypeKind::Int));
+        return finish(r) ? static_cast<const Record*>(r) : nullptr;
+    };
+    const Vtordisps usual = Vtordisps::Default;
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    const Record *data = make({}, false, false, -1, usual), *own = make({}, false, false, 0, usual);
+    // The table of its own, of a base in front or behind, only in its own virtual base, beside one; none; and only a destructor.
+    const Record* const shared[] = {own, make({own}, true, false, -1, usual), make({data}, true, false, 0, usual), make({own}, false, false, -1, usual),
+                                    make({data, own}, false, false, -1, usual), data, empty, make({}, false, false, 3, usual)};
+    const Vtordisps all[] = {usual, Vtordisps::None, Vtordisps::Needed, Vtordisps::All};
+    for (const Record* const& base : shared)
+        for (bool constructor : {false, true})
+            for (int function : {-1, 0, 1})
+                for (Vtordisps pragma : all) {
+                    const Record* const middle = make({base}, true, constructor, function, pragma);
+                    if (!middle || &base - shared > 2 || function == 1 || pragma == Vtordisps::Needed) continue;
+                    for (bool is_virtual : {false, true})
+                        for (Vtordisps above : {usual, Vtordisps::None, Vtordisps::All}) {
+                            make({middle}, is_virtual, false, -1, above);
+                            make({middle}, is_virtual, true, 0, above);
+                        }
+                }
+}
+
 void Generator::every_vtordisp() {
     if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
     struct Above {
@@ -3277,7 +3363,10 @@ void Generator::random_record(const Features& features) {
             else if (features.overriding && results_for(*r).empty()) r->bases.pop_back();
         }
     }
-    if (features.bases && !is_union && abi_.facts.cxx_abi == CxxAbi::Microsoft) r->empty_bases = random_.chance(10);
+    if (features.bases && !is_union && abi_.facts.cxx_abi == CxxAbi::Microsoft) {
+        r->empty_bases = random_.chance(10);
+        if (random_.chance(20)) r->vtordisps = static_cast<Vtordisps>(1 + random_.below(3));
+    }
     if (features.alignment) {
         if (random_.chance(25)) r->pack = 1u << random_.below(5);
         if (random_.chance(15) && abi_.target.compiler != Compiler::Msvc) r->packed = true;
@@ -3524,6 +3613,7 @@ void Generator::random_vtordisps(unsigned count) {
                 if (mixes_virtual(*r) || results_for(*r).empty()) r->bases.pop_back();
             }
             if (random_.chance(60)) r->default_ctor = Special::UserProvided;
+            if (random_.chance(30)) r->vtordisps = static_cast<Vtordisps>(1 + random_.below(3));
             for (unsigned name : {0u, 1u, 3u})
                 if (random_.chance(name == 3 ? 20 : 40)) add_virtual(*r, name);
             if (random_.chance(40)) add_converting(*r, random_.pick(results_for(*r)));

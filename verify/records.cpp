@@ -404,12 +404,14 @@ Program check_records(const Request& request) {
     generator.every_small_record();
     generator.every_special_member();
     generator.every_copy_function(true);
+    generator.every_volatile_field();
     generator.every_anonymous();
     generator.every_unreachable();
     generator.every_assigned_value();
     generator.every_small_bitfield();
     generator.every_small_packing();
     generator.every_small_hierarchy();
+    generator.every_vtordisp_pragma();
     generator.every_small_overlap();
     generator.every_overlapping_type(false);
     generator.every_vector();
@@ -500,8 +502,12 @@ Program check_records(const Request& request) {
                 const_cast<Record*>(part)->more_assigns.clear();
             }
         }
-        const Result<RecordLayout> layout = record_layout(abi, *r);
-        const Result<RecordTraits> traits = record_traits(abi, *r);
+        Record told = *r;
+        if (request.mistake == "volatile_unsaid")
+            for (Field& f : told.fields) f.type.quals &= ~unsigned(QualVolatile);
+        if (request.mistake == "vtordisp_pragma_unsaid") told.vtordisps = Vtordisps::Default;
+        const Result<RecordLayout> layout = record_layout(abi, told);
+        const Result<RecordTraits> traits = record_traits(abi, told);
         definitions += define(*r);
         if (!request.asks(question++)) continue;
         const auto wrong = [](const Error& error) { return error.code != Errc::Unsupported; };

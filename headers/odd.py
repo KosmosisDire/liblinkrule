@@ -56,7 +56,10 @@ ODD = [
     Odd("copies, only for some templates", EVERY, "#include <type_traits>\nstruct X { X(); template <class U, class = typename std::enable_if<!std::is_const<typename std::remove_reference<U>::type>::value>::type> X& operator=(U&&); const int &r; }; struct H { X x; };"),
     Odd("copies, behind the parameters", EVERY, "struct X { X& operator=(const X&) & = default; X& operator=(const X&) && = default; int i; }; struct H { X x; };"),
     Odd("copies that are not public", EVERY, "class P { P(const P&) = default; P& operator=(const P&) = default; int i; friend struct F; template <class T> friend struct G; public: P(); }; struct F { P p; }; struct N { P p; }; template <class T> struct G { P p; }; void f(G<int>*); template struct G<int>; class Q { protected: Q(const Q&) = default; ~Q() = default; }; struct D : Q { int i; }; struct E { E(); Q *q; };"),
+    Odd("copies that are volatile", EVERY, "struct A { A& operator=(const A&) = delete; A& operator=(const A&) volatile = delete; int i; }; struct H { A a; }; struct V { V(const V&) = default; int i; }; struct W { volatile V v; }; struct U { U& operator=(const U&) volatile; int i; };", reasons=dict.fromkeys(EVERY, ("an assignment that is itself volatile",))),
     Odd("copies in an anonymous union", EVERY, "struct M { M(M&&); M& operator=(M&&); int i; }; struct A { union { M m; int j; }; A(); ~A(); }; struct B { union U { M m; int j; U(); ~U(); } u; };"),
+
+    Odd("vtordisp, every pragma", MICROSOFT, "struct A { virtual void f(); int a; }; struct N : virtual A { int n; };\n#pragma vtordisp(push, 2)\nstruct T : virtual A { int t; }; template <class X> struct M : virtual A { X x; };\n#pragma vtordisp(pop)\n#pragma vtordisp(push, 0)\nstruct Z : virtual A { Z(); void f(); int z; };\n#pragma vtordisp(pop)\nstruct Y : virtual A { Y(); void f(); int y; }; template struct M<int>; struct L : T { L(); void f(); };"),
 
     # Clang writes noescape into the names of types, but not for the parameters of the function that is named.
     Odd("noescape, parameters of functions", (GNU, CLANG), "void f(int *p __attribute__((noescape))); extern \"C\" void g(int *p __attribute__((noescape))); struct S { virtual void m(int *p __attribute__((noescape))); static void s(int *p __attribute__((noescape))); }; template <class T> void t(T *p __attribute__((noescape))) {} template void t<int>(int *p __attribute__((noescape))); template <void (*)(int*)> struct A { int a; }; void h(A<&g>);"),
@@ -153,7 +156,7 @@ union u { int i; double d; }; enum e { one, two }; typedef int (*cb)(const char*
 int f(struct s*, t, enum e); void g(cb, int[4]); extern int v; extern s w;
 """
 SMALL = [
-    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "int __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;"),
+    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;"),
     Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th;'),
     Odd("small", BOTH, _C, "c"),
 ]

@@ -42,7 +42,6 @@ DECLINED = [
     "the model has no type like",
     "a template argument that is",
     "a template argument of more than 64 bits",
-    "#pragma vtordisp",
     "this deduced result",
     "a typedef that lowers the alignment",
     "a typedef with an alignment of its own",

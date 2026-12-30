@@ -82,7 +82,8 @@ struct CallTraits {
 };
 
 // What a copy or a move starts from.
-enum class CopySource { Const, Object, MovedConst, Moved }; // const T&, T&, const T&&, T&&
+// What a T is copied from: const T&, T&, const T&&, T&&, and the same with volatile.
+enum class CopySource { Const, Object, MovedConst, Moved, ConstVolatile, Volatile, MovedConstVolatile, MovedVolatile };
 
 // Every constructor, or every assignment, of a class that takes an object of the class itself: written, given by a template or
 // made by the compiler.
@@ -97,7 +98,7 @@ struct CopyFunctions {
     // Of assignments that take a value, for each CopySource: whether a constructor of the class takes that at all, as far as the
     // compiler asks, and whether the value can be made and destroyed by everybody. Only the class itself is asked for the second: one
     // around it goes by the assignment that is chosen.
-    struct Argument { bool taken = true, made = true; } arguments[4];
+    struct Argument { bool taken = true, made = true; } arguments[8];
     // Whether none of those that C++ calls a copy, or a move, would need code: compilers look at all of them, not at the one that
     // is chosen. Which ones count is theirs to say.
     bool quiet_copies = true, quiet_moves = true;

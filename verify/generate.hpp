@@ -50,6 +50,8 @@ public:
     // Every way to take an object of the class itself, as a constructor or an assignment, written, defaulted, deleted or from a
     // template, and with `pairs` every two of them; and classes that hold such a one, derive from it, and hold one that holds it.
     void every_copy_function(bool pairs);
+    // Fields of class type that are volatile: only a copy from a volatile object copies them, and no assignment reaches them.
+    void every_volatile_field();
     // Anonymous unions and structs, in each other, too, around numbers, bit-fields and classes with every kind of copy.
     void every_anonymous();
     // Special members that are private or protected, with and without friends, and classes that hold or derive from those.
@@ -152,6 +154,8 @@ public:
     // Microsoft since 19.51: an empty base that moved inside its class by a byte, alone and with bases of its own, with that
     // class as a base at another offset, virtual, twice and two levels up; and functions whose results are converted to it.
     void every_moved_base();
+    // #pragma vtordisp with each value: over virtual bases with and without functions, and on top of a class that has another value.
+    void every_vtordisp_pragma();
     void every_vtordisp(); // and the thunks to functions in another virtual base, for Microsoft's ABI
     void every_vector(); // with an alignment of its own, for Microsoft's ABI
     void random_records(unsigned count, const Features& features);

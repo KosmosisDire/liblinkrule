@@ -96,11 +96,36 @@ void generate(Generator& generator, const Request& request) {
     generator.every_small_table();
     generator.every_earlier_name();
     generator.every_small_hierarchy();
+    generator.every_vtordisp_pragma();
     Features features;
     features.bases = features.overriding = true;
     generator.random_records(request.count * 3, features);
     generator.every_moved_base();
     generator.random_vtordisps(request.count);
+}
+
+// What Record::earlier_names cannot mean has to be refused, not left out: a name behind the end, and one of no function.
+std::string refusals(const Abi& abi) {
+    if (abi.facts.cxx_abi != CxxAbi::Microsoft) return "";
+    Context context;
+    FunctionType type;
+    type.result = context.scalar(TypeKind::Void);
+    Record r;
+    r.name = "Refused", r.complete = true;
+    Function f;
+    f.name = "f", f.kind = FunctionKind::Method, f.is_virtual = true;
+    f.scope = context.scope_of(&r), f.type = context.function(type)->function;
+    r.methods.push_back(&f);
+    std::string wrong;
+    for (size_t shape = 0; shape < 4; ++shape) { // in front of f, behind it, behind the end, and of nothing
+        EarlierName name;
+        name.function = shape == 3 ? nullptr : &f, name.before = shape % 3;
+        r.earlier_names.assign(1, name);
+        const Result<VirtualTables> tables = virtual_tables(abi, r);
+        if (shape < 2 ? bool(tables) : !tables && tables.error().code == Errc::InvalidInput) continue;
+        wrong += "earlier name " + std::to_string(shape) + (tables ? " is accepted" : ": " + tables.error().message) + "\n";
+    }
+    return wrong;
 }
 
 class Tables {
@@ -191,7 +216,7 @@ Program check_tables(const Request& request) {
     generate(generator, request);
     generator.every_implicit_equality(); // not where programs run: nothing of its body could say who it is
     Program program;
-    program.wrong = generator.wrong();
+    program.wrong = generator.wrong() + refusals(request.real);
     program.source = prelude();
     if (request.real.target.cxx_std >= 20) program.source += R"(
 #if defined(_MSC_VER) && !defined(__clang__)
