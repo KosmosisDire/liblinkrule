@@ -2201,6 +2201,56 @@ void Generator::every_aligned_field_after_empty() {
             }
 }
 
+// Whether `T x[]` may be the only field, or be in a union. Every compiler takes `T x[0]` there.
+bool Generator::may_be_unsized(QualType element) const {
+    const Target& t = abi_.target;
+    if (const Record* r = record_of(element)) {
+        const Result<RecordTraits> traits = record_traits(abi_, *r);
+        if (t.compiler == Compiler::Clang && !(traits && traits->dtor.trivial)) return false;
+    }
+    return abi_.facts.cxx_abi == CxxAbi::Microsoft || (t.compiler == Compiler::Clang && t.compiler_major >= 19) ||
+           (t.compiler == Compiler::Gcc && t.compiler_major >= 15);
+}
+
+void Generator::every_empty_array() {
+    const QualType letter = context_.scalar(TypeKind::Char), integer = context_.scalar(TypeKind::Int);
+    std::vector<QualType> elements = {letter, context_.scalar(TypeKind::Short), integer, context_.scalar(TypeKind::Double),
+                                      context_.pointer(integer), context_.array(integer, 3)};
+    for (int kind = 0; kind < 5; ++kind) { // empty, four integers, with a constructor, with a destructor, aligned
+        Record* r = start(Tag::Struct);
+        if (kind) add_field(*r, kind == 1 ? QualType(context_.array(integer, 4)) : integer);
+        if (kind == 2) r->default_ctor = Special::UserProvided;
+        if (kind == 3) r->dtor = Special::UserProvided;
+        if (kind == 4) r->align = 32;
+        if (finish(r)) elements.push_back(context_.record(r));
+    }
+    for (Tag tag : {Tag::Union, Tag::Struct})
+        for (QualType element : elements)
+            for (bool unsized : {false, true}) {
+                if (unsized && !may_be_unsized(element)) continue;
+                const QualType empty = unsized ? context_.unsized_array(element) : context_.array(element, 0);
+                // Alone, after a letter, before one, after a bit-field, packed, aligned, as an array of arrays, twice.
+                for (int shape = 0; shape < 8; ++shape) {
+                    if (tag == Tag::Struct && (shape == 2 || shape == 7)) continue; // there it has to be the last
+                    Record* r = start(tag);
+                    if (shape != 0 && shape != 2) add_field(*r, shape == 3 ? integer : letter);
+                    if (shape == 3) r->fields[0].is_bitfield = true, r->fields[0].bit_width = 3;
+                    if (shape == 4) r->pack = 2;
+                    add_field(*r, shape != 6 ? empty : unsized ? context_.unsized_array(context_.array(element, 2)) : context_.array(context_.array(element, 2), 0));
+                    if (shape == 5) r->fields.back().align = 32;
+                    if (shape == 2) add_field(*r, letter);
+                    if (shape == 7) add_field(*r, context_.array(context_.scalar(TypeKind::LongLong), 0));
+                    if (!finish(r)) continue;
+                    for (Tag outer : {Tag::Struct, Tag::Union}) {
+                        Record* holder = start(outer);
+                        add_field(*holder, integer);
+                        add_field(*holder, context_.record(r));
+                        finish(holder);
+                    }
+                }
+            }
+}
+
 void Generator::every_small_table() {
     with_tables_ = true;
     // The order in one class, with a name that a function that is not virtual had first, and below it.
@@ -2664,7 +2714,7 @@ QualType Generator::random_type(unsigned depth) {
         // Mostly classes that leave the outer one usable, and never ones that grow without end.
         const bool easy = t && t->dtor.state == RecordTraits::Member::Usable &&
                           t->default_ctor.state == RecordTraits::Member::Usable;
-        if (t && !t->abstract && l && l->size < 256 && !(gcc && holds_const_class(*r)) &&
+        if (t && !t->abstract && l && l->size < 256 && !holds_empty_array(*r) && !(gcc && holds_const_class(*r)) &&
             (easy || random_.chance(10)))
             return context_.record(r);
     }
@@ -2687,6 +2737,7 @@ void Generator::random_record(const Features& features) {
                         (t->default_ctor.state == RecordTraits::Member::Usable || random_.chance(5)) && l && l->size < 512;
             fits &= abi_.target.compiler != Compiler::Gcc || !holds_const_class(*base);
             for (const Base& b : r->bases) fits &= b.record != base;
+            fits &= !holds_empty_array(*base);
             if (!fits) continue;
             add_base(*r, base, random_.chance(35));
             r->bases.back().access = random_.chance(80)   ? Access::Public
@@ -2729,6 +2780,14 @@ void Generator::random_record(const Features& features) {
         }
         if (features.access && !is_union && random_.chance(15))
             r->fields.back().access = random_.chance(50) ? Access::Private : Access::Protected;
+    }
+    // Virtual bases come behind the fields, and an array without elements has to be the last.
+    if (random_.chance(is_union ? 20 : 3) && !has_virtual_bases(*r)) {
+        const QualType element = random_type(1);
+        if (element.type->kind != TypeKind::Array) {
+            const bool unsized = may_be_unsized(element) && random_.chance(50);
+            add_field(*r, unsized ? context_.unsized_array(element) : context_.array(element, 0));
+        }
     }
     if (features.bases && !is_union)
         for (unsigned name = 0; name < 4; ++name)

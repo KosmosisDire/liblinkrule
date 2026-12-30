@@ -288,6 +288,13 @@ private:
         return false;
     }
 
+    // Of an array of arrays each one that is empty counts as one.
+    SizeAlign size_in_union(QualType type) {
+        if (type.type->kind != TypeKind::Array) return *all_.size_of(type);
+        const SizeAlign element = size_in_union(type.type->element);
+        return SizeAlign{element.size * std::max<uint64_t>(type.type->count, 1), element.align};
+    }
+
     void place(const Field& f) {
         const bool aside = empties_.is_overlapping_empty(f);
         if (facts_.msvc_overlapping_fields && !aside) {
@@ -297,7 +304,7 @@ private:
             erratic_ |= (after_aside_ && bases_end_) || ((collided_ || misled) && !facts_.overlapping_fields_take_room);
         }
         after_aside_ |= aside;
-        const SizeAlign type = *all_.size_of(f.type);
+        const SizeAlign type = is_union_ && facts_.empty_arrays_fill_unions ? size_in_union(f.type) : *all_.size_of(f.type);
         const Record* record = record_of(f.type);
         out_.no_data &= f.is_bitfield ? !f.bit_width : empties_.is_overlapping_empty(f);
         uint64_t align = type.align;

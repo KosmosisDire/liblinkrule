@@ -97,6 +97,7 @@ CHECKS = {
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
+        "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
                          "unnamed_bitfields_have_access", "base_in_field", "repeated_bases_are_standard",
