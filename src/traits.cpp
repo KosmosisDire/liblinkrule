@@ -129,8 +129,8 @@ bool holds_nothing(Records& all, const Record& r);
 
 // Whether the field is a [[no_unique_address]] one that takes no room. An array takes some.
 bool has_no_size(Records& all, const Field& f) {
-    const bool counts = f.type.type->kind == TypeKind::Record || all.facts().overlapping_arrays_are_nothing;
-    const Record* record = all.overlaps(f) && counts ? record_of(f.type) : nullptr;
+    const bool arrays_count = all.facts().overlapping_arrays_are_nothing && all.overlaps(f);
+    const Record* record = arrays_count ? record_of(f.type) : all.overlapping_class(f);
     if (!record || !holds_nothing(all, *record)) return false;
     if (all.facts().overlapping_class_fields_have_size)
         for (const Field& inner : record->fields)
@@ -293,7 +293,7 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
         if (record) {
             const Result<RecordTraits>& field = traits(*record);
             if (!field) return field.error();
-            if (facts_.msvc_overlapping_fields && overlaps(f) && holds_nothing(*this, *record)) {
+            if (facts_.msvc_overlapping_fields && overlapping_class(f) && holds_nothing(*this, *record)) {
                 // Its size is not always zero then, nor is the class around it always empty.
                 const Result<ClassLayout>& inner = layout(*record);
                 if (!inner) return inner.error();

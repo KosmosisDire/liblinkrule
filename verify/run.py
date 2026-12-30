@@ -258,7 +258,8 @@ DECLINED = {
         ("this compiler aligns a homogeneous class for `...` in another way than its va_arg", "^aarch64-.* clang ", 9),
         ("this compiler aligns a homogeneous class of one element differently when it optimizes",
          "^aarch64-.* clang (18|19|20)[.]", 13),
-        ("this compiler passes a homogeneous class for `...` at 8 bytes, but va_arg looks for it at 16", "^aarch64-macos ", 56),
+        # Two of them hold vectors with [[no_unique_address]], which changes nothing there.
+        ("this compiler passes a homogeneous class for `...` at 8 bytes, but va_arg looks for it at 16", "^aarch64-macos ", 58),
         ("this compiler passes an empty class for `...` as one byte, but va_arg skips its size", "^aarch64-.* clang ([7-9]|1[0-9]|2[01])[.]", 8),
         ("this compiler's va_start forgets the room before a named class aligned to more than 16 bytes", "^aarch64-.* gcc ", 2),
         ("this compiler's callers and callees disagree about a vector as sixth argument next to a temporary with a destructor",
