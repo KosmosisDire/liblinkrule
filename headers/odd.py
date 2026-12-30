@@ -1,0 +1,113 @@
+"""Small headers for check.py. ODD: what the reader or its comparison once got wrong, kept so that it stays right. SMALL: a header with
+something of everything, in which the mistakes made on purpose are looked for."""
+import collections
+
+MICROSOFT, GNU, CLANG = "microsoft", "gnu", "llvm"  # places of check.py
+BOTH = (MICROSOFT, GNU)
+EVERY = (MICROSOFT, GNU, CLANG)
+
+# places: where it is read, each by the compiler of that place. reasons: what has to be declined at a place; anything else has to be right.
+# With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason.
+Odd = collections.namedtuple("Odd", "name places code std reasons flags refused", defaults=(17, {}, (), None))
+
+OTHER_ORDER = {MICROSOFT: ("a virtual function whose name the class first declares as something else",)}
+ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
+ODD = [
+    # Microsoft puts a virtual function where the class first declares anything of its name.
+    Odd("order, a template first", BOTH, "struct S { template <class T> void f(T); " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, a static template first", BOTH, "struct S { template <class T> static void f(T); " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, a template first in a template", BOTH, "template <class U> struct S { template <class T> void f(T); " + ORDER + " void use(S<int>); template struct S<int>;", reasons=OTHER_ORDER),
+    Odd("order, using first", BOTH, "struct B { void f(); }; struct S : B { using B::f; " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, using a virtual one first", BOTH, "struct B { virtual void f(); }; struct S : B { using B::f; " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, a nested class first", BOTH, "struct S { struct f {}; " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, a nested class only declared first", BOTH, "struct S { struct f; " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, a nested enumeration first", BOTH, "struct S { enum class f { one }; " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, a template that is an operator first", BOTH, "struct S { template <class T> void operator+(T); virtual void g(); virtual void operator+(int); };", reasons=OTHER_ORDER),
+    Odd("order, a function that is not virtual first", BOTH, "struct S { void f(); " + ORDER),
+    Odd("order, friends do not count", BOTH, "void f(int); struct S { friend void f(int); template <class T> friend void h(T); friend struct g; " + ORDER),
+    Odd("order, a class that is only mentioned does not count", BOTH, "struct S { struct f *p; " + ORDER, reasons=OTHER_ORDER),
+    Odd("order, a template to convert does not count", BOTH, "struct S { template <class T> operator T(); virtual void g(); virtual operator int(); virtual void h(); };"),
+    Odd("order, a template whose place changes nothing", BOTH, "struct S { virtual void f(int); template <class T> void f(T); virtual void g(); template <class T> void h(T); virtual void h(); };"),
+    Odd("a virtual <=> brings ==", BOTH, "#include <compare>\nstruct C { int a; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20, {GNU: ("the operator== of a virtual defaulted <=>",)}),
+    Odd("a virtual <=> beside another ==", BOTH, "#include <compare>\nstruct C { int a; bool operator==(int) const; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
+    Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
+
+    # The definition says whether a name has the tag of a class or a struct; without one, look at what cl does.
+    Odd("tag, first a class", BOTH, "class X; struct X { int a; }; void f(X*);"),
+    Odd("tag, first a struct", BOTH, "struct X; class X { int a; }; void f(X*);"),
+    Odd("tag, a function before the definition", BOTH, "class X; void f(X*); struct X { int a; }; void g(X*);"),
+    Odd("tag, never defined", BOTH, "class X; struct X; void f(X*); struct Y; class Y; void f(Y*);"),
+    Odd("tag, only used", BOTH, "void f(class X*); void g(struct X*);"),
+    Odd("tag, a template", BOTH, "template <class T> class X; template <class T> struct X { T a; }; void f(X<int>*); void f(X<int>);"),
+    Odd("tag, a specialization", BOTH, "template <class T> class X { T a; }; template <> struct X<int> { int b; }; void f(X<int>*); void f(X<char>*);"),
+    Odd("tag, a template that is an argument", BOTH, "template <class T> class Ft; template <class T> struct Ft { T a; }; template <template <class> class T> struct Tt { int a; }; void f(Tt<Ft>*);", reasons={MICROSOFT: ("a template argument that is a template, once declared as class and once as struct",)}),
+    Odd("tag, a template in a deduced result", BOTH, "template <class T> class X; template <class T> struct X { T a; }; template <class T> X<T> made(T); template <> X<int> made(int);"),
+    Odd("enumerations declared first", BOTH, "enum class E : char; void f(E); enum class E : char { one }; enum U : unsigned; void f(U); enum U : unsigned { two };"),
+
+    # How large a pointer to a member is.
+    Odd("member pointers, pragma multiple", MICROSOFT, "#pragma pointers_to_members(full_generality, multiple_inheritance)\nstruct C; typedef void (C::*P)(); struct H { P p; }; struct C { int a; }; void f(P);", reasons={MICROSOFT: ("a class whose pointers to members have a form", "a pointer to a member whose form")}),
+    Odd("member pointers, pragma virtual", MICROSOFT, "#pragma pointers_to_members(full_generality, virtual_inheritance)\nstruct C; typedef void (C::*P)(); struct H { P p; }; struct C { int a; }; void f(P);", reasons={MICROSOFT: ("a class whose pointers to members have a form", "a pointer to a member whose form")}),
+    Odd("member pointers, pragma single", MICROSOFT, "#pragma pointers_to_members(full_generality, single_inheritance)\nstruct C; typedef void (C::*P)(); struct H { P p; }; struct C { int a; }; void f(P);"),
+    Odd("member pointers, before the class", MICROSOFT, "struct C; struct H { void (C::*p)(); }; struct C { int a; }; void f(void (C::*)());"),
+    Odd("member pointers, a keyword", MICROSOFT, "struct __multiple_inheritance C; struct H { void (C::*p)(); }; struct A {}; struct B {}; struct C : A, B { int a; }; void f(void (C::*)());"),
+    Odd("member pointers, a keyword on a class without a definition", MICROSOFT, "struct __single_inheritance C; struct H { void (C::*p)(); }; void f(void (C::*)());", reasons={MICROSOFT: ("a pointer to a member whose form",)}),
+
+    # noexcept is in the name of a function type inside of a signature, also where it depends.
+    Odd("noexcept that is a parameter", BOTH, "template <bool B> void dep(void (*)() noexcept(B)); extern template void dep<true>(void (*)() noexcept);", reasons={GNU: ("the signature of this function cannot be expressed as it is written",)}),
+    Odd("noexcept worked out from a parameter", BOTH, "template <class T> void dep(void (*)(T) noexcept(sizeof(T) == 4)); extern template void dep<int>(void (*)(int) noexcept);", reasons={GNU: ("the signature of this function cannot be expressed as it is written",)}),
+    Odd("noexcept of the template itself", BOTH, "template <bool B> void dep(int) noexcept(B); extern template void dep<true>(int) noexcept;"),
+
+    Odd("a vector of bool", CLANG, "typedef bool BV __attribute__((ext_vector_type(8))); struct S { BV v; }; void f(BV);", reasons={CLANG: ("the model has no type like",)}),
+    Odd("abstract", MICROSOFT, "struct X abstract { int a; }; struct Y abstract { virtual void f(); }; struct Z : X { int b; };", reasons={MICROSOFT: ("`abstract` behind the name of a class",)}),
+    Odd("__thread", (GNU, CLANG), "extern __thread int x; extern thread_local int y;"),
+    Odd("__declspec(thread)", MICROSOFT, "extern __declspec(thread) int x; extern thread_local int y;"),
+    Odd("__cdecl on a member", BOTH, "struct S { void a(); void b(int, ...); }; void c();"),
+
+    # Clang sees these differently from the compiler of the headers.
+    Odd("pack inside of a class", EVERY, "struct S { char c;\n#pragma pack(push, 1)\nint x;\n#pragma pack(pop)\n}; struct T {\n#pragma pack(push, 1)\nchar c; int x; };\n#pragma pack(pop)\nstruct U { char c; int x; };", reasons={MICROSOFT: ("#pragma pack between the braces",), GNU: ("#pragma pack between the braces",)}),
+    Odd("align on a declaration in front", MICROSOFT, "struct __declspec(align(16)) X; struct X { int a; };", reasons={MICROSOFT: ("an alignment on a declaration in front",)}),
+    Odd("aligned on a declaration in front", (GNU, CLANG), "struct __attribute__((aligned(16))) X; struct X { int a; };"),
+    Odd("an aligned alias template", (GNU, CLANG), "template <class T> using Al __attribute__((aligned(16))) = T; struct S { char c; Al<int> x; };", reasons={GNU: ("an alias template with an alignment",)}),
+    Odd("an aligned alias template for cl", MICROSOFT, "template <class T> using Al = __declspec(align(16)) T; struct S { char c; Al<int> x; };"),
+    Odd("an aligned typedef", BOTH, "struct alignas(16) Q { int a; }; typedef Q R; struct S { char c; R x; };"),
+
+    Odd("arrays without elements in unions", BOTH, "struct A { int n; union { int x; char v[0]; }; }; union B { char c; double d[0]; };"),
+
+    # C
+    Odd("C, tags and typedefs", BOTH, "struct s { int a; }; typedef struct s s; typedef struct { char b[3]; } t; union u { int i; double d; }; enum e { one, two }; typedef enum { three } g; int f(struct s*, t, enum e, g); extern s v; typedef int (*cb)(const char*, void (*)(int)); void h(cb, int[4]);", "c"),
+    Odd("C, any parameters", BOTH, "int f(); int g(void);", "c", {GNU: ("a C function declared without its parameters",), MICROSOFT: ("a C function declared without its parameters",)}),
+    Odd("C, declared twice", BOTH, "int f(); int f(int a); int g(const int a); int g(int a);", "c"),
+]
+
+# Flags that would change what the core has to answer, or that Target says already.
+for flag, places in (("-mms-bitfields", (GNU, CLANG)), ("-mno-ms-bitfields", (MICROSOFT,)), ("-Xclang -vtordisp-mode=2", (MICROSOFT,)), ("/vd2", (MICROSOFT,)), ("/vmg", (MICROSOFT,)),
+                     ("-fms-memptr-rep=virtual", (MICROSOFT,)), ("-mlong-double-128", (GNU, CLANG)), ("-std=c++11", EVERY), ("--target=aarch64-linux-gnu", EVERY),
+                     ("-target aarch64-linux-gnu", EVERY), ("-m32", EVERY), ("-fexperimental-relative-c++-abi-vtables", (GNU, CLANG)), ("-fshort-enums", EVERY), ("-fshort-wchar", (GNU, CLANG)),
+                     ("-funsigned-char", EVERY), ("-fpack-struct=1", EVERY), ("-fno-rtti", EVERY), ("-mavx512f", EVERY), ("-Wl,-x", EVERY), ("-xc", EVERY), ("other.h", EVERY), ("@file", EVERY)):
+    ODD.append(Odd(f"flag {flag}", places, "struct S { int a; }; void f(S);", 17, {}, tuple(flag.split()), flag.split()[0]))
+
+_CXX = """struct V { virtual void a(); virtual int b(int); virtual ~V(); int x; protected: int y; };
+struct W : virtual V { int z; V v[2]; virtual void w(); };
+class K : V { public: K(); K(const K&); ~K(); virtual void p() = 0; int q() const; unsigned bits : 3; alignas(16) int al; private: static int s(int); };
+struct Del { Del(const Del&) = delete; void no() = delete; };
+#pragma pack(push, 1)
+struct P { char c; int i; };
+#pragma pack(pop)
+enum E { e1, e2 }; enum U : unsigned { u1 }; typedef int Int; typedef void (*Fn)(int) noexcept; typedef E Again;
+int f(int) noexcept; extern "C" int cf(int, char); void takes(Fn); unsigned takes_enum(E, U);
+namespace n { int g(); } extern thread_local int tl; extern int ntl;
+template <class A, class B> struct T2 { A a; B b; }; void t(T2<int, char>); inline int in() { return 1; }
+struct Em {}; struct N { NO_ADDRESS Em e; int i; };
+"""
+_C = """struct s { int a; char b; unsigned bits : 3; }; typedef struct s s; typedef struct { char b[3]; int i; } t;
+#pragma pack(push, 1)
+struct p { char c; int i; };
+#pragma pack(pop)
+union u { int i; double d; }; enum e { one, two }; typedef int (*cb)(const char*, void (*)(int));
+int f(struct s*, t, enum e); void g(cb, int[4]); extern int v; extern s w;
+"""
+SMALL = [
+    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "int __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;"),
+    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th;'),
+    Odd("small", BOTH, _C, "c"),
+]

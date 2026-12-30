@@ -139,6 +139,10 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed) {
              v.is_thread_local = !v.is_thread_local;
              return true;
          }},
+        {"thread_local_for___thread", [](Declaration& d) {
+             if (d.kind != Declaration::Variable || !d.model || !d.model->variable->no_thread_wrapper) return false;
+             return const_cast<Variable&>(*d.model->variable).no_thread_wrapper = false, true;
+         }},
     };
     unsigned made = 0;
     if (in_declarations.count(mistake))
@@ -174,6 +178,7 @@ int main(int argc, char** argv) {
         if (lists.count(name)) lists.at(name)->push_back(argv[i]);
         else if (texts.count(name)) *texts.at(name) = argv[i];
         else if (name == "--std") std_version = std::atoi(argv[i]);
+        else if (name == "--c-std") request.c_std = std::atoi(argv[i]);
         else return std::cerr << "unknown argument " << name << "\n", 2;
     }
     const Result<Target> named = parse_target(target);

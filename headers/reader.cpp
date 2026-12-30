@@ -1,5 +1,6 @@
 // What Clang understood, said again with model.hpp. Nothing here knows a rule of the binary interface: what matters to one and has no
 // place in the model is a reason, never left out.
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <set>
@@ -41,7 +42,14 @@ Access access_of(clang::AccessSpecifier a) {
     return a == clang::AS_private ? Access::Private : a == clang::AS_protected ? Access::Protected : Access::Public;
 }
 
-Tag tag_of(const clang::TagDecl& d) { return d.isUnion() ? Tag::Union : d.isClass() ? Tag::Class : Tag::Struct; }
+// The definition decides, wherever it is: `class X; struct X {};` is a struct.
+Tag tag_of(const clang::TagDecl& any) {
+    const clang::TagDecl* d = any.getDefinition();
+    const auto* made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&any);
+    if (!d && made) d = made->getSpecializedTemplate()->getTemplatedDecl()->getDefinition();
+    if (!d) d = &any;
+    return d->isUnion() ? Tag::Union : d->isClass() ? Tag::Class : Tag::Struct;
+}
 
 // From this declaration or any other of the same thing.
 std::vector<std::string> abi_tags(const clang::Decl& d) {
@@ -105,6 +113,8 @@ private:
 
     bool microsoft() const { return ast_.getTargetInfo().getCXXABI().isMicrosoft(); }
     bool cxx() const { return ast_.getLangOpts().CPlusPlus; }
+    // Whether the library was made with Clang too. If not, what Clang is known to understand in another way than cl or GCC is a reason.
+    bool by_clang() const { return out_.target.compiler == Compiler::Clang || out_.target.compiler == Compiler::AppleClang; }
 
     // Lets Clang work something out, which may turn out to be a mistake in the headers that nobody had met.
     template <class Ask> Result<bool> asked(const char* what, Ask ask) {
@@ -194,10 +204,12 @@ private:
         if (const auto* c = clang::dyn_cast<clang::ComplexType>(bare))
             return around(c->getElementType(), quals, [&](QualType e) { return context_.complex(e); });
         if (const auto* v = clang::dyn_cast<clang::VectorType>(bare)) {
-            if (v->getVectorKind() != clang::VectorKind::Generic) return cannot_say(whole); // NEON's have names of their own
+            // NEON's have names of their own, and those of bool a bit for each.
+            if (v->getVectorKind() != clang::VectorKind::Generic || v->isExtVectorBoolType()) return cannot_say(whole);
             return around(v->getElementType(), quals, [&](QualType e) { return context_.vector(e, v->getNumElements()); });
         }
         if (const auto* f = clang::dyn_cast<clang::FunctionProtoType>(bare)) {
+            if (f->getExceptionSpecType() == clang::EST_DependentNoexcept) return cannot_say(whole);
             const Result<FunctionType> s = signature(*f, false);
             if (!s) return s.error();
             return QualType(context_.function(*s), quals);
@@ -207,9 +219,11 @@ private:
             if (!of) return cannot_say(whole);
             const Class& c = class_of(*of);
             if (c.unnamed) return *c.unnamed;
+            if (forced_member_pointers(*of)) return unsupported("a pointer to a member whose form a pragma or keyword chose");
             const auto make = [&](QualType e) { return context_.member_pointer(c.record, e); };
             const auto* f = m->getPointeeType()->getAs<clang::FunctionProtoType>();
             if (!f) return around(m->getPointeeType(), quals, make);
+            if (f->getExceptionSpecType() == clang::EST_DependentNoexcept) return cannot_say(whole);
             const Result<FunctionType> s = signature(*f, true);
             if (!s) return s.error();
             return QualType(make(context_.function(*s)), quals);
@@ -300,7 +314,7 @@ private:
         }
         out.variadic = f.isVariadic();
         const clang::ExceptionSpecificationType spec = f.getExceptionSpecType();
-        // Where it depends on parameters of the template, no name has it but that of a function type inside a signature.
+        // Where that of a template itself depends on its parameters, no name has it.
         out.is_noexcept = spec != clang::EST_NoThrow && !clang::isUnresolvedExceptionSpec(spec) && spec != clang::EST_DependentNoexcept && f.isNothrow();
         const clang::Qualifiers q = f.getMethodQuals();
         if (q.hasAddressSpace() || q.hasUnaligned()) return unsupported("a member function with a qualifier that the model does not have");
@@ -487,10 +501,14 @@ private:
             if (!made) return unsupported("a template argument that is a template, but not of classes");
             const Result<const Scope*> scope = scope_of(*made->getDeclContext(), *made);
             if (!scope) return scope.error();
+            // Clang takes the word of its first declaration, cl that of the definition.
+            for (const clang::TagDecl* one : made->getTemplatedDecl()->redecls())
+                if (microsoft() && !by_clang() && one->getTagKind() != made->getTemplatedDecl()->getTagKind())
+                    return unsupported("a template argument that is a template, once declared as class and once as struct");
             out.kind = TemplateArg::Template;
             out.name = made->getName().str();
             out.scope = *scope;
-            out.tag = tag_of(*made->getTemplatedDecl());
+            out.tag = made->getTemplatedDecl()->isUnion() ? Tag::Union : made->getTemplatedDecl()->isClass() ? Tag::Class : Tag::Struct;
             out.abi_tags = abi_tags(*made->getTemplatedDecl());
             return out;
         }
@@ -651,6 +669,7 @@ private:
         out->extern_c = !cxx() || (v && v->isExternC());
         out->access = access_of(d.getAccess());
         out->is_thread_local = v && v->getTLSKind() != clang::VarDecl::TLS_None;
+        out->no_thread_wrapper = out->is_thread_local && (!cxx() || v->getTSCSpec() != clang::TSCS_thread_local);
         out->abi_tags = abi_tags(d);
         out->link_name = label(d);
         return static_cast<const Variable*>(out);
@@ -676,6 +695,20 @@ private:
     unsigned odd_align(clang::QualType t) const {
         const unsigned asked = typedef_align(t);
         return asked && asked != ast_.getTypeAlign(t.getCanonicalType()) / 8 ? asked : 0;
+    }
+
+    // `template <class T> using A __attribute__((aligned(16))) = T;`: Clang takes A<int> for int, GCC does not.
+    bool aligned_alias(clang::QualType t) const {
+        for (; !by_clang() && !microsoft();) {
+            const auto* s = clang::dyn_cast<clang::TemplateSpecializationType>(t.getTypePtr());
+            const auto* alias = s ? clang::dyn_cast_or_null<clang::TypeAliasTemplateDecl>(s->getTemplateName().getAsTemplateDecl()) : nullptr;
+            if (alias && alias->getTemplatedDecl()->hasAttr<clang::AlignedAttr>()) return true;
+            const clang::QualType next = clang::QualType(t.getTypePtr(), 0).getSingleStepDesugaredType(ast_);
+            const auto* array = clang::dyn_cast<clang::ArrayType>(t.getTypePtr());
+            if (next.getTypePtr() == t.getTypePtr() && !array) return false;
+            t = next.getTypePtr() == t.getTypePtr() ? array->getElementType() : next;
+        }
+        return false;
     }
 
     // Why something that has this type by value cannot be said; null if it can.
@@ -710,6 +743,10 @@ private:
         if (def.hasAttr<clang::RandomizeLayoutAttr>()) return unsupported("randomize_layout");
         if (def.hasAttr<clang::AlignMac68kAttr>()) return unsupported("#pragma options align=mac68k");
         if (def.hasFlexibleArrayMember() && def.field_empty()) return unsupported("an array without a size alone in a class");
+        if (!by_clang() && packed_inside(def)) return unsupported("#pragma pack between the braces of a class, which each compiler takes in another way");
+        if (microsoft() && !by_clang())
+            for (const auto* a : def.specific_attrs<clang::AlignedAttr>())
+                if (a->isInherited()) return unsupported("an alignment on a declaration in front of the class, which cl forgets");
         r.packed = def.hasAttr<clang::PackedAttr>();
         r.pack = ast_.getLangOpts().PackStruct;
         if (const auto* a = def.getAttr<clang::MaxFieldAlignmentAttr>()) r.pack = a->getAlignment() / 8;
@@ -730,6 +767,15 @@ private:
         return true;
     }
 
+    bool packed_inside(const clang::RecordDecl& def) const {
+        const clang::SourceManager& source = ast_.getSourceManager();
+        const clang::SourceRange braces = def.getBraceRange();
+        if (braces.isInvalid()) return false;
+        const auto before = [&](clang::SourceLocation a, clang::SourceLocation b) { return source.isBeforeInTranslationUnit(a, b); };
+        const auto first = std::lower_bound(out_.pragmas.packs.begin(), out_.pragmas.packs.end(), braces.getBegin(), before);
+        return first != out_.pragmas.packs.end() && before(*first, braces.getEnd());
+    }
+
     Result<bool> add_field(Record& r, const clang::FieldDecl& f) {
         const auto cannot = [&](const Error& e) { return Error{e.code, "field '" + f.getNameAsString() + "': " + e.message}; };
         if (f.isInvalidDecl()) return cannot(invalid("Clang found a mistake in it"));
@@ -743,6 +789,7 @@ private:
         out.access = access_of(f.getAccess());
         out.is_bitfield = f.isBitField();
         if (out.is_bitfield) out.bit_width = bit_width_of(f);
+        if (aligned_alias(f.getType())) return cannot(unsupported("an alias template with an alignment"));
         const unsigned odd = odd_align(f.getType());
         if (odd && odd < ast_.getTypeAlign(f.getType().getCanonicalType()) / 8) return cannot(unsupported("a typedef that lowers the alignment"));
         out.align = std::max(f.getMaxAlignment() / 8, odd);
@@ -768,6 +815,8 @@ private:
         if (microsoft() && def.getNumVBases())
             if (const auto* a = def.getAttr<clang::MSVtorDispAttr>())
                 if (a->getVtorDispMode() != clang::MSVtorDispMode::ForVBaseOverride) return unsupported("#pragma vtordisp");
+        if (forced_member_pointers(def)) return unsupported("a class whose pointers to members have a form that a pragma or keyword chose");
+        if (abstract_by_word(def)) return unsupported("`abstract` behind the name of a class");
         for (const clang::CXXBaseSpecifier& b : def.bases()) {
             const clang::CXXRecordDecl* const of = b.getType()->getAsCXXRecordDecl();
             if (!of) return unsupported("a base that is no class");
@@ -783,13 +832,18 @@ private:
         std::set<clang::DeclarationName> virtuals;
         for (const clang::CXXMethodDecl* m : def.methods())
             if (m->isVirtual()) virtuals.insert(m->getDeclName());
+        if (microsoft() && other_order(def, virtuals))
+            return unsupported("a virtual function whose name the class first declares as something else, which decides its place in Microsoft's table");
         for (const clang::Decl* one : def.decls()) {
             if (const auto* t = clang::dyn_cast<clang::FunctionTemplateDecl>(one)) {
                 r.has_other_ctors |= clang::isa<clang::CXXConstructorDecl>(t->getTemplatedDecl());
                 continue;
             }
             const auto* m = clang::dyn_cast<clang::CXXMethodDecl>(one);
-            if (!m || m->isImplicit() || m->isIneligibleOrNotSelected()) continue;
+            // Nobody writes the operator== that a virtual defaulted <=> brings, and it has a place in the table like any other.
+            const bool brought = m && m->isImplicit() && m->isVirtual() && m->getOverloadedOperator() == clang::OO_EqualEqual;
+            if (brought && !microsoft() && !by_clang()) return unsupported("the operator== of a virtual defaulted <=>, whose place in the table depends on the compiler");
+            if (!m || (m->isImplicit() && !brought) || m->isIneligibleOrNotSelected()) continue;
             bool fits = true;
             if (const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m)) {
                 if (made->isDefaultConstructor()) fits = add(r.default_ctor, *m);
@@ -815,6 +869,37 @@ private:
                 if (made->isCopyOrMoveConstructor() && made->getDefinition() && made->getDefinition()->isOutOfLine())
                     return unsupported("trivial_abi with a copy written behind the class, whose place decides how others are passed");
         if (microsoft()) r.member_pointers_needed = member_pointers_needed(def);
+        return true;
+    }
+
+    // Whether a name is declared in front of the first virtual function that has it, as a template, by `using`, or as a nested class or
+    // enumeration, so that the functions of the class alone would give another order. Clang also counts a class that is only mentioned.
+    static bool other_order(const clang::CXXRecordDecl& def, const std::set<clang::DeclarationName>& virtuals) {
+        std::vector<clang::DeclarationName> functions, all, mentioned;
+        const auto add = [&](std::vector<clang::DeclarationName>& to, clang::DeclarationName name) {
+            if (virtuals.count(name) && std::find(to.begin(), to.end(), name) == to.end()) to.push_back(name);
+        };
+        for (const clang::Decl* d : def.decls()) {
+            const auto* named = clang::dyn_cast<clang::NamedDecl>(d);
+            if (!named) continue;
+            const auto* used = clang::dyn_cast<clang::UsingShadowDecl>(d);
+            if (used && clang::isa<clang::TypeDecl>(used->getTargetDecl()) && virtuals.count(named->getDeclName())) return true; // cl loses the function
+            add(mentioned, named->getDeclName());
+            if (d->getDeclContext()->getPrimaryContext() == def.getPrimaryContext()) add(all, named->getDeclName());
+            if (clang::isa<clang::CXXMethodDecl>(d)) add(functions, named->getDeclName());
+        }
+        return functions != all || functions != mentioned;
+    }
+
+    // Microsoft's `struct X abstract`, with no function that says so.
+    static bool abstract_by_word(const clang::CXXRecordDecl& def) {
+        if (!def.isAbstract()) return false;
+        clang::CXXFinalOverriderMap all;
+        def.getFinalOverriders(all);
+        for (const auto& function : all)
+            for (const auto& where : function.second)
+                for (const auto& last : where.second)
+                    if (last.Method->isPureVirtual()) return false;
         return true;
     }
 
@@ -867,6 +952,16 @@ private:
             return m && m->getMostRecentCXXRecordDecl()->getCanonicalDecl() == of_.getCanonicalDecl();
         }
     };
+
+    // #pragma pointers_to_members, or __virtual_inheritance on a class that is never defined: another form than the class has by itself.
+    bool forced_member_pointers(const clang::CXXRecordDecl& d) const {
+        const clang::CXXRecordDecl* const def = d.getDefinition();
+        const clang::SourceLocation pragma = out_.pragmas.member_pointers;
+        if (pragma.isValid() && (!def || !ast_.getSourceManager().isBeforeInTranslationUnit(def->getEndLoc(), pragma))) return true;
+        const auto* form = d.getMostRecentDecl()->getAttr<clang::MSInheritanceAttr>();
+        if (!form || form->getInheritanceModel() == clang::MSInheritanceModel::Unspecified) return false;
+        return !def || form->getInheritanceModel() != def->calculateInheritanceModel();
+    }
 
     MemberPointersNeeded member_pointers_needed(const clang::CXXRecordDecl& def) {
         const auto* form = def.getAttr<clang::MSInheritanceAttr>();
@@ -945,7 +1040,7 @@ private:
             values.push_back(ast_.getRecordType(clang::cast<clang::CXXRecordDecl>(d.getParent())));
         for (clang::QualType t : values) {
             if (const Error* why = by_value(t)) return because(t, *why);
-            if (odd_align(t)) return unsupported("a value passed as '" + t.getAsString() + "', a typedef with an alignment of its own");
+            if (odd_align(t) || aligned_alias(t)) return unsupported("a value passed as '" + t.getAsString() + "', a typedef with an alignment of its own");
         }
         Declaration::Model m;
         m.function = *f;
@@ -968,7 +1063,7 @@ private:
         const Result<QualType> known = type(t);
         if (!known) return known.error();
         if (const Error* why = by_value(t)) return because(t, *why);
-        if (odd_align(t)) return unsupported("a typedef with an alignment of its own");
+        if (odd_align(t) || aligned_alias(t)) return unsupported("a typedef with an alignment of its own");
         Declaration::Model m;
         m.type = *known;
         return m;

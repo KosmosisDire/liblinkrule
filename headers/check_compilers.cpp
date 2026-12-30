@@ -2,6 +2,7 @@
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclTemplate.h>
+#include <clang/Sema/Sema.h>
 
 #include "headers/check.hpp"
 #include "verify/check.hpp"
@@ -10,29 +11,96 @@ namespace linkrule {
 
 namespace {
 
+// How C spells a type: verify::spell() does it for C++, with an alias template. Empty where C has no way that all compilers take.
+class InC {
+public:
+    explicit InC(const Parsed& parsed) {
+        for (size_t i = 0; i < parsed.declarations.size(); ++i) {
+            const auto* tag = clang::dyn_cast<clang::TagDecl>(parsed.from[i]);
+            const Declaration& d = parsed.declarations[i];
+            if (!tag || !d.model) continue;
+            const Record* const r = d.model->record;
+            const std::string word = !r ? "enum " : r->tag == Tag::Union ? "union " : "struct ";
+            names_[r ? static_cast<const void*>(r) : d.model->enumeration] = (tag->getIdentifier() ? word : "") + (r ? r->name : d.model->enumeration->name);
+        }
+    }
+    // `inner` is what stands where a declaration has the name.
+    std::string spell(QualType t, const std::string& inner = "") const {
+        const std::string quals = (t.quals & QualConst ? std::string("const ") : "") + (t.quals & QualVolatile ? "volatile " : "");
+        const Type& type = *t.type;
+        switch (type.kind) {
+        case TypeKind::Pointer: {
+            const TypeKind to = type.element.type->kind;
+            const std::string pointer = "*" + quals + (t.quals & QualRestrict ? "__restrict " : "") + inner;
+            if (to == TypeKind::FunctionProto) return spell(type.element, "(" + convention(type.element.type->function->conv) + pointer + ")");
+            return spell(type.element, to == TypeKind::Array ? "(" + pointer + ")" : pointer);
+        }
+        case TypeKind::Array: return spell(QualType(type.element.type, type.element.quals | t.quals), inner + "[" + (type.unsized ? "" : std::to_string(type.count)) + "]");
+        case TypeKind::FunctionProto: {
+            std::string params;
+            for (const QualType& p : type.function->params) {
+                const std::string one = spell(p);
+                if (one.empty()) return "";
+                params += (params.empty() ? "" : ", ") + one;
+            }
+            return spell(type.function->result, inner + "(" + (params.empty() ? "void" : params) + (type.function->variadic ? ", ..." : "") + ")");
+        }
+        case TypeKind::Record: return named(quals, type.record, inner);
+        case TypeKind::Enum: return named(quals, type.enumeration, inner);
+        case TypeKind::Bool: return quals + "_Bool " + inner;
+        case TypeKind::Complex:
+        case TypeKind::Vector: return "";
+        default: return type.kind <= TypeKind::LastScalar ? quals + verify::spell(QualType(t.type)) + " " + inner : "";
+        }
+    }
+
+private:
+    std::map<const void*, std::string> names_;
+
+    std::string named(const std::string& quals, const void* what, const std::string& inner) const {
+        const auto found = names_.find(what);
+        return found == names_.end() ? "" : quals + found->second + " " + inner;
+    }
+    static std::string convention(CallConv c) {
+        switch (c) {
+        case CallConv::Stdcall: return "__stdcall ";
+        case CallConv::Fastcall: return "__fastcall ";
+        case CallConv::Vectorcall: return "__vectorcall ";
+        case CallConv::Win64: return "__attribute__((ms_abi)) ";
+        case CallConv::SysV64: return "__attribute__((sysv_abi)) ";
+        default: return "";
+        }
+    }
+};
+
 // check.py makes a program of them. `answers` are the core's for that compiler.
 class Sample {
 public:
-    Sample(const Abi& abi, const Parsed& parsed) : abi_(abi), parsed_(parsed) {}
+    Sample(const Abi& abi, const Parsed& parsed) : abi_(abi), parsed_(parsed), c_(!parsed.sema.getLangOpts().CPlusPlus), in_c_(parsed) {}
 
     llvm::json::Object all() {
         for (size_t i = 0; i < parsed_.declarations.size(); ++i) {
             const Declaration& d = parsed_.declarations[i];
             if (!d.model) continue;
             if (d.model->record && d.model->record->complete) add(d, *clang::cast<clang::RecordDecl>(parsed_.from[i]));
+            if (d.kind == Declaration::Typedef) add(d, *clang::cast<clang::TypedefNameDecl>(parsed_.from[i]));
+            if (d.model->enumeration && d.kind == Declaration::Enumeration) add(d, *clang::cast<clang::EnumDecl>(parsed_.from[i]));
             if (d.model->function) add(d, *clang::cast<clang::FunctionDecl>(parsed_.from[i]));
             if (abi_.target.os == OS::Windows && (d.model->function || d.model->variable)) link(d);
         }
         llvm::json::Object skipped;
         for (const auto& s : skipped_) skipped[s.first] = s.second;
-        return llvm::json::Object{{"prelude", verify::declaration_prelude()}, {"classes", std::move(classes_)},
-                                  {"functions", std::move(functions_)}, {"linked", std::move(linked_)}, {"skipped", std::move(skipped)}};
+        return llvm::json::Object{{"prelude", c_ ? "#define LR_ALIGNOF _Alignof" : verify::declaration_prelude()}, {"types", std::move(types_)},
+                                  {"slots", std::move(slots_)}, {"functions", std::move(functions_)}, {"linked", std::move(linked_)}, {"skipped", std::move(skipped)}};
     }
 
 private:
     const Abi& abi_;
     const Parsed& parsed_;
-    llvm::json::Array classes_, functions_, linked_;
+    const bool c_;
+    const InC in_c_;
+    Context context_;
+    llvm::json::Array types_, slots_, functions_, linked_; // types: also enumerations and typedefs. slots: pointers to virtual functions
     std::map<std::string, unsigned> skipped_;
 
     // Why a program cannot write this name; nothing if it can.
@@ -96,6 +164,51 @@ private:
         return why.empty();
     }
 
+    // The questions about one type, which its answers follow one by one.
+    struct Asked {
+        llvm::json::Array asked, answers;
+        void ask(const std::string& what, uint64_t answer) {
+            asked.push_back(what);
+            answers.push_back(answer);
+        }
+    };
+    void add(const Declaration& d, const std::string& type, Asked& a, const char* known = "") {
+        types_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(a.asked)}, {"answers", std::move(a.answers)}, {"known", known}});
+    }
+    std::string spell(QualType t) const { return c_ ? in_c_.spell(t) : verify::spell(t); }
+    // Whether `value` points to exactly this type: with a pointer around it nothing decays.
+    std::string is_type(const std::string& pointer, QualType t) {
+        const std::string wanted = spell(QualType(context_.pointer(t)));
+        if (wanted.empty()) return "";
+        return c_ ? "_Generic(" + pointer + ", " + wanted + ": 1, default: 0)" : "std::is_same<decltype(" + pointer + "), " + wanted + ">::value";
+    }
+
+    void add(const Declaration& d, const clang::TypedefNameDecl& t) {
+        std::string why = unnameable(t);
+        if (why.empty()) why = unnameable(t.getUnderlyingType());
+        if (!can(why) || t.getUnderlyingType()->isReferenceType()) return;
+        const std::string question = is_type("(LrT*)0", d.model->type);
+        if (!can(question.empty() ? "a type that C spells differently with each compiler" : "")) return;
+        Asked a;
+        a.ask(question, 1);
+        add(d, (c_ ? "" : "::") + d.name, a);
+    }
+
+    void add(const Declaration& d, const clang::EnumDecl& e) {
+        if (!can(unnameable(e)) || !e.getDefinition()) return;
+        const Result<SizeAlign> layout = layout_of(abi_, d.model->type);
+        if (!layout) return void(can("declined: " + general(layout.error().message)));
+        Asked a;
+        a.ask("sizeof(LrT)", layout->size);
+        a.ask("LR_ALIGNOF(LrT)", layout->align);
+        const TypeKind kind = d.model->enumeration->underlying.type->kind;
+        const bool negative = kind == TypeKind::SChar || kind == TypeKind::Short || kind == TypeKind::Int || kind == TypeKind::Long || kind == TypeKind::LongLong;
+        if (c_) a.ask("(LrT)-1 < (LrT)0", negative);
+        else a.ask("std::is_same<std::underlying_type<LrT>::type, " + spell(d.model->enumeration->underlying) + ">::value", 1);
+        if (!c_) a.ask("std::is_convertible<LrT, int>::value", !d.model->enumeration->scoped);
+        add(d, spell(d.model->type), a);
+    }
+
     void add(const Declaration& d, const clang::RecordDecl& from) {
         const clang::RecordDecl& def = *from.getDefinition();
         if (!can(unnameable(def))) return;
@@ -103,17 +216,20 @@ private:
         const Result<RecordLayout> layout = record_layout(abi_, r);
         const Result<RecordTraits> traits = record_traits(abi_, r);
         if (!layout || !traits) return void(can("declined: " + general((layout ? traits.error() : layout.error()).message)));
-        const std::string type = verify::spell(d.model->type);
-        llvm::json::Array asked{"sizeof(LrT)", "LR_ALIGNOF(LrT)"}, answers{layout->size, layout->align};
-        const auto ask = [&](const std::string& what, uint64_t answer) {
-            asked.push_back(what);
-            answers.push_back(answer);
-        };
-        ask("std::is_empty<LrT>::value", traits->empty);
-        ask("std::is_polymorphic<LrT>::value", traits->polymorphic);
-        ask("std::is_abstract<LrT>::value", traits->abstract);
-        ask("std::is_standard_layout<LrT>::value", traits->standard_layout);
-        ask("std::is_trivially_copyable<LrT>::value", traits->trivially_copyable);
+        Asked a;
+        a.ask("sizeof(LrT)", layout->size);
+        a.ask("LR_ALIGNOF(LrT)", layout->align);
+        if (!c_) {
+            a.ask("std::is_empty<LrT>::value", traits->empty);
+            a.ask("std::is_polymorphic<LrT>::value", traits->polymorphic);
+            a.ask("std::is_abstract<LrT>::value", traits->abstract);
+            a.ask("std::is_standard_layout<LrT>::value", traits->standard_layout);
+            a.ask("std::is_trivially_copyable<LrT>::value", traits->trivially_copyable);
+            FunctionType nothing;
+            nothing.result = QualType(context_.scalar(TypeKind::Void));
+            const Result<SizeAlign> pointer = layout_of(abi_, QualType(context_.member_pointer(&r, QualType(context_.function(nothing)))));
+            if (pointer) a.ask("sizeof(void (LrT::*)())", pointer->size);
+        }
         size_t i = 0;
         for (const clang::FieldDecl* f : def.fields()) {
             const Field& field = r.fields[i];
@@ -121,19 +237,22 @@ private:
             if (f->getAccess() == clang::AS_private || f->getAccess() == clang::AS_protected || field.is_bitfield || field.name.empty() ||
                 f->getType()->isReferenceType())
                 continue;
-            ask("offsetof(LrT, " + field.name + ")", at / 8);
+            a.ask("offsetof(LrT, " + field.name + ")", at / 8);
+            const std::string typed = unnameable(f->getType()).empty() ? is_type("&((LrT*)0)->" + field.name, field.type) : "";
+            if (!typed.empty()) a.ask(typed, 1);
         }
         const bool cl = abi_.target.compiler == Compiler::Msvc, clang = abi_.target.compiler == Compiler::Clang || abi_.target.compiler == Compiler::AppleClang;
         auto* in_cxx = const_cast<clang::CXXRecordDecl*>(clang::dyn_cast<clang::CXXRecordDecl>(&def)); // Sema may add its implicit members
         const char* const known = !in_cxx || !traits->trivially_copyable ? ""
                                   : (cl && odd_copy_for_cl(parsed_.sema, *in_cxx)) || (clang && (odd_copy_inside(*in_cxx) || copied_like_its_anonymous_union(*in_cxx))) ? "copy" : "";
-        classes_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(asked)}, {"answers", std::move(answers)}, {"known", known}});
+        add(d, spell(d.model->type), a, known);
     }
 
     // The address of a function that the headers only declare makes its symbol appear in the object file.
     void add(const Declaration& d, const clang::FunctionDecl& f) {
         const Function& ours = *d.model->function;
         const auto* method = clang::dyn_cast<clang::CXXMethodDecl>(&f);
+        if (ours.is_virtual && ours.kind == FunctionKind::Method && !ours.is_deleted) return add_slot(d, *method);
         const bool ordinary = ours.kind == FunctionKind::Free || ours.kind == FunctionKind::Method || ours.kind == FunctionKind::StaticMethod;
         if (!ordinary || ours.op != Operator::None || ours.is_template || f.isDefined() || f.getMostRecentDecl()->isInlined() || f.isDeleted() ||
             f.getBuiltinID() || (method && (method->isVirtual() || clang::isa<clang::ClassTemplateSpecializationDecl>(method->getParent()))))
@@ -144,11 +263,31 @@ private:
         const Result<std::string> symbol = symbol_name(abi_, ours, StructorVariant::Complete);
         if (!symbol) return void(can("declined: " + general(symbol.error().message)));
         FunctionType type = *ours.type;
-        std::string name = d.name, spelled;
-        Context c;
-        if (ours.kind == FunctionKind::Method) spelled = verify::spell(c.member_pointer(ours.scope->record, c.function(type)));
-        else spelled = verify::spell(c.pointer(c.function(type)));
-        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", "static_cast<" + spelled + ">(&::" + name + ")"}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}});
+        const QualType function(context_.function(type));
+        const std::string spelled = spell(QualType(ours.kind == FunctionKind::Method ? context_.member_pointer(ours.scope->record, function) : context_.pointer(function)));
+        if (!can(spelled.empty() ? "a type that C spells differently with each compiler" : "")) return;
+        // In C an array of size -1 is refused, as the cast is in C++.
+        const std::string text = c_ ? "(sizeof(char[_Generic(&" + ours.name + ", " + spelled + ": 1, default: -1)]), (void*)&" + ours.name + ")" : "static_cast<" + spelled + ">(&::" + d.name + ")";
+        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", text}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}});
+    }
+
+    // Where the virtual table has a function is in a pointer to it: as a number, or for Microsoft in the name of what it points to.
+    void add_slot(const Declaration& d, const clang::CXXMethodDecl& m) {
+        const Function& ours = *d.model->function;
+        std::string why = unnameable(m);
+        if (why.empty()) why = unnameable(m.getType());
+        if (!can(why)) return;
+        const QualType type(context_.member_pointer(ours.scope->record, QualType(context_.function(*ours.type))));
+        const Result<MemberPointerLayout> layout = member_pointer_layout(abi_, type);
+        const Result<MemberPointerValue> value = member_pointer_to(abi_, type, ours);
+        if (!layout || !value) return void(can("declined: " + general((layout ? value.error() : layout.error()).message)));
+        llvm::json::Array fields;
+        for (size_t i = 0; i < layout->fields.size(); ++i)
+            fields.push_back(llvm::json::Array{layout->fields[i].offset, layout->fields[i].size, value->numbers[i]});
+        const Result<std::string> symbol = value->function ? symbol_name(abi_, *value) : std::string();
+        if (!symbol) return void(can("declined: " + general(symbol.error().message)));
+        const std::string spelled = spell(type);
+        slots_.push_back(llvm::json::Object{{"name", d.name}, {"type", spelled}, {"text", "static_cast<" + spelled + ">(&::" + d.name + ")"}, {"fields", std::move(fields)}, {"symbol", *symbol}});
     }
 
     // For the DLL of check.py: every name there is to link with, and how.

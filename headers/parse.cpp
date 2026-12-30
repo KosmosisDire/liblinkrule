@@ -1,5 +1,7 @@
 // Starts Clang for the target that was asked for, on one file that includes the headers.
+#include <algorithm>
 #include <memory>
+#include <set>
 
 #include <clang/Basic/Diagnostic.h>
 #include <clang/Basic/Stack.h>
@@ -9,6 +11,7 @@
 #include <clang/Frontend/CompilerInvocation.h>
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/Frontend/Utils.h>
+#include <clang/Lex/Preprocessor.h>
 #include <clang/Lex/PreprocessorOptions.h>
 #include <clang/Sema/Sema.h>
 #include <clang/Sema/SemaConsumer.h>
@@ -22,7 +25,8 @@
 namespace linkrule {
 
 namespace {
-const char* const kFile = "linkrule-headers";
+// In a folder that cannot exist, or `#include "x.h"` would first look beside it.
+const char* const kFile = "<linkrule>/headers";
 
 class Messages : public clang::DiagnosticConsumer {
 public:
@@ -75,12 +79,32 @@ std::string source_of(const HeaderRequest& request) {
     return text + "#line 1 \"code\"\n" + request.code + "\n";
 }
 
+// Only what cannot change an answer of the core, beside -D and -U, which the headers themselves ask about. What the others change is said in
+// Target, or cannot be said, and then nobody would notice.
+Result<bool> check_flags(const std::vector<std::string>& flags) {
+    for (size_t i = 0; i < flags.size(); ++i) {
+        const llvm::StringRef flag(flags[i]);
+        const bool linker = flag.starts_with("-Wl,") || flag.starts_with("-Wa,") || flag.starts_with("-Wp,");
+        if (flag == "-w" || (flag.starts_with("-W") && !linker)) continue;
+        if (flag == "-D" || flag == "-U" || flag == "-I" || flag == "-include") {
+            if (++i == flags.size()) return invalid("the flag '" + flag.str() + "' needs a word behind it");
+            continue;
+        }
+        if (flag.starts_with("-D") || flag.starts_with("-U") || (flag.starts_with("-I") && flag != "-I-")) continue;
+        return unsupported("the flag '" + flag.str() + "': only -D, -U, -I, -include and -W... are taken. What changes the binary interface belongs in Target, if it can be said at all");
+    }
+    return true;
+}
+
 Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
+    const Result<bool> fine = check_flags(request.flags);
+    if (!fine) return fine.error();
     const Target& t = request.target;
     const Result<std::string> name = triple(t);
     if (!name) return name.error();
     std::vector<std::string> args = {"clang++", request.c ? "-xc" : "-xc++", "-fsyntax-only", "--target=" + *name, "--no-default-config", "-nostdlibinc", "-ferror-limit=0"};
-    if (!request.c) args.push_back("-std=c++" + std::to_string(t.cxx_std));
+    const std::string year = std::to_string(100 + (request.c ? request.c_std : t.cxx_std)).substr(1);
+    args.push_back((request.c ? "-std=gnu" : "-std=c++") + year);
     const std::string version = std::to_string(t.compiler_major) + "." + std::to_string(t.compiler_minor);
     if (t.compiler == Compiler::Msvc) args.push_back("-fms-compatibility-version=" + version);
     if (t.compiler == Compiler::Gcc) args.push_back("-fgnuc-version=" + version);
@@ -111,7 +135,30 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     return args;
 }
 
-// A flag can change what the core takes from the target alone.
+// The driver adds folders from the environment (CPATH, C_INCLUDE_PATH, CPLUS_INCLUDE_PATH, INCLUDE, EXTERNAL_INCLUDE...). Whatever their names
+// are: only the folders of the request stay.
+void forget_the_environment(clang::CompilerInvocation& invocation, const HeaderRequest& request) {
+    std::set<std::string> asked(request.include_paths.begin(), request.include_paths.end());
+    asked.insert(request.cxx_library_paths.begin(), request.cxx_library_paths.end());
+    asked.insert(request.system_include_paths.begin(), request.system_include_paths.end());
+    for (size_t i = 0; i < request.flags.size(); ++i) {
+        const std::string& f = request.flags[i];
+        const bool alone = f == "-D" || f == "-U" || f == "-I" || f == "-include";
+        if (f == "-I") asked.insert(request.flags[i + 1]);
+        else if (f.compare(0, 2, "-I") == 0) asked.insert(f.substr(2));
+        i += alone;
+    }
+    clang::HeaderSearchOptions& search = invocation.getHeaderSearchOpts();
+    const std::string own = search.ResourceDir;
+    auto& all = search.UserEntries;
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const clang::HeaderSearchOptions::Entry& e) {
+        return !asked.count(e.Path) && !llvm::StringRef(e.Path).starts_with(own);
+    }), all.end());
+    search.Sysroot = "/";                                       // SDKROOT
+    invocation.getPreprocessorOpts().SourceDateEpoch.reset(); // SOURCE_DATE_EPOCH, which __DATE__ gives
+}
+
+// Whether Clang has the same sizes for this target as the core.
 std::string contradiction(const clang::ASTContext& c, const Target& target) {
     const Result<AbiFacts> facts = facts_for(target);
     if (!facts) return ""; // the core will say so
@@ -143,13 +190,17 @@ private:
 
 class Action : public clang::ASTFrontendAction {
 public:
-    explicit Action(const Reader& read) : read_(read) {}
-    std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance&, llvm::StringRef) override {
+    Action(const Reader& read, Pragmas& pragmas) : read_(read), pragmas_(pragmas) {}
+    std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance& compiler, llvm::StringRef) override {
+        compiler.getPreprocessor().setTokenWatcher([this](const clang::Token& t) {
+            if (t.is(clang::tok::annot_pragma_pack) || t.is(clang::tok::annot_pragma_align)) pragmas_.packs.push_back(t.getLocation());
+        });
         return std::make_unique<Consumer>(read_);
     }
 
 private:
     const Reader& read_;
+    Pragmas& pragmas_;
 };
 } // namespace
 
@@ -171,8 +222,11 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     const std::string source = source_of(request);
     invocation->getPreprocessorOpts().addRemappedFile(kFile, llvm::MemoryBuffer::getMemBufferCopy(source, kFile).release());
 
+    forget_the_environment(*invocation, request);
+
     bool read = false;
     std::string contradicts;
+    Pragmas pragmas;
     const Reader reader = [&](clang::Sema& sema) {
         contradicts = contradiction(sema.Context, request.target);
         if (!contradicts.empty()) return;
@@ -180,7 +234,11 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
             for (const std::string& path : *paths) // Clang takes the next header of the same name without a word
                 if (!llvm::sys::fs::is_directory(path)) out.messages.push_back({false, "there is no folder '" + path + "' to look for headers in"});
         out.messages.insert(out.messages.end(), messages.all.begin(), messages.all.end()); // what comes later is about our own questions
-        Parsed parsed{sema, {}, {}};
+        // cl takes only one such pragma, so what holds at the end held from there on.
+        const auto forms = sema.MSPointerToMemberRepresentationMethod;
+        if (forms == clang::LangOptions::PPTMK_FullGeneralityMultipleInheritance || forms == clang::LangOptions::PPTMK_FullGeneralityVirtualInheritance)
+            pragmas.member_pointers = sema.ImplicitMSInheritanceAttrLoc;
+        Parsed parsed{sema, request.target, pragmas, {}, {}};
         read_declarations(context, messages.all, parsed);
         if (look) look(parsed);
         out.declarations = std::move(parsed.declarations);
@@ -189,11 +247,11 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     clang::CompilerInstance compiler;
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
-    Action action(reader);
+    Action action(reader, pragmas);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
     with_room.join();
-    if (!contradicts.empty()) return invalid("the flags change " + contradicts + ", which Target cannot say");
+    if (!contradicts.empty()) return unsupported("Clang has another idea of " + contradicts + " than the core for this target");
     if (!read) return failed("Clang could not start");
     return out;
 }

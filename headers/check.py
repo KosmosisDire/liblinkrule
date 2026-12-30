@@ -26,12 +26,14 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
+from odd import ODD, SMALL  # noqa: E402  beside this file
 
 OUT = run.OUT / "headers"
 OUT.mkdir(parents=True, exist_ok=True)
 
 # Why something may have no answer: by the reader, or by the core about what the reader gave it.
 KINDS = ("classes", "functions", "variables", "typedefs", "enumerations", "tables")  # what check_clang.cpp counts; tables: virtual ones
+ASKED = ("types", "slots", "functions")  # what check_compilers.cpp has questions about; slots: of virtual tables
 DECLINED = [
     "a variable made from a template",
     "a template parameter declared auto, or whose type depends on another",
@@ -77,7 +79,8 @@ typedef std::variant<int, std::string, Own> A4; typedef std::optional<Own> A5;
 C_LIBRARY = ["assert.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h", "limits.h", "locale.h", "math.h", "setjmp.h", "signal.h",
              "stdarg.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "string.h", "time.h", "wchar.h", "wctype.h"]
 
-Row = collections.namedtuple("Row", "name target compiler version std headers code paths")
+# reasons: in place of DECLINED, exactly these. refused: the reader has to refuse everything, and say this. small: for the self-test alone.
+Row = collections.namedtuple("Row", "name target compiler version std headers code paths reasons refused small", defaults=(None, None, False))
 
 
 def linux_headers():
@@ -169,6 +172,17 @@ def rows(clang):
     else:
         missing.append("GNU's standard library")
 
+    for odd in [*ODD, *SMALL]:
+        # Apple's is the only one on a Mac: what is for GNU's compiler holds there as well, unless it is about GCC itself.
+        for wanted in odd.places if isinstance(odd.places, tuple) else (odd.places,):
+            place = max((p for p in places if p.startswith(wanted)), default=None)
+            if not place:
+                continue
+            target, compiler, version, paths = places[place]
+            small = odd in SMALL
+            found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", target, compiler, version, odd.std, [], odd.code,
+                             [*paths, *(a for f in odd.flags for a in ("--flag", f))], odd.reasons.get(wanted, ()), odd.refused, small))
+
     for name, where in places.items():
         for std, headers, code in ((14, STL, USES), (17, STL17, USES17), (20, STL20, USES17)):
             add(f"std-{name}", where, std, headers, code)
@@ -211,34 +225,34 @@ def real_compiler(row):
     folders = [p for flag, p in zip(row.paths, row.paths[1:]) if flag == "--include"]
     if row.compiler == "msvc":
         cl, env = next((cl, env) for cl, version, env in run.msvc_toolchains() if version == row.version)
-        command = [cl, "/nologo", "/c", "/w", "/MD", "/EHsc", "/bigobj", f"/std:c++{row.std}", *(f"/I{p}" for p in folders)]
-        return lambda source, out: run.output_of([*command, f"/Fo{out}", str(source)], env=env)
+        command = [cl, "/nologo", "/c", "/w", "/MD", "/EHsc", "/bigobj", "/std:c11" if row.std == "c" else f"/std:c++{row.std}", *(f"/I{p}" for p in folders)]
+        return lambda source, out: run.output_of([*command, f"/Fo{out}", f"/Fa{out}.asm", str(source)], env=env)
     if row.compiler == "gcc":
         place = run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()
         root = str(linux_headers())  # a copy of what this compiler has itself
-        command = ["g++", "-c", "-w", f"-std=c++{row.std}", *(f"-I{p.replace(root, '/usr/include')}".replace("\\", "/") for p in folders)]
+        command = [*(["gcc", "-std=gnu17"] if row.std == "c" else ["g++", f"-std=c++{row.std}"]), "-c", "-w", *(f"-I{p.replace(root, '/usr/include')}".replace("\\", "/") for p in folders)]
         return lambda source, out: place.execute([*command, "-o", place.path(out), place.path(source)])
     if row.compiler == "appleclang":
         # The system version that parse.cpp gives Clang.
-        command = ["xcrun", "clang++", "-c", "-w", "-ferror-limit=0", "-target", f"{row.target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12",
-                   f"-std=c++{row.std}", *(f"-I{p}" for p in folders)]
+        command = ["xcrun", *(["clang", "-std=gnu17"] if row.std == "c" else ["clang++", f"-std=c++{row.std}"]), "-c", "-w", "-ferror-limit=0", "-target", f"{row.target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12",
+                   *(f"-I{p}" for p in folders)]
         return lambda source, out: run.output_of([*command, "-o", str(out), str(source)])
     return None
 
 
-def ask_compiler(row, sample):
+def ask_compiler(row, sample, stem):
     """What cl or GCC says to the questions of check_compilers.cpp. What it refuses is left out and counted, as Clang's side of
     `#ifdef __clang__`."""
     compile_file = real_compiler(row)
     # In front of the headers is nothing of ours: they are to be read as the library's users read them.
-    head = [*(f"#include <{h}>" for h in row.headers), *row.code.splitlines(), "#include <cstddef>", "#include <type_traits>",
-            *sample["prelude"].splitlines(), "template <class T> void lr_use(T);"]
-    stem = re.sub(r"[^a-zA-Z0-9.]+", "-", row.name)
+    c = row.std == "c"
+    ours = ["#include <stddef.h>", "void lr_use(void*);"] if c else ["#include <cstddef>", "#include <type_traits>", "template <class T> void lr_use(T);"]
+    head = [*(f"#include <{h}>" for h in row.headers), *row.code.splitlines(), *ours, *sample["prelude"].splitlines()]
     result = {"skipped": sample["skipped"], "differences": []}
 
     def compile_part(name, wanted, text_of, before, behind):
         """One file of questions, again without what is refused until the compiler takes it: (what it took, object file, refused, why not)."""
-        source, out, refused = OUT / f"{name}.cpp", OUT / f"{name}.obj", []
+        source, out, refused = OUT / f"{name}.{'c' if c else 'cpp'}", OUT / f"{name}.obj", []
         lines = [*head, *before]
         while True:  # each round leaves at least one out
             source.write_text("\n".join([*lines, *map(text_of, wanted), *behind]) + "\n", encoding="utf-8")
@@ -265,34 +279,72 @@ def ask_compiler(row, sample):
         return asked, outs
 
     marks = "0x6c696e6b72756c65, 0x6865616465727321"
-    for i, c in enumerate(sample["classes"]):
-        c["at"] = i
-    asked, outs = compiled("classes", sample["classes"], lambda c: (
-        f"namespace lr_{c['at']} {{ typedef {c['type']} LrT; extern const unsigned long long is[]; "
-        f"const unsigned long long is[] = {{ {marks}, {c['at']}, {len(c['asked'])}, {', '.join(c['asked'])} }}; }}"), [], [])
-    found, numbers = {}, 0
-    for out in outs:
-        data = out.read_bytes()
-        at = data.find(MARK)
-        while at >= 0:
-            which, count = struct.unpack_from("<2Q", data, at + 16)
-            found[which] = struct.unpack_from(f"<{count}Q", data, at + 32)
-            at = data.find(MARK, at + 16)
+
+    def marked(outs):
+        """What stands behind each mark in the object files: number of the question -> (file, where)."""
+        found = {}
+        for out in outs:
+            data = out.read_bytes()
+            at = data.find(MARK)
+            while at >= 0:
+                found[struct.unpack_from("<Q", data, at + 16)[0]] = (data, at + 24)
+                at = data.find(MARK, at + 16)
+        return found
+
+    def question(t):
+        if c:
+            return (f"typedef {t['type']} LrT_{t['at']}; extern const unsigned long long lr_{t['at']}[]; const unsigned long long lr_{t['at']}[] = "
+                    f"{{ {marks}, {t['at']}, {', '.join(t['asked'])} }};").replace("LrT)", f"LrT_{t['at']})").replace("(LrT*", f"(LrT_{t['at']}*").replace("(LrT,", f"(LrT_{t['at']},")
+        return (f"namespace lr_{t['at']} {{ typedef {t['type']} LrT; extern const unsigned long long is[]; "
+                f"const unsigned long long is[] = {{ {marks}, {t['at']}, {', '.join(t['asked'])} }}; }}")
+
+    for kind in ("types", "slots"):
+        for i, t in enumerate(sample[kind]):
+            t["at"] = i
+    numbers = 0
+    asked, outs = compiled("types", sample["types"], question, [], [])
+    found = {at: struct.unpack_from(f"<{len(sample['types'][at]['asked'])}Q", *where) for at, where in marked(outs).items()}
     equal = known = 0
-    for c in asked:
-        theirs = found.get(c["at"])
+    for t in asked:
+        theirs = found.get(t["at"])
         if theirs is None:
-            result["differences"].append(f"{c['name']}: its numbers are not in the object file")
+            result["differences"].append(f"{t['name']}: its numbers are not in the object file")
             continue
         numbers += len(theirs)
-        answers = c["answers"]
-        known += bool(c["known"])  # odd_copy_for_cl() in check_clang.cpp
-        if c["known"] == "copy":
-            answers = [a if q != "std::is_trivially_copyable<LrT>::value" else 1 - a for q, a in zip(c["asked"], answers)]
-        wrong = [f"{what.replace('LrT', c['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(c["asked"], answers, theirs) if ours != their]
-        equal += not wrong and not c["known"]
+        answers = t["answers"]
+        known += bool(t["known"])  # odd_copy_for_cl() in check_clang.cpp
+        if t["known"] == "copy":
+            answers = [a if q != "std::is_trivially_copyable<LrT>::value" else 1 - a for q, a in zip(t["asked"], answers)]
+        wrong = [f"{what.replace('LrT', t['name'])}: the library says {ours}, the compiler {their}" for what, ours, their in zip(t["asked"], answers, theirs) if ours != their]
+        equal += not wrong and not t["known"]
         result["differences"] += wrong
-    result["classes"].update(equal=equal, numbers=numbers, known=known)
+    result["types"].update(equal=equal, numbers=numbers, known=known)
+
+    # A pointer to a virtual function has its place in the table: GCC stores it, cl in the name of the function that it points to.
+    asked, outs = compiled("slots", sample["slots"], lambda t: (
+        f"namespace lr_{t['at']} {{ struct LrS {{ unsigned long long mark[3]; {t['type']} is; }}; extern const LrS is; "
+        f"const LrS is = {{ {{ {marks}, {t['at']} }}, {t['text']} }}; }}"), [], [])
+    found, thunks, by_code = marked(outs), {}, set()
+    if row.compiler == "msvc":
+        for out in outs:
+            listing = pathlib.Path(f"{out}.asm").read_text(errors="replace")
+            thunks.update({int(at): name for at, name in re.findall(r"^\?is@lr_(\d+)@@\S+ [^?]*?FLAT:(\?\S+)", listing, re.M)})
+            # With several bases it is code that puts the numbers there: then only the name is compared.
+            stored = [(int(at), name) for at, name in re.findall(r"^\?\?__Eis@lr_(\d+)@@\S+ PROC(?:(?!ENDP).)*?FLAT:(\?\S+\$B\S+)", listing, re.M | re.S)]
+            thunks.update(stored)
+            by_code.update(at for at, _ in stored)
+    equal = 0
+    for t in asked:
+        if t["at"] not in found:
+            result["differences"].append(f"{t['name']}: the pointer to it is not in the object file")
+            continue
+        data, at = found[t["at"]]
+        theirs = [int.from_bytes(data[at + offset:at + offset + size], "little", signed=True) for offset, size, _ in t["fields"]]
+        wrong = (t["at"] not in by_code and [n for _, _, n in t["fields"]] != theirs) or t["symbol"] != thunks.get(t["at"], "")
+        if wrong:
+            result["differences"].append(f"a pointer to {t['name']}: the library says {t['symbol']} {[n for _, _, n in t['fields']]}, the compiler {thunks.get(t['at'], '')} {theirs}")
+        equal += not wrong
+    result["slots"].update(equal=equal, numbers=len(asked))
 
     asked, outs = compiled("functions", sample["functions"], lambda f: f"lr_use({f['text']});", ["void lr_all() {"], ["}"])
     symbols = {name for out in outs for name in re.findall(r"\S+$", run.output_of([shutil.which("llvm-nm") or "nm", str(out)])[1], re.M)}
@@ -303,7 +355,8 @@ def ask_compiler(row, sample):
 
 
 def read(tool, row, mistake=None):
-    sample = None if mistake or row.std == "c" or row.compiler == "clang" else OUT / (re.sub(r"[^a-zA-Z0-9.]+", "-", row.name) + ".json")
+    stem = re.sub(r"[^a-zA-Z0-9.=+]+", "-", f"{row.name} {mistake or ''}").strip("-")
+    sample = None if row.compiler == "clang" or row.refused else OUT / f"{stem}.json"
     command = [str(tool), "--target", row.target, "--compiler", row.compiler, "--version", row.version, *row.paths, "--code", row.code]
     command += ["--c"] if row.std == "c" else ["--std", str(row.std)]
     command += [a for h in row.headers for a in ("--header", h)] + (["--mistake", mistake] if mistake else [])
@@ -315,14 +368,17 @@ def read(tool, row, mistake=None):
     try:
         answer = json.loads(done.stdout)
         if sample:
-            answer["sample"] = ask_compiler(row, json.loads(sample.read_text(encoding="utf-8")))
+            answer["sample"] = ask_compiler(row, json.loads(sample.read_text(encoding="utf-8")), stem)
         return answer, done.stderr
     except ValueError:
         return None, (done.stderr or "").strip() or f"exit code {done.returncode & 0xffffffff:#x}"
 
 
-def wrong_with(answer, said):
+def wrong_with(row, answer, said):
     """Why this row fails, or nothing."""
+    if row.refused:
+        return [] if answer is None and row.refused in said else [f"it has to be refused, and the message to name {row.refused}: {'it was read' if answer else said[-300:]}"]
+    library = row.reasons is None or "#include" in row.code  # or a few lines of ours
     if answer is None:
         return [f"no answer: {said[-600:]}"]
     problems = [f"Clang: {e}" for e in answer["errors"][:5]]
@@ -334,16 +390,17 @@ def wrong_with(answer, said):
         if c["compared"] + c["declined"] + c["unlinked"] + c["unseen"] != c["there"]:
             problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['unseen']} unseen")
         problems += [f"declined for a reason that is not expected: {n} {kind}, {c['examples'][reason]}" for reason, n in c["reasons"].items()
-                     if not any(reason.startswith(("'...' ", "")) and known in reason for known in DECLINED)]
+                     if not any(reason.startswith(("'...' ", "")) and known in reason for known in [*(row.reasons or ()), *(DECLINED if library else ())])]
+    problems += [f"not declined: {reason}" for reason in row.reasons or () if not any(reason in r for k in KINDS for r in answer[k]["reasons"])]
     if "sample" in answer:
         problems += ["the real compiler: " + d for d in answer["sample"]["differences"]]
-        for kind in ("classes", "functions"):  # intrinsics, and members that cannot be instantiated: a tenth at most so far
+        for kind in ASKED:  # intrinsics, and members that cannot be instantiated: a tenth at most so far; of a header of ours nothing
             c = answer["sample"][kind]
-            if c["refused"] * 5 > c["asked"]:
+            if c["refused"] * 5 > c["asked"] or (c["refused"] and not library):
                 problems.append(f"the real compiler does not take {c['refused']} {kind}, and takes only {c['asked']}, as {'; '.join(c['why'])[:200]}")
-        if not answer["sample"]["classes"]["numbers"]:
+        if not answer["sample"]["types"]["numbers"] and row.reasons is None:
             problems.append("the real compiler was asked nothing")
-    if not answer["functions"]["compared"]:
+    if not row.reasons and not any(answer[k]["compared"] for k in KINDS):
         problems.append("nothing was compared")
     return problems
 
@@ -449,23 +506,37 @@ FOR_MICROSOFT = {"lost_access", "lost_dll_import"}
 
 
 def self_test(tool, wanted):
-    """Every mistake is made in a row that has something of that kind, and the comparison has to notice.
-    By a difference: neither a crash nor what is known to be wrong without the mistake counts."""
-    chosen = {row.name.split()[0]: row for row in wanted}
+    """Every mistake is made in the small headers, and the comparison with Clang has to notice it by a difference: neither a crash nor what
+    is known to be wrong without the mistake counts. The real compilers are asked with the mistake as well; there what they refuse, and
+    take without it, counts too."""
     mistakes = re.findall(r'^\s*\{"(\w+)", \[', (ROOT / "headers" / "check.cpp").read_text(), re.M)
-    failed = 0
+    failed = by_real = 0
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        jobs = {(m, name): pool.submit(read, tool, row, m) for m in mistakes for name, row in chosen.items()}
-        for mistake in mistakes:
-            noticed = []
-            for name in chosen:
-                answer, said = jobs[mistake, name].result()
+        for row, (answer, said) in zip(wanted, pool.map(lambda r: read(tool, r), wanted)):
+            for p in wrong_with(row, answer, said):
+                failed += 1
+                print(f"FAILED without a mistake: {row.name}: {p[:300]}")
+        jobs = {(m, row.name): pool.submit(read, tool, row, m) for m in mistakes for row in wanted}
+        for at, mistake in enumerate(mistakes):
+            clang, real = {}, {}
+            for row in wanted:
+                answer, said = jobs[mistake, row.name].result()
                 made = re.search(r"(\d+) times", said or "")
-                if made and int(made[1]) and answer and (kinds := [k for k in KINDS if answer[k]["compared"] - answer[k]["equal"] > answer[k]["known"]]):
-                    noticed.append(f"{name} ({', '.join(kinds)})")
-            elsewhere = not noticed and mistake in FOR_MICROSOFT and not any(row.compiler == "msvc" for row in chosen.values())
-            print(f"{'noticed' if noticed else 'not here' if elsewhere else 'MISSED ':8} {mistake:32} {', '.join(noticed)}", flush=True)
-            failed += not noticed and not elsewhere
+                if not (made and int(made[1]) and answer):
+                    continue
+                name = row.name.split(", ")[-1] + (" C" if row.std == "c" else "")
+                kinds = [k for k in KINDS if answer[k]["compared"] - answer[k]["equal"] > answer[k]["known"]]
+                clang.update({name: kinds} if kinds else {})
+                sample = answer.get("sample")
+                kinds = [k for k in ASKED if sample[k]["refused"] or sample[k]["equal"] < sample[k]["asked"]] if sample else []
+                real.update({name: kinds} if kinds else {})
+            elsewhere = not clang and mistake in FOR_MICROSOFT and not any(row.compiler == "msvc" for row in wanted)
+            say = lambda who: "; ".join(f"{name}: {', '.join(kinds)}" for name, kinds in who.items()) or "nothing"  # noqa: E731
+            print(f"{'noticed' if clang else 'not here' if elsewhere else 'MISSED ':8} {mistake:32} beside Clang by {say(clang)}\n{'':41} by the compiler itself: {say(real)}", flush=True)
+            print(json.dumps({"done": at + 1, "total": len(mistakes)}), flush=True)
+            failed += not clang and not elsewhere
+            by_real += bool(real)
+    print(f"{len(mistakes)} mistakes, {failed} problems; the real compilers notice {by_real} of them, too")
     return failed
 
 
@@ -483,7 +554,7 @@ def main():
         sys.exit("build linkrule-headers-check first: cmake with -DLINKRULE_HEADERS=ON")
     tool = pathlib.Path(tool).resolve()
     found, missing = rows(run.output_of([str(tool), "--clang-version"])[1].strip())
-    wanted = [row for row in found if options.only in row.name and not (options.skip and options.skip in row.name)]
+    wanted = [row for row in found if row.small == options.self_test and options.only in row.name and not (options.skip and options.skip in row.name)]
     dlls = [v for v in sorted({row.version for row in found if row.compiler == "msvc"})
             if options.only in f"dll {v}" and not (options.skip and options.skip in f"dll {v}")]
     if not wanted and (options.self_test or not dlls):
@@ -498,7 +569,7 @@ def main():
         for p in problems:
             print(f"       ! {p}")
     failed, total = 0, {kind: collections.Counter() for kind in KINDS}
-    real = {"classes": collections.Counter(), "functions": collections.Counter()}
+    real = {kind: collections.Counter() for kind in ASKED}
     reasons, examples = collections.defaultdict(collections.Counter), {}
     missed, known = collections.defaultdict(set), collections.defaultdict(set)  # names, as a library is read more than once
 
@@ -508,7 +579,7 @@ def main():
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         for at, (row, (answer, said)) in enumerate(zip(wanted, pool.map(lambda r: read(tool, r), wanted))):
-            problems = wrong_with(answer, said)
+            problems = wrong_with(row, answer, said)
             failed += bool(problems)
             print(f"{'FAILED' if problems else 'passed'} {row.name}" + (f"; the core answers as for {answer['core']}" if answer else ""))
             for kind in total if answer else ():
@@ -523,7 +594,7 @@ def main():
                     examples.setdefault((row.name.split()[0], reason), c["examples"][reason])
             if answer and "sample" in answer:
                 sample = answer["sample"]
-                for kind in ("classes", "functions"):
+                for kind in ASKED:
                     c = sample[kind]
                     real[kind].update({k: c[k] for k in ("asked", "equal", "refused", "numbers")})
                     print(f"       {row.compiler} {row.version} itself, {kind}: {c['equal']} of {c['asked']} equal ({c['numbers']} answers{', ' + str(c['known']) + ' where the core is wrong' if c.get('known') else ''}); {c['refused']} it does not take"

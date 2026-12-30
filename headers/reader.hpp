@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include <clang/Basic/SourceLocation.h>
+
 #include "linkrule/headers.hpp"
 
 namespace clang {
@@ -16,8 +18,16 @@ namespace linkrule {
 // Not a gap: static, or in an anonymous namespace. Each source file that includes the header has its own.
 const char* const kNothingToLink = "nothing to link to: only the source file that includes it has it";
 
+// Pragmas that Clang acts on and does not keep, or not all of it. In the order of the source.
+struct Pragmas {
+    std::vector<clang::SourceLocation> packs; // #pragma pack and the like
+    clang::SourceLocation member_pointers;    // the #pragma pointers_to_members that makes them larger than they need to be
+};
+
 struct Parsed {
     clang::Sema& sema;
+    Target target;
+    Pragmas pragmas;
     std::vector<Declaration> declarations;
     std::vector<const clang::Decl*> from; // for each of them what Clang has
 };

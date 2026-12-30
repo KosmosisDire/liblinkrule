@@ -541,7 +541,10 @@ private:
         one.same("access", name_of(d.model->variable->access), name_of(v.getAccess()));
         one.same("extern \"C\"", d.model->variable->extern_c, !ast_.getLangOpts().CPlusPlus || v.isExternC());
         const clang::ThreadStorageClassSpecifier thread = v.getTSCSpec();
-        one.same("thread_local", d.model->variable->is_thread_local, thread == clang::TSCS_thread_local || thread == clang::TSCS__Thread_local);
+        const bool declspec = v.hasAttr<clang::ThreadAttr>();
+        const auto how = [](bool local, bool plain) { return std::string(!local ? "no" : plain ? "__thread" : "thread_local"); };
+        one.same("thread_local", how(d.model->variable->is_thread_local, d.model->variable->no_thread_wrapper),
+                 how(declspec || thread != clang::TSCS_unspecified, declspec || thread == clang::TSCS___thread || thread == clang::TSCS__Thread_local));
         settle(variables, d, one);
     }
 };
