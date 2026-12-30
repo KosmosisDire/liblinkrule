@@ -16,7 +16,8 @@ using namespace linkrule;
 
 namespace {
 
-bool plant(const std::string& mistake, Context& context, const Parsed& parsed) {
+// `microsoft`: the ABI that is asked. What only that one asks for is no mistake elsewhere, and is not made there.
+bool plant(const std::string& mistake, Context& context, const Parsed& parsed, bool microsoft) {
     std::set<Record*> records;
     std::set<Function*> functions;
     for (const Declaration& d : parsed.declarations) {
@@ -88,8 +89,8 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed) {
              return any;
          }},
         {"lost_friends", [](Record& r) { return !r.friends.empty() && (r.friends.clear(), true); }},
-        {"lost_earlier_names", [](Record& r) { return !r.earlier_names.empty() && (r.earlier_names.clear(), true); }},
-        {"lost_vtordisps", [](Record& r) { return r.vtordisps != Vtordisps::Default && (r.vtordisps = Vtordisps::Default, true); }},
+        {"lost_earlier_names", [&](Record& r) { return microsoft && !r.earlier_names.empty() && (r.earlier_names.clear(), true); }},
+        {"lost_vtordisps", [&](Record& r) { return microsoft && r.vtordisps != Vtordisps::Default && (r.vtordisps = Vtordisps::Default, true); }},
         {"lost_explicit", [](Record& r) { return r.has_explicit_ctor && (r.has_explicit_ctor = false, true); }},
         {"lost_template_argument", [](Record& r) { return r.template_args.size() > 1 && (r.template_args.pop_back(), true); }},
         {"other_order_of_virtual_functions", [](Record& r) {
@@ -98,7 +99,8 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed) {
                  if (r.methods[i]->is_virtual) at.push_back(i);
              return at.size() > 1 && (std::swap(r.methods[at.front()], r.methods[at.back()]), true);
          }},
-        {"other_member_pointers", [](Record& r) {
+        {"other_member_pointers", [&](Record& r) { // see member_pointer_fields()
+             if (!microsoft) return false;
              const bool before = r.member_pointers_needed == MemberPointersNeeded::BeforeClass;
              r.member_pointers_needed = before ? MemberPointersNeeded::AfterClass : MemberPointersNeeded::BeforeClass;
              return true;
@@ -222,7 +224,7 @@ int main(int argc, char** argv) {
     llvm::json::Object out;
     bool known = true;
     const Result<Headers> read = read_headers(context, request, [&](const Parsed& parsed) {
-        if (!mistake.empty() && !(known = plant(mistake, context, parsed))) return;
+        if (!mistake.empty() && !(known = plant(mistake, context, parsed, abi->facts.cxx_abi == CxxAbi::Microsoft))) return;
         out = compare_with_clang(*abi, parsed);
         if (!sample.empty()) {
             std::error_code failed;

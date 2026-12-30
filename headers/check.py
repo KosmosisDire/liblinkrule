@@ -552,14 +552,10 @@ def link_with_a_dll(tool, version):
     return problems, len(names)
 
 
-# What only the names of Microsoft's compiler, or its headers, can show.
-FOR_MICROSOFT = {"lost_access", "lost_dll_import"}
-
-
 def self_test(tool, wanted):
     """Every mistake is made in the small headers, and the comparison with Clang has to notice it by a difference: neither a crash nor what
     is known to be wrong without the mistake counts. The real compilers are asked with the mistake as well; there what they refuse, and
-    take without it, counts too."""
+    take without it, counts too. One that could be made nowhere is "not here" where no row is Microsoft's: only its ABI asks for some things."""
     mistakes = re.findall(r'^\s*\{"(\w+)", \[', (ROOT / "headers" / "check.cpp").read_text(), re.M)
     failed = by_real = 0
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -569,10 +565,11 @@ def self_test(tool, wanted):
                 print(f"FAILED without a mistake: {row.name}: {p[:300]}")
         jobs = {(m, row.name): pool.submit(read, tool, row, m) for m in mistakes for row in wanted}
         for at, mistake in enumerate(mistakes):
-            clang, real = {}, {}
+            clang, real, times = {}, {}, 0
             for row in wanted:
                 answer, said = jobs[mistake, row.name].result()
                 made = re.search(r"(\d+) times", said or "")
+                times += int(made[1]) if made else 1  # without an answer nothing says that it was not made
                 if not (made and int(made[1]) and answer):
                     continue
                 name = row.name.split(", ")[-1] + (" C" if row.std == "c" else "")
@@ -581,7 +578,7 @@ def self_test(tool, wanted):
                 sample = answer.get("sample")
                 kinds = [k for k in ASKED if sample[k]["refused"] or sample[k]["equal"] < sample[k]["asked"]] if sample else []
                 real.update({name: kinds} if kinds else {})
-            elsewhere = not clang and mistake in FOR_MICROSOFT and not any(row.compiler == "msvc" for row in wanted)
+            elsewhere = not times and not any(row.compiler == "msvc" for row in wanted)
             say = lambda who: "; ".join(f"{name}: {', '.join(kinds)}" for name, kinds in who.items()) or "nothing"  # noqa: E731
             print(f"{'noticed' if clang else 'not here' if elsewhere else 'MISSED ':8} {mistake:32} beside Clang by {say(clang)}\n{'':41} by the compiler itself: {say(real)}", flush=True)
             print(json.dumps({"done": at + 1, "total": len(mistakes)}), flush=True)
