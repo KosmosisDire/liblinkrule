@@ -58,7 +58,7 @@ struct Declaration {
 
 struct Message {
     bool is_error; // or a warning
-    std::string text; // "file:line:column: what Clang says"
+    std::string text; // "file:line:column: what Clang says", or that a folder of the request is not there
 };
 
 struct Headers {

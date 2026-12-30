@@ -69,6 +69,9 @@ if(LINKRULE_HEADERS)
     endif()
     set(LINKRULE_CLANG_HEADERS ${found_clang_headers})
   endif()
+  if(NOT EXISTS "${LINKRULE_CLANG_HEADERS}/include/stddef.h")
+    message(FATAL_ERROR "LINKRULE_CLANG_HEADERS is ${LINKRULE_CLANG_HEADERS}, which has no include/stddef.h")
+  endif()
 
   # What needs Clang's libraries, which are C++17 and mostly built without run-time type information.
   function(linkrule_with_clang target)

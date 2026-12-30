@@ -12,6 +12,7 @@
 #include <clang/Lex/PreprocessorOptions.h>
 #include <clang/Sema/Sema.h>
 #include <clang/Sema/SemaConsumer.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/thread.h>
 
@@ -83,8 +84,11 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     const std::string version = std::to_string(t.compiler_major) + "." + std::to_string(t.compiler_minor);
     if (t.compiler == Compiler::Msvc) args.push_back("-fms-compatibility-version=" + version);
     if (t.compiler == Compiler::Gcc) args.push_back("-fgnuc-version=" + version);
+    const std::string own = request.clang_headers.empty() ? LINKRULE_CLANG_HEADERS : request.clang_headers;
+    // Without them Clang goes on with headers of the same name from other compilers.
+    if (!llvm::sys::fs::exists(own + "/include/stddef.h")) return invalid("Clang's own headers are not in '" + own + "': it has no include/stddef.h");
     args.push_back("-resource-dir");
-    args.push_back(request.clang_headers.empty() ? LINKRULE_CLANG_HEADERS : request.clang_headers);
+    args.push_back(own);
     const auto each = [&](const char* flag, const std::vector<std::string>& values) {
         for (const std::string& v : values) {
             args.push_back(flag);
@@ -172,7 +176,10 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     const Reader reader = [&](clang::Sema& sema) {
         contradicts = contradiction(sema.Context, request.target);
         if (!contradicts.empty()) return;
-        out.messages = messages.all; // what comes later is about our own questions
+        for (const auto* paths : {&request.include_paths, &request.cxx_library_paths, &request.system_include_paths})
+            for (const std::string& path : *paths) // Clang takes the next header of the same name without a word
+                if (!llvm::sys::fs::is_directory(path)) out.messages.push_back({false, "there is no folder '" + path + "' to look for headers in"});
+        out.messages.insert(out.messages.end(), messages.all.begin(), messages.all.end()); // what comes later is about our own questions
         Parsed parsed{sema, {}, {}};
         read_declarations(context, messages.all, parsed);
         if (look) look(parsed);
