@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
     const Abi real = *abi;
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     const std::set<std::string> mistakes = {"last_result_piece", "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
-                                            "objects_never_made", "templates_dropped", "allowed_misnamed"};
+                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined", "tables_too_small", "vtt_not_compared"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),

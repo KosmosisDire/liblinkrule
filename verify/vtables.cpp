@@ -41,15 +41,23 @@ void generate(Generator& generator, const Request& request) {
     generator.every_moved_base();
 }
 
+// A mistake on purpose: the library declines what it can answer.
+bool forgotten(const Request& request, const VirtualTables& tables, Asking& asking) {
+    if (request.mistake != "virtual_bases_declined" || (tables.vtt.empty() && tables.vbtables.empty())) return false;
+    asking.declined(Error{Errc::Unsupported, "a virtual base"});
+    return true;
+}
+
 class Tables {
 public:
-    Tables(const Abi& abi, Program& program) : abi_(abi), program_(program) {}
+    Tables(const Request& request, Program& program) : request_(request), abi_(request.abi), program_(program) {}
 
     // Of a class that is `asked` for the compiler has to have every table that an object of it needs.
     void add(const Record& r, bool abstract, bool asked) {
         Asking asking(program_, "the tables of " + r.name);
         const Result<VirtualTables> tables = virtual_tables(abi_, r);
         if (!tables) return asking.declined(tables.error());
+        if (forgotten(request_, *tables, asking)) return;
         const size_t before = program_.tables.size();
         counts_ = asked;
         add(r, *tables, abstract, asked);
@@ -57,6 +65,7 @@ public:
     }
 
 private:
+    const Request& request_;
     const Abi& abi_;
     Program& program_;
     bool counts_ = true;
@@ -122,7 +131,7 @@ Program check_tables(const Request& request) {
     generator.tell(request, program);
     program.source = prelude();
     for (const Enum* e : generator.enums()) program.source += define(*e);
-    Tables tables(request.abi, program);
+    Tables tables(request, program);
     std::string uses;
     size_t question = 0;
     for (const Record* r : generator.records()) {
@@ -433,7 +442,9 @@ static void lr_check(const LrObject& o) {
     lr_watched = o.vtt ? &o : nullptr;
     lr_make(o);
     lr_watched = nullptr;
+#ifdef __OPTIMIZE__
     if (!o.vtt && o.builts) lr_leave("uncompared", "an optimized program may do without the VTT", o.builts);
+#endif
     for (int i = 0; o.vtt && i < o.builts; ++i)
         if (!lr_look(lr_seen[i] == 1) && !lr_seen[i]) printf("MISMATCH %s: the base at %lld is never built\n", o.name, lr_builts[o.built + i].offset);
     for (int i = o.part; i < o.part + o.parts; ++i) {
@@ -500,7 +511,10 @@ int64_t point_of(const Vtable& t, int64_t pointer) { return -t.entries.front().o
 // Writes the program's data: what the library says about each class, once, and the objects to try it on.
 class Calls {
 public:
-    Calls(const Abi& abi, const Abi& real, Program& program) : abi_(abi), real_(real), program_(program) { way(PointerWay()); }
+    Calls(const Request& request, Program& program)
+        : most_slots_(request.mistake == "tables_too_small" ? 8 : kSlots), request_(request), abi_(request.abi), real_(request.real), program_(program) {
+        way(PointerWay());
+    }
 
     std::string body(const Function& f) {
         const int id = static_cast<int>(ids_.size());
@@ -530,6 +544,7 @@ public:
         const Result<VirtualTables> tables = virtual_tables(abi_, r);
         const Result<RecordLayout> layout = record_layout(real_, r);
         if (!tables || !layout) return asking.declined(tables ? layout.error() : tables.error());
+        if (forgotten(request_, *tables, asking)) return;
         const int64_t pointer = abi_.facts.pointer_size;
         std::string words, rows, vtordisps;
         int slots = 0, word = words_, count = 0;
@@ -546,7 +561,7 @@ public:
             word += static_cast<int>(t.entries.size());
             ++count;
         }
-        if (slots > kSlots || word - words_ > kWords || layout->size > kSize)
+        if (slots > most_slots_ || word - words_ > kWords || layout->size > kSize)
             return program_.is_wrong(r.name + ", or the program is too small for its tables: raise kSlots, kWords or kSize");
         const Subobjects all(r); // its order, and not that of the map: a seed always gives the same program
         const std::map<const Record*, unsigned> times = all.copies();
@@ -586,7 +601,7 @@ public:
             s.record = &r;
             const Result<std::string> symbol = symbol_name(abi_, s);
             code_ += "LR_VTT(lr_vtt_" + n + ", \"" + (symbol ? *symbol : symbol.error().message) + "\")\n";
-            vtt = "LR_VTT_OF(lr_vtt_" + n + ")";
+            if (request_.mistake != "vtt_not_compared") vtt = "LR_VTT_OF(lr_vtt_" + n + ")";
         }
         program_.cases += static_cast<unsigned>(part_count + built_count);
         asking.compare("", static_cast<unsigned>(part_count + built_count) + static_cast<unsigned>(tables->vtordisps.size()));
@@ -636,7 +651,9 @@ public:
     }
 
 private:
+    const int most_slots_;
     static const int kSlots = 512, kWords = 4096, kSize = 65536, kBuilts = 1024;
+    const Request& request_;
     const Abi &abi_, &real_;
     Program& program_;
     std::map<const Function*, int> ids_;
@@ -775,7 +792,7 @@ Program check_vtables(const Request& request) {
     generator.tell(request, program);
     std::string classes;
     for (const Enum* e : generator.enums()) classes += define(*e);
-    Calls calls(request.abi, request.real, program);
+    Calls calls(request, program);
     std::set<const Record*> deletes; // with a deleted function: Clang makes broken tables for Windows then
     size_t question = 0;
     for (const Record* r : generator.records()) {

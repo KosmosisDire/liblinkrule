@@ -18,9 +18,12 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    garbage, and the programs also run optimized, as only then does a compiler rely on what the ABI promises.
 4. **The checks are checked.** `run.py --self-test` makes one fact wrong at a time. A check that does not notice fails. It must
    notice by the cases that are always made: `--count 0` leaves out what the seed draws, and has to find the same facts.
+   It also plants mistakes of the checks themselves (`LOSSES`): nothing compared, every second comparison dropped, no object ever
+   made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
+   looks at, and names that a compiler may write but none does.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here.
    The programs of the calls and vtables checks are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
-   Declining is held to account as well: `DECLINED` in `run.py` lists what each check may decline, for which compiler
+   Declining is held to account as well: `LIMITS` in `run.py` (for `calls` and `llvm` still `DECLINED`) lists what each check may decline, for which compiler
    and versions, and how often. One reason more, or one too often, and the check fails.
 5. **Real libraries.** Used end to end from the library's answers alone.
 6. **Nothing unverified is answered by default.** A question that no passing check has asked for a target returns
@@ -34,11 +37,18 @@ asks with `how_seen()`. The rows are checked, not trusted:
   `verify/covered.txt`, with the commit that was checked. New answers replace old ones (not those of programs that ran, if now they were only compiled), and a failure takes them away for the whole release, whichever minor versions passed. The logs may be
   those of GitHub as they are, or folders of them.
 - A row counts only if it compared something. `--record` leaves out one that compared nothing, and refuses one with less than half of
-  what is usual for the check unless `--thin ROW` names it. Compiled rows with tables (`tables`, `typeinfo`) say it themselves: `planned` entries are `compared` plus
-  `uncompared`, or the row fails. `uncompared` are only those in tables that the generator lists by name as ones a compiler may leave
-  out (`unused_tables`), if it did, and those the library gives as `?`. Any other table that is missing fails the row. The list
-  holds the tables of classes that no object can be made of (abstract, or without a usable constructor or destructor): 21 % of the
-  planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 %.
+  what is usual for the check unless `--thin ROW` names it. Every row but those of
+  `calls` and `llvm` says it itself: `planned` comparisons are `compared`, `uncompared` or `miscompiled`, or the row fails with LOST.
+  A program counts while it runs and prints the numbers last, so one that ends early fails, too.
+- What is left out has a reason and a limit. `declined` is what the library does not answer, `skipped` what the check cannot ask,
+  `uncompared` what was planned and cannot be seen, `miscompiled` what the compiler is known to get wrong. `LIMITS` in `run.py` has
+  the most of each, just above what there is today; a reason without a line there may not happen at all. An answer `InvalidInput`
+  to a question that is right fails the row.
+- The largest is in `tables` and `typeinfo`: tables that the generator lists by name as ones a compiler may leave out
+  (`unused_tables`), if it did. They belong to classes that no object can be made of (abstract, or without a usable constructor or
+  destructor): 20 to 21 % of the planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 %.
+  Any other table that is missing fails the row.
+- `cases` counts questions and is what `--record` compares with other rows; it is not the number of comparisons.
 - A run says how many rows it planned before the first and how many have a result after the last; a difference fails, and `--record`
   refuses a log that has not all of them. An exception in `run.py` itself fails only its row.
 - Every run of `run.py` begins by comparing the two. A row that claims a version, a standard or a kind of answer that is not in

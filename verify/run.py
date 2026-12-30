@@ -64,7 +64,8 @@ NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 # pieces swapped, and half of every integer of 8 bytes left out.
 MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integers"]
 # Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first two; the others belong to one.
-LOSSES = ["nothing_compared", "half_dropped", "objects_never_made", "templates_dropped", "allowed_misnamed"]
+LOSSES = ["nothing_compared", "half_dropped", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
+          "tables_too_small", "vtt_not_compared"]
 UNCOUNTED = ["calls", "llvm"]  # until their programs count, too
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
@@ -162,11 +163,13 @@ CHECKS = {
     }},
     "vtables": {"optimized": True, "facts": {
         "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang",
+        "virtual_bases_declined": "", "tables_too_small": "", "vtt_not_compared": ITANIUM,
     }},
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets"], ITANIUM),
         **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors"], MICROSOFT),
+        "virtual_bases_declined": "",
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
     }},
@@ -254,13 +257,87 @@ DECLINED = {
 # there is now. What has no line here may not happen at all.
 LIMITS = {
     "scalars": [],
-    "records": [],
-    "vtables": [],
-    "tables": [],
-    "typeinfo": [],
-    "casts": [],
-    "names": [],
-    "special": [],
+    "records": [
+        ("declined", "[[msvc::no_unique_address]] before MSVC 19.43", " msvc 19[.]29", 0.055),
+        ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.00060),
+        ("declined", "a bit-field wider than its type in a packed class, by GCC for Windows", "windows-gnu gcc", 0.000100),
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0012),
+        ("declined", "a field with alignas after a bit-field in a packed class, by GCC for Windows", "windows-gnu gcc", 0.00020),
+        ("declined", "a member pointer into a class whose layout is not known", MSVC, 0.000045),
+        ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.00017),
+        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.00029),
+        ("declined", "an empty [[msvc::no_unique_address]] field of a class made of several empty ones", MSVC, 0.00058),
+        ("declined", "an empty class with [[msvc::no_unique_address]] fields or int : 0, in one with virtual functions, virtual bases or #pragma "
+         "pack, by cl from 19.50 on", " msvc 19[.](5|[6-9])", 0.013),
+        ("declined", "fields that the compiler puts in unusual places after empty [[msvc::no_unique_address]] ones", MSVC, 0.014),
+        ("declined", "the compiler has no such type for this target", MSVC, 0.000028),
+        ("miscompiled", "Clang before 19 stores nothing in a bit-field that reaches over a virtual base", " clang 1[0-8]?[.]| clang [5-9][.]", 0.000038),
+        ("miscompiled", "GCC before 7 fails to compile the question for some special members", " gcc [56][.]", 0.012),
+        ("skipped", "C++ cannot name a base that is there twice", MICROSOFT, 0.0027),
+        ("skipped", "C++ cannot name a base that is there twice", ITANIUM, 0.00094),
+        ("skipped", "GCC before 10 keeps __restrict on a parameter whose type is a template argument", " gcc [5-9][.]", 0.00041),
+        ("skipped", "an unnamed bit-field cannot be looked at: what follows it shows its size", "", 0.015),
+        ("skipped", "cl takes function types that differ in __restrict for two template arguments", MSVC, 0.00043),
+        ("skipped", "how this class travels would not show: by its size alone it goes by address, or no call can be written", "", 0.100),
+        ("uncompared", "no object can be made of this class", "", 0.025),
+    ],
+    "vtables": [
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0012),
+        ("declined", "a covariant function in a virtual base that is reached in several ways", MICROSOFT, 0.00035),
+        ("declined", "a thunk to a function in a base of a virtual base, which Clang gets wrong", "-msvc clang", 0.000078),
+        ("declined", "a virtual base that another base inherits privately", "", 0.00047),
+        ("miscompiled", "cl calls the slot of another result", MSVC, 0.000025),
+        ("skipped", "C++ cannot name a base that is there twice", "", 0.011),
+        ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.00026),
+        ("skipped", "a base without a virtual function that can be called", "", 0.020),
+        ("skipped", "an abstract class has no object of its own", "", 0.0030),
+        ("skipped", "no function to call through the tables", "", 0.0048),
+        ("skipped", "no object can be made of this class", "", 0.0029),
+        ("skipped", "nobody can look into a constructor that the compiler writes", ITANIUM, 0.092),
+        ("uncompared", "an optimized program may do without the VTT", GCC, 0.0066),
+    ],
+    "tables": [
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0027),
+        ("declined", "a covariant function in a virtual base that is reached in several ways", MICROSOFT, 0.00085),
+        ("declined", "a thunk to a function in a base of a virtual base, which Clang gets wrong", "-msvc clang", 0.00020),
+        ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.0011),
+        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.00046),
+        ("uncompared", "Clang forgets the thunks behind a pure or deleted function", "-msvc clang", 0.00026),
+        ("uncompared", "the compiler leaves out a table that nothing needs", MICROSOFT, 0.11),
+        ("uncompared", "the compiler leaves out a table that nothing needs", ITANIUM, 0.22),
+    ],
+    "typeinfo": [
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.00013),
+        ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.00088),
+        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0030),
+        ("declined", "the type info of a template specialization that is not complete, which GCC shares or not, depending on its version", GCC, 0.0022),
+        ("skipped", "names in an anonymous namespace have a hash of the file in the Microsoft ABI", MICROSOFT, 0.000011),
+        ("skipped", "the name of _Float16 is declined in the Microsoft ABI", "-msvc clang", 0.0000100),
+        ("uncompared", "Clang links the descriptor of a base as the class that needs it first", "-msvc clang", 0.0000099),
+        ("uncompared", "the compiler leaves out a table that nothing needs", MICROSOFT, 0.078),
+    ],
+    "casts": [
+        ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.00067),
+        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0034),
+        ("skipped", "a class that C++ cannot copy cannot be thrown or caught by value", MSVC, 0.0095),
+    ],
+    "names": [
+        ("declined", "__vectorcall for this target", "-msvc clang", 0.00043),
+        ("declined", "a conversion to a deduced type, which GCC before 7 gives the tags of the real one", " gcc [56][.]", 0.00069),
+        ("declined", "a deduced result with ABI tags: whether they are in this name depends on what the body does before its return; write the result "
+         "type; for a function or variable a link_name helps, too", ITANIUM, 0.0071),
+        ("declined", "the ABI tags that this type implies, which GCC before 7 writes in some places and not in others", " gcc [56][.]", 0.17),
+        ("declined", "the default convention written out: GCC names it or not depending on the rest of the file", GCC, 0.00089),
+        ("skipped", "Clang ignores an instantiation that no other file could use", "(?<!-msvc) (apple)?clang", 0.033),
+        ("skipped", "GCC before 11 has coroutines only with a flag", " gcc ([5-9]|10)[.]", 0.000085),
+        ("skipped", "a reference to something of a type that only this file knows needs a definition", ITANIUM, 0.00018),
+        ("skipped", "cl 19.29 has an internal error for the address of a noexcept member in C++20", " msvc 19[.]29", 0.0017),
+        ("skipped", "the name of _Float16 is declined in the Microsoft ABI", "-msvc clang", 0.00015),
+    ],
+    "special": [
+        ("declined", "a deduced result with ABI tags: whether they are in this name depends on what the body does before its return; write the result "
+         "type; for a function or variable a link_name helps, too", "(?<!-msvc) (apple)?clang", 0.0012),
+    ],
 }
 # What Clang calls the targets here.
 TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu": "x86_64-w64-mingw32",
@@ -283,7 +360,7 @@ SILENT = {
     "empty_results_ignored": (GCC, "nobody writes to the slot of a class without data; Clang shows it"),
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
-UNOPTIMIZED = {"lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
+UNOPTIMIZED = {"vtt_not_compared": "", "lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
 # work out, or which leaves no answer, is never taken for one that holds. --self-test puts one of each into the program.
 EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
