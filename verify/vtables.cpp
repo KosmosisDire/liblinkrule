@@ -96,6 +96,14 @@ private:
         program_.tables.push_back(line);
         program_.cases += counts_;
     }
+    // The start of the name, which every thunk of the function has, and a star for the rest.
+    std::string thunk_of(const VtableEntry& e) const {
+        SpecialSymbol some = e.symbol;
+        some.name_unknown = false;
+        const std::string plain = name(symbol_name(abi_, *e.function, e.variant)), thunk = name(symbol_name(abi_, some));
+        const size_t length = std::min(plain.size(), thunk.size());
+        return plain.substr(0, static_cast<size_t>(std::mismatch(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(length), thunk.begin()).first - plain.begin())) + "*";
+    }
     void unused(const SpecialSymbol& s) { program_.unused_tables.push_back(name(symbol_name(abi_, s))); }
     void add_group(const std::vector<Vtable>& tables) {
         for (const Vtable& t : tables) {
@@ -108,6 +116,10 @@ private:
                 stopped |= abi_.facts.cxx_abi == CxxAbi::Microsoft && abi_.target.compiler == Compiler::Clang &&
                            (e.kind == VtableEntry::Pure || e.kind == VtableEntry::Deleted);
                 if (stopped && e.symbol.function) value = "?";
+                if (e.symbol.name_unknown) {
+                    value = thunk_of(e);
+                    program_.unsupported += counts_;
+                }
                 add_word(table, static_cast<int64_t>(t.address_point) + e.offset, value);
             }
         }

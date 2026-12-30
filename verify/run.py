@@ -223,7 +223,8 @@ DECLINED = {
     "llvm": [],
     # Classes whose layout is declined, and results that the names of thunks are not known for.
     "vtables": [("", "", 0.01)],
-    "tables": [("", "", 0.01)],
+    # With cl also the names of thunks that it may leave a part out of.
+    "tables": [("", MSVC, 0.02), ("", "", 0.01)],
     # Clang for Windows up to 16 gets constants wrong that are converted over several levels of bases, and 7 and 8 also many with
     # several fields.
     "member_constants": [("", "-msvc clang [78][.]", 0.058), ("", "-msvc clang (9|1[0-6])[.]", 0.025), ("", "", 0.01)],
@@ -889,7 +890,7 @@ def stored_at_start(text):
 
 def judge_tables(text, expected, unused, others, allowed):
     """What is wrong with the tables in a compiler's assembly, as lines; how many entries were compared; how many were not, because
-    the compiler left out a table in `unused` or the library says "?"; and how many differ in bits that may: 5~4 is 5 where nothing
+    the compiler left out a table in `unused` or the library says "?", or only how the name starts: "?f@A@@*"; and how many differ in bits that may: 5~4 is 5 where nothing
     depends on the 4."""
     found, names = read_tables(text)
     wanted = collections.defaultdict(dict)
@@ -902,7 +903,7 @@ def judge_tables(text, expected, unused, others, allowed):
     for table, entries in wanted.items():
         symbol, shift = names.get(table, (table, 0))
         seen.add(symbol)
-        known = sum(value != "?" for value in entries.values())
+        known = sum(value[-1] not in "?*" for value in entries.values())
         if symbol not in found:
             if table in unused:
                 uncompared += len(entries)
@@ -923,6 +924,9 @@ def judge_tables(text, expected, unused, others, allowed):
             if free and at in has and (int(value) ^ int(has[at])) | int(free) == int(free):
                 tolerated += value != has[at]
                 has[at] = entries[at]
+        for at, value in entries.items():
+            if value.endswith("*") and has.get(at, "").startswith(value[:-1]) and has[at][len(value) - 1:][:1] in ("$", "W", "G", "O"):  # a thunk, public, private or protected
+                entries[at] = has[at]
         wrong = [at for at in sorted({*entries, *has}, key=str) if entries.get(at) != "?" and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
         if wrong:
             lines += [f"MISMATCH {table}: {len(wrong)} entries",
