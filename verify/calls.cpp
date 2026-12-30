@@ -283,7 +283,16 @@ private:
     // The values here are made from bytes, without vtable pointers. A copy that the compiler wrote looks for a virtual base
     // through one; those of copies() do not.
     bool copied_from_bytes(const Record& r) const {
-        return has_own_copy(r) || parts_from_bytes(r, false);
+        if (!can_be_copied(r)) return true;
+        bool written = false; // the one that source() asks for: a template does not keep the compiler from writing its own, which is then chosen
+        if (record_traits(real_, r)->copy_ctor.state == Member::Usable) {
+            for (const CopyFunction& f : r.more_copy_ctors)
+                written |= r.copy_ctor == Special::Implicit && !f.is_template && f.takes != CopyFunction::MovedRef && f.takes != CopyFunction::ConstMovedRef;
+            written |= r.copy_ctor == Special::UserProvided;
+        } else {
+            written = r.move_ctor == Special::UserProvided || (r.move_ctor == Special::Implicit && r.copy_ctor != Special::Implicit);
+        }
+        return written || parts_from_bytes(r, false);
     }
     // The same of its move, which the compiler may write although the class has a copy of its own. Without a move it is the copy again.
     bool moved_from_bytes(const Record& r) const {
