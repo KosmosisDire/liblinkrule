@@ -14,12 +14,175 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    it is called as if it took a pointer, and tells whether its parameter is the caller's own object.
    Classes that the library calls invalid are written to a program of their own, which the compiler has to refuse.
 3. **Calls really happen, both ways.** Two small assembly stubs per processor load and store registers and stack only as
-   the call plan says. Compiled C++ calls a stub, and a stub calls compiled C++.
-4. **The checks are checked.** `run.py --self-test` makes one fact wrong at a time. A check that does not notice fails.
-   Every fact is noticed by a case that is always made, not by a lucky random one: `--self-test --count 0` passes too.
+   the call plan says. Compiled C++ calls a stub, and a stub calls compiled C++. Everything the plan does not name holds
+   garbage, and the programs also run optimized, as only then does a compiler rely on what the ABI promises.
+4. **The checks are checked.** `run.py --self-test` makes one fact wrong at a time. A check that does not notice fails. It must
+   notice by the cases that are always made: `--count 0` leaves out what the seed draws, and has to find the same facts.
+   A fact that no compiler on this machine can show to be wrong is listed as not tested here.
+   The calls programs are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
+   Declining is held to account as well: `DECLINED` in `run.py` lists what each check may decline, for which compiler
+   and versions, and how often. One reason more, or one too often, and the check fails.
 5. **Real libraries.** Used end to end from the library's answers alone.
 6. **Nothing unverified is answered by default.** A rule with no passing check for a target returns
    `Errc::Unverified`. (Planned; until then every answer is for development only.)
+
+## What has confirmed the call plans
+
+The library does not say this in its answers yet (point 6), so it is written here. "Run" means that the calls check
+passed as a real program on such a machine.
+
+| Target | Evidence |
+|---|---|
+| Windows x64 | Run: MSVC 19.43, 19.44 and 19.50, Clang 20 and 22, MinGW GCC 13 and 15 |
+| Linux x64 | Run on GitHub at aecf04e, with and without `-O2`: GCC 5 to 16 and Clang 7 to 22 |
+| macOS x64 | Run on GitHub at 481e34f: Apple Clang 17 |
+| Linux arm64 | The same versions on GitHub's arm64 machines at aecf04e |
+| macOS arm64 | Run on GitHub at 481e34f: Apple Clang 21 on Apple Silicon. iOS shares the rules but was never run |
+| Everything else | Declined, or never run |
+
+**Another bug of GCC.** On arm64 with `-O2`, `va_arg` of a class of two to four vectors gives wrong bytes (GCC 7 to 16);
+`-O1` and `-fno-strict-aliasing` are right. The callers follow the plan, so the library answers, and the calls check turns
+strict aliasing off for GCC on arm64.
+It needs nothing of ours: this has no access through a foreign type, and prints 0 with GCC 7, 8, 11, 13, 14 and 16 at `-O2`:
+
+```cpp
+#include <stdarg.h>
+#include <stdio.h>
+typedef float V __attribute__((vector_size(16)));
+struct S { V v[2]; };
+__attribute__((noinline)) int right(int first, ...) {
+    va_list list;
+    va_start(list, first);
+    S s = va_arg(list, S);
+    va_end(list);
+    int good = 1;
+    for (int i = 0; i < 8; ++i) good &= s.v[i / 4][i % 4] == first + i;
+    return good;
+}
+int main() {
+    S s;
+    for (int i = 0; i < 8; ++i) s.v[i / 4][i % 4] = 7 + i;
+    printf("%d\n", right(7, s));
+}
+```
+
+**One of GCC 7.** On x86-64 with `-O2`, `va_arg` of an `__int128` can crash: it reads the saved registers with an instruction
+that needs an address divisible by 16, and they are only at one divisible by 8. GCC 6, 8 and 9 do not, nor does 7 with
+`-mno-stv`, which the calls check turns on for it; without it one of the fixed cases crashes. The caller follows the plan. This has nothing of ours, and crashes:
+
+```cpp
+#include <stdarg.h>
+#include <stdio.h>
+__int128 kept;
+__attribute__((noinline)) void take(int count, ...) {
+    va_list list;
+    va_start(list, count);
+    kept = va_arg(list, __int128);
+    va_end(list);
+}
+int main() {
+    take(1, (__int128)5 << 64 | 7);
+    printf("%d %d\n", (int)(kept >> 64), (int)kept); // 5 7
+}
+```
+
+**Clang on arm64 disagrees with itself** about where a homogeneous class starts on the stack, and the library declines where
+the two places differ. Up to version 17 the caller goes by the elements, or by whichever asks for more, but `va_arg` by the
+natural alignment (AAPCS64 5.6): `struct A { float32x4_t v; }; struct B : A {};` for `...` is written at a multiple of 16 and
+read at one of 8. In 18 to 20 a class of one element, such as this `B`, starts at a multiple of 16 without optimization and of
+8 with it, also as a named argument. From 21 on all of them agree.
+
+**More than 16 bytes of alignment on arm64.** The stack starts at a multiple of 16, so a homogeneous class that is aligned to
+32 cannot count on more there: `struct alignas(32) A { double d[4]; }; struct B : A {};`. Two compilers forget this for
+functions with `...`, and the library declines:
+
+- GCC 7 to 16: the caller leaves room before a named `B` to get to a multiple of 16, but `va_start` does not count that room.
+  In `void f(double, /* nine of them */ double, B, ...)`, called with integers enough to fill the registers, too, `va_arg`
+  then reads 8 bytes too early. Aligned to exactly 16 it is right.
+- Clang 12 to 22: for a `B` for `...` the caller uses the next multiple of 16, `va_arg` the next one of 32. Before version 21
+  this needs the alignment on a member, not on a base.
+
+**Clang up to 18 and a pair of floats on x86-64.** After a `__float128` (up to 17) or a class with a double only in its second
+8 bytes (up to 18), Clang believes in one vector register more than there is. If a `struct { float a, b; }` or a
+`_Complex float` then gets that one, it goes on the stack as a vector of 16 bytes instead of 8, and everything behind it is
+8 bytes later than System V says. A `double`, a single `float` or a vector of two floats stays right.
+
+**Clang up to 20 and vectors in bases.** System V 3.2.3 sends a class above 16 bytes to memory, unless it is one large vector.
+Clang asked for that at each field, but not at the bases. `struct A { __m128 a; }; struct B { __m128 b; };
+struct Two : A, B {};` travels in xmm0 and xmm1, and `struct alignas(32) Wide : A {}` as well, while the same members without
+bases go on the stack. Seen in the code of Clang 7 to 20; 21 and 22 and GCC follow the document. The library declines, also
+for every Apple Clang, as it is not known which of them has the change. An 8-byte vector that starts after the first 16
+bytes counts for nothing there: `__m128` in the first base and a vector of two floats in the second still go in registers.
+What counts is its place in the whole class, so a base that goes on the stack by itself may not do so behind another one.
+
+**Clang's `__vectorcall` and a return slot.** The first six arguments may use vector registers, and the slot is one of them, so
+the sixth argument that is written is on the stack. If it is a `double`, a `float` or a 16-byte vector, Clang still takes one
+register off for it when it decides whether a homogeneous class fits. After `struct D4 { double a, b, c, d; };
+struct Big { int a[8]; };`, `Big __vectorcall g(D4, int, double, int, double, double)` passes the address of `D4`, although
+xmm0, xmm1, xmm2 and xmm4 are free. `this` counts as an argument for both. Clang goes by the number of the
+argument, not by its place: a seventh one costs nothing, even if the sixth was homogeneous and left its place free. Caller and callee agree, so the library answers.
+Seen in Clang 20.
+
+**Clang for Windows and member pointers in `sysv_abi` functions.** One to a member function stops the compiler. Of one to a
+data member of an incomplete class (12 bytes) it passes 8, also inside a struct, and one of 8 bytes is torn apart on the
+stack. The library declines these, and answers for the 4-byte ones.
+
+**Two more on x86-64.** GCC 8 to 16 without optimization can forget the 32 bytes they reserve for a call of an `ms_abi`
+function when the caller holds something aligned above 16: results get lost, or the program crashes. With
+`-maccumulate-outgoing-args` they are right, so the calls check says that, and the library answers. This has nothing of ours.
+It crashes at `-O0` and prints `7 7` with that option, at `-O2`, and with GCC 5 to 7 and Clang:
+
+```cpp
+#include <stdio.h>
+struct alignas(32) Wide {
+    int a[8];
+    ~Wide() {}
+};
+__attribute__((ms_abi)) int seven(int) { return 7; }
+int main() {
+    int (*volatile call)(int) __attribute__((ms_abi)) = seven;
+    int first, second;
+    {
+        Wide w = {{1}};
+        first = call(w.a[0]);
+    }
+    {
+        Wide w = {{1}};
+        second = call(w.a[0]);
+    }
+    printf("%d %d\n", first, second);
+}
+```
+
+GCC 8 and 9 with `-O2` stop with an internal error while merging functions that differ only in their convention; the check
+forbids that merging for its functions (`no_icf`).
+
+**A bug of GCC, not a rule.** From version 12 on (11.5 in larger programs) GCC with AVX, by `-mavx` or by how the
+distribution built it, can make a frame that is addressed through `rsp`. After a call to an `ms_abi` function it then uses
+its own variables 32 bytes too low, the size of the shadow space: it destroys arguments that are not there and stores the
+result in another variable. Without AVX the same functions use `rbp` and are right, so `run.py` names the instruction set
+(`-march=x86-64`) for every x86-64 GCC and Clang. The rule stays as it is, and there is no fact for this. With
+`-O0 -mavx` this prints "bad" with GCC 12, 14 and 16 and ends in "stack smashing detected" with 15.2; GCC 7 and 9 are right:
+
+```cpp
+extern "C" int printf(const char*, ...);
+struct D { double a; short b; char c; int f; long double g; ~D(); };
+const void *arg0, *arg1;
+D::~D() { if (this != arg0 && this != arg1) printf("bad\n"); }
+__attribute__((ms_abi, noinline)) void callee(D* p, D* q, int) { arg0 = p; arg1 = q; } // how a D travels: by address
+void* volatile target = (void*)&callee;
+alignas(16) char room[2][sizeof(D)];
+__attribute__((noinline)) void caller(const D& x, const D& y, int z) {
+    ((void(__attribute__((ms_abi))*)(D, D, int))target)(x, y, z);
+}
+int main() { caller(*(D*)room[0], *(D*)room[1], 3); }
+```
+
+Two guards tell a fault of the check from one of the compiler: what surrounds the stub's frame must stay as it was, and
+so must the caller's stack while the check's side of a captured call runs.
+
+What the calls check cannot show: anything a compiler flag such as `-mavx` changes (the library declines those vectors),
+and what an unwinder needs.
 
 **Targets that cannot run here** (`object-...` toolchains, `compiled` in the rows) are checked with Clang alone. It needs no headers or
 linker: its optimizer works out each comparison, and a wrong one is a warning. What it cannot work out is counted as

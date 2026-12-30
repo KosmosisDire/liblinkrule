@@ -29,10 +29,6 @@ bool is_const(QualType type) {
     return (type.quals & QualConst) != 0;
 }
 
-bool is_reference(QualType type) {
-    return type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef;
-}
-
 // Unnamed bit-fields are not members: they are never initialized or copied.
 bool is_member(const Field& f) { return !(f.is_bitfield && f.name.empty()); }
 
@@ -548,36 +544,80 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
     return t;
 }
 
-Result<RecordTraits> record_traits(const Abi& abi, const Record& r) {
-    Records all(abi);
-    const Result<RecordTraits>& known = all.traits(r);
-    if (!known) return known;
-    RecordTraits t = *known;
-    const AbiFacts& f = abi.facts;
-    if (r.trivial_abi) {
-        t.trivial_for_calls = true;
-    } else if (f.cxx_abi == CxxAbi::Microsoft) {
+const Result<CallTraits>& Records::calls(const Record& r) {
+    std::unique_ptr<Result<CallTraits>>& known = calls_[&r];
+    if (!known) known.reset(new Result<CallTraits>(work_out_calls(r)));
+    return *known;
+}
+
+Result<CallTraits> Records::work_out_calls(const Record& r) {
+    const Result<RecordTraits>& known = traits(r);
+    if (!known) return known.error();
+    const RecordTraits& t = *known;
+    CallTraits inside; // what the bases and members ask for
+    inside.copy = inside.move = inside.dtor = inside.by_value = true;
+    const auto add = [&](const Record& part) {
+        const Result<CallTraits>& c = calls(part);
+        if (!c) return false;
+        const bool forgotten = part.trivial_abi && part.copies_defined_early;
+        const bool copy = c->copy && !(forgotten && part.copy_ctor == Special::UserProvided);
+        const bool move = c->move && !(forgotten && part.move_ctor == Special::UserProvided);
+        inside.copy &= copy;
+        inside.move &= traits(part)->move_ctor.state == Member::Absent ? copy : move;
+        inside.dtor &= c->dtor;
+        inside.by_value &= c->by_value;
+        return true;
+    };
+    if (facts_.has_trivial_abi) {
+        for (const Base& b : r.bases)
+            if (!add(*b.record)) return calls(*b.record).error();
+        for (const Field& f : r.fields)
+            if (const Record* part = record_of(f.type))
+                if (!add(*part)) return calls(*part).error();
+    }
+    // Clang drops the attribute from a class that cannot follow it. Members that were never declared stay free of code even
+    // then (seen in Clang 7, 13, 20 and 21).
+    const bool written = r.trivial_abi && facts_.has_trivial_abi;
+    const bool applies = written && !t.dynamic && inside.by_value && (usable(t.copy_ctor) || usable(t.move_ctor));
+    const auto quiet = [&](const Member& own, Special s, bool parts) {
+        if (own.trivial || applies) return true;
+        if (s == Special::UserProvided || !facts_.has_trivial_abi || t.dynamic) return false;
+        return parts || (written && s == Special::Implicit);
+    };
+    CallTraits c;
+    c.copy = quiet(t.copy_ctor, r.copy_ctor, inside.copy);
+    c.move = quiet(t.move_ctor, r.move_ctor, inside.move);
+    c.dtor = quiet(t.dtor, r.dtor, inside.dtor);
+    const bool can_copy = usable(t.copy_ctor), can_move = usable(t.move_ctor);
+    if (facts_.cxx_abi == CxxAbi::Microsoft) {
         // Observed: a trivial copy constructor is what counts. A destructor only matters to classes that do not fit the
         // registers of one argument.
-        t.trivial_for_calls = usable(t.copy_ctor) && t.copy_ctor.trivial;
-        if (t.trivial_for_calls && !(usable(t.dtor) && t.dtor.trivial)) {
-            const Result<ClassLayout>& l = all.layout(r);
+        c.by_value = can_copy && c.copy && usable(t.dtor) && c.dtor;
+        if (!c.by_value && can_copy && t.copy_ctor.trivial) {
+            const Result<ClassLayout>& l = layout(r);
             if (!l) return l.error();
-            t.trivial_for_calls = l->size <= f.max_register_class;
+            c.by_value = l->size <= facts_.max_register_class;
         }
-    } else if (f.calls_ignore_moves) {
-        t.trivial_for_calls = t.copy_ctor.trivial && t.dtor.trivial;
+    } else if (facts_.calls_ignore_moves) {
+        c.by_value = c.copy && c.dtor;
     } else {
         // Itanium C++ ABI 1.1, "non-trivial for the purposes of calls".
-        const bool quiet = f.unusable_copies_count
-                               ? t.copy_ctor.trivial && t.move_ctor.trivial && t.dtor.trivial
-                               : trivial_or_missing(t.copy_ctor) && trivial_or_missing(t.move_ctor) &&
-                                     trivial_or_missing(t.dtor);
+        const bool all = facts_.unusable_copies_count;
+        const bool needs_code = (!c.copy && (all || can_copy)) || (!c.move && (all || can_move)) ||
+                                (!c.dtor && (all || usable(t.dtor)));
         const bool user_move = declared(r.move_ctor) || declared(r.move_assign);
-        const bool unwritten = f.unwritten_copies_count_as_usable && !declared(r.copy_ctor) && !user_move;
-        t.trivial_for_calls =
-            quiet && (usable(t.copy_ctor) || usable(t.move_ctor) || unwritten || !f.deleted_copies_by_address);
+        const bool unwritten = facts_.unwritten_copies_count_as_usable && !declared(r.copy_ctor) && !user_move;
+        c.by_value = !needs_code && (can_copy || can_move || unwritten || !facts_.deleted_copies_by_address);
     }
+    return c;
+}
+
+Result<RecordTraits> record_traits(const Abi& abi, const Record& r) {
+    Records all(abi);
+    const Result<CallTraits>& calls = all.calls(r);
+    if (!calls) return calls.error();
+    RecordTraits t = *all.traits(r);
+    t.trivial_for_calls = calls->by_value;
     return t;
 }
 

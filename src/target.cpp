@@ -104,6 +104,87 @@ Result<AbiFacts> facts_for(const Target& t) {
         f.long_double = SizeAlign{16, 16};
     }
     f.has_int128 = (bits64 || t.arch == Arch::Wasm32) && t.compiler != Compiler::Msvc;
+    f.has_float128 = x86 && !apple && t.env != Env::Msvc;
+
+    f.call_rules = CallRules::Unknown;
+    if (t.arch == Arch::X86_64) f.call_rules = windows ? CallRules::Win64 : CallRules::SysV64;
+    if (t.arch == Arch::AArch64 && !windows) f.call_rules = CallRules::Aapcs64;
+    f.has_ms_abi = t.arch == Arch::X86_64 && t.compiler != Compiler::Msvc;
+    // GCC 13 for Windows stops with an internal error in many functions that are or call sysv_abi, so nothing could
+    // confirm an answer.
+    f.has_sysv_abi = f.has_ms_abi && !(windows && t.compiler == Compiler::Gcc);
+    f.has_vectorcall = x86 && t.env == Env::Msvc;
+    // Seen in MSVC 19.43 and 19.50, and not in Clang 20.
+    f.vectorcall_returns_any_class = f.vectorcall_heeds_copies =
+        f.vectorcall_keeps_late_slots = f.vectorcall_loses_sixth_vector = t.compiler == Compiler::Msvc;
+    f.vectorcall_counts_written = !f.vectorcall_keeps_late_slots; // Clang 20
+    const bool any_clang = t.compiler == Compiler::Clang || t.compiler == Compiler::AppleClang;
+    const bool apple_arm64 = apple && t.arch == Arch::AArch64;
+    // System V does not ask for it in writing, but Clang relies on it in the callee and every compiler does it.
+    f.args_extended_to_int = t.arch == Arch::X86_64 || apple_arm64;
+    f.scoped_enums_extended = t.compiler != Compiler::Gcc; // GCC promotes the value, and these do not promote
+    f.win64_float128_in_memory = t.compiler == Compiler::Gcc; // Clang 20: xmm0
+    f.win64_long_double_in_memory = windows || t.compiler == Compiler::Gcc;
+    f.win64_named_floats_twice = t.compiler != Compiler::Gcc;
+    f.win64_unnamed_floats_once = t.compiler == Compiler::Gcc;
+    // GCC 8: -fabi-version=12, "corrects the calling convention for classes with only empty members". Seen in GCC 5, 7, 8, 16.
+    const bool old_empty = t.compiler == Compiler::Gcc && t.compiler_major < 8;
+    f.win64_empty_args_skip_stack = t.compiler == Compiler::Gcc && !old_empty;
+    f.empty_args_on_stack_above = old_empty ? 0 : t.compiler == Compiler::Gcc ? ~0u : 16;
+    f.unnamed_bitfields_are_integers = t.compiler == Compiler::Gcc;       // seen in GCC 5 to 16
+    f.zero_bitfields_fill_unions = t.compiler == Compiler::Gcc && t.compiler_major >= 12; // and not in 11
+    f.homogeneous_counts_unnamed = t.compiler != Compiler::Msvc;          // GCC 7 to 16, Clang 21, MSVC 19.43 and 19.50
+    f.empty_args_are_a_byte = t.compiler == Compiler::Clang && t.compiler_major < 22; // seen in Clang 11 to 21, not in 22
+    f.empty_results_ignored = any_clang;                                              // seen in Clang 11 to 22, not in GCC
+    f.homogeneous_counts_empty = t.compiler == Compiler::Msvc || t.compiler == Compiler::Gcc; // arm64: GCC 7, 11 and 13
+    // cl 19.43 and 19.50. GCC gives an empty base a field of its own since C++17; since GCC 10 this no longer counts here.
+    f.homogeneous_counts_empty_bases =
+        t.compiler == Compiler::Msvc || (t.compiler == Compiler::Gcc && t.compiler_major < 10 && t.cxx_std >= 17);
+    f.homogeneous_counts_empty_fields =
+        t.compiler == Compiler::Msvc || (t.compiler == Compiler::Gcc && t.compiler_major < 10);
+    f.homogeneous_lone_vectors = t.compiler == Compiler::Gcc; // arm64: GCC 7 and 9; not MSVC
+    f.win64_small_vectors_by_address = any_clang;
+    f.win64_float_pairs_by_address = t.compiler == Compiler::Gcc && t.compiler_major < 11; // seen in GCC 5 to 16
+    f.win64_lone_floats_in_xmm = t.compiler == Compiler::Gcc && t.compiler_major < 9;
+    f.float_pairs_in_classes_are_memory = t.compiler == Compiler::Gcc && t.compiler_major < 11;
+    f.win64_int_vectors_widened = any_clang && t.compiler_major < (t.compiler == Compiler::AppleClang ? 12 : 10);
+    f.float128_is_memory = t.compiler == Compiler::Clang && t.compiler_major < 18; // seen in Clang 7 to 21
+    // Seen in Clang 7 to 18, and not in 19 to 22. Apple Clang 17 is the first that is made from 19.
+    f.va_arg_skips_empty = any_clang && t.compiler_major < (t.compiler == Compiler::AppleClang ? 17 : 19);
+    f.half_empty_floats_uncounted = f.va_arg_skips_empty; // seen in the same versions
+    // Seen in Clang 7 to 19, and not in 20 to 22. Apple Clang 21 is the first that is surely made from a later one.
+    f.va_arg_misreads_half_empty = any_clang && t.compiler_major < (t.compiler == Compiler::AppleClang ? 21 : 20);
+    // Seen in Clang 7 to 22: only 7 does it. Apple Clang 11 is the first that is made from Clang 8.
+    f.win64_int128_by_address = !any_clang || t.compiler_major >= (t.compiler == Compiler::AppleClang ? 11 : 8);
+    f.vectors_are_classes = t.compiler == Compiler::Msvc;
+    // MSVC 19.43 and 19.50 return struct { A a; } in rax when A only has a hand-written copy; Clang 20 does not.
+    f.results_need_trivial_copy = t.compiler == Compiler::Clang;
+    f.lone_x87up_is_sse = apple;
+    f.nullptr_is_memory = any_clang; // seen in Clang 20
+    // Seen in Clang 7 to 19, and not in 20 to 22. Of Apple Clang 21 is the first that is surely made from a later one.
+    f.nullptr_stays_unnamed = any_clang && t.compiler_major < (t.compiler == Compiler::AppleClang ? 21 : 20);
+    // Seen in Clang 7 to 20, and not in 21 and 22. From which version on Apple's follows is not known.
+    f.vector_bases_in_registers = any_clang && (t.compiler == Compiler::AppleClang || t.compiler_major < 21);
+    // Clang 7 to 17 split it and align it to 8 bytes, 18 and 19 keep it whole but leave the register unused. Which of them
+    // Apple Clang follows is not known.
+    f.sysv_int128_stays_whole = t.compiler == Compiler::Gcc || (t.compiler == Compiler::Clang && t.compiler_major >= 20);
+    // "Writing ARM64 code for Apple platforms" lists the four ways it departs from AAPCS64.
+    f.results_extended_to_int = apple_arm64;
+    f.wide_args_start_even = !apple_arm64;
+    f.bases_align_args = !any_clang || (t.compiler == Compiler::Clang && t.compiler_major >= 21); // GCC 7 to 15, Clang 13 to 21
+    f.empty_bases_align_args = t.compiler == Compiler::Gcc && t.cxx_std >= 17; // GCC 7 to 16; not Clang 18 to 22
+    f.empty_fields_align_args = t.compiler != Compiler::Gcc;                   // GCC 9 to 16, Clang 18 to 22
+    // Seen in every Clang from 11 to 22. From 13 on it asks for more than the elements do, from 18 on also for less.
+    const bool clang = t.compiler == Compiler::Clang;
+    f.homogeneous_align = apple_arm64 || (clang && t.compiler_major < 13) ? HomogeneousAlign::Elements
+                          : clang && t.compiler_major < 18                ? HomogeneousAlign::Larger
+                                                                          : HomogeneousAlign::Natural;
+    f.lone_element_aligns_twice = clang && t.compiler_major >= 18 && t.compiler_major < 21;
+    f.va_arg_aligns_above_16 = any_clang;                                      // seen in Clang 12, 17, 20 and 22, not in GCC
+    f.va_start_misses_padding = t.compiler == Compiler::Gcc;                   // seen in GCC 7 to 16, not in Clang
+    f.stack_args_packed = apple_arm64;
+    f.empty_args_ignored = apple_arm64;
+    f.variadic_args_on_stack = apple_arm64;
     f.has_complex = t.compiler != Compiler::Msvc;
     f.gnu_vectors = t.compiler != Compiler::Msvc;
     // On Intel macOS Clang raises this with -mavx and -mavx512f; without such a flag it is 16.
@@ -140,6 +221,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     // Clang up to 4 did this everywhere (-fclang-abi-compat=4.0). Seen in Apple Clang 17 on Intel and 21 on arm64; upstream
     // Clang does not do it for Apple's targets.
     f.calls_ignore_moves = t.compiler == Compiler::AppleClang;
+    f.has_trivial_abi = any_clang; // the others ignore the attribute
     f.virtual_bases_of_abstract = t.compiler == Compiler::Msvc ? AbstractRule::Microsoft
                                   : gcc && (t.cxx_std < 14 || t.compiler_major < 7) ? AbstractRule::Count
                                   : gcc && t.compiler_major < 9                     ? AbstractRule::CountDestructor
@@ -213,7 +295,6 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.win64_is_default_conv = windows && t.arch == Arch::X86_64;
     f.windows_entry_points = windows;
     f.thread_locals_emulated = t.os == OS::Android || (windows && gcc); // Android before API 29, GCC as it is often built
-    f.has_vectorcall = x86;
     f.intel_vectors_in_names = x86;
     f.restrict_tells_params = t.compiler == Compiler::Msvc;
     // Clang differs from the compiler it imitates in these.

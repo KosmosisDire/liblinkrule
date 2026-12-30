@@ -1,7 +1,8 @@
 // linkrule-gen <check> --target T --compiler C --version MAJOR.MINOR --std N [--seed S] [--count N] --out FILE
 //     [--sabotage FACT]   answers from one wrong fact: the check must then fail, which shows it can
-// Prints one JSON line: how many cases the program holds, how many the library declined, and for a check that is judged
-// on its object file the symbols that must be in it.
+// Prints one JSON line: how many cases the program holds, how many the library declined and why, and for a check that is
+// judged on its object file the symbols that must be in it; with --sabotage also "same" when the wrong fact changed no
+// answer, because no rule for this target reads it.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -57,6 +58,26 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(overlapping_arrays_are_nothing),
         FLAG(member_pointers_ask_offsets), FLAG(msvc_overlapping_fields),
         FLAG(overlapping_fields_take_room), FLAG(overlapping_fields_see_inside),
+        FLAG(args_extended_to_int), FLAG(results_extended_to_int), FLAG(win64_float128_in_memory),
+        FLAG(win64_named_floats_twice), FLAG(win64_unnamed_floats_once), FLAG(win64_empty_args_skip_stack),
+        FLAG(vectorcall_returns_any_class), FLAG(homogeneous_counts_empty), FLAG(sysv_int128_stays_whole),
+        FLAG(has_trivial_abi), FLAG(vectorcall_heeds_copies),
+        FLAG(vectorcall_keeps_late_slots), FLAG(vectorcall_counts_written),
+        FLAG(vectorcall_loses_sixth_vector), FLAG(win64_small_vectors_by_address),
+        FLAG(win64_float_pairs_by_address), FLAG(unnamed_bitfields_are_integers), FLAG(homogeneous_counts_unnamed),
+        FLAG(homogeneous_counts_empty_bases), FLAG(homogeneous_counts_empty_fields),
+        FLAG(homogeneous_lone_vectors),
+        FLAG(zero_bitfields_fill_unions), FLAG(win64_int128_by_address),
+        FLAG(win64_lone_floats_in_xmm), FLAG(float_pairs_in_classes_are_memory),
+        FLAG(win64_int_vectors_widened), FLAG(float128_is_memory), FLAG(va_arg_skips_empty), FLAG(half_empty_floats_uncounted),
+        FLAG(va_arg_misreads_half_empty), FLAG(vectors_are_classes),
+        FLAG(results_need_trivial_copy), FLAG(win64_long_double_in_memory), FLAG(lone_x87up_is_sse),
+        FLAG(nullptr_is_memory), FLAG(nullptr_stays_unnamed), FLAG(vector_bases_in_registers), FLAG(va_arg_aligns_above_16),
+        FLAG(va_start_misses_padding),
+        FLAG(wide_args_start_even), FLAG(stack_args_packed), FLAG(bases_align_args), FLAG(empty_args_ignored),
+        FLAG(lone_element_aligns_twice), FLAG(empty_bases_align_args), FLAG(empty_fields_align_args),
+        FLAG(empty_args_are_a_byte), FLAG(empty_results_ignored),
+        FLAG(scoped_enums_extended), FLAG(variadic_args_on_stack),
 #undef FLAG
     };
     const auto flag = flags.find(fact);
@@ -66,13 +87,13 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
             f.virtual_bases_of_abstract == AbstractRule::Count ? AbstractRule::Ignore : AbstractRule::Count;
     else if (fact == "inherited_pure") change(f.inherited_pure, 2);
     else if (fact == "const_union") change(f.const_union, 4);
+    else if (fact == "homogeneous_align") change(f.homogeneous_align, 3);
     else if (fact == "const_class") change(f.const_class, 3);
     else if (fact == "overlapping_fields_span_virtual_bases") change(f.overlapping_fields_span_virtual_bases, 3);
     else if (fact == "base_in_field") change(f.base_in_field, 3);
     else if (fact == "empty_bases_with_fields") change(f.empty_bases_with_fields, 3);
     else if (fact == "bitfields")
         f.bitfields = f.bitfields == BitFields::SystemV ? BitFields::MicrosoftByGcc : BitFields::SystemV;
-    else if (fact == "max_register_class") f.max_register_class /= 2;
     else if (fact == "wchar_size") f.wchar_size = 6 - f.wchar_size;
     else if (fact == "long_size") f.long_size = 12 - f.long_size;
     else if (fact == "long_double") f.long_double.size += 4;
@@ -80,6 +101,10 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "max_vector_align") f.max_vector_align = 16 - f.max_vector_align;
     else if (fact == "max_alignas") f.max_alignas = 128 - f.max_alignas;
     else if (fact == "pointer_size") f.pointer_size = 12 - f.pointer_size;
+    else if (fact == "call_rules") f.call_rules = f.call_rules == CallRules::SysV64 ? CallRules::Win64 : CallRules::SysV64;
+    else if (fact == "max_register_class") f.max_register_class /= 2;
+    else if (fact == "max_register_class_doubled") f.max_register_class *= 2; // the other side of the limit
+    else if (fact == "empty_args_on_stack_above") f.empty_args_on_stack_above = f.empty_args_on_stack_above == 16 ? ~0u : 16;
     else if (fact == "underscore_prefix") f.underscore_prefix = !f.underscore_prefix;
     else if (fact == "noexcept_in_names") f.noexcept_in_names = !f.noexcept_in_names;
     else if (fact == "win64_is_default_conv") f.win64_is_default_conv = !f.win64_is_default_conv;
@@ -136,6 +161,7 @@ int main(int argc, char** argv) {
     typedef verify::Program (*Check)(const verify::Request&);
     const std::map<std::string, Check> checks = {
         {"scalars", verify::check_scalars},
+        {"calls", verify::check_calls},
         {"names", verify::check_names},
         {"records", verify::check_records},
         {"special", verify::check_special},
@@ -167,6 +193,9 @@ int main(int argc, char** argv) {
                                static_cast<unsigned>(std::atoi(options["--parts"].c_str()))};
     if (request.part >= request.parts) return fail("--part must be below --parts");
     const verify::Program program = checks.at(argv[1])(request);
+    verify::Request honest = request;
+    honest.abi = real;
+    const bool same = options.count("--sabotage") && checks.at(argv[1])(honest).source == program.source;
 
     if (!program.wrong.empty()) return fail("the library is wrong about " + program.wrong);
 
@@ -182,8 +211,13 @@ int main(int argc, char** argv) {
         if (!write(stem + ".refused.cpp", program.refused[i].first) || !write(stem + ".parts.cpp", program.refused[i].second))
             return fail("cannot write beside --out");
     }
-    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u", program.cases, program.unsupported,
-                static_cast<unsigned>(program.refused.size()), program.miscompiled);
+    if (!program.assembly.empty() && !write(options["--out"] + ".asm", program.assembly)) return fail("cannot write beside --out");
+    std::string declined;
+    for (const auto& reason : program.declined)
+        declined += (declined.empty() ? "\"" : ",\"") + reason.first + "\":" + std::to_string(reason.second);
+    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"declined\":{%s}%s", program.cases,
+                program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled, declined.c_str(),
+                same ? ",\"same\":true" : "");
     if (!program.symbols.empty())
         std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json_list(program.symbols).c_str(),
                     json_list(program.other_symbols).c_str(), json_list(program.allowed).c_str());

@@ -60,16 +60,21 @@ struct RecordTraits {
     // whose tail padding is never reused. Microsoft: may be returned in a register, which for Clang there also
     // needs a usable copy or move constructor.
     bool abi_pod = false;
-    bool trivial_for_calls = false;  // passed like a C struct: in registers or copied by its bytes, never by address
+    bool trivial_for_calls = false;  // passed like a C struct: its bytes may be copied. Large ones can still go by address
 };
 
 Result<RecordTraits> record_traits(const Abi& abi, const Record& record);
 
 // ---- Calls --------------------------------------------------------------------------------------------------
 
-enum class RegClass { Int, Float }; // Int: general purpose. Float: xmm, v, d...
+enum class RegClass {
+    Int,   // general purpose
+    Float, // xmm, v, d...
+    X87,   // st(reg), only for results
+};
 
-// One piece of a value and the place it travels in.
+// One piece of a value and the place it travels in. Two parts with the same value_offset are copies: the sender fills
+// both, the receiver may read either (floating-point arguments of Windows variadic functions).
 struct Part {
     enum Place { Register, Stack };
     Place place;
@@ -90,7 +95,9 @@ struct ArgPlan {
     };
     Mode mode = Direct;
     std::vector<Part> parts;
-    uint64_t temporary_align = 0;      // Pointer: the alignment the temporary must have
+    // Pointer: the alignment to give the temporary. Not to rely on above 16: MSVC and GCC give no more in Win64 calls, nor
+    // does GCC for a result, or on arm64 (seen in GCC 5 to 16).
+    uint64_t temporary_align = 0;
     bool callee_destroys = false;      // the callee runs the destructor of the parameter
 };
 
@@ -101,7 +108,7 @@ struct CallPlan {
         Part part;
     };
     std::vector<HiddenArg> hidden;
-    std::vector<ArgPlan> args;  // one per parameter, then one per variadic argument
+    std::vector<ArgPlan> args;  // one per parameter, then one per variadic argument: that one is about the promoted value
     ArgPlan result;             // Pointer: written to ReturnSlot, whose address also comes back in `parts` if any
     uint64_t stack_size = 0;    // argument area the caller reserves, any shadow space included
     uint64_t stack_align = 16;  // of the stack pointer at the call instruction
@@ -111,6 +118,7 @@ struct CallPlan {
 
 // `self` is the class for a non-static member function, null otherwise. `variadic_args` are the types actually passed
 // for `...`, before default argument promotion.
+// The value of a reference is the address it refers to.
 Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Record* self,
                            const std::vector<QualType>& variadic_args);
 

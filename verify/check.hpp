@@ -3,6 +3,7 @@
 // is self-contained, so it also runs under an emulator or on another machine.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,8 +26,10 @@ struct Request {
 
 struct Program {
     std::string source;
+    std::string assembly;     // for a compiler without inline assembly: a second file, for its assembler
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
+    std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
     unsigned miscompiled = 0; // things not asked because this compiler is known to emit broken code for the question
     // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
     // which it has to accept.
@@ -56,6 +59,8 @@ bool has_int128(const linkrule::Target& target);
 // How C++ spells a type. Every use can put a name straight after it, because wrapped types go through the alias
 // template Id: Id<int(char)>* is a pointer to function. Aliases are transparent, so they change no symbol.
 std::string spell(linkrule::QualType type);
+// The head of a function definition, "int name(char p0, long p1)".
+std::string spell_head(const linkrule::FunctionType& type, const std::string& name);
 // How C++ declares a function, up to its body or semicolon. Definition and Instantiation go inside in_namespaces().
 enum class Spelling { InClass, Definition, Instantiation };
 std::string declare(const linkrule::Function& function, Spelling how);
@@ -67,15 +72,19 @@ std::string attributes(const std::vector<std::string>& abi_tags);
 std::string in_namespaces(const linkrule::Scope* scope, const std::string& text);
 // The definition of a class or enum, as C++ text. Everything it uses must be defined before it. Constructors and
 // destructors written by the user get an empty body, copies and moves are only declared, and an inline function gets a body
-// that never returns. Any class lets LrProbe<N> look at its private members.
-std::string define(const linkrule::Record& record);
+// that never returns. Any class lets LrProbe<N> look at its private members. `in_dtor` goes into a written destructor.
+std::string define(const linkrule::Record& record, const std::string& in_dtor = "");
 std::string define(const linkrule::Enum& enumeration);
 // What every generated program starts with: Id and the reporting helpers. A program that is only compiled uses the
 // second, which needs no headers, so that it compiles for systems whose headers are not here.
 std::string prelude();
 std::string declaration_prelude();
 
+// Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
+void add_stubs(const linkrule::Abi& abi, Program& program);
+
 Program check_scalars(const Request& request);
+Program check_calls(const Request& request);
 Program check_names(const Request& request);
 Program check_records(const Request& request);
 Program check_special(const Request& request);

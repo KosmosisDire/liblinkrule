@@ -38,6 +38,8 @@ struct SizeAlign {
     uint64_t align;
 };
 
+// The document that says where arguments travel.
+enum class CallRules { Win64, SysV64, Aapcs64, Unknown };
 // When a union whose members are all const can be default constructed.
 enum class ConstUnion {
     Ignored,            // it always can
@@ -97,6 +99,10 @@ enum class BaseInField {
 // is not a template. Word: always ?<auto>. Unknown: no compiler of that version was seen.
 enum class DeducedResults { AsWritten, Word, Unknown };
 
+// AArch64: how a homogeneous class is aligned on the stack. Natural: as AAPCS64 5.6 says, see bases_align_args. Elements: as
+// one of its elements. Larger: as whichever of the two asks for more. va_arg always looks for the natural one.
+enum class HomogeneousAlign { Natural, Elements, Larger };
+
 // How an Itanium construction vtable names the base when the class before it already did. Substituted: like any other type.
 // InFull: written again, with substitutions only inside. Unknown: no compiler of that version was seen.
 enum class ConstructionBase { Substituted, InFull, Unknown };
@@ -112,6 +118,77 @@ struct AbiFacts {
     FloatFormat long_double_format;
     SizeAlign long_double;
     bool has_int128;
+    bool has_float128; // __float128 as a type of its own
+
+    CallRules call_rules;              // of a function without a calling convention attribute
+    bool has_sysv_abi, has_ms_abi;     // the attributes that choose a convention on x86-64
+    bool has_vectorcall;               // as a convention of its own, not another word for the ordinary one
+    bool vectorcall_returns_any_class; // homogeneous classes come back in vector registers whatever their constructors, and
+                                       // from member functions too; else only those that would come back in rax
+    bool vectorcall_heeds_copies;      // a homogeneous class with a copy of its own goes by address, as everywhere else
+    bool vectorcall_keeps_late_slots;  // homogeneous classes past the sixth argument have a slot on the stack even
+                                       // when they travel in registers
+    bool vectorcall_loses_sixth_vector; // a vector as sixth argument: with /EHsc the caller passes its address if another
+                                        // argument is a temporary with a destructor, but the callee still reads xmm5
+    bool vectorcall_counts_written;    // homogeneous classes get what the first six written arguments and `this` leave,
+                                       // although behind a return slot the sixth of them is on the stack
+    bool args_extended_to_int;         // the sender extends bool, char and short arguments to 32 bits (never in Win64)
+    bool scoped_enums_extended;        // whether that includes a small enum class
+    bool results_extended_to_int;      // the same for returned values
+    bool win64_float128_in_memory;     // a returned __float128 goes to the return slot, not to xmm0
+    bool win64_long_double_in_memory;  // the same for the 80-bit long double; else it comes back in st(0)
+    bool win64_named_floats_twice;     // in a variadic function named floating-point arguments, too, also travel in the
+                                       // integer register; those for `...` always do
+    bool win64_unnamed_floats_once;    // but not if the function has no named parameter at all: then not even those
+    bool win64_empty_args_skip_stack;  // a class without data takes a register but no room on the stack,
+                                       // and is not returned at all
+    bool win64_small_vectors_by_address; // an 8-byte vector argument, in 16 aligned bytes; it is returned in xmm0
+    bool win64_float_pairs_by_address;    // the same for a vector of two floats only, which is returned in rax
+    bool win64_int_vectors_widened;       // an 8-byte vector of integers has elements of twice the size on its way
+    bool win64_lone_floats_in_xmm;        // a struct of one float or double travels like that number, not like an integer
+    bool float_pairs_in_classes_are_memory; // System V: a class with a vector of two floats has class MEMORY
+    bool win64_int128_by_address;         // else by value, in a way of the compiler's own, about which nothing is known
+    bool vectors_are_classes;            // __m128 is a union: a member function returns it through the slot
+    bool results_need_trivial_copy;      // Microsoft: plain data whose copy needs code is not returned in rax
+    bool unnamed_bitfields_are_integers; // System V tells to ignore them; GCC does not, if they have a width. A class with
+                                         // nothing else then travels, too, while in Win64 the same GCC takes it for empty
+    bool zero_bitfields_fill_unions;     // in a union even one of no width is an integer
+    bool homogeneous_counts_unnamed;     // AArch64 and __vectorcall: a union of a float and an unnamed bit-field is not
+    bool homogeneous_counts_empty;       // AArch64 and __vectorcall: a union with an empty class in it is not homogeneous
+    bool homogeneous_counts_empty_bases; // nor is a class with an empty base anywhere in it
+    bool homogeneous_counts_empty_fields; // nor one with an empty [[no_unique_address]] member
+    bool homogeneous_lone_vectors;        // but a struct of a single vector travels like that vector even then
+    unsigned empty_args_on_stack_above;  // System V: a class without data takes no place, unless it is larger than this:
+                                         // then it takes its size on the stack. As a result only above 16 bytes
+    bool va_arg_skips_empty;             // System V: va_arg goes past room for a class without data that was not passed
+    bool nullptr_stays_unnamed;          // a nullptr_t for `...` does not become a void*, so the next holds for it as well
+    bool nullptr_is_memory;              // System V: nullptr_t has class MEMORY. A class with one goes on the stack. Alone it
+                                         // still takes a register, but one the compiler does not count: a later value for
+                                         // which it then expects room is torn apart
+    bool float128_is_memory;             // System V: the same for __float128, and va_arg does not find it either
+    bool half_empty_floats_uncounted;    // System V: the same for a class with floating-point data in its second 8 bytes only
+    bool va_arg_misreads_half_empty;     // System V: va_arg gets the first 8 bytes of a class that only has data in the second
+    bool vector_bases_in_registers;    // System V: so does a class above 16 bytes whose only data are vectors in its bases,
+                                       // or numbers in one before them; the document sends it to memory
+    bool sysv_int128_stays_whole;      // System V: an __int128 without two registers left goes to the stack, on 16 bytes, and
+                                       // the last register to a later value; else nothing is known about it
+    bool lone_x87up_is_sse;            // System V: the upper half of a long double that shares its lower half with something
+                                       // else; since revision 0.98 the whole value goes to memory instead
+    bool wide_args_start_even;         // AArch64: a 16-byte aligned argument starts at an even x register
+    bool bases_align_args;             // for that, the alignment of a base counts as that of a member does
+    bool empty_bases_align_args;       // and so does that of an empty base
+    bool empty_fields_align_args;      // and that of an empty [[no_unique_address]] member
+    HomogeneousAlign homogeneous_align;
+    bool lone_element_aligns_twice;    // of one element: without optimization it is aligned as that, with it naturally
+    bool va_arg_aligns_above_16;       // of a homogeneous class for `...`: va_arg looks at a multiple of 32 or more if it is
+                                       // aligned so, but nobody aligns the stack to more than 16
+    bool va_start_misses_padding;      // of a class aligned to more than 16, a named one: the room left before it on the stack
+    bool stack_args_packed;            // named scalars on the stack only take their own size, not 8 bytes
+    bool empty_args_ignored;           // AArch64: a class without data takes no place, instead of a register
+    bool empty_args_are_a_byte;        // AArch64: an empty class travels as one byte, whatever its size. One with nothing but
+                                       // unnamed bit-fields counts as empty here and in the next
+    bool empty_results_ignored;        // AArch64: such a class is not returned at all, instead of by its size
+    bool variadic_args_on_stack;       // all of them, even with registers left
     bool has_complex; // _Complex in C++
     bool gnu_vectors; // __attribute__((vector_size)); without it only the __m64 to __m512 types exist
     unsigned max_vector_align; // 0 for no limit
@@ -137,11 +214,12 @@ struct AbiFacts {
     // A class whose part has a move that needs code is not trivial, even where its own move is deleted or was never
     // declared; the same for a deleted copy. Decides how it is passed, too.
     bool unusable_copies_count;
-    // A const member of class type makes an implicit move assignment need code, so the class is not trivially copyable.
-    bool const_members_move_by_code;
     // Whether a class is passed by address goes by its copy constructor and destructor alone, as before C++11. A move that
     // needs code does not count.
     bool calls_ignore_moves;
+    bool has_trivial_abi; // knows [[clang::trivial_abi]]
+    // A const member of class type makes an implicit move assignment need code, so the class is not trivially copyable.
+    bool const_members_move_by_code;
     // Passing, Itanium: a class with only deleted copies and moves goes by address.
     bool deleted_copies_by_address;
     // Of that: a copy that was never written counts as usable, unless a written move deletes it.
@@ -202,7 +280,6 @@ struct AbiFacts {
     bool thread_locals_emulated; // perhaps: then the symbol of one is __emutls_v.NAME, but only the system's version or how
                                  // the compiler was built tells
     // Microsoft names
-    bool has_vectorcall;          // a convention of its own, not another word for the ordinary one
     bool intel_vectors_in_names;  // __m128 and the like have names of their own
     bool restrict_tells_params;   // void(int* __restrict) and void(int*) are different types to a back-reference
     bool array_quals_in_variables; // `const int (*v)[2]` ends with the const of the elements

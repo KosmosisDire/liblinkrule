@@ -18,6 +18,8 @@
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks. With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions)
+- Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
+  by its address
 - Symbol names, known wrong: with Clang, member functions of a class in a function from a template whose deduced result has
   ABI tags. In `template <class T> auto f(T)` with a tagged result, `L::m` is `_ZZ1fIiEDaT_EN1L1mEv`, without the tag that
   variables in `f` and `f` itself have; the library writes it

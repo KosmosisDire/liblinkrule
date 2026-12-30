@@ -20,6 +20,9 @@ bool collect_bases(const Record& record, std::set<const Record*>& out);
 
 // The class behind a type, through any arrays; null for everything else.
 const Record* record_of(QualType type);
+inline bool is_reference(QualType type) {
+    return type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef;
+}
 // Whether a class with only this bit-field is empty.
 inline bool is_no_data(const Field& f, const AbiFacts& facts) {
     return !f.bit_width || (f.name.empty() && facts.unnamed_bitfields_leave_empty);
@@ -63,6 +66,13 @@ struct ClassLayout : RecordLayout {
     }
 };
 
+// Whether copying, moving and destroying a class needs code of its own when it is passed or returned by value. Differs from
+// RecordTraits only through [[clang::trivial_abi]], on the class or on something inside it.
+struct CallTraits {
+    bool copy = false, move = false, dtor = false; // true: needs no code
+    bool by_value = false;                         // RecordTraits::trivial_for_calls
+};
+
 class Records {
 public:
     explicit Records(const Abi& abi) : abi_(abi), facts_(abi.facts) {}
@@ -81,15 +91,18 @@ public:
     const Result<ClassLayout>& layout(const Record& record);
     // Without trivial_for_calls, which can depend on the size: record_traits() adds it.
     const Result<RecordTraits>& traits(const Record& record);
+    const Result<CallTraits>& calls(const Record& record);
 
 private:
     Result<ClassLayout> work_out_layout(const Record& record);
     Result<RecordTraits> work_out_traits(const Record& record);
+    Result<CallTraits> work_out_calls(const Record& record);
 
     const Abi& abi_;
     const AbiFacts& facts_;
     std::map<const Record*, std::unique_ptr<Result<ClassLayout>>> layouts_;
     std::map<const Record*, std::unique_ptr<Result<RecordTraits>>> traits_;
+    std::map<const Record*, std::unique_ptr<Result<CallTraits>>> calls_;
 };
 
 // The two sets of rules. Every base and field is known to have a layout and traits already.

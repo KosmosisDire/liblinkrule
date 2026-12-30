@@ -46,6 +46,38 @@ public:
     void every_small_record();
     // Every state of one special member and of each pair of them, and what each does to a class that contains it.
     void every_special_member();
+    // One to five floating-point, complex or vector members of one type, alone, nested, in arrays and unions, and with one
+    // that differs.
+    void every_homogeneous();
+    // One or two numbers or vectors of a type that have a base, empty, virtual or neither, or an empty [[no_unique_address]]
+    // member, and classes and unions that hold such a class. Two bases with data, also with an empty one between them, and
+    // what derives from those.
+    void every_with_base();
+    // Classes whose member pointers are larger than others in Microsoft's ABI: with two bases, a virtual base, and none yet,
+    // and classes that hold such pointers.
+    std::vector<const linkrule::Record*> every_inheritance();
+    // Classes with a destructor of their own, alone and with a copy or a move, of 4 to 24 bytes.
+    void every_destroyed();
+    // Classes of one or two numbers or vectors whose copy constructor or destructor is their own, and classes that hold
+    // those that only have the copy.
+    void every_copied();
+    // Unnamed bit-fields alone and next to floating-point members, in structs and unions, and in members and bases.
+    void every_unnamed();
+    // Structs and unions of one integer that differ from plain data in one way each: the access of a field or of an unnamed
+    // bit-field before or after it, one special member, or another constructor.
+    void every_almost_plain();
+    // A nullptr_t next to an integer or a double: the class that some compilers then send to memory.
+    void every_null();
+    // Unions of a long double and something else, inside unions of one more long double, two doubles or two integers.
+    void every_long_double();
+    // alignas(16) to alignas(64) on classes of one integer, one double, or enough of them to fill it, and on their bases.
+    // alignas(16) on an empty class that is a base or a [[no_unique_address]] member of two integers of 8 bytes.
+    void every_aligned();
+    // [[clang::trivial_abi]] on classes that write, delete or leave out each of copy, move and destructor, also where a
+    // member keeps Clang from applying it, and classes that hold these.
+    void every_trivial_abi();
+    // Classes without data that are larger than one byte: arrays of an empty class, and empty classes with an alignas.
+    void every_empty();
     // Every class with up to two bases from a short list, virtual or not, every diamond made of the simplest
     // of those, and every special member over a virtual base.
     void every_small_hierarchy();

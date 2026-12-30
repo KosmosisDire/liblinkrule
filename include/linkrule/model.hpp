@@ -216,6 +216,9 @@ struct Record {
     unsigned align = 0;     // alignas, 0 for none
     bool empty_bases = false; // __declspec(empty_bases)
     bool trivial_abi = false; // [[clang::trivial_abi]]
+    // With trivial_abi: its own copy and move constructors get their body outside the class, but before the classes that
+    // hold one. Clang then passes this class in registers and those holders by address (seen in 7, 13, 20 and 21).
+    bool copies_defined_early = false;
 };
 
 struct Enum {

@@ -167,6 +167,12 @@ std::string spell(QualType type) {
     return s;
 }
 
+std::string spell_head(const FunctionType& f, const std::string& name) {
+    std::string s = result_text(f) + name + "(";
+    for (size_t i = 0; i < f.params.size(); ++i) s += (i ? ", " : "") + spell(f.params[i]) + " p" + std::to_string(i);
+    return s + (f.variadic ? f.params.empty() ? "...)" : ", ...)" : ")");
+}
+
 std::string template_header(const std::vector<TemplateArg>& args) {
     std::string s;
     for (size_t i = 0; i < args.size(); ++i) {
@@ -236,7 +242,7 @@ const char* access_text(Access a) {
     return a == Access::Public ? "public" : a == Access::Protected ? "protected" : "private";
 }
 
-std::string special_text(Special s, const std::string& declaration, const char* body) {
+std::string special_text(Special s, const std::string& declaration, const std::string& body) {
     switch (s) {
     case Special::Implicit: return "";
     case Special::Defaulted: return "    " + declaration + " = default;\n";
@@ -272,7 +278,9 @@ std::string define(const Enum& e) {
     return std::string(e.scoped ? "enum class " : "enum ") + attributes(e.abi_tags) + e.name + " : " + spell(e.underlying) + " {};\n";
 }
 
-std::string define(const Record& r) {
+std::string define(const Record& r, const std::string& in_dtor) {
+    if (!r.complete) return "struct " + r.name + ";\n";
+    const std::string destroy = " {" + in_dtor + "}";
     std::string s;
     if (r.pack) s += "#pragma pack(push, " + std::to_string(r.pack) + ")\n";
     s += r.tag == Tag::Struct ? "struct " : r.tag == Tag::Class ? "class " : "union ";
@@ -298,12 +306,12 @@ std::string define(const Record& r) {
         if (m->kind == FunctionKind::Destructor) {
             dtor_listed = true;
             s += special_text(r.dtor, std::string(m->is_virtual ? "virtual ~" : "~") + n + "()" + (m->is_pure ? " = 0" : ""),
-                              m->is_pure ? ";" : " {}");
+                              m->is_pure ? ";" : destroy);
         } else {
             s += method_text(*m);
         }
     }
-    if (!dtor_listed) s += special_text(r.dtor, "~" + n + "()", " {}");
+    if (!dtor_listed) s += special_text(r.dtor, "~" + n + "()", destroy);
     Access access = Access::Public;
     for (const Field& f : r.fields) {
         if (f.access != access) s += std::string(access_text(f.access)) + ":\n";
@@ -312,7 +320,7 @@ std::string define(const Record& r) {
     }
     s += "};\n";
     for (const Function* m : r.methods) // a derived class still calls a pure destructor
-        if (m->kind == FunctionKind::Destructor && m->is_pure) s += "inline " + n + "::~" + n + "() {}\n";
+        if (m->kind == FunctionKind::Destructor && m->is_pure) s += "inline " + n + "::~" + n + "()" + destroy + "\n";
     if (r.pack) s += "#pragma pack(pop)\n";
     return s;
 }

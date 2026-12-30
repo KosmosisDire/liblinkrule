@@ -33,8 +33,9 @@ endfunction()
 linkrule_strict(linkrule)
 
 if(LINKRULE_BUILD_VERIFY)
-  add_executable(linkrule-gen verify/main.cpp verify/emit.cpp verify/generate.cpp verify/scalars.cpp verify/records.cpp
-                 verify/names.cpp verify/special.cpp)
+  add_executable(linkrule-gen verify/main.cpp verify/emit.cpp verify/generate.cpp verify/stubs.cpp verify/scalars.cpp
+                 verify/records.cpp verify/calls.cpp verify/names.cpp
+                 verify/special.cpp)
   target_link_libraries(linkrule-gen PRIVATE linkrule)
   target_include_directories(linkrule-gen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   linkrule_strict(linkrule-gen)
