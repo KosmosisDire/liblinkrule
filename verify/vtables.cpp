@@ -361,6 +361,21 @@ static bool lr_is_lost(const LrCall& call, bool strayed, void* result, void* got
     return false;
 #endif
 }
+// Whether the function ran that a call through this base has to run, with the `this` that C++ itself converts to.
+static bool lr_is_right(const LrBase& base, const LrCall& call, const LrLog& log) {
+    for (int i = base.last; i < base.last + base.lasts; ++i)
+        if (lr_finals[i].asked == call.function && lr_is_final(lr_finals[i], log, lr_place)) return true;
+    return false;
+}
+// The slot that cl calls can also be another one of the right function, whose thunk then takes `this` elsewhere.
+static bool lr_misses(const LrBase& base, const LrCall& call, const LrLog& cpp, const LrLog& ours) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return !lr_is_right(base, call, cpp) && lr_is_right(base, call, ours);
+#else
+    (void)base, (void)call, (void)cpp, (void)ours;
+    return false;
+#endif
+}
 // Calls it as C++ does. The wrong slot of cl can be behind the end of the table: whether that crashed, or was in the table of
 // another class and ran a function that C++ cannot mean: one of a class that is not in the object, or one without such a result,
 // which overrides nothing that has one. That can be a destructor, and those of the bases run after it.
@@ -468,10 +483,8 @@ static void lr_check(const LrObject& o) {
                 LrCall said = call;
                 said.slot += lr_lost_slot;
                 void* const got = lr_call_as_said(said, q);
-                bool right = false; // C++'s call says nothing here
-                for (int i = base.last; i < base.last + base.lasts; ++i)
-                    right |= lr_finals[i].asked == call.function && lr_is_final(lr_finals[i], lr_log, lr_place);
-                if (right && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
+                // C++'s call says nothing here.
+                if (lr_is_right(base, call, lr_log) && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
                 else ++lr_failures, printf("MISMATCH %s, %s: crashed or ran another function as C++ calls it\n", o.name, call.what);
                 continue;
             }
@@ -503,7 +516,9 @@ static void lr_check(const LrObject& o) {
             lr_log.count = lr_entered = 0;
             void* const mine = lr_call_as_said(call, q);
             if (lr_entered != 1) ++lr_failures, printf("MISMATCH %s, %s: the library's call entered %d of the library's tables' functions\n", o.name, call.what, lr_entered);
-            else if (!lr_same(entered, lr_log)) lr_wrong("as the library says, in its own tables", entered, lr_log, lr_place);
+            else if (!lr_same(entered, lr_log)) {
+                if (!lr_misses(base, call, entered, lr_log)) lr_wrong("as the library says, in its own tables", entered, lr_log, lr_place);
+            }
             else if (lr_last_entered != entered_slot && lr_table_of[lr_last_entered] == lr_table_of[entered_slot] && !(!destructor && lr_is_lost(call, strayed, result, mine)))
                 ++lr_failures, printf("MISMATCH %s, %s: slot %d of the tables, the compiler calls %d\n", o.name, call.what, lr_last_entered, entered_slot);
 
@@ -511,8 +526,10 @@ static void lr_check(const LrObject& o) {
             lr_make(o);
             lr_log.count = 0;
             void* const got = lr_call_as_said(call, q);
-            if (!lr_same(wanted, lr_log)) lr_wrong("as the library says", wanted, lr_log, lr_place);
-            else if (!destructor && result != got && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
+            if (!lr_same(wanted, lr_log)) {
+                if (lr_misses(base, call, wanted, lr_log)) ++lr_miscompiled;
+                else lr_wrong("as the library says", wanted, lr_log, lr_place);
+            } else if (!destructor && result != got && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
             else if (!destructor && call.native && result != got && result) ++lr_failures, printf("MISMATCH %s, %s: another result\n", o.name, call.what);
         }
     }
