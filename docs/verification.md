@@ -181,8 +181,8 @@ forbids that merging for its functions (`no_icf`).
 
 cl 19.30 with `/O2` loses the result of some `__vectorcall` functions: those that return a class of 4 or 8 bytes of floating-point
 numbers with a copy constructor and a destructor. The listing says `mov xmm0, DWORD PTR [rcx]`, which no processor has, and xmm0 keeps
-what was in it. The caller reads xmm0, as the library says, and cl 19.34 fills it. `calls` and `llvm` compare these results all the same,
-and count a wrong one as `miscompiled`, for 19.30 and this shape only. A program built with 19.30 has the bug with or without the library.
+what was in it. The caller reads xmm0, as the library says, and cl from 19.31 on fills it. `calls` and `llvm` compare these results
+all the same, and count a wrong one as `miscompiled`, for 19.30 and this shape only. A program built with 19.30 has the bug with or without the library.
 
 **A bug of GCC, not a rule.** From version 12 on (11.5 in larger programs) GCC with AVX, by `-mavx` or by how the
 distribution built it, can make a frame that is addressed through `rsp`. After a call to an `ms_abi` function it then uses
@@ -712,7 +712,7 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
 - C++23 is `gnu++2b` from GCC 11 and Clang 13 on, and `/std:c++latest` from cl 19.43 on: in 19.29 that was still an unfinished C++20.
 - cl 19.30, 19.34, 19.38 and 19.40 in C++20, but not 19.42, do not compile `template <class T0> C::operator ::alpha::Box<T0>() {}`
   outside its class: 19.30 only where another `alpha` is around `C`, the others already in `std::__cxx11`. `names` has no conversion
-  templates there for 19.30 to 19.41; in C++14 and 17 it has them.
+  templates there for 19.30 to 19.41 (19.31 to 19.33, 19.36 and 19.41 were not asked); in C++14 and 17 it has them.
 - musl is GCC 14 in an image made from Alpine (`...-musl`): Alpine's own has no compiler, and our containers have no network.
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that

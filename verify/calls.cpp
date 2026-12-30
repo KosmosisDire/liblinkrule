@@ -335,8 +335,8 @@ private:
     }
 
     // With /O2 a __vectorcall function of cl 19.30 can lose such a result: its listing says `mov xmm0, DWORD PTR [rcx]`, which no
-    // processor has, and xmm0 keeps what was in it. 19.34 writes `movss xmm0, ...` there. The caller does read xmm0 with both.
-    // Seen for classes of 4 and 8 bytes with a copy constructor and a destructor written by the user.
+    // processor has, and xmm0 keeps what was in it. 19.34 writes `movss xmm0, ...` there, and 19.31 to
+    // 19.33 are right, too. The caller does read xmm0 with both. Seen for classes of 4 and 8 bytes with a copy constructor and a destructor written by the user.
     bool may_lose(QualType t, const ArgPlan& result) const {
         const Target& target = abi_.target;
         return target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 30 && is_record(t) &&
