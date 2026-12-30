@@ -474,10 +474,11 @@ private:
                 continue;
             ask("offsetof(LrT, " + field.name + ")", at / 8);
         }
-        const bool cl = abi_.target.compiler == Compiler::Msvc;
+        const bool cl = abi_.target.compiler == Compiler::Msvc, clang = abi_.target.compiler == Compiler::Clang || abi_.target.compiler == Compiler::AppleClang;
         auto* in_cxx = const_cast<clang::CXXRecordDecl*>(clang::dyn_cast<clang::CXXRecordDecl>(&def)); // Sema may add its implicit members
         const char* const known = cl && large_union_for_cl(parsed_.sema.Context, def) ? "size"
-                                  : cl && traits->trivially_copyable && in_cxx && odd_copy_for_cl(parsed_.sema, *in_cxx) ? "copy" : "";
+                                  : !in_cxx || !traits->trivially_copyable ? ""
+                                  : (cl && odd_copy_for_cl(parsed_.sema, *in_cxx)) || (clang && (odd_copy_inside(*in_cxx) || copied_like_its_anonymous_union(*in_cxx))) ? "copy" : "";
         classes_.push_back(llvm::json::Object{{"name", d.name}, {"type", type}, {"asked", std::move(asked)}, {"answers", std::move(answers)}, {"known", known}});
     }
 
@@ -629,7 +630,7 @@ int main(int argc, char** argv) {
     if (!named) return std::cerr << named.error().message << "\n", 2;
     request.target = *named;
     request.target.cxx_std = std_version;
-    request.target.compiler = compiler == "msvc" ? Compiler::Msvc : compiler == "gcc" ? Compiler::Gcc : Compiler::Clang;
+    request.target.compiler = compiler == "msvc" ? Compiler::Msvc : compiler == "gcc" ? Compiler::Gcc : compiler == "appleclang" ? Compiler::AppleClang : Compiler::Clang;
     const size_t dot = version.find('.');
     request.target.compiler_major = std::atoi(version.c_str());
     request.target.compiler_minor = dot == std::string::npos ? 0 : std::atoi(version.c_str() + dot + 1);

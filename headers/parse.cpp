@@ -79,7 +79,7 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     const Target& t = request.target;
     const Result<std::string> name = triple(t);
     if (!name) return name.error();
-    std::vector<std::string> args = {"clang++", request.c ? "-xc" : "-xc++", "-fsyntax-only", "--target=" + *name, "-nostdlibinc", "-ferror-limit=0"};
+    std::vector<std::string> args = {"clang++", request.c ? "-xc" : "-xc++", "-fsyntax-only", "--target=" + *name, "--no-default-config", "-nostdlibinc", "-ferror-limit=0"};
     if (!request.c) args.push_back("-std=c++" + std::to_string(t.cxx_std));
     const std::string version = std::to_string(t.compiler_major) + "." + std::to_string(t.compiler_minor);
     if (t.compiler == Compiler::Msvc) args.push_back("-fms-compatibility-version=" + version);

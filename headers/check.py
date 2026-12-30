@@ -16,7 +16,9 @@ import glob
 import json
 import os
 import pathlib
+import platform
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -79,6 +81,8 @@ Row = collections.namedtuple("Row", "name target compiler version std headers co
 
 def linux_headers():
     """/usr/include of the WSL distribution, or of this Linux."""
+    if sys.platform == "darwin":
+        return None
     if not run.WINDOWS:
         return pathlib.Path("/usr/include")
     there = OUT / "linux"
@@ -94,6 +98,11 @@ def linux_headers():
             return None
         (there / "done").touch()
     return there
+
+
+def on_linux(*command):
+    """What a command says where the GNU compiler and its headers are."""
+    return (run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()).execute(list(command))[1].strip()
 
 
 def libcxx_headers():
@@ -136,16 +145,26 @@ def rows(clang):
         elif env:
             missing.append(f"microsoft-{version} (its library needs a newer Clang than the one this is built with)")
     linux = linux_headers()
-    gnu = sorted(p.name for p in (linux / "c++").iterdir()) if linux and (linux / "c++").exists() else []
-    if gnu:
-        cxx = [linux / "c++" / gnu[-1], linux / "x86_64-linux-gnu" / "c++" / gnu[-1]]
-        system = ["--system", str(linux / "x86_64-linux-gnu"), "--system", str(linux)]
-        places["gnu"] = ("x86_64-linux-gnu", "gcc", f"{gnu[-1]}.0", [a for p in cxx for a in ("--cxx-library", str(p))] + system)
+    triple = "x86_64-linux-gnu" if run.WINDOWS else f"{platform.machine()}-linux-gnu"
+    gnu = on_linux("g++", "-dumpversion").split(".")[0] if linux else ""  # others can be installed: these are the headers that it reads
+    if gnu and (linux / "c++" / gnu).exists():
+        cxx = [linux / "c++" / gnu, linux / triple / "c++" / gnu]
+        system = ["--system", str(linux / triple), "--system", str(linux)]
+        places["gnu"] = (triple, "gcc", f"{gnu}.0", [a for p in cxx for a in ("--cxx-library", str(p))] + system)
         libcxx = libcxx_headers()
         if libcxx:
-            places["llvm"] = ("x86_64-linux-gnu", "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + system)
+            places["llvm"] = (triple, "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + system)
         else:
             missing.append("LLVM's standard library")
+    elif sys.platform == "darwin":
+        sdk = pathlib.Path(run.output_of(["xcrun", "--show-sdk-path"])[1].strip())
+        apple = re.search(r"Apple clang version (\d+\.\d+)", run.output_of(["xcrun", "clang++", "--version"])[1])
+        if apple and (sdk / "usr" / "include" / "c++" / "v1").exists():
+            arch = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
+            places["apple"] = (f"{arch}-macos", "appleclang", apple[1],
+                               ["--cxx-library", str(sdk / "usr" / "include" / "c++" / "v1"), "--system", str(sdk / "usr" / "include")])
+        else:
+            missing.append("Apple's SDK")
     else:
         missing.append("GNU's standard library")
 
@@ -198,6 +217,11 @@ def real_compiler(row):
         root = str(linux_headers())  # a copy of what this compiler has itself
         command = ["g++", "-c", "-w", f"-std=c++{row.std}", *(f"-I{p.replace(root, '/usr/include')}".replace("\\", "/") for p in folders)]
         return lambda source, out: place.execute([*command, "-o", place.path(out), place.path(source)])
+    if row.compiler == "appleclang":
+        # The system version that parse.cpp gives Clang.
+        command = ["xcrun", "clang++", "-c", "-w", "-ferror-limit=0", "-target", f"{row.target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12",
+                   f"-std=c++{row.std}", *(f"-I{p}" for p in folders)]
+        return lambda source, out: run.output_of([*command, "-o", str(out), str(source)])
     return None
 
 
@@ -272,7 +296,7 @@ def ask_compiler(row, sample):
     result["classes"].update(equal=equal, numbers=numbers, known=known)
 
     asked, outs = compiled("functions", sample["functions"], lambda f: f"lr_use({f['text']});", ["void lr_all() {"], ["}"])
-    symbols = {name for out in outs for name in re.findall(r"\S+$", run.output_of(["llvm-nm", str(out)])[1], re.M)}
+    symbols = {name for out in outs for name in re.findall(r"\S+$", run.output_of([shutil.which("llvm-nm") or "nm", str(out)])[1], re.M)}
     missing = [f for f in asked if f["symbol"] not in symbols]  # cl asks for __imp_... exactly where the headers say dllimport
     result["differences"] += [f"{f['name']}: the library says {f['symbol']}, which the compiler does not use" for f in missing]
     result["functions"].update(equal=len(asked) - len(missing), numbers=len(asked))
@@ -421,6 +445,10 @@ def link_with_a_dll(tool, version):
     return problems, len(names)
 
 
+# What only the names of Microsoft's compiler, or its headers, can show.
+FOR_MICROSOFT = {"lost_access", "lost_dll_import"}
+
+
 def self_test(tool, wanted):
     """Every mistake is made in a row that has something of that kind, and the comparison has to notice.
     By a difference: neither a crash nor what is known to be wrong without the mistake counts."""
@@ -436,8 +464,9 @@ def self_test(tool, wanted):
                 made = re.search(r"(\d+) times", said or "")
                 if made and int(made[1]) and answer and any(answer[k]["compared"] - answer[k]["equal"] > answer[k]["known"] for k in ("classes", "functions", "variables")):
                     noticed.append(name)
-            print(f"{'noticed' if noticed else 'MISSED ':8} {mistake:24} {', '.join(noticed)}", flush=True)
-            failed += not noticed
+            elsewhere = not noticed and mistake in FOR_MICROSOFT and not any(row.compiler == "msvc" for row in chosen.values())
+            print(f"{'noticed' if noticed else 'not here' if elsewhere else 'MISSED ':8} {mistake:24} {', '.join(noticed)}", flush=True)
+            failed += not noticed and not elsewhere
     return failed
 
 
@@ -450,7 +479,7 @@ def main():
     parser.add_argument("--problems", type=int, default=25, help="how many of them to print for each row")
     parser.add_argument("--jobs", type=int, default=6)
     options = parser.parse_args()
-    tool = options.tool or next(iter(glob.glob(str(ROOT / "build*" / "**" / "linkrule-headers-check*"), recursive=True)), None)
+    tool = options.tool or next((f for f in glob.glob(str(ROOT / "build*" / "**" / "linkrule-headers-check*"), recursive=True) if pathlib.Path(f).suffix in ("", ".exe") and os.path.isfile(f)), None)
     if not tool:
         sys.exit("build linkrule-headers-check first: cmake with -DLINKRULE_HEADERS=ON")
     tool = pathlib.Path(tool).resolve()

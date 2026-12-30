@@ -1,0 +1,37 @@
+# The headers module, with other systems' compilers and libraries than those of the computers it is written on. See docs/verification.md.
+name: headers
+on:
+  push:
+    paths: [headers/**, include/**, src/**, CMakeLists.txt, .github/workflows/headers.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  headers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # GNU's library with this GCC, LLVM's with Clang, both C libraries, and fmt.
+          - os: ubuntu-24.04
+            install: >-
+              sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+              llvm-18-dev libclang-18-dev clang-18 libc++-18-dev libc++abi-18-dev libzstd-dev zlib1g-dev libfmt-dev
+            llvm: echo /usr/lib/llvm-18
+          # Apple's SDK and its libc++, with Apple's own Clang. On arm64.
+          - os: macos-15
+            install: brew install llvm@20 ninja
+            llvm: brew --prefix llvm@20
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: ${{ matrix.install }}
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$(${{ matrix.llvm }})"
+      - run: cmake --build build --target linkrule-headers-check
+      - name: every row
+        id: rows
+        run: python3 headers/check.py --jobs 3 --problems 40
+      - name: planted mistakes
+        if: always() && steps.rows.outcome != 'skipped' # so that a row that fails does not hide them
+        run: python3 headers/check.py --self-test
