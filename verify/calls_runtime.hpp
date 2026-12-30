@@ -1,8 +1,15 @@
-// The fixed part of every program of the calls check, as text. It follows the tables that call_plan() filled, and
+// The fixed part of every program that calls by a plan, as text. It follows the tables that call_plan() filled, and
 // nothing else: it reads and writes only the places a plan names, and everything else holds garbage.
 #pragma once
+#include <string>
+
+#include "linkrule/abi.hpp"
 
 namespace verify {
+
+// The rows of the tables below, written in calls.cpp: every part of a plan, how many there are, and one value.
+std::string part_rows(const linkrule::CallPlan& plan, unsigned& count);
+std::string value_row(const linkrule::ArgPlan& a, size_t size, const std::string& bytes, const std::string& mask, linkrule::QualType t);
 
 const char* const kCallsRuntime = R"LR(
 #if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
@@ -28,7 +35,7 @@ const char* const kCallsRuntime = R"LR(
 typedef unsigned char LrByte;
 struct LrOther;
 typedef unsigned long long LrWord;
-enum { LR_THIS = 253, LR_SLOT = 254, LR_RESULT = 255 };   // LrPart::arg of what is not an argument
+enum { LR_VTT = 250, LR_MOST_DERIVED, LR_FLAGS, LR_THIS = 253, LR_SLOT = 254, LR_RESULT = 255 };   // LrPart::arg of what is not an argument
 enum { LR_INT, LR_FLOAT, LR_X87, LR_STACK };              // LrPart::place
 enum { LR_IGNORE, LR_DIRECT, LR_POINTER };                // LrValue::mode
 struct LrPart {
@@ -55,6 +62,7 @@ struct LrCase {
     // gigabytes to optimize a function that fills in thousands of rows.
     void* (*method)();
     unsigned named; // how many arguments are not for `...`
+    bool returns_this;
 #ifdef LR_LLVM
     void* llvm;            // a function of this type in LLVM IR, see llvm.cpp
     void (*give)(void*);   // calls the function it gets, from LLVM IR
@@ -69,6 +77,8 @@ static unsigned lr_calls, lr_seen;
 // Read again for every call: a compiler that sees which function it is uses that declaration instead of the cast's type.
 static void* volatile lr_target = reinterpret_cast<void*>(&lr_capture);
 static void* lr_object; // what `this` must be
+static LrWord lr_hidden[3];  // the values of LR_VTT, LR_MOST_DERIVED and LR_FLAGS
+static void (*lr_instead)(LrFrame*); // gets the frame of a captured call instead of lr_on_capture
 
 // Every run of a destructor since the call began, and where each argument passed by address was.
 static struct { const void* at; const char* type; } lr_ends[256];
@@ -84,9 +94,9 @@ static LR_NOINLINE void lr_destroyed(const void* at, const char* type) {
 
 static void lr_fail(int arg, const char* what, LrWord library, LrWord compiler) {
     if (++lr_failures > 20) return;
-    const char* name = arg == LR_THIS ? "this" : arg == LR_SLOT ? "return slot" : arg == LR_RESULT ? "result" : "argument";
+    const char* name = arg == LR_THIS ? "this" : arg == LR_SLOT ? "return slot" : arg == LR_RESULT ? "result" : arg == LR_VTT ? "VTT" : arg == LR_MOST_DERIVED ? "most derived" : arg == LR_FLAGS ? "flags" : "argument";
     printf("MISMATCH %s, %s: %s", lr_case->name, lr_side, name);
-    if (arg < LR_THIS) printf(" %d", arg);
+    if (arg < LR_VTT) printf(" %d", arg);
     printf(" %s: the library says %llx, the compiler says %llx\n", what, library, compiler);
     fflush(stdout); // a wrong plan may crash the program soon after
 }
@@ -189,6 +199,7 @@ static bool lr_fill_slot(LrWord slot, LrWord sp) {
 
 // A real caller is calling. Find its arguments where the plan says, then answer as the plan says.
 extern "C" LR_STUB void lr_on_capture(LrFrame* f) {
+    if (lr_instead) return lr_instead(f);
     ++lr_calls;
     const LrCase& c = *lr_case;
     LrByte* const stack = reinterpret_cast<LrByte*>(f->sp);
@@ -197,13 +208,15 @@ extern "C" LR_STUB void lr_on_capture(LrFrame* f) {
     for (unsigned i = 0; i < c.part_count; ++i) {
         const LrPart& p = c.parts[i];
         const LrByte* place = lr_place(f, stack, p);
-        if (p.place == LR_FLOAT && p.arg < LR_THIS) ++vectors;
+        if (p.place == LR_FLOAT && p.arg < LR_VTT) ++vectors;
         if (p.arg == LR_SLOT) slot = lr_word(place);
         else if (p.arg == LR_THIS && lr_word(place) != reinterpret_cast<LrWord>(lr_object))
             lr_fail(LR_THIS, "address", reinterpret_cast<LrWord>(lr_object), lr_word(place));
-        else if (p.arg < LR_THIS && lr_value(p.arg).mode == LR_POINTER) {
+        else if (p.arg >= LR_VTT && p.arg < LR_THIS && memcmp(place, &lr_hidden[p.arg - LR_VTT], p.size))
+            lr_fail(p.arg, "value", lr_hidden[p.arg - LR_VTT], lr_word(place));
+        else if (p.arg < LR_VTT && lr_value(p.arg).mode == LR_POINTER) {
             lr_see_temporary(p.arg, lr_word(place), f->sp);
-        } else if (p.arg < LR_THIS) lr_check(place, p);
+        } else if (p.arg < LR_VTT) lr_check(place, p);
     }
     memset(stack, 0xc5, c.stack_used); // what belongs to a callee, which may write to all of it
     // The caller's own stack: nothing here may change it, except for the result.
@@ -240,12 +253,13 @@ static LrByte* lr_temporary(LrByte*& next, const LrValue& v) {
     return p;
 }
 
-// Call a real function by the plan alone.
-static void lr_drive(void* callee, bool destroys = true) {
+// Call a real function by the plan alone. What came back is in lr_back.
+static struct { LrFrame frame; LrByte *area, *slot; } lr_back;
+struct alignas(64) LrRoom { LrByte bytes[1 << 16]; }; // for temporaries and the result: on the stack, where lr_see_temporary expects them
+static void lr_send(void* function, LrRoom& room) {
     lr_result_slot = nullptr;
     const LrCase& c = *lr_case;
     alignas(64) static LrByte area[1 << 14];
-    alignas(64) LrByte room[1 << 16]; // on the stack, where lr_see_temporary expects every temporary
     struct {
         LrByte below[64];
         LrFrame frame;
@@ -260,8 +274,8 @@ static void lr_drive(void* callee, bool destroys = true) {
     if (area_size > sizeof area) return lr_fail(LR_RESULT, "argument area too large for this test", 0, area_size);
     memset(area, 0xa5, c.stack_used);
     memset(area + c.stack_used, 0xc5, area_size - c.stack_used); // not ours: the callee must leave it alone
-    memset(room, 0xa5, sizeof room);
-    LrByte* next = room;
+    memset(room.bytes, 0xa5, sizeof room.bytes);
+    LrByte* next = room.bytes;
     const LrValue& result = lr_value(LR_RESULT);
     LrValue room_for_result = result;
 #ifdef LR_LLVM
@@ -274,11 +288,12 @@ static void lr_drive(void* callee, bool destroys = true) {
     for (unsigned i = 0; i < c.part_count; ++i) {
         const LrPart& p = c.parts[i];
         LrByte* place = lr_place(&f, area, p);
-        if (p.place == LR_FLOAT && p.arg < LR_THIS) ++vectors;
+        if (p.place == LR_FLOAT && p.arg < LR_VTT) ++vectors;
         if (p.arg == LR_RESULT) {
             if (p.place == LR_X87) ++f.x87_count;
         } else if (p.arg == LR_SLOT) memcpy(place, &slot, 8);
         else if (p.arg == LR_THIS) memcpy(place, &lr_object, 8);
+        else if (p.arg >= LR_VTT) memcpy(place, &lr_hidden[p.arg - LR_VTT], p.size);
         else if (lr_value(p.arg).mode == LR_POINTER) {
             if (last != p.arg) {
                 address = lr_temporary(next, lr_value(p.arg));
@@ -291,17 +306,28 @@ static void lr_drive(void* callee, bool destroys = true) {
     }
     if (c.vector_count) f.gpr[0] = f.gpr[0] & ~255ull | vectors;
     lr_seen = lr_end_count = 0;
-    lr_invoke(&f, callee, area, area_size);
+    lr_invoke(&f, function, area, area_size);
     for (int i = 0; i < 64; ++i)
         if (guarded.below[i] != 0xc5 || guarded.above[i] != 0xc5) return lr_fail(LR_RESULT, "this check wrote around its frame at", 0, i);
-    if (lr_seen != c.arg_count) lr_fail(LR_RESULT, "arguments seen by the callee", c.arg_count, lr_seen);
-    if (destroys) lr_check_destroyed(true);
     if (f.sp != c.callee_pops) lr_fail(LR_RESULT, "bytes popped by the callee", c.callee_pops, f.sp);
     for (size_t i = c.stack_used; i < area_size; ++i)
         if (area[i] != 0xc5) {
             lr_fail(LR_RESULT, "size of the argument area", c.stack_used, i);
             break;
         }
+    lr_back.frame = f;
+    lr_back.area = area;
+    lr_back.slot = slot;
+}
+static void lr_drive(void* callee, bool destroys = true) {
+    const LrCase& c = *lr_case;
+    LrRoom room;
+    lr_send(callee, room);
+    LrFrame& f = lr_back.frame;
+    LrByte *const area = lr_back.area, *const slot = lr_back.slot;
+    const LrValue& result = lr_value(LR_RESULT);
+    if (lr_seen != c.arg_count) lr_fail(LR_RESULT, "arguments seen by the callee", c.arg_count, lr_seen);
+    if (destroys) lr_check_destroyed(true);
     if (result.mode == LR_POINTER) lr_compare(LR_RESULT, "value", slot, 0, result.size);
     for (unsigned i = 0; i < c.part_count; ++i) {
         const LrPart& p = c.parts[i];
@@ -330,14 +356,15 @@ static LR_NOINLINE void lr_call_from(const char* side) {
         if (lr_calls != 1) lr_fail(LR_RESULT, "number of calls", 1, lr_calls);
     }
 }
-#ifdef LR_LLVM
+)LR" R"LR(#ifdef LR_LLVM
 // What the functions in LLVM IR read and write: the value of each argument with 64 bytes for it, or where it is; of integers
 // also what they get when they extend it. Behind the arguments comes the result, or the slot for it, and then `this`. Those that
-// are called and those that call have their own, or a value that got lost would still be there.
-enum { LR_LLVM_RESULT = 64, LR_LLVM_THIS = 65 };
+// are called and those that call have their own, or a value that got lost would still be there. Then the VTT, the int for the most
+// derived class and the flags, as in lr_hidden, and the address that a constructor or destructor returns.
+enum { LR_LLVM_RESULT = 64, LR_LLVM_THIS = 65, LR_LLVM_VTT = 66, LR_LLVM_RETURNED = 69 };
 extern "C" {
 LrByte lr_taken_room[65][64], lr_given_room[65][64];
-void *lr_taken_at[66], *lr_given_at[66];
+void *lr_taken_at[70], *lr_given_at[70];
 LrWord lr_wides[65];
 void lr_taken();
 }
@@ -389,9 +416,15 @@ void lr_taken() {
     for (unsigned i = 0; i < c.part_count; ++i)
         if (c.parts[i].arg == LR_THIS && lr_taken_at[LR_LLVM_THIS] != lr_object)
             lr_fail(LR_THIS, "address", reinterpret_cast<LrWord>(lr_object), reinterpret_cast<LrWord>(lr_taken_at[LR_LLVM_THIS]));
+    for (unsigned i = 0; i < c.part_count; ++i) {
+        const unsigned which = c.parts[i].arg - LR_VTT;
+        if (which < 3 && memcmp(&lr_taken_at[LR_LLVM_VTT + which], &lr_hidden[which], c.parts[i].size))
+            lr_fail(c.parts[i].arg, "value", lr_hidden[which], reinterpret_cast<LrWord>(lr_taken_at[LR_LLVM_VTT + which]));
+    }
     const LrValue& result = lr_value(LR_RESULT);
     if (result.mode == LR_POINTER) lr_fill_slot(reinterpret_cast<LrWord>(lr_taken_at[LR_LLVM_RESULT]), near_sp);
-    if (result.mode == LR_DIRECT) lr_put(lr_taken_room[LR_LLVM_RESULT], result);
+    if (c.returns_this) memcpy(&lr_taken_at[LR_LLVM_RETURNED], result.bytes, 8);
+    else if (result.mode == LR_DIRECT) lr_put(lr_taken_room[LR_LLVM_RESULT], result);
 }
 
 enum LrTo { LR_TO_CXX, LR_TO_CAPTURE, LR_TO_LLVM };
@@ -413,6 +446,7 @@ static void lr_give(LrTo to) {
     LrByte* const slot = result.mode == LR_POINTER ? lr_temporary(next, result) : nullptr;
     lr_given_at[LR_LLVM_RESULT] = slot;
     lr_given_at[LR_LLVM_THIS] = lr_object;
+    memcpy(&lr_given_at[LR_LLVM_VTT], lr_hidden, sizeof lr_hidden);
     lr_result_slot = nullptr;
     lr_seen = lr_end_count = 0;
     if (to == LR_TO_LLVM) c.both();
@@ -421,6 +455,7 @@ static void lr_give(LrTo to) {
         if (lr_seen != c.arg_count) lr_fail(LR_RESULT, "arguments seen by the callee", c.arg_count, lr_seen);
         lr_check_destroyed(true);
     } else if (lr_calls != 1) lr_fail(LR_RESULT, "number of calls", 1, lr_calls);
+    if (c.returns_this) return lr_compare(LR_RESULT, "address", reinterpret_cast<LrByte*>(&lr_given_at[LR_LLVM_RETURNED]), 0, 8);
     if (result.mode != LR_IGNORE) lr_compare(LR_RESULT, "value", slot ? slot : lr_given_room[LR_LLVM_RESULT], 0, result.size);
     if (result.mode == LR_DIRECT) lr_check_wide(LR_RESULT, LR_LLVM_RESULT);
 }
@@ -433,7 +468,11 @@ static void lr_run(const LrCase* cases, unsigned count) {
 #ifdef LR_LLVM
         lr_forget();
         lr_target = c.llvm;
-        lr_call_from("C++ calls LLVM");
+        // A constructor or destructor has no C++ here: the lifetime check has it on both sides of the same plans.
+        lr_hidden[0] = 0x123456789abcdef0ull;
+        lr_hidden[LR_MOST_DERIVED - LR_VTT] = 0x5a5a5a5a00000001ull;
+        lr_hidden[LR_FLAGS - LR_VTT] = 0x5a5a5a5a00000005ull;
+        if (c.caller) lr_call_from("C++ calls LLVM");
         lr_object = &lr_case;
         lr_forget();
         lr_side = "LLVM is called";
@@ -529,7 +568,7 @@ static void* lr_address(int arg) {
 }
 static bool lr_on_stack(int arg) { // MSVC copies other parameters to places that are not aligned
     for (unsigned i = 0; i < lr_case->part_count; ++i)
-        if (lr_case->parts[i].arg == arg && arg < LR_THIS && lr_value(arg).mode == LR_DIRECT && lr_case->parts[i].place == LR_STACK)
+        if (lr_case->parts[i].arg == arg && arg < LR_VTT && lr_value(arg).mode == LR_DIRECT && lr_case->parts[i].place == LR_STACK)
             return true;
     return false;
 }

@@ -349,6 +349,7 @@ void check_same_parameters(const Abi& abi, Context& context, Program& program, s
             }
             runs.push_back(alike.equal("same parameter: " + pair, same, "LrSame<void(" + spell(a) + "), void(" + spell(b) + ")>::value"));
             ++program.cases;
+            ++program.planned;
         }
 }
 } // namespace

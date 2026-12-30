@@ -89,6 +89,9 @@ void append(PointerWay& way, int64_t offset); // an Add, if there is something t
 int64_t vbase_offset_place(TableContext& context, const Record& record, const Record& base);
 int64_t vbtable_offset(TableContext& context, const Record& record, const Record* base);
 
+// What virtual_call() answers, for rules that need it themselves.
+Result<VirtualCall> way_to_call(const Abi& abi, const Record& record, const Function* function, StructorVariant variant);
+
 // One per ABI. `record` has virtual functions or bases, and its layout is known.
 VirtualTables itanium_tables(TableContext& context, const Record& record);
 VirtualTables microsoft_tables(TableContext& context, const Record& record);

@@ -1,5 +1,6 @@
 // linkrule-gen <check> --target T --compiler C --version MAJOR.MINOR --std N [--seed S] [--count N] --out FILE
 //     [--sabotage FACT]   answers from one wrong fact: the check must then fail, which shows it can
+//     [--mistake NAME]    the same for a wrong answer that no fact leads to
 // linkrule-gen evidence   what the library says was confirmed, for run.py to compare, after asking every public question
 //     [--mistake NAME]    one mistake on purpose, of an answer or of the check itself
 // Prints one JSON line: how many cases the program holds, how many comparisons are planned, what is left out and why, and for a check that is
@@ -85,6 +86,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(wide_args_start_even), FLAG(stack_args_packed), FLAG(bases_align_args), FLAG(empty_args_ignored),
         FLAG(lone_element_aligns_twice), FLAG(empty_bases_align_args), FLAG(empty_fields_align_args),
         FLAG(empty_args_are_a_byte), FLAG(empty_results_ignored),
+        FLAG(structors_return_this), FLAG(cookies_ignore_aligned_delete), FLAG(has_sized_delete),
         FLAG(scoped_enums_extended), FLAG(variadic_args_on_stack), FLAG(sysv_x87_results_moved),
 #undef FLAG
     };
@@ -93,6 +95,9 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "virtual_bases_of_abstract")
         f.virtual_bases_of_abstract =
             f.virtual_bases_of_abstract == AbstractRule::Count ? AbstractRule::Ignore : AbstractRule::Count;
+    else if (fact == "array_cookies") change(f.array_cookies, 3);
+    else if (fact == "max_array_cookie") f.max_array_cookie = 16 - f.max_array_cookie;
+    else if (fact == "aligned_new_above") f.aligned_new_above = 16 - f.aligned_new_above;
     else if (fact == "inherited_pure") change(f.inherited_pure, 2);
     else if (fact == "const_union") change(f.const_union, 4);
     else if (fact == "homogeneous_align") change(f.homogeneous_align, 3);
@@ -193,7 +198,7 @@ void lose(std::vector<std::string>& items, const std::string& mistake) {
 int main(int argc, char** argv) {
     typedef verify::Program (*Check)(const verify::Request&);
     const std::map<std::string, Check> checks = {
-        {"scalars", verify::check_scalars},
+        {"scalars", verify::check_scalars}, {"lifetime", verify::check_lifetime},
         {"calls", verify::check_calls},
         {"llvm", verify::check_llvm},
         {"names", verify::check_names},
@@ -228,8 +233,10 @@ int main(int argc, char** argv) {
     if (!abi) return fail(abi.error().message);
     const Abi real = *abi;
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
-    const std::set<std::string> mistakes = {"last_result_piece", "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
-                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined", "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment"};
+    const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size", "hidden_as_this", "returned_this_left_out", "last_result_piece",
+                                            "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
+                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined", 
+                                            "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),

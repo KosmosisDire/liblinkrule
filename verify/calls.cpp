@@ -14,6 +14,41 @@ using namespace linkrule;
 
 namespace verify {
 
+static bool is_record(QualType t) { return t.type->kind == TypeKind::Record; }
+
+std::string value_row(const ArgPlan& a, size_t size, const std::string& bytes, const std::string& mask, QualType t) {
+    const char* const mode = a.mode == ArgPlan::Ignore ? "LR_IGNORE" : a.mode == ArgPlan::Direct ? "LR_DIRECT" : "LR_POINTER";
+    const bool reports = is_record(t) && t.type->record->dtor == Special::UserProvided;
+    if (a.mode == ArgPlan::Pointer) size = static_cast<size_t>(a.temporary_size); // lr_got compares it with sizeof
+    return std::string("{") + mode + ", " + (a.callee_destroys ? "1" : "0") + ", " + std::to_string(size) + ", " +
+           std::to_string(a.temporary_align) + ", " + bytes + ", " + mask + ", " +
+           (reports ? "\"" + t.type->record->name + "\"" : "nullptr") + "}, ";
+}
+
+static std::string part_row(const std::string& arg, const Part& p) {
+    const char* const place = p.place == Part::Stack               ? "LR_STACK"
+                              : p.reg_class == RegClass::Int   ? "LR_INT"
+                              : p.reg_class == RegClass::Float ? "LR_FLOAT"
+                                                               : "LR_X87";
+    return "{" + arg + ", " + place + ", " + std::to_string(p.reg) + ", " + std::to_string(p.extend_to) + ", " +
+           (p.extend == Part::Sign ? "1" : "0") + ", " + std::to_string(p.stack_offset) + ", " +
+           std::to_string(p.value_offset) + ", " + std::to_string(p.size) + "}, ";
+}
+
+std::string part_rows(const CallPlan& plan, unsigned& count) {
+    std::string rows;
+    count = 0;
+    const auto add = [&](const std::string& arg, const std::vector<Part>& from) {
+        for (const Part& p : from) rows += part_row(arg, p);
+        count += static_cast<unsigned>(from.size());
+    };
+    const char* const hidden[] = {"LR_SLOT", "LR_THIS", "LR_VTT", "LR_MOST_DERIVED", "LR_FLAGS"};
+    for (const CallPlan::HiddenArg& h : plan.hidden) add(hidden[h.what], std::vector<Part>(1, h.part));
+    for (size_t i = 0; i < plan.args.size(); ++i) add(std::to_string(i), plan.args[i].parts);
+    add("LR_RESULT", plan.result.parts);
+    return rows;
+}
+
 namespace {
 struct Value {
     std::string bytes, mask; // the mask has the bits that must arrive: padding need not
@@ -23,12 +58,12 @@ struct Signature {
     FunctionType type;
     std::vector<QualType> extra; // what is passed for `...`
     bool member = false;         // a member function of a class made for it
+    const Function* structor = nullptr; // a constructor or destructor instead, whose type this is; only for functions in LLVM IR
+    StructorVariant variant = StructorVariant::Complete;
     bool discarded = false;      // the caller makes no use of the result: then nothing else asks for room for it
 };
 
 typedef RecordTraits::Member Member;
-
-bool is_record(QualType t) { return t.type->kind == TypeKind::Record; }
 
 // An integer that fits one register, or an enumeration; bool included.
 bool is_integer(QualType t) {
@@ -61,13 +96,17 @@ LlvmCall mistaken(LlvmCall call, const std::string& mistake) {
         for (std::vector<LlvmValue>* values : {&call.params, &r})
             for (LlvmValue& v : *values)
                 if (v.what == LlvmValue::Value && v.type.kind == LlvmType::Integer && v.size == 8) v.type.bits = 32, v.size = 4;
+    if (mistake == "hidden_as_this") // each hidden argument taken for `this`
+        for (LlvmValue& v : call.params)
+            if (v.what == LlvmValue::Vtt || v.what == LlvmValue::MostDerived || v.what == LlvmValue::DeletingFlags) v.what = LlvmValue::This, v.type = {LlvmType::Pointer, 64};
+    if (mistake == "returned_this_left_out" && r.size() == 1 && r[0].what == LlvmValue::This) r.clear();
     return call;
 }
 
 class Calls {
 public:
     Calls(const Request& request, bool llvm)
-        : llvm_(llvm), mistake_(request.mistake), abi_(request.abi), real_(request.real), random_(request.seed), generator_(context_, request.real, request.seed) {}
+        : request_(request), llvm_(llvm), mistake_(request.mistake), abi_(request.abi), real_(request.real), random_(request.seed), generator_(context_, request.real, request.seed) {}
 
     Context& context() { return context_; }
     Random& random() { return random_; }
@@ -98,10 +137,12 @@ public:
     }
 
     void add(const Signature& s) {
+        const bool asked = request_.asks(question_++);
         const Record* self = nullptr;
         const std::string id = std::to_string(program_.cases);
+        Function* f = nullptr;
         if (s.member) {
-            Function* f = context_.new_function();
+            f = context_.new_function();
             f->name = "f";
             f->kind = FunctionKind::Method;
             f->type = context_.function(s.type)->function;
@@ -109,20 +150,27 @@ public:
             r->name = "M" + id;
             r->complete = true;
             r->methods.push_back(f);
+            f->scope = context_.scope_of(r);
             self = r;
         }
-        const Result<CallPlan> plan = call_plan(abi_, s.type, self, s.extra);
+        const Result<CallPlan> plan = s.structor ? call_plan(abi_, *s.structor, s.variant, s.extra) : f ? call_plan(abi_, *f, StructorVariant::Complete, s.extra) : call_plan(abi_, s.type, nullptr, s.extra);
         const Result<LlvmCall> written = plan && llvm_ ? llvm_call(abi_, s.type, *plan) : Result<LlvmCall>(LlvmCall());
         if (!plan || !written) {
-            if (llvm_ && !plan) return; // the calls check counts these
+            if (!asked || (llvm_ && !plan)) return; // the calls check counts those without a plan
             ++program_.unsupported;
             ++program_.declined[plan ? written.error().message : plan.error().message];
             return;
         }
-        if (llvm_) add_llvm(id, *plan, s.type.params.size(), mistaken(*written, mistake_), program_);
-        ++program_.cases;
         std::vector<QualType> args = s.type.params;
         args.insert(args.end(), s.extra.begin(), s.extra.end());
+        const bool has_result = s.type.result.type->kind != TypeKind::Void;
+        if (!asked) { // another part asks it: only draws the same random numbers, so that all parts go on with the same questions
+            for (QualType t : args) value_of(t);
+            if (has_result) value_of(s.type.result);
+            return;
+        }
+        if (llvm_) add_llvm(id, *plan, s.type.params.size(), mistaken(*written, mistake_), program_);
+        ++program_.cases;
         for (QualType t : args) need(t);
         need(s.type.result);
         if (self) body_ += define(*self);
@@ -146,27 +194,18 @@ public:
             }
             values += value_row(plan->args[i], size, bytes, mask, args[i]);
         }
-        const bool has_result = s.type.result.type->kind != TypeKind::Void;
         const Value result = has_result ? value_of(s.type.result) : Value();
-        values += value_row(plan->result, result.bytes.size(), text(result.bytes), text(result.mask), s.type.result) + "};\n";
+        if (plan->returns_this) values += value_row(plan->result, 8, text("\x11\x22\x33\x44\x55\x66\x77\x08"), text(std::string(8, '\xff')), s.type.result) + "};\n";
+        else values += value_row(plan->result, result.bytes.size(), text(result.bytes), text(result.mask), s.type.result) + "};\n";
 
         unsigned part_count = 0;
-        std::string parts = "static const LrPart lr_parts_" + id + "[] = {";
-        const auto add_parts = [&](const std::string& arg, const std::vector<Part>& from) {
-            for (const Part& p : from) {
-                parts += part_row(arg, p);
-                ++part_count;
-            }
-        };
-        for (const CallPlan::HiddenArg& h : plan->hidden)
-            add_parts(h.what == CallPlan::This ? "LR_THIS" : "LR_SLOT", std::vector<Part>(1, h.part));
-        for (size_t i = 0; i < args.size(); ++i) add_parts(std::to_string(i), plan->args[i].parts);
-        add_parts("LR_RESULT", plan->result.parts);
+        const std::string parts = "static const LrPart lr_parts_" + id + "[] = {" + part_rows(*plan, part_count);
         body_ += values + parts + (part_count ? "" : "{}") + "};\n";
 
-        body_ += caller(s, args, id, setup);
+        if (!s.structor) body_ += caller(s, args, id, setup);
+        else if (!setup.empty()) promotions_ += setup; // no caller does it
         // va_start needs a named parameter, and only reads the platform's own convention.
-        const bool callable = !s.type.variadic || (!s.type.params.empty() && s.type.conv == CallConv::Default);
+        const bool callable = !s.structor && (!s.type.variadic || (!s.type.params.empty() && s.type.conv == CallConv::Default));
         std::string address = "nullptr", method = "nullptr";
         if (callable) {
             body_ += callee(s, args, id);
@@ -177,12 +216,15 @@ public:
                 address = "reinterpret_cast<void*>(&lr_callee_" + id + ")";
             }
         }
-        table_ += "    {\"" + id + (self ? " member " : " ") + spell(context_.function(s.type)) + extra_text(s) +
+        const char* const kinds[] = {" complete", " base", " deleting", " vector deleting"};
+        const std::string kind = !s.structor ? self ? " member " : " "
+                                             : std::string(kinds[static_cast<int>(s.variant)]) + (s.structor->kind == FunctionKind::Constructor ? " constructor " : " destructor ");
+        table_ += "    {\"" + id + kind + spell(context_.function(s.type)) + extra_text(s) +
                   "\", lr_parts_" + id + ", " + std::to_string(part_count) + ", lr_values_" + id + ", " +
                   std::to_string(args.size()) + ", " + std::to_string(plan->stack_size) + ", " + std::to_string(plan->stack_used) + ", " +
                   std::to_string(plan->stack_align) + ", " + std::to_string(plan->callee_pops) + ", " +
-                  (plan->set_vector_count ? "1" : "0") + ", lr_caller_" + id + ", " + address + ", " + method + ", " +
-                  std::to_string(s.type.params.size()) +
+                  (plan->set_vector_count ? "1" : "0") + ", " + (s.structor ? "nullptr" : "lr_caller_" + id) + ", " + address + ", " + method + ", " +
+                  std::to_string(s.type.params.size()) + (plan->returns_this ? ", true" : ", false") +
                   (llvm_ ? ", reinterpret_cast<void*>(&lr_take_" + id + "), &lr_give_" + id + ", &lr_both_" + id + ", " +
                            std::to_string(slot_align(*written)) : "") + "},\n";
     }
@@ -206,7 +248,7 @@ public:
         }
         program_.source += late;
         program_.source += body_ + "\nstatic const LrCase lr_cases[] = {\n" + table_ +
-                           "};\nint main() {\n    volatile char deep[65536];\n    deep[0] = 0;\n    lr_run(lr_cases, " +
+                           "};\nint main() {\n    volatile char deep[65536];\n    deep[0] = 0;\n" + promotions_ + "    lr_run(lr_cases, " +
                            std::to_string(program_.cases) + ");\n    return lr_failures != 0;\n}\n";
         return program_;
     }
@@ -291,30 +333,11 @@ private:
         return s + "\"";
     }
 
-    static std::string value_row(const ArgPlan& a, size_t size, const std::string& bytes, const std::string& mask, QualType t) {
-        const char* const mode = a.mode == ArgPlan::Ignore ? "LR_IGNORE" : a.mode == ArgPlan::Direct ? "LR_DIRECT" : "LR_POINTER";
-        const bool reports = is_record(t) && t.type->record->dtor == Special::UserProvided;
-        if (a.mode == ArgPlan::Pointer) size = static_cast<size_t>(a.temporary_size); // lr_got compares it with sizeof
-        return std::string("{") + mode + ", " + (a.callee_destroys ? "1" : "0") + ", " + std::to_string(size) + ", " +
-               std::to_string(a.temporary_align) + ", " + bytes + ", " + mask + ", " +
-               (reports ? "\"" + t.type->record->name + "\"" : "nullptr") + "}, ";
-    }
-
     // What LLVM may rely on of the slot that a caller hands to it.
     static uint64_t slot_align(const LlvmCall& call) {
         for (const LlvmValue& v : call.params)
             if (v.sret) return v.align;
         return 1;
-    }
-
-    static std::string part_row(const std::string& arg, const Part& p) {
-        const char* const place = p.place == Part::Stack               ? "LR_STACK"
-                                  : p.reg_class == RegClass::Int   ? "LR_INT"
-                                  : p.reg_class == RegClass::Float ? "LR_FLOAT"
-                                                                   : "LR_X87";
-        return "{" + arg + ", " + place + ", " + std::to_string(p.reg) + ", " + std::to_string(p.extend_to) + ", " +
-               (p.extend == Part::Sign ? "1" : "0") + ", " + std::to_string(p.stack_offset) + ", " +
-               std::to_string(p.value_offset) + ", " + std::to_string(p.size) + "}, ";
     }
 
     Value value_of(QualType type) {
@@ -453,6 +476,8 @@ private:
                out + "}\n";
     }
 
+    const Request& request_;
+    size_t question_ = 0;
     const bool llvm_;
     const std::string mistake_;
     const Abi& abi_;  // asked for the answers under test
@@ -462,6 +487,7 @@ private:
     Generator generator_;
     Program program_;
     std::string body_, table_;
+    std::string promotions_;
     std::map<size_t, std::string> raw_; // variadic arguments: the value before promotion
     std::set<const Record*> needed_;
 };
@@ -551,6 +577,70 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     g.random_records(request.count / 2, Features());
     take(0, 99);
     return chosen;
+}
+
+// The constructors and destructors of a class, with a virtual base and without, for each list of arguments: what is hidden
+// comes before the arguments, behind them, or on the stack.
+void structors(Calls& calls, const Request& request, const std::vector<QualType>& known, const std::vector<QualType>& classes) {
+    Context& c = calls.context();
+    const bool microsoft = request.real.facts.cxx_abi == CxxAbi::Microsoft;
+    const QualType none = c.scalar(TypeKind::Void), integer = c.scalar(TypeKind::Int), real = c.scalar(TypeKind::Double);
+    std::vector<Signature> lists;
+    for (size_t many = 0; many < 11; ++many)
+        for (QualType t : {integer, real}) {
+            Signature s;
+            s.type.params.assign(many, t);
+            lists.push_back(s);
+            s.type.params.insert(s.type.params.begin(), t);
+            s.type.variadic = true;
+            s.extra = {integer, real};
+            lists.push_back(s);
+        }
+    const size_t numbers_only = lists.size();
+    std::vector<QualType> types = known;
+    for (size_t i = 0; i < classes.size(); i += 1 + classes.size() / 50) types.push_back(classes[i]);
+    for (size_t i = 0; i < types.size(); ++i) {
+        Signature s;
+        s.type.params.assign(i % 8, integer);
+        s.type.params.push_back(types[i]);
+        s.type.params.push_back(real);
+        lists.push_back(s);
+    }
+    for (bool virtual_base : {false, true}) {
+        Record* const base = c.new_record();
+        base->name = virtual_base ? "LrVirtualBase" : "LrPlainBase";
+        base->complete = true;
+        Record* const r = c.new_record();
+        r->name = virtual_base ? "LrBelowVirtual" : "LrBelowPlain";
+        r->complete = r->has_other_ctors = true;
+        r->dtor = Special::UserProvided;
+        Base b;
+        b.record = base;
+        b.is_virtual = virtual_base;
+        r->bases.push_back(b);
+        const auto each = [&](FunctionKind kind, Signature s, std::initializer_list<StructorVariant> variants) {
+            Function* const f = c.new_function();
+            s.type.result = none;
+            f->kind = kind;
+            f->is_virtual = kind == FunctionKind::Destructor;
+            f->type = c.function(s.type)->function;
+            f->scope = c.scope_of(r);
+            r->methods.push_back(f);
+            s.structor = f;
+            for (StructorVariant v : variants) {
+                s.variant = v;
+                calls.add(s);
+            }
+        };
+        const StructorVariant all = StructorVariant::Complete, part = StructorVariant::Base;
+        if (microsoft) each(FunctionKind::Destructor, Signature(), {all, part, StructorVariant::Deleting, StructorVariant::VectorDeleting});
+        else each(FunctionKind::Destructor, Signature(), {all, part, StructorVariant::Deleting});
+        for (size_t i = 0; i < (virtual_base ? lists.size() : numbers_only); ++i) { // without one nothing is hidden but `this`
+            const Signature& s = lists[i];
+            if (microsoft) each(FunctionKind::Constructor, s, {all});
+            else each(FunctionKind::Constructor, s, {all, part});
+        }
+    }
 }
 
 Program check(const Request& request, bool llvm) {
@@ -747,6 +837,14 @@ Program check(const Request& request, bool llvm) {
                 unnamed.extra = {half(where), integer, real};
                 if (calls.variadic(unnamed.extra[0])) calls.add(unnamed);
             }
+            Signature padded = s; // room is left on the stack before a named class, and va_start has to know about it
+            padded.type.params.assign(7, integer);
+            padded.type.variadic = true;
+            padded.type.params.push_back(first(conv, [](const Record& r, const ArgPlan& p) {
+                return r.align > 16 && p.parts.size() == 1 && p.parts[0].place == Part::Stack;
+            }));
+            padded.extra = {integer, real};
+            calls.add(padded);
             Signature null = s; // one register is left for a class that needs two
             null.type.params.assign(3, integer);
             null.type.variadic = true;
@@ -891,6 +989,7 @@ Program check(const Request& request, bool llvm) {
         }
         calls.add(s);
     }
+    if (llvm) structors(calls, request, known, classes);
     return calls.finish();
 }
 } // namespace

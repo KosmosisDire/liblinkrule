@@ -21,7 +21,7 @@ struct Request {
     // One program can be split into several, for a compiler that would take too long: each of them has the same classes and
     // asks its own share of the questions.
     unsigned part, parts;
-    std::string mistake; // a wrong answer on purpose that no fact leads to: see mistaken() in calls.cpp
+    std::string mistake; // a wrong answer on purpose that no fact leads to: see Lifetime::mistaken, and mistaken() in calls.cpp
 
     bool asks(size_t question) const { return question % parts == part; }
     // A mistake that every check can make: a group of questions is neither asked nor missed.
@@ -34,7 +34,8 @@ struct Program {
     std::string llvm;         // a second file in LLVM IR, see llvm.cpp
     std::string places;       // and where LLVM has to find each parameter of its functions, one per line
     // How many comparisons were written down, by whoever writes them. What was really compared has to add up to it, with what is
-    // left out for a reason (settle() in run.py). For LLVM's places they are bytes of values, counted from the plans alone,
+    // left out for a reason (settle() in run.py). For LLVM's places they are bytes of values, counted from the plans alone, and
+    // for `lifetime` how many comparisons lr_run() must have for Clang's optimizer.
     uint64_t planned = 0;
     uint64_t uncompared = 0;  // and those of them that only a program can compare
     unsigned cases = 0;       // things compared with the real compiler
@@ -168,7 +169,10 @@ const char* why_no_object(const linkrule::Abi& abi, const linkrule::Record& reco
 const char* const kTwice = "C++ cannot name a base that is there twice";
 
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
-void add_stubs(const linkrule::Abi& abi, Program& program);
+// `symbols`: the program gets their addresses as lr_symbols[]. `ours`: these functions exist nowhere else; a call of one goes to
+// lr_capture, with its place in the list in gpr[LR_WHICH] of the frame.
+void add_stubs(const linkrule::Abi& abi, Program& program, const std::vector<std::string>& symbols = std::vector<std::string>(),
+               const std::vector<std::string>& ours = std::vector<std::string>());
 
 // Asks every public question where it was seen, where it was not, and with rows of the table left out. What is wrong with that
 // on the standard error, and the table as JSON for run.py on the standard output.
@@ -190,5 +194,6 @@ Program check_vtables(const Request& request); // what a program does with them
 Program check_special(const Request& request);
 Program check_typeinfo(const Request& request); // what is in type info, read from the assembly
 Program check_casts(const Request& request);    // what dynamic_cast, typeid and catch make of it
+Program check_lifetime(const Request& request); // constructors, destructors, new and delete, in both directions
 
 } // namespace verify

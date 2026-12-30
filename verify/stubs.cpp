@@ -4,6 +4,9 @@
 //   lr_invoke    loads the argument registers from an LrFrame and copies an argument area to the stack, calls a
 //                function, then stores the result registers, the area as the function left it, and what it popped.
 // Written once per processor, in the part of Intel syntax that GCC, Clang and MASM all read.
+#include <algorithm>
+#include <set>
+
 #include "verify/check.hpp"
 
 using namespace linkrule;
@@ -28,6 +31,12 @@ struct LrFrame {                   // registers by their hardware number
 #define LR_STUB
 #endif
 extern "C" void lr_capture();
+extern "C" void* const lr_symbols[];
+#if defined(__aarch64__)
+enum { LR_WHICH = 17 };
+#else
+enum { LR_WHICH = 11 };
+#endif
 extern "C" LR_STUB void lr_invoke(LrFrame* frame, void* function, void* area, size_t area_size);
 extern "C" LR_STUB void lr_on_capture(LrFrame* frame);
 )";
@@ -134,7 +143,12 @@ std::string arm64_invoke() {
 }
 } // namespace
 
-void add_stubs(const Abi& abi, Program& program) {
+// A name for the assembler. Microsoft's need quotes, and the assembler of GCC 5 and 6 does not know those.
+static std::string quoted(const std::string& name) {
+    return name.find_first_of("?@") == std::string::npos ? name : "\"" + name + "\"";
+}
+
+void add_stubs(const Abi& abi, Program& program, const std::vector<std::string>& symbols, const std::vector<std::string>& ours) {
     program.source += kFrame;
     const bool arm64 = abi.target.arch == Arch::AArch64;
     const bool mach_o = is_apple(abi.target);
@@ -143,8 +157,16 @@ void add_stubs(const Abi& abi, Program& program) {
     const std::string capture = arm64 ? arm64_capture(on_capture) : x64_capture(on_capture);
     const std::string invoke = arm64 ? arm64_invoke() : x64_invoke();
     if (abi.target.compiler == Compiler::Msvc) { // no inline assembly on x64: a file of its own for ml64
-        program.assembly = "EXTERN lr_on_capture:PROC\n.code\nlr_capture PROC\n" + capture +
-                           "lr_capture ENDP\nlr_invoke PROC\n" + invoke + "lr_invoke ENDP\nEND\n";
+        std::string& a = program.assembly;
+        a = "EXTERN lr_on_capture:PROC\n";
+        for (const std::string& s : std::set<std::string>(symbols.begin(), symbols.end()))
+            if (std::find(ours.begin(), ours.end(), s) == ours.end()) a += "EXTERN " + s + ":PROC\n";
+        a += ".code\nlr_capture PROC\n" + capture + "lr_capture ENDP\nlr_invoke PROC\n" + invoke + "lr_invoke ENDP\n";
+        for (size_t i = 0; i < ours.size(); ++i)
+            a += ours[i] + " PROC\n    mov r11d, " + std::to_string(i) + "\n    jmp lr_capture\n" + ours[i] + " ENDP\n";
+        a += ".data\nPUBLIC lr_symbols\nlr_symbols DQ 0\n";
+        for (size_t i = 0; i < symbols.size(); ++i) a += "    DQ " + symbols[i] + "\n";
+        a += "END\n";
         return;
     }
     const auto function = [&](const std::string& name, const std::string& body) {
@@ -153,6 +175,14 @@ void add_stubs(const Abi& abi, Program& program) {
     program.source += "__asm__(R\"(\n.text\n";
     if (!arm64) program.source += ".intel_syntax noprefix\n";
     program.source += function("lr_capture", capture) + function("lr_invoke", invoke);
+    for (size_t i = 0; i < ours.size(); ++i) {
+        const std::string name = quoted(ours[i]), to = i ? std::to_string(i) : "0";
+        program.source += ".globl " + name + "\n.p2align 4\n" + name + ":\n" +
+                          (arm64 ? "    mov w17, #" + to + "\n    b " : "    mov r11d, " + to + "\n    jmp ") + prefix + "lr_capture\n";
+    }
+    program.source += ".data\n.globl " + prefix + "lr_symbols\n.p2align 3\n" + prefix + "lr_symbols:\n    .quad 0\n";
+    for (const std::string& s : symbols) program.source += "    .quad " + quoted(s) + "\n";
+    program.source += ".text\n";
     if (!arm64) program.source += ".att_syntax prefix\n";
     // Without this note a Linux linker would make the stack executable.
     if (abi.target.os == OS::Linux) program.source += ".section .note.GNU-stack,\"\",%progbits\n.text\n";

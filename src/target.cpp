@@ -187,7 +187,7 @@ Result<AbiFacts> facts_for(const Target& t) {
                                                                           : HomogeneousAlign::Natural;
     f.lone_element_aligns_twice = clang && t.compiler_major >= 18 && t.compiler_major < 21;
     f.va_arg_aligns_above_16 = any_clang;                                      // seen in Clang 12, 17, 20 and 22, not in GCC
-    f.va_start_misses_padding = t.compiler == Compiler::Gcc;                   // seen in GCC 7 to 16, not in Clang
+    f.va_start_misses_padding = t.compiler == Compiler::Gcc && t.arch != Arch::X86_64; // GCC 7 to 16 on arm64; right on x64 in 5 to 16
     f.stack_args_packed = apple_arm64;
     f.empty_args_ignored = apple_arm64;
     f.variadic_args_on_stack = apple_arm64;
@@ -301,6 +301,18 @@ Result<AbiFacts> facts_for(const Target& t) {
                     : !gcc                       ? ConstUnion::NotAll
                     : t.compiler_major >= 13     ? ConstUnion::NotAny
                                                  : ConstUnion::NotAnyUninitialized;
+
+    // Seen with cl 19.43 and 19.50, Clang 20 for Windows, Linux and macOS, GCC 11.
+    f.structors_return_this = apple_arm64;
+    f.array_cookies = f.cxx_abi == CxxAbi::Microsoft ? ArrayCookies::Microsoft
+                      : apple_arm64                  ? ArrayCookies::ItaniumWithSize
+                                                     : ArrayCookies::Itanium;
+    f.max_array_cookie = msvc && t.cxx_std < 17 ? 16 : 0;
+    f.cookies_ignore_aligned_delete = gcc;
+    f.aligned_new_above = t.cxx_std >= 17 && !(gcc && t.compiler_major < 7) && !(msvc && msvc < 1912) ? 16 : 0; // GCC 5 and 6: seen with -std=c++1z
+    // Not for MinGW in any Clang from 7 to 22, nor in Apple's Clang 17 and 21.
+    const bool sized_clang = t.compiler == Compiler::Clang && t.compiler_major >= 19 && (!windows || t.env == Env::Msvc);
+    f.has_sized_delete = msvc || (t.cxx_std >= 14 && (!any_clang || sized_clang));
 
     f.underscore_prefix = apple || (windows && t.arch == Arch::X86);
     const auto clang_before = [&](int major) { return t.compiler == Compiler::Clang && t.compiler_major < major; };

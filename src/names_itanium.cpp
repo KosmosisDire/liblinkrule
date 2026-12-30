@@ -4,6 +4,7 @@
 #include <set>
 
 #include "src/names.hpp"
+#include "src/records.hpp"
 
 namespace linkrule {
 
@@ -89,8 +90,6 @@ const char* operator_code(Operator op, bool unary) { // 5.1.4.1
     }
     return "";
 }
-
-bool is_std(const Scope* s) { return s && s->kind == ScopeKind::Namespace && !s->parent && s->name == "std"; }
 
 // Whether `args` starts with char and continues with std::NAME<char> for each of `rest`.
 bool is_char_and(const std::vector<TemplateArg>& args, const std::vector<std::string>& rest) {

@@ -37,8 +37,9 @@ asks with `how_seen()`. The rows are checked, not trusted:
   `verify/covered.txt`, with the commit that was checked. New answers replace old ones (not those of programs that ran, if now they were only compiled), and a failure takes them away for the whole release, whichever minor versions passed. The logs may be
   those of GitHub as they are, or folders of them.
 - A row counts only if it compared something. `--record` leaves out one that compared nothing, and refuses one with less than half of
-  what is usual for the check unless `--thin ROW` names it. Every row but those of
-  `calls` and `llvm` says it itself: `planned` comparisons are `compared`, `uncompared` or `miscompiled`, or the row fails with LOST.
+  what is usual for the check unless `--thin ROW` names it. Usual is the median of the same logs, apart for each ABI, for programs that
+  ran and compiled rows, and for C++ before and from 17 on, where there is more to ask. Every row but those of
+  `calls`, `llvm` and `lifetime` says it itself: `planned` comparisons are `compared`, `uncompared` or `miscompiled`, or the row fails with LOST.
   A program counts while it runs and prints the numbers last, so one that ends early fails, too.
 - What is left out has a reason and a limit. `declined` is what the library does not answer, `skipped` what the check cannot ask,
   `uncompared` what was planned and cannot be seen, `miscompiled` what the compiler is known to get wrong. `LIMITS` in `run.py` has
@@ -59,7 +60,7 @@ asks with `how_seen()`. The rows are checked, not trusted:
 Neighbours do differ (cl 19.50 and 19.52, Clang 17 and 18, 21 and 22), so what lies between two seen versions is not known. A minor
 version of GCC or Clang, such as 13.3, counts as seen with its major one: no check has found two that differ, and `facts_for` tells none apart.
 
-Calls need programs that ran. The other answers may be confirmed by what a compiler wrote, for systems whose programs cannot run here.
+Calls, and constructors, destructors and arrays, need programs that ran; the plan of a constructor or destructor needs both. The other answers may be confirmed by what a compiler wrote, for systems whose programs cannot run here.
 So may LLVM views: they say how LLVM puts a plan's places into code, and that code can be read. The plan is a question of its own, so
 on a system where nothing ran there is a view only for a caller who accepts unverified plans.
 
@@ -123,7 +124,7 @@ functions with `...`, and the library declines:
 
 - GCC 7 to 16: the caller leaves room before a named `B` to get to a multiple of 16, but `va_start` does not count that room.
   In `void f(double, /* nine of them */ double, B, ...)`, called with integers enough to fill the registers, too, `va_arg`
-  then reads 8 bytes too early. Aligned to exactly 16 it is right.
+  then reads 8 bytes too early. Aligned to exactly 16 it is right. On x64 GCC 5 to 16 count that room, and it is answered.
 - Clang 12 to 22: for a `B` for `...` the caller uses the next multiple of 16, `va_arg` the next one of 32. Before version 21
   this needs the alignment on a member, not on a base.
 
@@ -216,8 +217,10 @@ and what an unwinder needs.
 **Targets that cannot run here** (`object-...` toolchains, `compiled` in the rows) are checked with Clang alone. It needs no headers or
 linker: its optimizer works out each comparison, and each leaves its line and its answer in the assembly: 1, 0, the name of
 the table a pointer holds, or a register if the optimizer could not work it out (`undecided`). Not one may be undecided or
-without an answer, or the row fails, and the self-test puts one of each into the program (`every_answer`). How a class travels shows in the register that holds the
-address of a parameter: the one it came in, or another (`LR_BY_ADDRESS`). This confirms Clang's layout for the target, not that of another compiler there.
+without an answer, or the row fails, and the self-test puts one of each into the program (`every_answer`). How a class travels shows in the register that
+holds the address of a parameter: the one it came in, or another (`LR_BY_ADDRESS`). `linkrule-gen` also says how many
+comparisons it asks for (`planned`), and `run.py` counts those that the compiler answered (`compared`) and those about objects that nothing
+can make (`uncompared`): nothing compared, or a difference, fails the row. This confirms Clang's layout for the target, not that of another compiler there.
 
 **Apple's Clang** has its own version numbers and keeps to rules of Clang 4. The library answers for it on Apple's systems
 only: nobody builds for others with it (LLVM's own Clang does that, also in the Android NDK). A Clang of the same LLVM
@@ -230,7 +233,7 @@ The register for a returned class (`abi_pod` with Microsoft's ABI) is shown by t
 ## The LLVM view of a call plan
 `llvm_call` says how to write a plan in LLVM IR. It works from the plan alone and keeps count of where LLVM will put each
 parameter (`Places` in `src/llvm_view.cpp`). That model of LLVM can be wrong by itself, so the llvm check looks at LLVM's places
-and not only at whether values arrive. For each signature of the calls check it writes three functions in LLVM IR and makes five calls:
+and not only at whether values arrive. For each signature of the calls check, and for constructors and destructors, it writes three functions in LLVM IR and makes five calls:
 
 | Call | Shows |
 |---|---|
@@ -263,6 +266,9 @@ and not only at whether values arrive. For each signature of the calls check it 
   byte behind it. If LLVM reserves less, an unoptimized cl function writes over the caller's return address. The one place where
   a plan takes stack without a part is a homogeneous class of `__vectorcall` that comes after the registers for its position ran
   out; `llvm_call` fills that with `Unused` parameters.
+- **Constructors and destructors** (`structors()` in `verify/calls.cpp`), with the VTT, the int for the most derived class, the flags and the
+  returned `this`, have no C++ here: the two calls with C++ are left out. `lifetime` has C++ on both sides of the same plans, and the stubs compare
+  LLVM with the plan. Two of the planted mistakes are about them: every hidden argument taken for `this`, and no result where `this` comes back.
 - What `llvm_call` declines is counted here, what `call_plan` declines only by the calls check.
 - What comes for `...` in a function written in LLVM IR is not checked, as the library gives no answer about it.
 
@@ -444,6 +450,47 @@ template is defined); and every class whose layout or tables are declined.
 
 **Key functions** are not known to the model, see `Linking::Shared` in `abi.hpp`. That a type info with Apple's mark never equals
 one without is from the source of libc++ (`<typeinfo>`); `casts` asks it of every class on Macs with arm64.
+
+## Constructors, destructors, new and delete
+**`lifetime`** is a program, run unoptimized and optimized. Each object is made and destroyed in two ways: as C++ does it, and by calls that
+follow only `structor_call`, `call_plan`, `allocation`, `array_cookie` and `virtual_call`. All four combinations have to leave the same log
+(who was constructed or destroyed where, which operator was called with what, which function a virtual call finds at that time) and
+the same bytes, except in padding: no field or pointer has those, and compilers do write there (Ubuntu's GCC 15 stores a last int with 8 bytes). The classes have arguments of every kind, one or several bases, virtual ones, virtual destructors, alignments up to
+64 and every set of up to two operators of their own. Some constructors and destructors are only declared: there the symbol is a stub of ours that
+reads its arguments by the plan, so C++ is the caller. And deleting destructors of ours stand in tables of ours for each way to write `delete`.
+
+Where no program can run, `lr_run()` compares arrays and single objects of classes without bases and virtual functions (memory, alignment, start,
+the first 64 bytes, what is freed) by what Clang's optimizer finds (with
+`-fno-builtin`, or older ones take `operator delete` for a `free` that changes no variable). It asks the same number of things of every class, whatever the
+library answers: where the library says that there is no cookie, no size or no element size, the compiler must not have written or passed one.
+What the generator itself finds wrong or missing (`mismatch`) is a line in both kinds of program. That a constructor returns `this` on macOS arm64 only a program there can see.
+
+No fact leads to an answer that forgets something, so the self-test also plants mistakes (`MISTAKES` in `run.py`, `mistaken()` in `verify/lifetime.cpp`),
+in programs and in rows that are only compiled: no arrays at all, none of classes aligned to more than 8, no word about the size of an
+element in front of an array, and a size for the global `operator delete[]` of an array without a cookie.
+
+What compilers do that no document says, or that differs from it:
+
+| What | Seen in |
+|---|---|
+| In C++14 a cookie is never above 16 bytes, so the elements of an `alignas(32)` class are not aligned | cl 19.43, 19.50; not Clang for Windows |
+| `delete[]` passes the size of one element to the class's own operator, if there is no cookie; of a `T[n][3]` that of one `T` | cl 19.43, 19.50, Clang 7 to 22 for Windows |
+| `-std=c++1z` has no `operator new` with an alignment | GCC 5 and 6 |
+| `delete` passes no size to the global operator, also in C++14 and later | Clang 7 to 18 everywhere, Clang 7 to 22 for MinGW, Apple's Clang 17 and 21; not GCC, cl and other Clangs from 19 on |
+| The deleting destructor frees the memory for every flag that is not 0 | Clang 20 for Windows |
+| `::delete p` calls it with flags 0 and frees the address that comes back | Clang 20 for Windows |
+| `??_D`, `??_G` and `??_E` are only in files that needed them | cl, Clang for Windows |
+
+**A bug of GCC, declined** (`cookies_ignore_aligned_delete`). It writes a count only if there is an `operator delete[](void*, size_t)`, but its
+`delete[]` may choose one with an alignment, and then reads a count that nobody wrote:
+
+```cpp
+struct alignas(32) A { int i; static void operator delete[](void*, size_t, std::align_val_t); };
+A* p = new A[3];  // no cookie
+delete[] p;       // reads one in front of p
+```
+
+Not compared: what happens when a constructor of an array throws, and `new T[n]` with a count that is too large.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

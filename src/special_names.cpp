@@ -59,7 +59,7 @@ bool can_hold_temporary(const Record& r) {
     return false;
 }
 bool can_hold_temporary(QualType t) {
-    while (t.type && t.type->kind == TypeKind::Array) t = t.type->element;
+    t = element_of(t);
     if (!t.type) return false;
     if (t.type->kind == TypeKind::LValueRef || t.type->kind == TypeKind::RValueRef) return true;
     return t.type->kind == TypeKind::Record && t.type->record && can_hold_temporary(*t.type->record);

@@ -20,6 +20,8 @@ bool collect_bases(const Record& record, std::set<const Record*>& out);
 
 // The class behind a type, through any arrays; null for everything else.
 const Record* record_of(QualType type);
+QualType element_of(QualType type); // what an array of arrays consists of in the end; any other type itself
+bool is_std(const Scope* scope);    // the namespace std
 inline bool is_reference(QualType type) {
     return type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef;
 }
@@ -105,6 +107,9 @@ private:
     std::map<const Record*, std::unique_ptr<Result<RecordTraits>>> traits_;
     std::map<const Record*, std::unique_ptr<Result<CallTraits>>> calls_;
 };
+
+// What record_traits() answers, for rules that need it themselves.
+Result<RecordTraits> traits_of(const Abi& abi, const Record& record);
 
 // The two sets of rules. Every base and field is known to have a layout and traits already.
 Result<ClassLayout> itanium_layout(Records& all, const Record& record);

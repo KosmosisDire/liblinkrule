@@ -107,9 +107,23 @@ public:
           stack_align_(stack_align), out_(out) {}
 
     bool hidden(const CallPlan::HiddenArg& h, const ArgPlan& result) {
-        const bool slot = h.what == CallPlan::ReturnSlot;
-        LlvmValue v = value_of(slot ? LlvmValue::ReturnSlot : LlvmValue::This, 0, pointer(h.part), 0, h.part.size);
-        if (!slot) return add(v, h.part);
+        const auto passed = [&](LlvmValue::What what, const LlvmType& type) {
+            LlvmValue v = value_of(what, 0, type, 0, h.part.size);
+            v.extend = h.part.extend;
+            return add(v, h.part);
+        };
+        switch (h.what) {
+        case CallPlan::ReturnSlot: return slot(h, result);
+        case CallPlan::This: return passed(LlvmValue::This, pointer(h.part));
+        case CallPlan::Vtt: return passed(LlvmValue::Vtt, pointer(h.part));
+        case CallPlan::MostDerived: return passed(LlvmValue::MostDerived, type_for(RegClass::Int, h.part.size));
+        case CallPlan::DeletingFlags: return passed(LlvmValue::DeletingFlags, type_for(RegClass::Int, h.part.size));
+        }
+        return false;
+    }
+
+    bool slot(const CallPlan::HiddenArg& h, const ArgPlan& result) {
+        LlvmValue v = value_of(LlvmValue::ReturnSlot, 0, pointer(h.part), 0, h.part.size);
         v.sret = true;
         v.size = result.temporary_size;
         v.align = std::min<uint64_t>(result.temporary_align, 16); // LLVM relies on it, and that is all every caller gives
@@ -299,15 +313,23 @@ Result<LlvmCall> llvm_call(const Abi& abi, const FunctionType& type, const CallP
     call.variadic = type.variadic;
     const Error no_way = unsupported("nothing written in LLVM IR leads to the places of this call");
     Writer writer(f, rules, vectorcall, plan.stack_align, call);
+    const auto is_last = [&](const CallPlan::HiddenArg& h) { return h.what == CallPlan::MostDerived && !type.variadic; };
     for (const CallPlan::HiddenArg& h : plan.hidden)
-        if (!writer.hidden(h, plan.result)) return no_way;
+        if (!is_last(h) && !writer.hidden(h, plan.result)) return no_way;
     for (size_t i = 0; i < plan.args.size(); ++i) {
         if (i == type.params.size()) writer.start_variadic();
         if (!writer.argument(i, plan.args[i])) return no_way;
     }
+    for (const CallPlan::HiddenArg& h : plan.hidden)
+        if (is_last(h) && !writer.hidden(h, plan.result)) return no_way;
     if (!writer.finish(plan.stack_used)) return no_way;
     if (plan.args.size() == type.params.size()) writer.start_variadic();
     if (plan.result.mode == ArgPlan::Direct && !add_result(plan.result, rules, call.result)) return no_way;
+    if (plan.returns_this) {
+        if (call.result.size() != 1 || call.result[0].type.kind != LlvmType::Integer || call.result[0].size != f.pointer_size) return no_way;
+        call.result[0].what = LlvmValue::This;
+        call.result[0].type.kind = LlvmType::Pointer;
+    }
     return call;
 }
 
