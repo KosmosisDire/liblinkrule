@@ -235,8 +235,8 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.other_copies_need_code = apple_clang || (t.compiler == Compiler::Clang && t.compiler_major < 15); // seen in Apple's 21, Clang 11 and 20
     f.anonymous_members_are_own = any_clang || gcc;                      // GCC 11, at every depth
     f.explicit_ctors_end_pod = gcc || msvc; // seen in GCC 11, cl 19.43 and 19.50, and not in Clang 20
-    // Seen in Clang 20 for Windows, and not in Clang 20 for Linux, GCC 11, cl 19.43 and 19.50.
-    f.deleted_templates_are_ctors = f.cxx_abi == CxxAbi::Microsoft && any_clang;
+    // Seen in Clang 20 for Windows and GCC 7 to 9, and not in Clang 20 for Linux, GCC 10 to 16, cl 19.43 and 19.50.
+    f.deleted_templates_are_ctors = (f.cxx_abi == CxxAbi::Microsoft && any_clang) || (gcc && t.compiler_major < 10);
     // Clang up to 4 did this everywhere (-fclang-abi-compat=4.0). Seen in Apple Clang 17 on Intel and 21 on arm64; upstream
     // Clang does not do it for Apple's targets.
     f.calls_ignore_moves = t.compiler == Compiler::AppleClang;
