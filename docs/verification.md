@@ -534,7 +534,7 @@ the member in the same run.
   int (B::*own)() = &B::f;  // entry 4
   int (D::*to)() = own;     // still 4, which is X in D: calls X::f. With 8, as the library says, cl calls B::f
   ```
-  Without `g` cl writes 8, too. In the generated classes this is `v0` of R1089 in R2503 and R2532, and `w` of R498 in R2705.
+  Without `g` cl writes 8, too.
 - cl has an internal error (C1001) at converting from the largest form of a class without virtual bases to a class that has
   some, except for functions if both have the largest form. That side of C++ is left out and counted, too.
 - Clang (20) for Windows forgets the offset inside a virtual base. The pointer calls another function:

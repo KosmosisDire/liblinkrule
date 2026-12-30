@@ -2287,6 +2287,16 @@ void Generator::every_small_table() {
         add_virtual(*r, 1);
         if (finish(r)) firsts.push_back(r);
     }
+    for (bool is_virtual : {false, true}) { // over a pure one
+        Record* pure = start(Tag::Struct);
+        add_converting(*pure, results[0])->is_pure = true;
+        add_virtual(*pure, 1);
+        finish(pure);
+        Record* below = start(Tag::Struct);
+        add_base(*below, pure, is_virtual);
+        add_converting(*below, results[1]);
+        finish(below);
+    }
     for (const Record* first : firsts)
         for (unsigned shape = 0; shape < 4; ++shape)
             for (const Record* result : results) {
