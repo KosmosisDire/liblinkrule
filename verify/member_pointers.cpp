@@ -32,13 +32,13 @@ struct LrMember {
     LrConversion up, down;
     LrShape shape;
     void* (*said)(void*, void*);
-    int who;           // the function, and what it returns before any conversion; or null
-    void* (*result)();
+    LrFinal last;      // of a function that returns a pointer; else -1
     void (*cpp_make)(void*);
     void (*cpp_up)(void*, const void*); // null if the compiler cannot compile it
     void (*cpp_down)(void*, const void*); // null if the member is the class's own
     void* (*cpp_direct)(void*); // the address of the field, or a call without any pointer to member
     void* (*cpp_use)(void*, const void*);
+    void* (*cpp_use_in_base)(void*, const void*); // of the object, too, but with a pointer of the base
     void* (*cpp_base)(void*);
     bool (*cpp_same)(const void*, const void*);
     bool (*cpp_null)(const void*);
@@ -60,6 +60,7 @@ extern "C" __declspec(dllimport) int __stdcall VirtualProtect(void*, size_t, uns
 #define LR_THUNK(slot) {0xFF018B48u, 0xA0u | static_cast<unsigned>(slot) << 8, static_cast<unsigned>(slot) >> 24 | 0xCCCCCC00u, 0xCCCCCCCCu}
 #endif
 extern unsigned lr_thunks[][4];
+extern const int lr_lost_thunks; // Request::mistake: which one is taken instead where cl's own slot is lost
 // Which slot such a function jumps to: it gets an object whose vtable has functions that say their number.
 enum { LrPlaces = LR_PLACES };
 template <int N> LR_NOINLINE long long lr_place_said(void*) { return N; }
@@ -180,22 +181,37 @@ static void lr_print(const LrForm& form, const char* who, const unsigned char* p
     for (int i = 0; i < form.fields; ++i) printf(" %lld", lr_get(form, i, p));
     printf("\n");
 }
-// Whether C++'s own pointer, which is not as the library says, is wrong: it does not lead to the member. Only believed of the
-// compilers for Windows, whose conversions between classes with virtual bases forget something (docs/verification.md). That the
-// library's leads there is looked at in the same run.
+// Whether C++'s own pointer, which is not as the library says, is wrong: the library's way to use it does not lead to the member.
+// Only believed of the compilers for Windows, whose conversions between classes with virtual bases forget something
+// (docs/verification.md). That the library's leads there is looked at in the same run.
 static bool lr_is_lost(const LrForm& form, void* object, const unsigned char* cpp, const unsigned char* ours) {
 #ifdef _MSC_VER
-    void *const wanted = lr_reach(form, object, ours), *reached = nullptr;
+    void* const wanted = lr_reach(form, object, ours);
     // cl can read the entry of the vbtable where no vbtable is, and following that ends anywhere, or in a crash.
     __try {
-        reached = lr_reach(form, object, cpp);
+        return lr_reach(form, object, cpp) != wanted;
     } __except (1) {
+        return true;
     }
-    if (reached == wanted) return false;
-    ++lr_miscompiled;
-    return true;
 #else
     (void)form, (void)object, (void)cpp, (void)ours;
+    return false;
+#endif
+}
+// The same as cl itself says: whether its own use of its own pointer does something else than its call without one.
+static bool lr_disagrees(const LrMember& m, void* (*use)(void*, const void*), const unsigned char* cpp, const LrLog& wanted, void* result) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    bool other = true;
+    lr_log.count = 0;
+    __try {
+        void* const got = use(lr_place, cpp);
+        other = !lr_same(wanted, lr_log) || (result && result != got);
+    } __except (1) {
+    }
+    lr_objects[m.object].make(lr_place); // what ran may have been a destructor
+    return other;
+#else
+    (void)m, (void)use, (void)cpp, (void)wanted, (void)result;
     return false;
 #endif
 }
@@ -205,7 +221,23 @@ static void lr_expect(const char* how, const LrLog& wanted, void* result, void* 
     if (result && result != got) lr_wrong(how), printf("  another result or address: %p, not %p\n", got, result);
 }
 
-)" R"(static void lr_check(const LrMember& m) {
+)" R"(// Calls the function without any pointer to member. True if that is the wrong slot of cl, and crashed there, or ran another
+// function, which can be a destructor, or the right one with another `this`.
+static bool lr_call_strays(const LrMember& m, void*& result) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    if (m.last.asked >= 0) {
+        __try {
+            result = m.cpp_direct(lr_place);
+        } __except (GetExceptionCode() == 0xC0000005 || GetExceptionCode() == 0xC000001D) { // memory, instruction
+            return true;
+        }
+        return lr_misses(m.last, lr_log, lr_place);
+    }
+#endif
+    result = m.cpp_direct(lr_place);
+    return false;
+}
+static void lr_check(const LrMember& m) {
     const LrForm &form = lr_forms[m.form], &base_form = lr_forms[m.base_form];
     unsigned char base[LrRoom], cpp[LrRoom], ours[LrRoom], other[LrRoom], back[LrRoom];
     static LrLog wanted;
@@ -214,8 +246,10 @@ static void lr_expect(const char* how, const LrLog& wanted, void* result, void* 
     lr_step_now = "as C++ does it";
     lr_objects[m.object].make(lr_place);
     lr_log.count = 0;
-    void* const result = m.cpp_direct(lr_place);
+    void* result = nullptr;
+    const bool strayed = lr_call_strays(m, result);
     wanted = lr_log;
+    if (strayed) lr_objects[m.object].make(lr_place); // what ran may have been a destructor
     void* const in_base = m.cpp_base(lr_place);
 
     // Made.
@@ -233,17 +267,23 @@ static void lr_expect(const char* how, const LrLog& wanted, void* result, void* 
 
 #if defined(_MSC_VER) && !defined(__clang__)
     // cl can call the slot of another result, with a pointer to member and without (docs/verification.md, "The wrong slot of cl").
-    // Only believed where this function was called and what it returns arrives with the library's pointer.
-    if (m.result && wanted.count == 1 && wanted.events[0].who == m.who && result != m.result()) {
+    // Only believed where the library's pointer gives what C++ makes of the result of the function that ran, and cl's own call does not.
+    void* right = wanted.count == 1 ? lr_right(m.last.asked, wanted.events[0].who) : nullptr;
+    if (strayed || (right && result != right)) {
         lr_step_now = "when the library's way uses its own pointer";
         if (m.thunk >= 0) { // cl's own calls that slot
-            const void* const thunk = lr_thunks[m.thunk];
+            const void* const thunk = lr_thunks[m.thunk + (strayed ? lr_lost_thunks : 0)];
             memcpy(&function, &thunk, sizeof function);
             lr_put(form, 0, ours, function);
         }
         lr_log.count = 0;
         void* const got = lr_use(m, form, lr_place, ours);
-        lr_expect("the library's way to use its own pointer", wanted, m.result(), got);
+        if (strayed) { // then this is the first call of the right one
+            wanted = lr_log;
+            right = lr_is_final(m.last, wanted, lr_place) ? lr_right(m.last.asked, m.last.who) : nullptr;
+            if (!right) lr_wrong("crashed or ran another function as C++ calls it, and the library's way does not run the right one");
+        }
+        lr_expect("the library's way to use its own pointer", wanted, right, got);
         ++lr_miscompiled;
         return;
     }
@@ -265,7 +305,8 @@ static void lr_expect(const char* how, const LrLog& wanted, void* result, void* 
         lr_garbage(cpp);
         m.cpp_up(cpp, base);
         if (!lr_fields_equal(form, cpp, ours)) {
-            lost = lr_is_lost(form, lr_place, cpp, ours);
+            lost = lr_is_lost(form, lr_place, cpp, ours) || lr_disagrees(m, m.cpp_use, cpp, wanted, result);
+            lr_miscompiled += lost;
             if (!lost) lr_wrong("another pointer to a member of the derived class"), lr_print(form, "C++", cpp), lr_print(form, "library", ours);
         }
         if (!lost) {
@@ -299,8 +340,9 @@ static void lr_expect(const char* how, const LrLog& wanted, void* result, void* 
         lr_step_now = "in C++'s conversion to the base";
         lr_garbage(cpp);
         m.cpp_down(cpp, ours);
-        if (!lr_fields_equal(base_form, cpp, back) && !lr_is_lost(base_form, in_base, cpp, back))
-            lr_wrong("C++ converts the library's pointer to the base in another way"), lr_print(base_form, "C++", cpp), lr_print(base_form, "library", back);
+        if (lr_fields_equal(base_form, cpp, back)) {
+        } else if (lr_is_lost(base_form, in_base, cpp, back) || lr_disagrees(m, m.cpp_use_in_base, cpp, wanted, result)) ++lr_miscompiled;
+        else lr_wrong("C++ converts the library's pointer to the base in another way"), lr_print(base_form, "C++", cpp), lr_print(base_form, "library", back);
     }
 
     // Null, which stays null.
@@ -366,9 +408,9 @@ template <class P> LR_NOINLINE bool lr_cpp_same(const void* a, const void* b) { 
 template <class P> LR_NOINLINE bool lr_cpp_null(const void* a) { return lr_load<P>(a) == nullptr; }
 template <class R, class B> LR_NOINLINE void* lr_to_base(void* p) { return (B*)(R*)p; }
 template <class T> void* lr_address(T& field) { return const_cast<char*>(&reinterpret_cast<const volatile char&>(field)); }
-template <class P, class R> LR_NOINLINE void* lr_use_data(void* object, const void* p) {
+template <class P, class R, class B = R> LR_NOINLINE void* lr_use_data(void* object, const void* p) {
     const P pointer = lr_load<P>(p);
-    return lr_address(((R*)object)->*pointer);
+    return lr_address(((B*)(R*)object)->*pointer);
 }
 template <class R> LR_NOINLINE void lr_make(void* p) {
     memset(p, 0xCD, sizeof(R));
@@ -583,11 +625,12 @@ std::string text(const std::vector<int64_t>& numbers) {
 // Writes the program's data.
 class Rows {
 public:
-    explicit Rows(bool cl) : cl_(cl) { ways_.add(PointerWay()); }
+    explicit Rows(const Request& request) : cl_(request.real.target.compiler == Compiler::Msvc), loses_(request.mistake == "lost_slot"), compare_classes_(request.real.facts.overriders_compare_classes) { ways_.add(PointerWay()); }
 
     int id(const Function& f) {
-        const int next = static_cast<int>(ids_.size());
-        return ids_.insert(std::make_pair(&f, next)).first->second;
+        const auto known = ids_.insert(std::make_pair(&f, static_cast<int>(ids_.size())));
+        if (known.second) results_.add(known.first->second, f);
+        return known.first->second;
     }
 
     void add(const Record& r, const std::vector<Member>& members) {
@@ -608,10 +651,11 @@ public:
         };
         std::string thunks;
         for (int64_t slot : slots_) thunks += "    LR_THUNK(" + std::to_string(slot) + "),\n";
-        return prelude() + "#define LR_SIZE 65536\n#define LR_PLACES " + std::to_string(kPlaces) + "\n" + kObjects + kRunner + classes + "template <class T> void* lr_any_result() { return lr_result<T>(); }\n" + code_ + ways_.table() + table("LrField", "lr_fields", fields_, "{}") +
+        for (int64_t slot : slots_) thunks += loses_ ? "    LR_THUNK(" + std::to_string(slot ? slot - 8 : 0) + "),\n" : "";
+        return prelude() + "#define LR_SIZE 65536\n#define LR_PLACES " + std::to_string(kPlaces) + "\n" + kObjects + kRunner + classes + code_ + ways_.table() + results_.table() + table("LrField", "lr_fields", fields_, "{}") +
                table("LrForm", "lr_forms", forms_text_, "{}") + table("LrCase", "lr_cases", cases_, "{}") + table("LrObject", "lr_objects", objects_, "{}") +
                table("LrMember", "lr_members", members_, "{}") +
-               "#ifdef _MSC_VER\nunsigned lr_thunks[][4] = {\n" + thunks + "    LR_THUNK(0)};\n#endif\n" +
+               "#ifdef _MSC_VER\nunsigned lr_thunks[][4] = {\n" + thunks + "    LR_THUNK(0)};\nconst int lr_lost_thunks = " + std::to_string(loses_ ? slots_.size() : 0) + ";\n#endif\n" +
                "int main() {\n    lr_catch_crashes(lr_crashed);\n#ifdef _MSC_VER\n    unsigned long before;\n    if (!VirtualProtect(lr_thunks, sizeof lr_thunks, 0x40, &before)) return 2; // to be read, written and run\n#endif\n    for (int i = 0; i < " + std::to_string(count_) +
                " && lr_failures < 40; ++i) lr_check(lr_members[i]);\n"
                "    printf(\"{\\\"compared\\\":%d,\\\"miscompiled\\\":%d}\\n\", lr_looked, lr_miscompiled + " + std::to_string(broken_) + ");\n    return lr_failures != 0;\n}\n";
@@ -619,8 +663,9 @@ public:
 
 private:
     static const int kPlaces = 256;
-    const bool cl_;
+    const bool cl_, loses_, compare_classes_;
     Ways ways_;
+    Results results_;
     std::map<const Function*, int> ids_;
     std::map<std::string, int> forms_;
     std::vector<int64_t> slots_;
@@ -654,25 +699,34 @@ private:
         const std::string number = std::to_string(count_), probe = "LrProbe<" + number + ">", r = m.of->name, b = m.in->name;
         const std::string name = m.field ? m.field->name : m.function->name, self = "((" + r + "*)o)", in = "((" + b + "*)" + self + ")";
         const std::string p = "LrP" + number, q = "LrQ" + number;
-        std::string direct, use, shape = "LrPlain", said = "nullptr", who = "-1, nullptr";
+        std::string direct, use, use_in_base, shape = "LrPlain", said = "nullptr", last = "{-1, -1, nullptr}";
         if (m.field) {
             direct = "return lr_address(" + in + "->" + b + "::" + name + ");";
             use = "lr_use_data<" + p + ", " + r + ">";
+            use_in_base = "lr_use_data<" + q + ", " + r + ", " + b + ">";
         } else {
             const FunctionType& type = *m.function->type;
             const bool returns = type.result.type->kind == TypeKind::Pointer;
             const std::string value = type.result.type->kind == TypeKind::Record ? spell(type.result) : "";
-            if (returns) who = std::to_string(id(*m.function)) + ", lr_any_result<" + spell(type.result.type->element) + ">";
+            if (returns && m.function->is_virtual) {
+                const Subobjects all(*m.of);
+                size_t at = 0;
+                while (all.nodes[at].record != m.in) ++at; // it is there once
+                last = final_of(all, at, *m.function, compare_classes_, [this](const Function& f) { return id(f); },
+                                [&](const Record& to) { return "lr_to_base<" + r + ", " + to.name + ">"; });
+            }
             const std::string args = !value.empty() ? "(lr_value<" + value + ">())" : type.params.empty() ? "()" : "((" + spell(type.params[0]) + ")7)";
             const auto call = [&](const std::string& what) {
                 return !value.empty() ? "return lr_sum(" + what + args + ");" : returns ? "return (void*)" + what + args + ";" : what + args + "; return nullptr;";
             };
             direct = call(in + "->" + name);
             use = probe + "::use";
+            use_in_base = probe + "::use_in_base";
             if (!value.empty()) shape = "LrValue", said = "lr_said<" + value + ">";
             else if (!type.params.empty()) shape = "LrNumber";
             code_ += "typedef " + spell(m.type) + " " + p + ";\ntypedef " + spell(m.base_type) + " " + q + ";\n";
-            code_ += "namespace { template <> struct " + probe + " {\n    LR_NOINLINE static void* use(void* o, const void* from) { const " + p + " p = lr_load<" + p + ">(from); " + call("(" + self + "->*p)") + " }\n";
+            code_ += "namespace { template <> struct " + probe + " {\n    LR_NOINLINE static void* use(void* o, const void* from) { const " + p + " p = lr_load<" + p + ">(from); " + call("(" + self + "->*p)") + " }\n"
+                     "    LR_NOINLINE static void* use_in_base(void* o, const void* from) { const " + q + " p = lr_load<" + q + ">(from); " + call("(" + in + "->*p)") + " }\n";
         }
         if (m.field)
             code_ += "typedef " + spell(m.type) + " " + p + ";\ntypedef " + spell(m.base_type) + " " + q + ";\nnamespace { template <> struct " + probe + " {\n";
@@ -705,7 +759,7 @@ private:
         const std::string cast = broken ? "nullptr" : "lr_cast<" + p + ", " + q + ">", back = m.has_down ? "lr_cast<" + q + ", " + p + ">" : "nullptr";
         members_ += "    {\"" + r + ", " + name + " of " + b + "\", " + std::to_string(objects_count_) + ", " + std::to_string(form(m.form, m.use, !m.field)) + ", " + std::to_string(form(m.base_form, m.base_use, !m.field)) + ", " +
                     std::to_string(size.size) + ", " + std::to_string(base_size.size) + ", " + text(m.value.numbers) + ", " + text(m.base_value.numbers) + ", " + std::to_string(thunk) + ", " +
-                    conversion(itself ? same : m.up) + ", " + conversion(m.down) + ", " + shape + ", " + said + ", " + who + ", " + probe + "::make, " + cast + ", " + back + ", " + probe + "::direct, " + use + ", lr_to_base<" + r + ", " + b + ">, lr_cpp_same<" + p +
+                    conversion(itself ? same : m.up) + ", " + conversion(m.down) + ", " + shape + ", " + said + ", " + last + ", " + probe + "::make, " + cast + ", " + back + ", " + probe + "::direct, " + use + ", " + use_in_base + ", lr_to_base<" + r + ", " + b + ">, lr_cpp_same<" + p +
                     ">, lr_cpp_null<" + p + ">, lr_make_null<" + p + ">, lr_make_null<" + q + ">},\n";
         ++count_;
     }
@@ -715,7 +769,7 @@ private:
 Program check_member_pointers(const Request& request) {
     Program program;
     Members members(request, program);
-    Rows rows(request.real.target.compiler == Compiler::Msvc);
+    Rows rows(request);
     std::string classes;
     for (const Enum* e : members.generator().enums()) classes += define(*e);
     size_t question = 0;

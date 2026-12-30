@@ -618,6 +618,13 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     s.is_int128 = t->kind == TypeKind::Int128 || t->kind == TypeKind::UInt128;
     std::vector<Leaf> leaves;
     if (s.size <= 64) add_leaves(records, *t, 0, leaves); // larger ones never travel in registers
+    // How the class itself travels then. Only its address, as of one with a copy of its own, is the same everywhere.
+    const char* const kEmptyArray = "passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and C++";
+    const bool empty_array = t->kind == TypeKind::Record && holds_empty_array(*t->record);
+    if (empty_array && rules.vectorcall) {
+        Shape homogeneous = s;
+        if (leaves.empty() || add_vectorcall_class(f, *t, leaves, homogeneous)) return unsupported(kEmptyArray);
+    }
     if (rules.vectorcall && result && f.vectorcall_returns_any_class && add_vectorcall_class(f, *t, leaves, s)) return s;
 
     if (t->kind == TypeKind::Record) {
@@ -648,6 +655,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
             return s;
         }
         if (traits->dynamic) return unsupported("passing a class with a vtable pointer by value");
+        if (empty_array) return unsupported(kEmptyArray);
     }
 
     if (t->kind == TypeKind::Float128 && !result && rules.document == CallRules::Win64 && !f.win64_float128_in_memory)

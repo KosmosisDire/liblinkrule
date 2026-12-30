@@ -44,6 +44,10 @@ public:
     Comparison(const Abi& abi, const Parsed& parsed)
         : abi_(abi), parsed_(parsed), ast_(parsed.sema.Context), types_(parsed), mangler_(ast_.createMangleContext()) {}
 
+    // Whether the core says how a function is called: if not, by reason, and those behind the headers by name.
+    unsigned called = 0;
+    std::map<std::string, unsigned> not_called;
+    std::vector<std::string> called_in_code, not_called_in_code;
     Count classes, functions, variables, typedefs, enumerations, tables; // tables: the virtual ones, one for each class with any
 
     void all() {
@@ -411,6 +415,10 @@ private:
             if (!name && one.wrong.empty()) return decline(functions, d, name.error(), &f);
             if (name) one.same("name", *name, mangled(v.second));
         }
+        const Result<CallPlan> call = call_plan(abi_, ours, StructorVariant::Complete, {});
+        if (!call) ++not_called[general(call.error().message)];
+        else ++called;
+        if (d.file == "code") (call ? called_in_code : not_called_in_code).push_back(call ? d.name : d.name + ": " + call.error().message);
         settle(functions, d, one);
     }
 
@@ -635,7 +643,10 @@ bool copied_like_its_anonymous_union(const clang::CXXRecordDecl& c) {
 llvm::json::Object compare_with_clang(const Abi& abi, const Parsed& parsed) {
     Comparison c(abi, parsed);
     c.all();
-    return llvm::json::Object{{"classes", to_json(c.classes)}, {"functions", to_json(c.functions)}, {"variables", to_json(c.variables)},
+    llvm::json::Object not_called;
+    for (const auto& r : c.not_called) not_called[r.first] = r.second;
+    return llvm::json::Object{{"calls", llvm::json::Object{{"answered", c.called}, {"refused", std::move(not_called)}, {"in_code", c.called_in_code}, {"refused_in_code", c.not_called_in_code}}},
+                              {"classes", to_json(c.classes)}, {"functions", to_json(c.functions)}, {"variables", to_json(c.variables)},
                               {"typedefs", to_json(c.typedefs)}, {"enumerations", to_json(c.enumerations)}, {"tables", to_json(c.tables)}};
 }
 

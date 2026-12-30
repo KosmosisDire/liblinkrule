@@ -10,7 +10,8 @@ EVERY = (MICROSOFT, GNU, CLANG)
 # places: where it is read, each by the compiler of that place. reasons: what has to be declined at a place; anything else has to be right.
 # With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason.
 # target, version: others than those of the place, more: words for linkrule-headers-check; with any of them only Clang is asked.
-Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version", defaults=(17, {}, (), None, None, (), None))
+# called: functions in the code of which the core has to say how they are called.
+Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called", defaults=(17, {}, (), None, None, (), None, ()))
 
 OTHER_ORDER = {MICROSOFT: ("a virtual function whose name the class first declares as something else",)}
 ASSIGNS = "a virtual assignment operator that is overridden by one that nobody wrote"
@@ -39,6 +40,9 @@ ODD = [
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
 
     Odd("pure and deleted destructors in tables", BOTH, "struct A { virtual ~A() = 0; virtual void f() = 0; }; struct B { virtual ~B() = delete; virtual void g() = delete; }; struct C : A { ~C(); void f(); };"),
+
+    # libc++'s has an array without elements inside, and the core once declined it for that.
+    Odd("std::string by value", EVERY, "#include <string>\nstd::string given(std::string); void taken(int, std::string);", called=("given", "taken")),
 
     # Clang writes noescape into the names of types, but not for the parameters of the function that is named.
     Odd("noescape, parameters of functions", (GNU, CLANG), "void f(int *p __attribute__((noescape))); extern \"C\" void g(int *p __attribute__((noescape))); struct S { virtual void m(int *p __attribute__((noescape))); static void s(int *p __attribute__((noescape))); }; template <class T> void t(T *p __attribute__((noescape))) {} template void t<int>(int *p __attribute__((noescape))); template <void (*)(int*)> struct A { int a; }; void h(A<&g>);"),

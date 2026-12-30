@@ -565,6 +565,7 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     inheritance = g.every_inheritance();
     g.every_odd_size();
     const size_t before = chosen.size();
+    g.every_own_empty_array();
     take(0, 9);
     few.assign(chosen.begin() + before, chosen.end());
     g.every_homogeneous();
@@ -641,6 +642,53 @@ void structors(Calls& calls, const Request& request, const std::vector<QualType>
             else each(FunctionKind::Constructor, s, {all, part});
         }
     }
+}
+
+// Classes with an array without elements: declined where the class itself travels, and answered where only its address does: for one
+// with a copy or a destructor of its own, for a result in a hidden slot, as `this` and for a pointer. Returns what is wrong. Asked
+// with the real facts, so that a wrong one cannot show itself here. That the answers are right is seen in calls.
+std::string refusals(const Request& request, Calls& calls) {
+    if (request.real.facts.call_rules == CallRules::Unknown) return ""; // everything is declined
+    Context& c = calls.context();
+    const QualType none = c.scalar(TypeKind::Void), integer = c.scalar(TypeKind::Int);
+    const size_t from = calls.generator().records().size();
+    calls.generator().every_empty_array();
+    calls.generator().every_own_empty_array();
+    unsigned travel = 0, by_address = 0;
+    for (size_t i = from; i < calls.generator().records().size(); ++i) {
+        const Record* const r = calls.generator().records()[i];
+        if (!holds_empty_array(*r)) continue; // the elements of the others
+        const QualType t = c.record(r);
+        const Result<RecordTraits> traits = record_traits(request.real, *r);
+        if (!traits) continue;
+        const bool travels = traits->trivial_for_calls;
+        ++(travels ? travel : by_address);
+        for (int way = 0; way < 5; ++way) { // an argument, a result, for `...`; by address, of a member function
+            FunctionType type;
+            type.result = way == 1 ? t : none;
+            type.variadic = way == 2;
+            type.params.push_back(way == 0 ? t : way == 3 ? c.pointer(t) : integer);
+            const Result<CallPlan> plan = call_plan(request.real, type, way == 4 ? r : nullptr,
+                                                    way == 2 ? std::vector<QualType>(1, t) : std::vector<QualType>());
+            const bool declined = !plan || (request.mistake == "own_empty_arrays_declined" && way < 2);
+            // What Microsoft's compiler returns through the slot it may still pass in registers.
+            const bool in_slot = way == 1 && plan && plan->result.mode == ArgPlan::Pointer;
+            if (way < 3 && (way == 2 || travels) && plan && !in_slot) return r->name + ", whose array without elements it passes by value";
+            if (way < 2 && !travels && declined) return r->name + ", which it declines, though only its address is passed";
+            if (way < 2 && !travels && !in_slot && plan->args[0].mode != ArgPlan::Pointer) return r->name + ", which it does not pass by address";
+            if (!plan && plan.error().code != Errc::Unsupported) return r->name + ": " + plan.error().message;
+            if (way >= 3 && !plan) return r->name + " by address: " + plan.error().message;
+        }
+        Function constructor;
+        constructor.kind = FunctionKind::Constructor;
+        constructor.scope = c.scope_of(r);
+        FunctionType type;
+        type.result = none;
+        constructor.type = c.function(type)->function;
+        const Result<CallPlan> plan = call_plan(request.real, constructor, StructorVariant::Complete, std::vector<QualType>());
+        if (!plan) return "a constructor of " + r->name + ": " + plan.error().message;
+    }
+    return travel && by_address ? "" : "classes with an array without elements: none that travels, or none that goes by address, was asked for";
 }
 
 Program check(const Request& request, bool llvm) {
@@ -990,7 +1038,9 @@ Program check(const Request& request, bool llvm) {
         calls.add(s);
     }
     if (llvm) structors(calls, request, known, classes);
-    return calls.finish();
+    Program program = calls.finish();
+    program.wrong = refusals(request, calls);
+    return program;
 }
 } // namespace
 

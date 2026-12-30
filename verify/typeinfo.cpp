@@ -368,11 +368,12 @@ Program check_typeinfo(const Request& request) {
     std::string uses;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
-        const bool made = can_be_built(request.real, *r), abstract = made && record_traits(request.real, *r)->abstract;
+        const bool built = can_be_built(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
+        const bool made = built && (!abstract || can_be_base(request.real, *r));
+        program.unasked += built && !made;
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
-        if (abstract) program.source += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
-        else if (made) program.source += "void lr_make_" + r->name + "(void* p) { new (LrPlace{p}) " + r->name + "; }\n";
+        if (made) program.source += making(*r, abstract);
     }
     Types types(request.abi);
     types.make();

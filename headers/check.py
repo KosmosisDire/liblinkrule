@@ -83,7 +83,7 @@ C_LIBRARY = ["assert.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h"
 
 # reasons: in place of DECLINED, exactly these. refused: the reader has to refuse everything, and say this. small: for the self-test alone.
 # real: the compiler itself is asked too.
-Row = collections.namedtuple("Row", "name target compiler version std headers code paths reasons refused small real", defaults=(None, None, False, True))
+Row = collections.namedtuple("Row", "name target compiler version std headers code paths reasons refused small real called", defaults=(None, None, False, True, ()))
 
 
 def linux_headers():
@@ -187,7 +187,7 @@ def rows(clang):
             small = odd in SMALL
             found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, odd.version or version, odd.std, [], odd.code,
                              [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(wanted, ()), odd.refused, small,
-                             not (odd.target or odd.version or odd.more)))
+                             not (odd.target or odd.version or odd.more), odd.called))
 
     for name, where in places.items():
         for std, headers, code in ((14, STL, USES), (17, STL17, USES17), (20, STL20, USES17)):
@@ -402,6 +402,9 @@ def wrong_with(row, answer, said):
         problems += [f"declined for a reason that is not expected: {n} {kind}, {c['examples'][reason]}" for reason, n in c["reasons"].items()
                      if not any(reason.startswith(("'...' ", "")) and known in reason for known in [*(row.reasons or ()), *(DECLINED if library else ())])]
     problems += [f"not declined: {reason}" for reason in row.reasons or () if not any(reason in r for k in KINDS for r in answer[k]["reasons"])]
+    for name in row.called:
+        if name not in answer["calls"]["in_code"]:
+            problems.append(f"the core does not say how {name} is called: {'; '.join(answer['calls']['refused_in_code'])[:300]}")
     if "sample" in answer:
         problems += ["the real compiler: " + d for d in answer["sample"]["differences"]]
         for kind in ASKED:  # intrinsics, and members that cannot be instantiated: a tenth at most so far; of a header of ours nothing
@@ -651,6 +654,9 @@ def main():
                     reasons[row.name.split()[0]][reason] += n
                     missed[row.name.split()[0], reason].update(c["missed"].get(reason, ()))
                     examples.setdefault((row.name.split()[0], reason), c["examples"][reason])
+            if answer:
+                calls = answer["calls"]
+                print(f"       calls: {calls['answered']} functions with an answer" + "".join(f"\n           {n:6} without: {why}" for why, n in sorted(calls["refused"].items(), key=lambda r: -r[1])))
             if answer and "sample" in answer:
                 sample = answer["sample"]
                 for kind in ASKED:

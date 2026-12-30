@@ -68,7 +68,9 @@ LLVM_MISTAKES = ["last_result_piece", "later_result_pieces", "eight_byte_integer
 ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size"]
 # Of the pointers to members: a number in one, the slot of a virtual function, a null value or a conversion.
 MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
-MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable"]
+MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
+            "lost_slot",  # only where cl calls a wrong slot itself
+            "own_empty_arrays_declined"]  # those of which only the address is passed
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -89,7 +91,7 @@ CHECKS = {
         "results_need_trivial_copy", "nullptr_is_memory", "nullptr_stays_unnamed", "vector_bases_in_registers",
         "sysv_int128_stays_whole", "vectorcall_returns_any_class",
         "homogeneous_counts_empty", "calls_ignore_moves", "has_trivial_abi", "vectorcall_heeds_copies",
-        "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector"], "")},
+        "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector", "own_empty_arrays_declined"], "")},
     # Of the plan only what llvm_call() reads as well: the rest is the calls check's to notice.
     "llvm": {"targets": "^(?!aarch64-windows)", "optimized": True, "some_unused": True, "static": True, "ir": True, "facts": {**dict.fromkeys([
         "call_rules", "stack_args_packed", "variadic_args_on_stack"], ""),
@@ -166,7 +168,7 @@ CHECKS = {
         "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
     }},
     "vtables": {"optimized": True, "facts": {
-        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang",
+        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC,
     }},
     # The constants: of every target but cl, which makes most of them when the program starts. The programs: made, converted, compared and used, by C++ and as the library says.
     "member_constants": {"tables": True, "others": r"_?lr_mp", "targets": "^(?!.* msvc )",
@@ -175,13 +177,14 @@ CHECKS = {
         "constant_conversions_lose_levels": "-windows-msvc clang ",
         "constant_conversions_lose_fields": "-windows-msvc clang (?![78][.])"}},  # those stop at the constants and show nothing
     "member_pointers": {"optimized": True, "counted": True, "facts": {
-        **dict.fromkeys(MEMBER_MISTAKES, ""), "member_conversion": "", "member_vbtable": MICROSOFT,
+        **dict.fromkeys(MEMBER_MISTAKES, ""), "member_conversion": "", "member_vbtable": MICROSOFT, "lost_slot": MSVC,
         "virtual_bit_in_offset": ITANIUM, "null_data_member_by_class": MICROSOFT,
         **dict.fromkeys(["member_pointers_ask_offsets", "member_pointers_fixed_in_class", "converted_pointers_have_vbptr", "overriders_compare_classes"], "msvc msvc ")}},
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets"], ITANIUM),
         **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors"], MICROSOFT),
+        "covariant_ways_are_mixed_up": "^x86_64-windows-msvc clang",  # for cl no class is made that is declined because of it
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
     }},
@@ -223,7 +226,8 @@ DECLINED = {
     "llvm": [],
     # Classes whose layout is declined, and results that the names of thunks are not known for.
     "vtables": [("", "", 0.01)],
-    "tables": [("", "", 0.01)],
+    # With cl also the names of thunks that it may leave a part out of; with Clang 7 classes with vectors in them.
+    "tables": [("", MSVC, 0.025), ("", "-msvc clang 7[.]", 0.015), ("", "", 0.01)],
     # Clang for Windows up to 16 gets constants wrong that are converted over several levels of bases, and 7 and 8 also many with
     # several fields.
     "member_constants": [("", "-msvc clang [78][.]", 0.058), ("", "-msvc clang (9|1[0-6])[.]", 0.025), ("", "", 0.01)],
@@ -244,6 +248,9 @@ DECLINED = {
               ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
     "calls": [
         ("a base with only unnamed bit-fields, by Apple's Clang", "-macos appleclang ", 8),
+        # More where a deleted copy leaves a class to travel itself, or a destructor does.
+        *[("passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and C++",
+           who, most) for who, most in [("-msvc clang ", 52), (MSVC, 26), (" gcc [5-7][.]", 54), ("-macos appleclang ", 86), ("", 18)]],
         ("passing _Float16 is not confirmed by a compiler yet", "", 1),
         ("passing vectors other than those of 8 and 16 bytes", "^aarch64-", 5),
         ("passing vectors other than those of 8 and 16 bytes", "", 2),
@@ -303,7 +310,7 @@ TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu"
 OLDEST_LLVM = 15  # pointers without a type
 # What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
 # The program proves each one of a pointer to member, but for conversions that stop cl with an internal error.
-MISCOMPILED = {"casts": [("", 0.0003)], "member_pointers": [(MSVC, 0.2), (MICROSOFT, 0.002), ("", 0)]}
+MISCOMPILED = {"casts": [("", 0.0003)], "vtables": [("", 0.002)], "member_pointers": [(MSVC, 0.2), (MICROSOFT, 0.002), ("", 0)]}
 # Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),
@@ -327,7 +334,7 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 #endif
 """
 # What the parts of a check are added up in.
-COUNTS = ["cases", "unsupported", "refused", "miscompiled", "not_built", "undecided", "planned", "compared", "uncompared", "tolerated"]
+COUNTS = ["cases", "unsupported", "refused", "miscompiled", "unasked", "not_built", "undecided", "planned", "compared", "uncompared", "tolerated"]
 # Which checks an answer needs before the library may say it was confirmed, by the name question_name() has for it: those that
 # look at what the compiler wrote, and those of which at least one has to run a program as well.
 ANSWERS = {
@@ -889,7 +896,7 @@ def stored_at_start(text):
 
 def judge_tables(text, expected, unused, others, allowed):
     """What is wrong with the tables in a compiler's assembly, as lines; how many entries were compared; how many were not, because
-    the compiler left out a table in `unused` or the library says "?"; and how many differ in bits that may: 5~4 is 5 where nothing
+    the compiler left out a table in `unused` or the library says "?", or only how the name starts: "?f@A@@*"; and how many differ in bits that may: 5~4 is 5 where nothing
     depends on the 4."""
     found, names = read_tables(text)
     wanted = collections.defaultdict(dict)
@@ -902,7 +909,7 @@ def judge_tables(text, expected, unused, others, allowed):
     for table, entries in wanted.items():
         symbol, shift = names.get(table, (table, 0))
         seen.add(symbol)
-        known = sum(value != "?" for value in entries.values())
+        known = sum(value[-1] not in "?*" for value in entries.values())
         if symbol not in found:
             if table in unused:
                 uncompared += len(entries)
@@ -923,6 +930,9 @@ def judge_tables(text, expected, unused, others, allowed):
             if free and at in has and (int(value) ^ int(has[at])) | int(free) == int(free):
                 tolerated += value != has[at]
                 has[at] = entries[at]
+        for at, value in entries.items():
+            if value.endswith("*") and has.get(at, "").startswith(value[:-1]) and has[at][len(value) - 1:][:1] in ("$", "W", "G", "O"):  # a thunk, public, private or protected
+                entries[at] = has[at]
         wrong = [at for at in sorted({*entries, *has}, key=str) if entries.get(at) != "?" and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
         if wrong:
             lines += [f"MISMATCH {table}: {len(wrong)} entries",
@@ -1157,7 +1167,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     code, text = output_of([*generator(gen, check, tool, std, seed, count, broken), "--out", src, "--part", str(part),
                             "--parts", str(parts)])
     if code != 0:  # the generator itself may see that an answer is wrong
-        return {**row, "result": "passed" if broken and "the library is wrong about" in text else "failed", "detail": text.strip()}
+        return {**row, "result": "passed" if broken and "the library is wrong about" in text else "failed",
+                "detail": text.strip() or f"linkrule-gen ended without a word, exit code {code}"}
     if broken == "every_answer":
         program = pathlib.Path(src).read_text(encoding="utf-8")
         pathlib.Path(src).write_text(program.replace("void lr_run() {\n", "void lr_run() {\n" + EVERY_ANSWER), encoding="utf-8")
@@ -1196,6 +1207,9 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             flags.append("-mno-sse")
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
+        if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:
+            # Or it stores the pointers of a virtual base with one instruction for aligned memory where the base is not.
+            flags.append("-fno-tree-slp-vectorize")
     if check == "member_pointers" and tool.compiler == "gcc":
         flags.append("-fno-access-control")  # GCC 11 lets the friend LrProbe take the address of a private member, but not of a protected one
     if check == "casts" and std == 23 and tool.target == "x86_64-windows-gnu":

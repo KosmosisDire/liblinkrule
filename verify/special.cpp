@@ -199,7 +199,8 @@ private:
     // What the library says belongs to the tables of a class: their own names, and those of the thunks in them.
     void tables(const Record* r, bool internal) {
         objects_of(c_.record(r));
-        const Result<VirtualTables> tables = virtual_tables(abi_, *r);
+        // Which thunk cl makes is for the tables check. The classes here have one that does all, and this is how that is written.
+        const Result<VirtualTables> tables = whole_tables(abi_, *r);
         if (!tables) return must(tables.error());
         for (const Vtable& t : tables->vtables) table(t);
         for (const VbTable& t : tables->vbtables) must(name(t.symbol));

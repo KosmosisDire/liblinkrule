@@ -363,6 +363,34 @@ struct B : A { R1* w(); };                       // two slots in both
 struct C : B { R1* w(); virtual void last(); };  // `last` is the third function with cl, the fourth with Clang
 ```
 
+**What cl leaves out of a thunk.** While a base with a vtordisp is under construction, only the object knows how far it is from the
+function's class. So a thunk has to take the vtordisp off (`$4` in its name) and, to get to another virtual base, go through the
+vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, which is a bug: the function can get a wrong `this` from a constructor.
+The library says what cl does in three cases (`moves()` in `src/vtables_microsoft.cpp`, `vtordisp_thunks_are_partial`):
+
+- The class itself overrides the function: as Clang.
+- A base that is not virtual overrides it, and on each step from the class to that base one base alone leads to the table: as Clang, but where
+  that base is inside another virtual base cl writes the constant distance that it has in this class, and does not go through the vbtable.
+- The slot is one that the class adds for its own converted result, as `clone()` does: without the vtordisp.
+
+Everything else is `SpecialSymbol::unknown`, because cl does it now this way, now that, and each rule that fitted all classes seen met one that it did not fit:
+
+```cpp
+struct A { virtual int f(); virtual int g(); }; struct B : virtual A { int f(); }; struct C : virtual B { int f(); };
+struct D : virtual B { D() {} int g(); };
+struct X : virtual A, C, D {};          // f: ?f@C@@$4..., with the vtordisp
+struct Z : virtual A, virtual B, D {};  // f: ?f@B@@W..., without
+```
+
+Such an entry has its function and slot, but no name and no way to `this`; calls, the layout and the vtordisps do not depend on it. `tables` looks there
+whether the compiler has a thunk of that function, whatever it adjusts, and counts it as not answered. The programs use the thunk that does all
+(`whole_tables`), as they look at finished objects, where all ways lead to the same place. If the function's class is a virtual base and another base, too, which
+C++ calls ambiguous, the tables are declined: cl looks for the class by name, so its `this` can be the other one, in a call as well.
+These shapes are in `every_vtordisp()`, and `random_vtordisps()` makes families of them.
+
+The three cases were also tested by a generator that shares nothing with ours, against all table entries in cl's listings (30 Dec, b6628f3, cl 19.50 and 19.43):
+449,140 classes with 1,081,009 entries, of which the library named 956,453, none of them wrong, and declined 124,556.
+
 **Bugs of Clang for Windows, not rules.** Behind a pure or deleted function that would need a thunk, Clang (20) leaves out the
 thunks of the functions after it as well. That table is only in use while the class is being constructed. The library gives the
 entries that would be right, as cl has them; `tables` does not compare them for Clang, and `vtables` leaves out classes with deleted functions:
@@ -381,9 +409,24 @@ struct O : virtual I { O(); void f(); int o; }; struct V : Pad, O { int v; };
 struct D : virtual V { D(); virtual ~D(); int d; };  // ((I*)&d)->f(): right with cl 19.43 and 19.50
 ```
 
-**Declined as well:** with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some of them
-converts its result (one on all of them, such as the last of a diamond, is answered; Clang refuses some of these
-classes itself), and everywhere an assignment operator nobody wrote that overrides a virtual one.
+**Several ways to a virtual base** (Microsoft's ABI). The classes on the way from the last one to the one that brings the pointer decide
+which converted results get slots. Clang (seen in 8, 11, 14 and 20) lists the ways in the order of the bases, drops each whose classes are all
+on another one, and takes the first. cl (19.43 and 19.50) agrees if every class that converts is on the first way of all. If not, it goes through the
+functions of the last class again for another way (`covariant_ways_are_mixed_up`). Then a result converted once more has its last slot twice, which
+does no harm; if the last class returns what the class on the way does, the slot of the first result loses the conversion, and a program
+gets a wrong pointer. No rule for all such classes is known, so they are declined:
+
+```cpp
+struct Shape { virtual Shape* clone(); }; struct Named : virtual Shape { virtual void name(); };
+struct Circle : virtual Shape { Circle* clone(); };
+struct First : Circle, Named { First* clone(); };   // answered for both
+struct Second : Named, Circle { Second* clone(); }; // answered for Clang, declined for cl, which has four slots instead of three
+```
+
+**Declined as well:** a function of the class that brings the pointer, if a class on only some of the ways left converts its result (one on
+all of them, such as the last of a diamond, is answered; Clang refuses some of these classes itself). For cl that is any
+class off the first way, and it counts for the functions of every class between that one and the last. Also a new function in the table of a
+base that `__declspec(empty_bases)` and an empty base have moved: calling it crashes with cl and with Clang. And everywhere an assignment operator nobody wrote that overrides a virtual one.
 
 ## Pointers to members
 Two checks on the classes of the virtual tables checks and those of `every_inheritance()`, `every_own_pointer()` and `every_table_choice()`. On Windows the
@@ -459,7 +502,11 @@ the member in the same run.
   int (B::*own)() = &B::f;  // entry 4
   int (D::*to)() = own;     // still 4, which is X in D: calls X::f. With 8, as the library says, cl calls B::f
   ```
-  Without `g` cl writes 8, too. In the generated classes this is `v0` of R1089 in R2503 and R2532, and `w` of R498 in R2705.
+  Without `g` cl writes 8, too: `M` is then not at offset 0 of `D`. Where it is, cl thinks that nothing changes, also on the way back to
+  the base. In the largest form it leaves the place of the vbtable pointer as well (8 and 4 instead of 16 and 12). Read as numbers that
+  would lead to the member, but cl does not read that place once the class is complete (any number does) and takes the table of `D`. So here cl's own pointer has to run another function than cl's direct call before the program calls it wrong.
+- cl 19.43 and 19.50 keep the place of the vbtable pointer in the derived class if a pointer in the largest form is converted back to a
+  base that has its own elsewhere. cl's own calls do not read it, but `==` says that it is not the pointer it was, and it is wrong as a number: following it, as the library's way does, leads elsewhere.
 - cl has an internal error (C1001) at converting from the largest form of a class without virtual bases to a class that has
   some, except for functions if both have the largest form. That side of C++ is left out and counted, too.
 - Clang (20) for Windows forgets the offset inside a virtual base. The pointer calls another function:
@@ -649,7 +696,8 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   table (cl: the name of what they point to). In C as well. The numbers are read from the object file; nothing of a library is run. Where the
   target is cl, only this part says something about cl.
 - **Row `odd`** (`headers/odd.py`): small headers with everything that once came out wrong. Each has to be right, or be declined for exactly the
-  reason that is written there. Row `surroundings`: with every variable set that Clang's libraries ask the environment for, and a header in the
+  reason that is written there. For some of its functions the core also has to say how they are called
+  (`called`), as for one with the `std::string` of libc++; every row counts the functions it does not say it for, by reason. Row `surroundings`: with every variable set that Clang's libraries ask the environment for, and a header in the
   current folder, nothing of that is read. `headers/table_order.hpp` has the classes whose table cl orders differently, with what cl, Clang for
   Windows and GCC say of each.
 - **Planted mistakes** (`--self-test`): each is made in everything the reader said about a small header with something of everything. The comparison
@@ -752,12 +800,25 @@ target, not from the library's facts. What the library must decline because any 
 
 A question that a compiler is known to answer with broken code is not asked of that version and counted as `miscompiled`.
 There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
-the program itself proves that cl is wrong each time, and one class that shows it is always made.
+the program itself proves that cl is wrong each time, and classes that show it are always made.
 
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
 type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions
 also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((aligned))`, which the model does not have.
+
+**A bug of GCC with virtual bases.** With `-O2`, GCC 13 to 16 (11 with `-O3`) stores two vtable pointers at once in a constructor, with an instruction for
+memory aligned to 16, because the virtual base it stores them in has that alignment as a class of its own. Inside another class it does not: there
+its own part, one pointer, may be at any multiple of 8. The object is where it should be and the program crashes. The vectorizer does it, which
+is part of `-O2` since GCC 12, so optimized programs are built with `-fno-tree-slp-vectorize` from 12 on. That changes no layout.
+
+```cpp
+struct L { long double l; }; struct N { virtual void n(); void* p; };
+struct V : virtual N, virtual L { virtual void f(); };  // aligned to 16
+struct S { virtual void s(); void *a, *b; };
+struct X : S, virtual V { X(); };                       // V at 24, N at 32
+X::X() {}                                               // g++-15 -O2: movaps %xmm0, 24(%rdi)
+```
 
 **A bug of Clang, not a rule.** In versions 11 to 18, Clang for MinGW never writes a bit-field whose unit reaches over a
 virtual base with data; from 19 on it writes where the library says. Only reading back that one bit-field is left out.
@@ -772,8 +833,11 @@ void set(D* d) { d->f = -1; }  // clang++-18 --target=x86_64-w64-mingw32 -O1 -S 
 
 **The wrong slot of cl, not a rule.** cl 19.43 and 19.50 call the wrong function of `X` here: the number of the slot is from the
 table of `A`, the table is that of `M`. So they take an `R*` for a `D*`. The tables are right, and the library names the right slot.
-Clang calls that one, too. The check only believes this if the function called is the one that was asked for, its own result
-arrives with the library's call and not with cl's.
+Clang calls that one, too. The wrong slot can also be behind the end of the table: with `struct A { virtual R* w(); }`,
+`struct B : A { virtual void b(); D* w(); }` and `struct X : B, A { D* w(); }` the call crashes, or runs whatever is in the table behind it. The slot can hold
+a destructor, too, which then runs. The checks only believe this if the library's call gives what C++ itself makes of the result of the function
+that ran, as a pointer to the class that was asked for, and cl's call does not. If cl ran something else or crashed, the library's call also has to run
+the last function that overrides, with its own class's place in the object as C++ converts to it.
 
 ```cpp
 struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};
@@ -782,6 +846,22 @@ struct M : virtual A, B { R* w(); };
 struct X : virtual M { D* w(); };
 D* call(X* x) { return x->w(); }  // gets the R in the D
 ```
+
+What is behind the end can also be a slot of the right function, out of the next table, so that only its `this` is wrong. The checks take that for the
+same mistake, on the same terms:
+
+```cpp
+struct R {}; struct P {}; struct Q : P, R {}; struct S : Q {};
+struct A { virtual void a(); virtual void b(); virtual R* w(); virtual void e(); }; struct C { virtual R* w(); virtual void c(); };
+struct D : virtual A, C { Q* w(); }; struct F { virtual S* w(); };
+struct X : virtual D, virtual F { S* w(); };
+S* call(X* x) { return x->w(); }  // runs X::w with a `this` 16 bytes in front of the right one: slot 5 is of A's table, C's has four
+```
+
+**A class that cl refuses.** cl goes through the direct bases in order and reports C2250 once neither of two overriders overrides the other,
+although one that overrides both may follow: with `struct B : virtual A`, `struct C : virtual A` and `struct D : virtual B, virtual C` that all
+override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
+not make such classes for cl.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a
@@ -814,8 +894,19 @@ struct V { int a[4]; };
 struct A { int n; union { V x[]; V y[]; }; };  // cl 20, Clang 8: a union of size 0 is made as large as its alignment
 ```
 
-The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. cl lets no
-field follow such a class, so there its data size cannot be asked.
+By value a class with such an array is declined for every compiler if the class itself travels (`trivial_for_calls`), since how it does differs
+between them, and in GCC between C and C++. Where only its address does, the array cannot matter, and it is answered: with a copy
+constructor of its own, for a result in a hidden slot, as `this`. So is the `std::string` of libc++, which holds `char x[0]`. With
+`__vectorcall` one that could be homogeneous is declined, too. The calls check asks for all of these and calls those that are answered.
+
+```cpp
+struct A { int n; int x[]; };     // Clang for Windows passes its address, cl the value in ecx
+struct B { float n; int x[0]; };  // on x86-64 Linux GCC passes it in edi, Clang in xmm0
+```
+
+The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. C++ lets no
+field follow a class with `T x[]` (GCC 15 insists on it), and cl none after one with `T x[0]` either, so there its data size is not
+asked; `unasked` in a row counts them.
 
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so
 writing one destroys the other. The library declines these classes. With every version: an ordinary field after such an empty

@@ -5,12 +5,10 @@
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
   whichever compiler built the generator
-- A wrong thunk name with Microsoft's compiler: a function that returns another class, in a class with several virtual bases, got a
-  name that cl does not write. Found with seed 2, so the other checks now run with more seeds, too
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
-  Clang for every class and function in real headers. In a directory of its own, so it does not wait for the two above
-- Gaps in the core that real headers have shown: wrong calls with a class that holds an array without a size, by value;
-  wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with `/permissive-`, which new Visual Studio projects set;
+  Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
+- Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
+  `/permissive-`, which new Visual Studio projects set;
   `trivially_copyable` is wrong for a class that holds one with several assignments, such as
   Microsoft's `std::pair`; the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
 
@@ -20,8 +18,8 @@
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
   refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
   commit: those have to be recorded again
-- Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed the thunk
-  name above
+- Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed a wrong
+  thunk name of cl
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. Tried:
   the installer on GitHub's windows-2022 machine adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
@@ -62,7 +60,9 @@ what counts (`linkrule-gen evidence`):
   and destroys a variable (`??__E`, `??__F`), throw info (`_TI`, `_CT`)
 
 - Virtual tables, declined: with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
-  of them converts its result, and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md); an assignment operator that
+  of them converts its result (with cl also `struct Second : Named, Circle` with
+  `clone()`, a shape that libraries have: cl writes the last slot twice, which could be answered once a rule for more than this shape is known), and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md);
+  with cl only the name and the way to `this` of a thunk with a vtordisp, outside the three cases that are known ("What cl leaves out of a thunk"); an assignment operator that
   nobody wrote and that overrides a virtual one
 - Virtual tables, not answered: which file has an Itanium table (the key function). `Function::is_inline` does not say whether
   a function became inline in the class or only at its definition, and compilers and systems treat the second differently
@@ -99,6 +99,8 @@ what counts (`linkrule-gen evidence`):
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
+- Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
+  out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions
