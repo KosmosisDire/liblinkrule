@@ -28,12 +28,18 @@ public:
     std::deque<One> all;
     std::string wrong; // set when the library says no to something that there is
 
-    explicit Gathered(const Abi& abi) : abi_(abi) {}
+    Gathered(const Abi& abi, const std::string& mistake) : abi_(abi), nothing_public_(mistake == "bases_not_public") {}
 
     // Fails if the library declines it, or something that it refers to.
     Result<bool> add(QualType type) {
-        const Result<TypeInfo> info = type_info_of(abi_, type);
+        Result<TypeInfo> info = type_info_of(abi_, type);
         if (!info) return info.error();
+        if (nothing_public_)
+            for (TypeInfoObject& o : info->objects)
+                for (TypeInfoField& f : o.fields) {
+                    if (f.kind == TypeInfoField::BaseOffset) f.value &= ~2;
+                    if (f.kind == TypeInfoField::Attributes) f.value |= 13; // not to be seen, not public, nor in the whole object
+                }
         const std::string first = text_of(symbol_name(abi_, info->objects[0].symbol));
         const auto known = types_.insert(std::make_pair(first, Result<bool>(true)));
         if (!known.second) return known.first->second;
@@ -74,6 +80,7 @@ public:
 
 private:
     const Abi& abi_;
+    const bool nothing_public_; // a mistake: every base is private
     Context context_;
     std::map<std::string, Result<bool>> types_;
     std::map<std::string, size_t> index_;
@@ -276,7 +283,7 @@ private:
 
 class Objects {
 public:
-    Objects(const Abi& abi, Program& program) : abi_(abi), program_(program), gathered_(abi) {}
+    Objects(const Abi& abi, Program& program, const std::string& mistake) : abi_(abi), program_(program), gathered_(abi, mistake) {}
 
     // An object of a class that is `made` needs its virtual tables, and they need all of this.
     void add(QualType type, bool made) {
@@ -379,7 +386,7 @@ Program check_typeinfo(const Request& request) {
     generator.tell(request, program);
     program.source = prelude() + declare_type_info(request.abi) + "void lr_touch(const volatile void*) noexcept;\n";
     for (const Enum* e : generator.enums()) program.source += define(*e);
-    Objects objects(request.abi, program);
+    Objects objects(request.abi, program, request.mistake);
     std::string uses;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
@@ -689,7 +696,8 @@ class Casts {
 public:
     bool drops_group = false; // a mistake: no class that has nothing to do with the object
 
-    Casts(const Abi& abi, const Abi& real, Program& program) : abi_(abi), real_(real), program_(program), gathered_(abi) {}
+    Casts(const Abi& abi, const Abi& real, Program& program, const std::string& mistake)
+        : abi_(abi), real_(real), program_(program), gathered_(abi, mistake) {}
 
     // `other`: the class made before this one, or null. The caller knows it, as in a part of the check it is not the last one added here.
     void add(const Record& r, const Record* other) {
@@ -923,7 +931,7 @@ Program check_casts(const Request& request) {
     Program program;
     generator.tell(request, program);
     std::string classes;
-    Casts casts(request.abi, request.real, program);
+    Casts casts(request.abi, request.real, program, request.mistake);
     casts.drops_group = request.drops_group();
     size_t question = 0;
     const Record* before = nullptr;

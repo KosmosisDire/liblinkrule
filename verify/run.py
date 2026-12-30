@@ -71,7 +71,8 @@ MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
 MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
             "lost_slot",  # only where cl calls a wrong slot itself
             "own_empty_arrays_declined",  # those of which only the address is passed
-            "moved_table_answered"]  # tables that Clang for Windows can crash at
+            "moved_table_answered",  # tables that Clang for Windows can crash at
+            "bases_not_public"]  # no base in type info is, so that no cast finds one
 # Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first three; with
 # `always_wrong` every single comparison has to fail, and `only_a_comment` is no mistake, so nothing may notice it; the others belong to one.
 LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "only_a_comment", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
@@ -201,6 +202,7 @@ CHECKS = {
     }},
     # What only one compiler has in type info is `others`: the start of the names of the tables that must all be expected.
     "typeinfo": {"tables": True, "others": r"_?_ZT[IS]|\?\?_R[0-4]", "facts": {
+        "bases_not_public": "",
         **dict.fromkeys(["hidden_bases_by_class", "type_info_hashes_names"], MICROSOFT),
         "type_info_has_unmoved_bases": NEW_CL,
         "type_info_marks_shared": ITANIUM, "type_info_keeps_array_quals": "",
@@ -209,6 +211,7 @@ CHECKS = {
         "incomplete_specializations_unclear": " gcc ([5-9]|1[01])[.]", # GCC 16 is as the answer would be
     }},
     "casts": {"optimized": True, "facts": {
+        "bases_not_public": "",
         "hidden_bases_by_class": MICROSOFT, "type_info_has_unmoved_bases": NEW_CL,
         "type_info_marks_shared": "^aarch64-macos",  # Linux on arm64 ignores the bit in an address
     }},
@@ -1883,10 +1886,17 @@ def check_all(args, found, missing):
             if {"object", "static", "tables"} & CHECKS[c].keys() or not t.object_only for s in chosen_standards(args, t)
             if re.search(CHECKS[c].get("targets", ""), str(t))
             for o in optimizations(c, t.object_only)]
+    untested = set()
     if args.self_test:
+        untested = {(c, t.name) for c, t, s, *_ in jobs if s == 17}
+        for name in sorted({t.name for _, t, *_ in jobs} - {name for _, name in untested}):
+            print(f"not tested here: {name}, which has no C++17", file=sys.stderr)
         jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in (CHECKS[c]["facts"] | dict.fromkeys(LOSSES[:5], "")).items()
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
+        untested -= {(c, t.name) for c, t, _, _, fact in jobs if fact in CHECKS[c]["facts"]}  # those of every check say nothing about its answers
+        for check, name in sorted(untested):
+            print(f"no mistake of its own is planted in {check} for {name}: nothing shows that it notices a wrong answer there", file=sys.stderr)
     jobs = in_share(jobs, *args.share)
     failed, answered, unused, noticed = (evidence["result"] == "failed") + (counted["result"] == "failed"), 0, set(), set()
     print(PLANNED.format(len(jobs)), flush=True)
@@ -1909,7 +1919,7 @@ def check_all(args, found, missing):
         print(f"not tested here: {check} without {fact}, no toolchain on this machine can show it", file=sys.stderr)
     print(f"{len(jobs) + 1 - failed} of {len(jobs) + 1} {'did not fail' if args.self_test else 'passed'}", file=sys.stderr)
     print(f"{answered} of {len(jobs)} planned rows have a result", file=sys.stderr)
-    return 1 if failed or not jobs or answered != len(jobs) else 0
+    return 1 if failed or untested or not jobs or answered != len(jobs) else 0
 
 
 if __name__ == "__main__":
