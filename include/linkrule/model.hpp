@@ -149,6 +149,10 @@ struct Function {
     // Not only for templates: with deduced_result it has the result as it is written.
     const FunctionType* pattern = nullptr;
     // The result is declared with auto or decltype(auto) and nothing after it says the type. `type` has the real one.
+    // If that has ABI tags (std::string of libstdc++ has), the body decides whether names have them. Give the link_name of
+    // functions and variables with a class of this function in their name or type, and for GCC of this function and its variables.
+    // What compilers make by themselves (type info, tables, guards) has no link_name, and a guard does not follow that of its
+    // variable: there is no answer unless the function gets a written result type.
     bool deduced_result = false;
     std::vector<std::string> abi_tags; // [[gnu::abi_tag]] on the declaration itself, never the ones its type implies
     std::string link_name; // an asm label, or the exact symbol when a front end already knows it

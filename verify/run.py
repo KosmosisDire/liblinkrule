@@ -130,6 +130,7 @@ CHECKS = {
         "windows_entry_points": "",
         "member_pointers_ask_offsets": "msvc msvc ", # breaking it for Clang only makes the library refuse more
         "volatile_constants_marked": " gcc",
+        "functions_named_early": ITANIUM,
         "convs_in_names": "^x86_64-(?!windows-msvc)",
         "win64_is_default_conv": "^x86_64-(?!windows-msvc).*clang (?!7[.])",  # Clang 7 writes no convention
         "default_conv_unclear": "^x86_64-.* gcc",
@@ -182,7 +183,9 @@ DECLINED = {
     # or in C++20 from 19.50 on an int : 0 in an empty class.
     "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", "", 0.0005)],
     # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
-    "names": [("", " gcc [56][.]", 0.25), ("", GCC, 0.002), ("", "", 0.0006)],
+    # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
+    "names": [("", " gcc [56][.]", 0.25), ("", GCC, 0.0075),
+              ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
     "calls": [
         ("a base with only unnamed bit-fields, by Apple's Clang", "-macos appleclang ", 8),
         ("passing _Float16 is not confirmed by a compiler yet", "", 1),

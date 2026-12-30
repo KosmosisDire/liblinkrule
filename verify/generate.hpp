@@ -173,6 +173,11 @@ protected:
     linkrule::Context c_;
     std::string world_; // declared before everything else in the program
 
+    // How the functions start whose code initializes the variables of a file, for Program::other_symbols.
+    static std::vector<std::string> itanium_initializers() {
+        return {"_GLOBAL__", "__GLOBAL__", "__cxx_global_", "___cxx_global_", "_Z41__static_init"};
+    }
+
     const linkrule::Type* scalar(linkrule::TypeKind k) { return c_.scalar(k); }
     static const char* keyword(linkrule::Tag tag);
     static linkrule::TemplateArg type_arg(linkrule::QualType t);

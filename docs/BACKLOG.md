@@ -21,13 +21,11 @@ Until Evidence is in, the library also answers for these: iOS, musl,
   `auto` parameters), Microsoft anonymous namespaces and 32-bit names, as Microsoft template arguments pointers to
   data members, to virtual members, to members of classes with virtual bases, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
-  names in nested blocks. With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
+  names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
+  (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions)
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
   by its address
-- Symbol names, known wrong: with Clang, member functions of a class in a function from a template whose deduced result has
-  ABI tags. In `template <class T> auto f(T)` with a tagged result, `L::m` is `_ZZ1fIiEDaT_EN1L1mEv`, without the tag that
-  variables in `f` and `f` itself have; the library writes it
 - Compiler-made symbols, what is refused: `thread_local` variables, their guards and the temporaries of `thread_local`
   references on Android and with GCC for Windows (`thread_locals_emulated`: with emulated ones the symbol is
   `__emutls_v.NAME`, which the API level or the build of GCC decides; Target knows neither), temporaries of references with

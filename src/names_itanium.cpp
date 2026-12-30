@@ -109,11 +109,22 @@ bool is_char_and(const std::vector<TemplateArg>& args, const std::vector<std::st
     return true;
 }
 
+const Scope* enclosing_function(const Scope* s) {
+    while (s && s->kind != ScopeKind::Function) s = s->parent;
+    return s;
+}
+
 // A raw encoder writes everything out in full. That text identifies a component, so it is the key of the
 // substitutions, and it also shows which ABI tags a name already contains.
 class Itanium : public NameWriter {
 public:
     explicit Itanium(const Abi& abi, bool raw = false) : abi_(abi), raw_(raw), derive_(!raw) {}
+
+    // Writes the name as compilers do that have not seen yet what functions with a deduced result return, other than `known`.
+    void before_returns(const Function* known) {
+        shared_.before_returns = true;
+        shared_.known = known;
+    }
 
     void text(const std::string& s) {
         out_ += s;
@@ -192,7 +203,8 @@ public:
         std::vector<std::string> implied;
         bool plain_signature = false;
         // A name with its result in it shows the tags already, except where Clang looks at the text (see from_type).
-        if (derive_ && (!writes_result(f) || !abi_.facts.tags_by_declaration)) {
+        const bool unknown_result = shared_.before_returns && f.deduced_result && (abi_.facts.functions_named_early || (in_local_name && &f != shared_.known));
+        if (derive_ && !unknown_result && (!writes_result(f) || !abi_.facts.tags_by_declaration)) {
             const FromType from = from_type(f, signature);
             check_implied(from, special_ || in_local_name || f.kind == FunctionKind::Conversion || enclosing_function(f.scope));
             // Clang looks for them in every function but has no place for them in a template inside a scope.
@@ -241,6 +253,13 @@ private:
 
     const Abi& abi_;
     const bool raw_;
+    // What holds for the whole name, so also in the encoders for its parts.
+    struct Shared {
+        bool before_returns = false;
+        const Function* known = nullptr;
+        std::set<const Function*> results; // that are being looked at: a deduced one can be a class in the function
+    };
+    Shared shared_;
     bool derive_; // whether to add the ABI tags that types imply
     std::vector<std::string> substitutions_;
     std::set<std::string> used_tags_;    // the ABI tags of everything in the name
@@ -248,13 +267,12 @@ private:
     bool tagged_template_ = false; // a class template with ABI tags is
     bool special_ = false; // the name of something that the compiler makes by itself
     bool in_full_ = false; // the next component is written out even if it was seen before
-    std::set<const Function*> results_; // whose results are being looked at: a deduced one can be a class in the function
     bool internal_ = false; // something in an anonymous namespace is part of it
 
     // An encoder for a part of this name.
     Itanium inner(bool raw) const {
         Itanium e(abi_, raw);
-        e.results_ = results_;
+        e.shared_ = shared_;
         return e;
     }
     // Makes a component different from one that is written the same.
@@ -445,10 +463,6 @@ private:
         derive_ = before;
     }
 
-    static const Scope* enclosing_function(const Scope* s) {
-        while (s && s->kind != ScopeKind::Function) s = s->parent;
-        return s;
-    }
     // Whether a name in this scope is written N...E.
     static bool is_nested(const Scope* s) { return s && s->kind != ScopeKind::Function && !is_std(s); }
 
@@ -476,11 +490,12 @@ private:
                 args.template_args(f.template_args);
                 used_tags_.insert(args.used_tags_.begin(), args.used_tags_.end());
             }
-            if (!f.type || !written(f) || results_.count(&f)) return; // encoding() has reported what is missing
-            results_.insert(&f);
+            if (!f.type || !written(f) || shared_.results.count(&f)) return; // encoding() has reported what is missing
+            shared_.results.insert(&f);
             const FromType from = from_type(f, *written(f));
-            results_.erase(&f);
-            used_tags_.insert(from.tags.begin(), from.tags.end());
+            shared_.results.erase(&f);
+            // Without them a class in `f` has none for what is declared with it outside, either.
+            if (!(shared_.before_returns && f.deduced_result)) used_tags_.insert(from.tags.begin(), from.tags.end());
             internal_ = internal_ || from.internal;
         }
     }
@@ -704,9 +719,13 @@ std::string itanium_sequence(size_t index) {
     return digits;
 }
 
-Result<std::string> itanium_name(const Abi& abi, const std::vector<NamePiece>& pieces) {
+namespace {
+Result<std::string> write(const Abi& abi, const std::vector<NamePiece>& pieces, bool before_returns) {
     Itanium e(abi);
     for (const NamePiece& p : pieces) {
+        // Clang makes the variables of a function only after all of its body.
+        const Scope* around = p.variable ? p.variable->scope : nullptr;
+        if (before_returns) e.before_returns(around && around->kind == ScopeKind::Function ? around->function : nullptr);
         switch (p.kind) {
         case NamePiece::Text: e.text(p.text); break;
         case NamePiece::Type: e.type(p.type); break;
@@ -719,6 +738,16 @@ Result<std::string> itanium_name(const Abi& abi, const std::vector<NamePiece>& p
         }
     }
     return e.result();
+}
+} // namespace
+
+Result<std::string> itanium_name(const Abi& abi, const std::vector<NamePiece>& pieces) {
+    const Result<std::string> name = write(abi, pieces, false);
+    if (!name) return name;
+    const Result<std::string> early = write(abi, pieces, true);
+    if (early && *early == *name) return name;
+    return unsupported("a deduced result with ABI tags: whether they are in this name depends on what the body does before its return; "
+                       "write the result type; for a function or variable a link_name helps, too");
 }
 
 } // namespace linkrule

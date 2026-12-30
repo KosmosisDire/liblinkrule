@@ -352,6 +352,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.unified_structor_locals = gcc;
     f.linkage_in_names = gcc;
     f.volatile_constants_marked = f.implied_tags_unclear = gcc && t.compiler_major < 7;
+    f.functions_named_early = gcc; // seen with GCC 5, 11 and 16, and not with Clang 7, 20 and 22
     f.tags_by_declaration = gcc;
     f.member_template_args_new = gcc;
     f.tags_on_template_args = gcc;

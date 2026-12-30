@@ -217,6 +217,42 @@ their thunks come from `virtual_tables`, those of base descriptors from `type_in
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`.
 
+**ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
+before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
+(`write` with `before_returns` in `src/names_itanium.cpp`; a name that is the same both ways is answered):
+
+```cpp
+struct __attribute__((abi_tag("t"))) S {}; // or std::string
+template <class T> auto f(T) { struct L { __attribute__((used)) void m() {} }; return S(); } // Clang: _ZZ1fIiEDaT_EN1L1mEv
+template <class T> auto g(T) { if (sizeof(T) > 9) return S(); struct L { __attribute__((used)) void m() {} }; return S(); } // _ZZ1gB1tIiEDaT_EN1L1mEv
+auto h() { static int k = start(); return S(); } // GCC 11 and 16: _Z1hv, but _Z1hB1tv with `static int k = 0`
+```
+
+- Clang 7, 20 and 22: every name with a class of `f` in it, of whatever kind. Members of the class nearly always lose the tags. A
+  function that is no template loses them when another template is instantiated between the class and the `return`. Outside of `f`:
+
+  ```cpp
+  template <class T> struct Near { friend constexpr bool near(Near) { return true; } }; // near(Near<L>()) in f: the friend's name
+  template <class T> struct Reg { static const int id; };
+  template <class T> const int Reg<T>::id = reg(typeid(T).name()); // Reg<L>::id in f: its name, and _ZTI and _ZTS of L
+  ```
+
+  Tables, thunks and static variables in members of the class were always tagged in ordinary code, but as the type info of the same class
+  is not, and `__attribute__((used))` on a member loses them too, they are declined as well.
+- `f`'s own name, its variables, their guards and temporaries keep the tags with Clang, so they are answered. Tried: using the variable
+  before the `return` by its address as a template argument, in members of a class, call operators and lambdas that a static member or a
+  friend of a template calls, in five kinds of `f`. They had the tag, or Clang itself crashed.
+- GCC 11 and 16, in fewer cases 5: `f` itself and all that is in it, if `f` is no template. From a template GCC never writes them.
+  What is declared outside with a class of `f` in its type gets its tags from `f`, so it can lose them too, though `f` is not in its
+  name. That also depends on what the file names before it:
+
+  ```cpp
+  template <class A, class B> struct Two { A first; B second; };
+  inline auto h() { static int k = start(); struct L { int v; }; return Two<S, L>{S(), L{k}}; }
+  auto v = h().second;                   // GCC 11: v, also with `static int k = 0`
+  decltype(v) w() { return h().second; } // GCC 11: _Z1wv, but _Z1wB1tv with `static int k = 0`
+  ```
+
 ## Virtual tables
 Two checks share the classes of `every_small_table()`, all small hierarchies and random classes with several, virtual and
 repeated bases, results that need converting, pure and deleted functions.

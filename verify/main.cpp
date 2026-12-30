@@ -143,6 +143,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "restrict_tells_params") f.restrict_tells_params = !f.restrict_tells_params;
     else if (fact == "linkage_in_names") f.linkage_in_names = !f.linkage_in_names;
     else if (fact == "volatile_constants_marked") f.volatile_constants_marked = !f.volatile_constants_marked;
+    else if (fact == "functions_named_early") f.functions_named_early = !f.functions_named_early;
     else if (fact == "tags_by_declaration") f.tags_by_declaration = !f.tags_by_declaration;
     else if (fact == "member_template_args_new") f.member_template_args_new = !f.member_template_args_new;
     else if (fact == "tags_on_template_args") f.tags_on_template_args = !f.tags_on_template_args;

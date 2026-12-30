@@ -346,6 +346,10 @@ struct AbiFacts {
     bool volatile_constants_marked; // const volatile counts as a constant there
     bool implied_tags_unclear;     // those of a type with several or with a tagged template, and in local names,
                                    // conversions and thunks
+    bool functions_named_early;    // a function can be named before its deduced result is known, and has no tags from it then,
+                                   // nor has anything in it or declared with a class of it. Otherwise its own name and those of
+                                   // its variables have them, and only names with something else of it in them may not: its
+                                   // classes, whatever uses those
     bool tags_by_declaration;      // which ABI tags a name already has: GCC looks at the declarations and their scopes,
                                    // Clang at the text it wrote, where a substitution hides them
     bool member_template_args_new; // a member template as an argument is not the component it is in front of its own
