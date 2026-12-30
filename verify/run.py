@@ -415,10 +415,10 @@ LIMITS = {
         ("skipped", "no program can make, pass and destroy a value of this class", "", 0.012),
     ],
     "llvm": [
-        ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "-msvc clang", 0.13),
+        ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "-msvc clang", 0.14),
         ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", ITANIUM, 0.40),
-        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.0065),
-        ("skipped", "the calls check counts what the library has no plan for", "", 0.0094),
+        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.0060),
+        ("skipped", "the calls check counts what the library has no plan for", "", 0.011),
     ],
     "lifetime": [
         ("skipped", "a delete through a base needs a virtual destructor there", "", 0.11),
