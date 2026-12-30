@@ -70,7 +70,8 @@ ARRAY_MISTAKES = ["no_arrays", "no_aligned_arrays", "element_size_unsaid", "arra
 MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
 MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
             "lost_slot",  # only where cl calls a wrong slot itself
-            "own_empty_arrays_declined"]  # those of which only the address is passed
+            "own_empty_arrays_declined",  # those of which only the address is passed
+            "moved_table_answered"]  # tables that Clang for Windows can crash at
 # Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first three; with
 # `always_wrong` every single comparison has to fail, and `only_a_comment` is no mistake, so nothing may notice it; the others belong to one.
 LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "only_a_comment", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
@@ -112,7 +113,7 @@ CHECKS = {
                          "unnamed_bitfields_have_access", "base_in_field", "repeated_bases_are_standard",
                          "virtual_bases_of_abstract", "const_union", "const_class",
                          "own_unnamed_bitfields_are_fields", "alignas_ends_empty"], RUN),
-        "every_answer": " compiled", "objects_never_made": "",
+        "every_answer": " compiled", "objects_never_made": "", "moved_table_answered": "-msvc clang ",
         **dict.fromkeys(["member_pointers_ask_offsets", "vtordisp_ignores_defaulted",
                          "declared_empty_bases_hide_edges", "declared_empty_bases_start_at_zero", "max_register_class", "gnu_vectors"], MSVC + "|^x86_64-windows-msvc clang"),
         **dict.fromkeys(["overriders_compare_classes", "empty_base_stays_inside", "member_pointers_fixed_in_class",

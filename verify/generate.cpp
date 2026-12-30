@@ -2074,6 +2074,22 @@ void Generator::every_declared_empty_base() {
             finish(r);
         }
     }
+    // What Clang can crash at (has_new_function_in_moved_table): `table` is behind the vbtable pointer, and gets a destructor. Last what holds it.
+    Record *moved = start(Tag::Struct), *adds = start(Tag::Struct), *made = start(Tag::Struct);
+    moved->empty_bases = true;
+    add_base(*moved, simple(0), true), add_base(*moved, table, false), add_base(*moved, simple(0), false);
+    finish(moved);
+    add_base(*adds, moved, false);
+    add_virtual(*adds, 3);
+    finish(adds);
+    made->default_ctor = Special::UserProvided;
+    finish(made);
+    for (bool as_base : {true, false}) {
+        Record* holds = start(Tag::Struct);
+        if (as_base) add_base(*holds, adds, false), add_field(*holds, context_.record(made));
+        else add_field(*holds, context_.record(adds)), add_virtual(*holds, 0);
+        finish(holds);
+    }
 }
 
 void Generator::every_virtual_base_in_field() {

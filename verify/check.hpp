@@ -184,6 +184,9 @@ bool can_be_base(const linkrule::Abi& abi, const linkrule::Record& record);
 std::string making(const linkrule::Record& record, bool abstract, bool only_copied);
 // Clang for Windows makes broken virtual tables for a class with a deleted function, or a base with one.
 bool has_broken_tables(const linkrule::Abi& abi, const linkrule::Record& record);
+// Clang for Windows can crash when it makes an object of such a class, or of one with it inside: a base with a virtual table is moved by
+// `__declspec(empty_bases)`, and the class puts a new function into that table (docs/verification.md). Whether it does is luck, in every version.
+bool has_new_function_in_moved_table(const linkrule::Abi& abi, const linkrule::Record& record);
 
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
 // `symbols`: the program gets their addresses as lr_symbols[]. `ours`: these functions exist nowhere else; a call of one goes to
