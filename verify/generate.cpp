@@ -2463,7 +2463,8 @@ void Generator::random_record(const Features& features) {
         if (random_.chance(15)) add_virtual(*r, 4);
         if (random_.chance(25)) {
             const std::vector<const Record*> results = results_for(*r);
-            add_converting(*r, random_.pick(results))->is_pure = random_.chance(5);
+            Function* f = add_converting(*r, random_.pick(results)); // two draws, one after the other: which of one statement's is first is the compiler's choice
+            f->is_pure = random_.chance(5);
         }
     }
     if (features.specials) {
