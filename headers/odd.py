@@ -123,6 +123,8 @@ ODD = [
                                       ("in brackets with using", GNU, "[[using gnu: packed, brand_new]]", "gnu::brand_new"), ("Microsoft's way", MICROSOFT, "__declspec(deprecated brand_new(1))", "brand_new"))),
     Odd("an attribute on what is no declaration", GNU, "namespace N __attribute__((brand_new)) { struct S { int i; }; }", refused="Clang does not know the attribute brand_new", flags=("-w",)),
     Odd("harmless attributes, each alone", (GNU, CLANG), HARMLESS, 20),
+    Odd("builtins that Clang has under another name", GNU, "inline int f(float v) { return __builtin_isnanf(v) + __builtin_isinff(v); } inline int g(long double v) { return __builtin_isnanl(v) + __builtin_isinfl(v); }"),
+    Odd("a builtin that only GCC has", GNU, "inline void* f() { return __builtin_apply_args(); }", refused="use of undeclared identifier '__builtin_apply_args'"),
     Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",)),
     Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; int b[2] = {0, 1}; return a[b[i]]; }", flags=("-Wall",)),
     Odd("attributes that Clang skips and nobody misses, Microsoft's", MICROSOFT, "struct __declspec(no_init_all) S { S(); char c; double d; }; struct H { char c; S s; }; S f(S, H*); __declspec(noalias) int g(int*); __declspec(safebuffers) int h(S); __declspec(spectre(nomitigation)) int i(H);", flags=("-w",)),

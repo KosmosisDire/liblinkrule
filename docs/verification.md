@@ -829,7 +829,8 @@ If the library was made with Clang, none of this is asked: Clang skipped them th
 than with 201907 (Clang 18). For GCC the reader sets, by version from 5 on and by standard, every `__cpp_*` that GCC has without further flags, and
 takes away those that only Clang has (`headers/gcc_macros.hpp`, written by `headers/gcc_macros.py` from GCC's own `c-cppbuiltin.cc`);
 `__GNUC__`, `__GNUC_MINOR__` and `__GXX_ABI_VERSION`; and there is no `__clang__`, `__clang_*__` or `__llvm__`. The values are those of the last release of
-each version: GCC 12.1 and the like can have an older one. A header that then uses what Clang cannot do is an error in `Headers::messages`. The row
+each version: GCC 12.1 and the like can have an older one. A header that then uses what Clang cannot do is an error in `Headers::messages`;
+only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) become Clang's `__builtin_isnan` and `__builtin_isinf`. The row
 "macros of GCC" asks GCC for each. Still Clang's answers: `__has_builtin`, `__has_attribute` and `__has_cpp_attribute`; `__has_feature` and
 `__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `_MSC_VER` and its like are
 set, but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and

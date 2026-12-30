@@ -73,6 +73,9 @@ inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
             if (value) out += "#define __cpp_" + name + " " + std::to_string(value) + "L\n";
         }
     }
+    // GCC's builtins that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__.
+    for (const char* kind : {"isnan", "isinf"})
+        for (const char* type : {"f", "l"}) out += std::string("#define __builtin_") + kind + type + " __builtin_" + kind + "\n";
     // -fabi-version, the newest that each has.
     const int abi = gcc <= 7 ? gcc + 4 : gcc <= 9 ? 13 : gcc + 5;
     return out + "#define __GXX_ABI_VERSION " + std::to_string(1000 + abi) + "\n" + own;
