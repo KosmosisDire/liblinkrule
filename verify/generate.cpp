@@ -2549,7 +2549,8 @@ void Generator::every_vtordisp() {
                                         derive({{derive({{one, true}}, false, {0}), true}, {derive({{overrides, true}}, true, {0}), true}}, true, {0, 1})})
                 derive({{first, true}}, true, {3});
         }
-    // The class of the overrider twice, in a virtual base and in one that is not. C++ says that this is ambiguous, cl takes the first.
+    // The class of the overrider twice, in a virtual base and in one that is not. C++ says that this is ambiguous, cl
+    // takes it, and the library declines it where the thunk has to find one of the two.
     if (abi_.facts.overriders_compare_classes) {
         const Record* overrides = derive({{one, true}}, false, {5});
         const Record *a = derive({{overrides, false}}, true, {0, 1}), *b = derive({{overrides, true}}, true, {0, 1});

@@ -362,7 +362,7 @@ private:
             // cl looks for the class among the virtual bases by name, so it can take the other copy.
             const auto copy = all_.virtuals.find(&all_.record(o.node));
             if (copy != all_.virtuals.end() && copy->second != o.node)
-                c_.fail(unsupported("a function of a class that is a virtual base and another base, too: which one cl passes as `this` is not known"));
+                c_.fail(unsupported("a class with a virtual function that two bases of one class override, which C++ does not allow and cl does: which of them it passes as `this` is not known"));
             e.symbol.unknown = true;
             return;
         }
