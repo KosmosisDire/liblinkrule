@@ -44,7 +44,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     static const std::map<std::string, bool AbiFacts::*> flags = {
 #define FLAG(name) {#name, &AbiFacts::name}
         FLAG(char_signed), FLAG(wchar_signed), FLAG(anonymous_bitfields_align), FLAG(wide_bitfields_use_int128),
-        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(pod_is_cxx11),
+        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(empty_arrays_fill_unions), FLAG(pod_is_cxx11),
         FLAG(pod_forbids_alignas_with_members),
         FLAG(pod_allows_defaulted_ctors), FLAG(pod_allows_defaulted_members),
         FLAG(pod_allows_user_move_assign), FLAG(pod_allows_field_initializers), FLAG(pod_allows_overlapping_fields),
@@ -188,7 +188,7 @@ void lose(std::vector<std::string>& items, const std::string& mistake) {
     if (mistake == "half_dropped") items.resize(kept);
     for (std::string& item : items) { // a symbol, or the last word of an entry in a table
         const size_t value = item.rfind(' ') + 1;
-        if (mistake != "always_wrong" || item.compare(value, 8, "unknown:") == 0) continue;
+        if (mistake != "always_wrong" || item.compare(value, 8, "unknown:") == 0 || item.back() == '*') continue; // not compared
         const size_t end = value ? std::min(item.find('~', value), item.size()) : 0; // of a number, with the bits behind it that may differ
         const bool number = end > value && item.find_first_not_of("-0123456789", value) >= end;
         item = number ? item.substr(0, value) + std::to_string(std::strtoll(item.c_str() + value, nullptr, 10) + 1) + item.substr(end) : item + "_not";

@@ -611,6 +611,8 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     if (!layout) return layout.error();
     const Result<bool> known = check_parts(records, rules, *t);
     if (!known) return known.error();
+    if (t->kind == TypeKind::Record && holds_empty_array(*t->record))
+        return unsupported("passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and C++");
     s.size = layout->size;
     s.align = layout->align;
     s.is_nullptr = t->kind == TypeKind::NullPtr;

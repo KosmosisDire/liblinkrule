@@ -5,9 +5,14 @@
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
   whichever compiler built the generator. The cases that are always made have exact numbers in `verify/counts.txt`
+- Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
+  Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
+- Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
+  `/permissive-`, which new Visual Studio projects set;
+  `trivially_copyable` is wrong for a class that holds one with several assignments, such as
+  Microsoft's `std::pair`; the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
 
 ## Next
-- Headers module: see PLAN.md, step 5; starts when all of the above are in
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
 - Last full run of everything on one commit of main: empty `verify/covered.txt` first and `--record` all of it, so that no answer is
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
@@ -16,8 +21,8 @@
   It also replaces what is too old: all 354 rows of `verify/covered.txt` with `scalars`, `records`, `vtables`, `tables`, `typeinfo`,
   `casts`, `names` or `special` are of commits before these checks counted what they compare. Until then they stay, unless
   counting shows that a check passed over something a row claims; so far it has not.
-- Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed the thunk
-  name above
+- Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed a wrong
+  thunk name of cl
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. Tried:
   the installer on GitHub's windows-2022 machine adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
@@ -59,7 +64,8 @@ what counts (`linkrule-gen evidence`):
 
 - Virtual tables, declined: with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
   of them converts its result (with cl also `struct Second : Named, Circle` with
-  `clone()`, a shape that libraries have: cl writes the last slot twice, which could be answered once a rule for more than this shape is known), and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md); an assignment operator that
+  `clone()`, a shape that libraries have: cl writes the last slot twice, which could be answered once a rule for more than this shape is known), and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md);
+  with cl only the name and the way to `this` of a thunk with a vtordisp, outside the three cases that are known ("What cl leaves out of a thunk"); an assignment operator that
   nobody wrote and that overrides a virtual one
 - Virtual tables, not answered: which file has an Itanium table (the key function). `Function::is_inline` does not say whether
   a function became inline in the class or only at its definition, and compilers and systems treat the second differently
@@ -84,6 +90,8 @@ what counts (`linkrule-gen evidence`):
   pointers with several fields, which these compilers get wrong in constants (docs/verification.md)
 
 ## Later
+- Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
+  headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
 - Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
@@ -94,6 +102,8 @@ what counts (`linkrule-gen evidence`):
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
+- Calls, declined: classes with an array without elements by value (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
+  out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions

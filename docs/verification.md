@@ -389,40 +389,31 @@ struct C : B { R1* w(); virtual void last(); };  // `last` is the third function
 
 **What cl leaves out of a thunk.** While a base with a vtordisp is under construction, only the object knows how far it is from the
 function's class. So a thunk has to take the vtordisp off (`$4` in its name) and, to get to another virtual base, go through the
-vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, and the tables are answered as it writes them
-(`vtordisp_thunks_are_partial`, `adjust_this` in `src/vtables_microsoft.cpp`):
+vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, which is a bug: the function can get a wrong `this` from a constructor.
+The library says what cl does in three cases (`moves()` in `src/vtables_microsoft.cpp`, `vtordisp_thunks_are_partial`):
 
-- It goes through the vbtable only if two classes are virtual bases: that of the function, by name, so of two copies it takes the virtual one;
-  and the one that declared the function first. It looks for that one step by step (`origin_by_steps`): in each class it takes those
-  functions of the bases that no other one there overrides, and goes on from the one with the lowest `this`, the first of several. That is
-  the lowest place of a class that declared something it overrides, even if the next steps lead to another. Otherwise the distance is
-  a constant.
-- It does without the vtordisp in a slot that the class adds for its own converted result, and in an entry that comes from a base without
-  that vtordisp (`forgets_vtordisp`): the first base that has the table still has the virtual base's own function there, and a
-  later one overrides it. Below that class the entry is as it should be, if a base has the vtordisp by then.
+- The class itself overrides the function: as Clang.
+- A base that is not virtual overrides it, and on each step from the class to that base one base alone leads to the table: as Clang, but where
+  that base is inside another virtual base cl writes the constant distance that it has in this class, and does not go through the vbtable.
+- The slot is one that the class adds for its own converted result, as `clone()` does: without the vtordisp.
 
-These are bugs of cl: the function gets a wrong `this` if a constructor lets it be called while the two bases are not as far apart as in
-the complete object. Seen in a program with both versions, where Clang 20 is right:
+Everything else is `SpecialSymbol::unknown`, because cl does it now this way, now that, and each rule that fitted all classes seen met one that it did not fit:
 
 ```cpp
-struct A { virtual void f(); virtual void g(); int i; }; struct P { virtual void p(); char c[40]; };
-struct L : virtual A { void f(); int l; };
-struct T : virtual A, virtual L { T() { ((A*)this)->f(); } void g(); int t; };  // ?f@L@@W..., no vtordisp
-struct U : virtual A, virtual P, virtual T { U(); };                            // L::f gets a wrong `this` in T()
-
-struct B { virtual void h(); int i; }; struct C { virtual void h(); int i; };
-struct M : virtual B, C { M(); void h(); };
-struct N : virtual M { void h(); int n; };                      // N::h, from M::h, from C::h: C is no virtual base
-struct X : virtual N { X() { ((B*)this)->h(); } ~X(); int x; }; // ?h@N@@$4..., no vbtable
-struct Y : virtual B, virtual P, virtual X { Y(); };            // N::h gets a wrong `this` in X()
+struct A { virtual int f(); virtual int g(); }; struct B : virtual A { int f(); }; struct C : virtual B { int f(); };
+struct D : virtual B { D() {} int g(); };
+struct X : virtual A, C, D {};          // f: ?f@C@@$4..., with the vtordisp
+struct Z : virtual A, virtual B, D {};  // f: ?f@B@@W..., without
 ```
 
-Seen with `tables`, where every entry was as the rule says: with cl 19.50 on 160 seeds at `--count 1000`, by a generator built with Clang and by one
-built with cl, which then made other classes of a seed (11.7 million entries), and with cl 19.43 on 40 seeds at 1000 and 20 at 200 (1.8 million). The
-entries are all those of the tables, not only thunks.
+Such an entry has its function and slot, but no name and no way to `this`; calls, the layout and the vtordisps do not depend on it. `tables` looks there
+whether the compiler has a thunk of that function, whatever it adjusts, and counts it as not answered. The programs use the thunk that does all
+(`whole_tables`), as they look at finished objects, where all ways lead to the same place. If the function's class is a virtual base and another base, too, which
+C++ calls ambiguous, the tables are declined: cl looks for the class by name, so its `this` can be the other one, in a call as well.
+These shapes are in `every_vtordisp()`, and `random_vtordisps()` makes families of them.
 
-`tables` finds this, no program of `vtables` does: it calls functions of complete objects, where every vtordisp is 0 and all ways
-lead to the same place. The shapes above are in `every_vtordisp()`, and `random_vtordisps()` makes families of them.
+The three cases were also tested by a generator that shares nothing with ours, against all table entries in cl's listings (30 Dec, b6628f3, cl 19.50 and 19.43):
+449,140 classes with 1,081,009 entries, of which the library named 956,453, none of them wrong, and declined 124,556.
 
 **Bugs of Clang for Windows, not rules.** Behind a pure or deleted function that would need a thunk, Clang (20) leaves out the
 thunks of the functions after it as well. That table is only in use while the class is being constructed. The library gives the
@@ -823,6 +814,27 @@ room behind the others because it has several empty classes itself. From 18 on, 
 struct E1 {}; struct E2 {}; struct EE : E1, E2 {}; struct I { int a; };
 struct __declspec(empty_bases) A : I, EE {};  // 8 bytes; EE at 0 up to Clang 17, at 4 from 18 on
 ```
+
+**Arrays without elements in unions.** For cl `T x[]` and `T x[0]` take the room of one `T` in a union, named or anonymous
+(`empty_arrays_fill_unions`; 19.43 and 19.50). Of `T x[0][4]` they take four. For Clang for Windows and GCC they take none, and in
+a struct they take none for cl either. Real headers have them: `_STORAGE_QUERY_DEPENDENT_VOLUME_RESPONSE` of `<winioctl.h>` has 76
+bytes with cl and 12 with Clang.
+
+```cpp
+struct V { int a[4]; };
+struct A { int n; union { V x[]; V y[]; }; };  // cl 20, Clang 8: a union of size 0 is made as large as its alignment
+```
+
+By value, as an argument, a result or for `...`, a class with such an array is declined for every compiler: how it travels differs
+between them, and in GCC between C and C++. By address, and as `this`, it is answered. The calls check asks for both.
+
+```cpp
+struct A { int n; int x[]; };     // Clang for Windows passes its address, cl the value in ecx
+struct B { float n; int x[0]; };  // on x86-64 Linux GCC passes it in edi, Clang in xmm0
+```
+
+The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. cl lets no
+field follow such a class, so there its data size cannot be asked.
 
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so
 writing one destroys the other. The library declines these classes. With every version: an ordinary field after such an empty

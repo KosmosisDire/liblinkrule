@@ -102,6 +102,7 @@ CHECKS = {
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
+        "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
                          "unnamed_bitfields_have_access", "base_in_field", "repeated_bases_are_standard",
@@ -920,8 +921,9 @@ def stored_at_start(text):
 
 def judge_tables(text, expected, unused, others, allowed):
     """What is wrong with the tables in a compiler's assembly, as lines; how many entries were compared; how many were not, by
-    reason: the compiler left out a table in `unused`, or the check says "unknown:" and why; how many differ in bits that may: 5~4 is 5 where nothing
-    depends on the 4; and how many are wrong."""
+    reason: the compiler left out a table in `unused`, or the check says "unknown:" and why; how many differ in bits that may: 5~4 is 5
+    where nothing depends on the 4; and how many are wrong. "?f@A@@*" is a thunk of which only this start is known. That is looked at, but
+    the entry counts as declined, so it is in none of these numbers."""
     found, names = read_tables(text)
     wanted = collections.defaultdict(dict)
     for line in expected:
@@ -934,13 +936,14 @@ def judge_tables(text, expected, unused, others, allowed):
         symbol, shift = names.get(table, (table, 0))
         seen.add(symbol)
         unknown = collections.Counter(value.partition(":")[2].replace("_", " ") for value in entries.values() if value.startswith("unknown:"))
+        partly = sum(value.endswith("*") for value in entries.values())
         if symbol not in found:
             if table in unused:
-                uncompared["the compiler leaves out a table that nothing needs"] += len(entries)
+                uncompared["the compiler leaves out a table that nothing needs"] += len(entries) - partly
             else:
                 lines.append(f"MISMATCH {table}: the compiler has no such table")
             continue
-        compared += len(entries) - sum(unknown.values())
+        compared += len(entries) - sum(unknown.values()) - partly
         uncompared += unknown
         has = {at - shift: value for at, value in found[symbol].items() if at != "linking"}
         if "linking" in entries:
@@ -954,8 +957,11 @@ def judge_tables(text, expected, unused, others, allowed):
             if free and at in has and (int(value) ^ int(has[at])) | int(free) == int(free):
                 tolerated += value != has[at]
                 has[at] = entries[at]
+        for at, value in entries.items():
+            if value.endswith("*") and has.get(at, "").startswith(value[:-1]) and has[at][len(value) - 1:][:1] in ("$", "W", "G", "O"):  # a thunk, public, private or protected
+                has[at] = value
         wrong = [at for at in sorted({*entries, *has}, key=str) if not entries.get(at, "").startswith("unknown:") and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
-        failed += len({*wrong} & {*entries})
+        failed += sum(not entries.get(at, "*").endswith("*") for at in wrong)
         if wrong:
             lines += [f"MISMATCH {table}: {len(wrong)} entries",
                       *(f"  at {at}: the library says {entries.get(at)}, the compiler {has.get(at)}" for at in wrong[:4])]

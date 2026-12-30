@@ -65,6 +65,23 @@ bool has_broken_tables(const Abi& abi, const Record& r) {
     return false;
 }
 
+Result<VirtualTables> whole_tables(const Abi& abi, const Record& record) {
+    Result<VirtualTables> tables = virtual_tables(abi, record);
+    if (!tables) return tables;
+    Abi all = abi;
+    all.facts.vtordisp_thunks_are_partial = false;
+    Result<VirtualTables> whole = tables;
+    for (size_t t = 0; t < tables->vtables.size(); ++t)
+        for (size_t e = 0; e < tables->vtables[t].entries.size(); ++e) {
+            VtableEntry& entry = tables->vtables[t].entries[e];
+            if (!entry.symbol.unknown) continue;
+            if (!whole || whole->vtables[t].entries[e].symbol.unknown) whole = virtual_tables(all, record);
+            if (!whole) return whole;
+            entry = whole->vtables[t].entries[e];
+        }
+    return tables;
+}
+
 namespace {
 void generate(Generator& generator, const Request& request) {
     generator.every_small_table();
@@ -95,8 +112,9 @@ public:
         if (forgotten(request_, *tables, asking)) return;
         const size_t before = program_.tables.size();
         counts_ = asked;
-        add(r, *tables, abstract, asked);
-        asking.compare("", static_cast<unsigned>(program_.tables.size() - before));
+        partly_ = 0;
+        add(r, *tables, abstract, asked, asking);
+        asking.compare("", static_cast<unsigned>(program_.tables.size() - before) - partly_);
     }
 
 private:
@@ -104,8 +122,9 @@ private:
     const Abi& abi_;
     Program& program_;
     bool counts_ = true;
+    unsigned partly_ = 0; // entries of this class whose thunk the library does not know
 
-    void add(const Record& r, const VirtualTables& answer, bool abstract, bool asked) {
+    void add(const Record& r, const VirtualTables& answer, bool abstract, bool asked, Asking& asking) {
         const VirtualTables* const tables = &answer;
         for (const VbTable& t : tables->vbtables)
             if (!asked || abstract) unused(t.symbol); // only a whole object uses these
@@ -114,8 +133,8 @@ private:
         for (const ConstructionVtables& c : tables->constructions)
             if (!asked || abstract) unused(c.symbol);
         const bool itanium = abi_.facts.cxx_abi == CxxAbi::Itanium;
-        add_group(tables->vtables);
-        for (const ConstructionVtables& c : tables->constructions) add_group(c.tables);
+        add_group(tables->vtables, asking);
+        for (const ConstructionVtables& c : tables->constructions) add_group(c.tables, asking);
         for (const VbTable& t : tables->vbtables) {
             const std::string table = name(symbol_name(abi_, t.symbol));
             for (size_t i = 0; i < t.entries.size(); ++i) add_word(table, static_cast<int64_t>(i * 4), std::to_string(t.entries[i]));
@@ -139,8 +158,17 @@ private:
         program_.tables.push_back(line);
         program_.cases += counts_;
     }
+    // The start of the name, which every thunk of the function has, and a star for the rest.
+    std::string thunk_of(const VtableEntry& e) const {
+        SpecialSymbol some = e.symbol;
+        some.unknown = false;
+        some.vtordisp_offset = -4; // any
+        const std::string plain = name(symbol_name(abi_, *e.function, e.variant)), thunk = name(symbol_name(abi_, some));
+        const size_t length = std::min(plain.size(), thunk.size());
+        return plain.substr(0, static_cast<size_t>(std::mismatch(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(length), thunk.begin()).first - plain.begin())) + "*";
+    }
     void unused(const SpecialSymbol& s) { program_.unused_tables.push_back(name(symbol_name(abi_, s))); }
-    void add_group(const std::vector<Vtable>& tables) {
+    void add_group(const std::vector<Vtable>& tables, Asking& asking) {
         for (const Vtable& t : tables) {
             const std::string table = name(symbol_name(abi_, t.symbol));
             bool stopped = false;
@@ -151,6 +179,11 @@ private:
                 stopped |= abi_.facts.cxx_abi == CxxAbi::Microsoft && abi_.target.compiler == Compiler::Clang &&
                            (e.kind == VtableEntry::Pure || e.kind == VtableEntry::Deleted);
                 if (stopped && e.symbol.function) value = "unknown:Clang forgets the thunks behind a pure or deleted function";
+                if (e.symbol.unknown) { // compared as far as it is known, and not counted as compared
+                    value = thunk_of(e);
+                    asking.declined(symbol_name(abi_, e).error());
+                    ++partly_;
+                }
                 add_word(table, static_cast<int64_t>(t.address_point) + e.offset, value);
             }
         }
@@ -579,7 +612,7 @@ public:
 
     void add(const Record& r) {
         Asking asking(program_, "an object of " + r.name);
-        const Result<VirtualTables> tables = virtual_tables(abi_, r);
+        const Result<VirtualTables> tables = whole_tables(abi_, r);
         const Result<RecordLayout> layout = record_layout(real_, r);
         if (!tables || !layout) return asking.declined(tables ? layout.error() : tables.error());
         if (forgotten(request_, *tables, asking)) return;

@@ -384,6 +384,7 @@ Program check_records(const Request& request) {
     generator.every_virtual_base_in_field();
     generator.every_aligned_field_after_empty();
     generator.every_large_alignment();
+    generator.every_empty_array();
     const size_t always_made = generator.records().size();
     Features features;
     generator.random_records(request.count, features);
@@ -493,6 +494,8 @@ Program check_records(const Request& request) {
                   "__builtin_offsetof(" + n + ", " + f.name + ")");
         }
         if (traits->abstract) asking.skipped("an abstract class can be no field, which would show its data size");
+        else if (abi.target.compiler == Compiler::Msvc && holds_empty_array(*r))
+            asking.skipped("cl lets no field follow a class with an array without elements, which would show its data size");
         else equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
         if (!r->bases.empty()) { // Microsoft's depends on the bases
             const Result<SizeAlign> pointer = layout_of(abi, context.member_pointer(r, context.function(method)));
@@ -545,6 +548,7 @@ Program check_records(const Request& request) {
         else if (real_traits->abstract) asking.skipped("an abstract class is no parameter");
         else if (real_traits->dtor.state != RecordTraits::Member::Usable) asking.skipped("a class that cannot be destroyed is no parameter");
         else if (microsoft && real_traits->dynamic) asking.skipped("Microsoft's callee destroys its parameter, which needs an object with its tables");
+        else if (holds_empty_array(*r, true)) asking.skipped("Clang passes a class with an array without elements by address or in memory, however trivial it is");
         else if (!telling) asking.skipped("a class of this size goes by address for its size alone, if it is not of a few floats");
         else {
             ++program.cases;

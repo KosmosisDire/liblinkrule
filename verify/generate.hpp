@@ -117,6 +117,9 @@ public:
     void every_aligned_field_after_empty();
     // An alignas(128) or alignas(256) on a class, an empty class or a field, and a class that holds it.
     void every_large_alignment();
+    // Arrays without a size and of size 0, of every kind of element, in unions with and without other fields and at the end of
+    // structs, under #pragma pack and alignas, and classes that hold those.
+    void every_empty_array();
     // Virtual tables: the order of overloads, results that have to be converted on the way back, through one or more bases,
     // and functions that are pure, deleted or that nobody wrote.
     void every_small_table();
@@ -154,6 +157,7 @@ private:
     bool decline(const linkrule::Error& error);
     void every_row_of_empties(const linkrule::Record* empty, const linkrule::Record* above, const linkrule::Record* holder);
     linkrule::QualType random_type(unsigned depth);
+    bool may_be_unsized(linkrule::QualType element) const;
     void random_record(const Features& features);
     linkrule::Function* add_virtual(linkrule::Record& r, unsigned name);
     linkrule::Function* add_converting(linkrule::Record& r, const linkrule::Record* result);

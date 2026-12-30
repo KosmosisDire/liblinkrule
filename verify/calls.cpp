@@ -679,6 +679,44 @@ void structors(Calls& calls, const Request& request, const std::vector<QualType>
     }
 }
 
+// Classes with an array without elements: declined by value everywhere, but a function can still get their address, as `this`
+// or as an argument. Returns what is wrong. Asked with the real facts, so that a wrong one cannot show itself here.
+std::string refusals(const Request& request, Calls& calls, Program& program) {
+    if (request.real.facts.call_rules == CallRules::Unknown) return ""; // everything is declined
+    Context& c = calls.context();
+    const QualType none = c.scalar(TypeKind::Void), integer = c.scalar(TypeKind::Int);
+    const size_t from = calls.generator().records().size();
+    calls.generator().every_empty_array();
+    unsigned asked = 0;
+    for (size_t i = from; i < calls.generator().records().size(); ++i) {
+        const Record* const r = calls.generator().records()[i];
+        if (!holds_empty_array(*r)) continue; // the elements of the others
+        ++asked;
+        const QualType t = c.record(r);
+        for (int way = 0; way < 5; ++way) { // an argument, a result, for `...`; by address, of a member function
+            FunctionType type;
+            type.result = way == 1 ? t : none;
+            type.variadic = way == 2;
+            type.params.push_back(way == 0 ? t : way == 3 ? c.pointer(t) : integer);
+            const Result<CallPlan> plan = call_plan(request.real, type, way == 4 ? r : nullptr,
+                                                    way == 2 ? std::vector<QualType>(1, t) : std::vector<QualType>());
+            if (way < 3 && plan) return r->name + ", whose array without elements it passes by value";
+            if (way < 3 && plan.error().code != Errc::Unsupported) return r->name + ": " + plan.error().message;
+            if (way < 3 && request.part == 0) program.decline(plan.error().message);
+            if (way >= 3 && !plan) return r->name + " by address: " + plan.error().message;
+        }
+        Function constructor;
+        constructor.kind = FunctionKind::Constructor;
+        constructor.scope = c.scope_of(r);
+        FunctionType type;
+        type.result = none;
+        constructor.type = c.function(type)->function;
+        const Result<CallPlan> plan = call_plan(request.real, constructor, StructorVariant::Complete, std::vector<QualType>());
+        if (!plan) return "a constructor of " + r->name + ": " + plan.error().message;
+    }
+    return asked ? "" : "classes with an array without elements: none was asked for";
+}
+
 Program check(const Request& request, bool llvm) {
     Calls calls(request, llvm);
     Context& c = calls.context();
@@ -1027,7 +1065,10 @@ Program check(const Request& request, bool llvm) {
         calls.add(s);
     }
     if (llvm) structors(calls, request, known, classes);
-    return calls.finish();
+    Program program = calls.finish();
+    const std::string wrong = refusals(request, calls, program);
+    if (!wrong.empty()) program.is_wrong(wrong);
+    return program;
 }
 } // namespace
 

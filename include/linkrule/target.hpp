@@ -225,6 +225,8 @@ struct AbiFacts {
     // A class whose part has a move that needs code is not trivial, even where its own move is deleted or was never
     // declared; the same for a deleted copy. Decides how it is passed, too.
     bool unusable_copies_count;
+    // Microsoft's compiler: in a union an array without a size, or of size 0, takes the room of one element.
+    bool empty_arrays_fill_unions;
     // Whether a class is passed by address goes by its copy constructor and destructor alone, as before C++11. A move that
     // needs code does not count.
     bool calls_ignore_moves;
@@ -254,9 +256,8 @@ struct AbiFacts {
     // GCC: which slots nobody calls through is seen in the class by itself, also while it is under construction in another.
     bool constructions_keep_own_slots = false;
     bool converting_slots_follow_their_class = false; // GCC: and in a slot whose result is converted, by the class it is from
-    // cl leaves out what a thunk needs while an object is being constructed: all of it in a slot that the class adds for
-    // its own converted result or takes from a base without the vtordisp, and the way over the vbtable unless both classes
-    // that count are virtual bases (docs/verification.md).
+    // cl leaves out parts of what a thunk needs while an object is being constructed. Which ones is only known for some, and
+    // the others have no name here (docs/verification.md).
     bool vtordisp_thunks_are_partial = false;
     // cl: where a virtual base is reached in several ways and a class off the first one converts a result, a slot is there twice or
     // loses its conversion. Such classes are declined.

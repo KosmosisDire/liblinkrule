@@ -360,6 +360,7 @@ Result<std::string> name_of(const Abi& abi, const SpecialSymbol& symbol) {
         if (!s.function->is_virtual || s.function->is_template || !s.function->scope || s.function->scope->kind != ScopeKind::Record ||
             (s.function->kind != FunctionKind::Method && s.function->kind != FunctionKind::Conversion && s.function->kind != FunctionKind::Destructor))
             return invalid("only virtual functions have thunks");
+        if (s.unknown) return unsupported("this thunk: cl can leave out a part of the way to a function in a base, and when it does is not known");
         if (s.function->scope->record && !overrides(*s.function->scope->record))
             return invalid("a function that overrides nothing has no thunks");
         if (s.function->kind == FunctionKind::Destructor && !in_vtable(abi, s.variant))
