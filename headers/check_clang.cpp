@@ -14,6 +14,7 @@
 #include <clang/AST/VTableBuilder.h>
 #include <clang/Basic/TargetInfo.h>
 #include <clang/Sema/Sema.h>
+#include <llvm/ADT/StringExtras.h>
 
 #include "headers/check.hpp"
 #include "headers/check_types.hpp"
