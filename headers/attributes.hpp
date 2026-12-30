@@ -156,7 +156,6 @@ inline bool is_harmless(clang::attr::Kind kind) {
     case clang::attr::Artificial:
     case clang::attr::AssumeAligned:
     case clang::attr::Builtin:
-    case clang::attr::BuiltinAlias:
     case clang::attr::C11NoReturn:
     case clang::attr::CFGuard:
     case clang::attr::CFICanonicalJumpTable:
@@ -279,7 +278,7 @@ inline bool is_harmless(clang::attr::Kind kind) {
 }
 
 // Attributes of cl and GCC that Clang does not know and skips, without `__` around them, and that do not matter for linking. Any other name is
-// an error of the whole request (parse.cpp): nothing in Clang's tree says where it stood.
+// a reason of the declaration that it stands on.
 inline bool is_harmless_when_skipped(llvm::StringRef name) {
     static const llvm::StringSet<> names = {
         // GCC: what the optimizer and warnings are told.

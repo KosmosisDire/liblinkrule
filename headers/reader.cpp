@@ -1,10 +1,10 @@
 // What Clang understood, said again with model.hpp. Nothing here knows a rule of the binary interface: what matters to one and has no
 // place in the model is a reason, never left out.
 #include <algorithm>
-#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 
 #include <clang/AST/ASTContext.h>
@@ -61,21 +61,6 @@ std::vector<std::string> abi_tags(const clang::Decl& d) {
     return std::vector<std::string>(all.begin(), all.end());
 }
 
-// What is said for an attribute that attributes.hpp does not list.
-bool stands_for_skipped(const clang::Attr& a) {
-    const auto* const text = clang::dyn_cast<clang::AnnotateAttr>(&a);
-    return text && text->getAnnotation().starts_with(kSkipped);
-}
-Error unknown(const clang::Attr& a) {
-    const std::string name = stands_for_skipped(a) ? clang::cast<clang::AnnotateAttr>(a).getAnnotation().drop_front(std::strlen(kSkipped)).str() : a.getSpelling();
-    return unsupported("the attribute " + name);
-}
-const clang::Attr* unknown_attribute(const clang::Decl& d) {
-    for (const clang::Attr* a : d.attrs())
-        if ((!is_read(a->getKind()) && !is_harmless(a->getKind())) || stands_for_skipped(*a)) return a;
-    return nullptr;
-}
-
 template <class T> bool failed(const Result<T>& r) { return !r; }
 
 class Reader {
@@ -103,6 +88,7 @@ public:
             if (d.kind == Declaration::Class && d.model && !d.model->record->complete) d.model = class_model(*clang::cast<clang::RecordDecl>(found_[i].second));
         }
         add_friends_of_templates();
+        if (std::any_of(out_.skipped.begin(), out_.skipped.end(), [](const Skipped& s) { return !s.placed; })) Placed(*this).TraverseDecl(ast_.getTranslationUnitDecl());
     }
 
 private:
@@ -186,6 +172,48 @@ private:
 
     Error cannot_say(clang::QualType t) const { return unsupported("the model has no type like '" + t.getAsString(ast_.getPrintingPolicy()) + "'"); }
 
+    // What is said for an attribute that attributes.hpp does not list, or that Clang skipped.
+    std::optional<Error> unknown_attribute(const clang::Decl& d) const {
+        for (const clang::Attr* a : d.attrs())
+            if (!is_read(a->getKind()) && !is_harmless(a->getKind())) return unsupported(std::string("the attribute ") + a->getSpelling());
+        if (!out_.skipped.empty())
+            for (const clang::Decl* one : d.redecls())
+                if (const Skipped* s = skipped_on(*one)) return unsupported("the attribute " + s->name + ", which Clang does not know");
+        return std::nullopt;
+    }
+    const Skipped* skipped_on(const clang::Decl& d) const {
+        const clang::SourceManager& source = ast_.getSourceManager();
+        const auto before = [&](clang::SourceLocation a, clang::SourceLocation b) { return source.isBeforeInTranslationUnit(a, b); };
+        const clang::SourceLocation at = source.getExpansionLoc(d.getLocation());
+        const auto* const tag = clang::dyn_cast<clang::TagDecl>(&d);
+        const clang::SourceLocation brace = tag ? source.getExpansionLoc(tag->getBraceRange().getEnd()) : clang::SourceLocation();
+        const Skipped* found = nullptr;
+        for (Skipped& s : out_.skipped)
+            if ((at.isValid() && !before(at, s.first) && (s.last.isInvalid() || !before(s.last, at))) || (brace.isValid() && brace == s.brace))
+                s.placed = true, found = &s;
+        return found;
+    }
+    // Finds what those stand on that nobody asked about: templates that are never used, what is static, or what matters to nobody.
+    class Placed : public clang::RecursiveASTVisitor<Placed> {
+    public:
+        explicit Placed(Reader& reader) : reader_(reader) {}
+        bool VisitNamedDecl(clang::NamedDecl* d) {
+            if (clang::isa<clang::TagDecl, clang::FunctionDecl, clang::VarDecl, clang::FieldDecl, clang::TypedefNameDecl>(d)) reader_.skipped_on(*d);
+            const auto* const f = clang::dyn_cast<clang::FunctionDecl>(d);
+            if (f && f->doesThisDeclarationHaveABody()) inside(f->getBody()->getSourceRange());
+            if (const auto* e = clang::dyn_cast<clang::EnumDecl>(d)) inside(e->getBraceRange()); // on an enumerator
+            return true;
+        }
+
+    private:
+        Reader& reader_;
+        void inside(clang::SourceRange r) {
+            const clang::SourceManager& source = reader_.ast_.getSourceManager();
+            const clang::SourceLocation from = source.getExpansionLoc(r.getBegin()), to = source.getExpansionLoc(r.getEnd());
+            for (Skipped& s : reader_.out_.skipped)
+                s.placed |= from.isValid() && source.isBeforeInTranslationUnit(from, s.first) && !source.isBeforeInTranslationUnit(to, s.first);
+        }
+    };
     Error unknown_on(clang::QualType t) const { return unsupported("an attribute of the type '" + t.getAsString(ast_.getPrintingPolicy()) + "'"); }
 
     // The same type without typedefs and the like around it, and the qualifiers that they had.
@@ -198,7 +226,7 @@ private:
             if (const auto* a = clang::dyn_cast<clang::AttributedType>(t.getTypePtr()))
                 if (!is_read(a->getAttrKind()) && !is_harmless(a->getAttrKind())) return unknown_on(t);
             if (const auto* named = clang::dyn_cast<clang::TypedefType>(t.getTypePtr()))
-                if (const clang::Attr* a = unknown_attribute(*named->getDecl())) return unknown(*a);
+                if (const auto why = unknown_attribute(*named->getDecl())) return *why;
             const clang::QualType bare(t.getTypePtr(), 0), next = bare.getSingleStepDesugaredType(ast_);
             t = next;
             if (next == bare) return QualType(nullptr, quals);
@@ -494,7 +522,7 @@ private:
         if (def.getIntegerType().isNull()) return answer(invalid("the enumeration '" + name_of(d) + "' is not defined"));
         if (def.getMaxAlignment()) return answer(unsupported("an enumeration with an alignment of its own"));
         if (only_an_alias(d)) return answer(unsupported(kOnlyAnAlias));
-        if (const clang::Attr* a = unknown_attribute(def)) return answer(unknown(*a));
+        if (const auto why = unknown_attribute(def)) return answer(*why);
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) return answer(scope.error());
         // Nothing written: always int for cl, also in a template, where Clang picks the type by the values.
@@ -659,9 +687,9 @@ private:
         if (last.isMultiVersion()) return unsupported("a function in several versions for different processors");
         if (last.hasAttr<clang::EnableIfAttr>()) return unsupported("a function with enable_if, which is in its name");
         if (!cxx() && last.hasAttr<clang::OverloadableAttr>()) return unsupported("a C function with overloads");
-        if (const clang::Attr* a = unknown_attribute(last)) return unknown(*a);
+        if (const auto why = unknown_attribute(last)) return *why;
         for (const clang::ParmVarDecl* p : last.parameters())
-            if (const clang::Attr* a = unknown_attribute(*p)) return unknown(*a);
+            if (const auto why = unknown_attribute(*p)) return *why;
         for (const auto* a = last.getType()->getAs<clang::AttributedType>(); a; a = a->getModifiedType()->getAs<clang::AttributedType>())
             if (!is_read(a->getAttrKind()) && !is_harmless(a->getAttrKind())) return unknown_on(last.getType());
         if (last.hasAttr<clang::TargetAttr>() && takes_long_vectors(last)) return unsupported("a function for another processor that may take vectors in other registers");
@@ -757,7 +785,7 @@ private:
     Result<const Variable*> new_variable(const clang::ValueDecl& d) {
         const auto* v = clang::dyn_cast<clang::VarDecl>(&d);
         if (d.getMostRecentDecl()->isInvalidDecl()) return invalid("Clang found a mistake in it");
-        if (const clang::Attr* a = unknown_attribute(*d.getMostRecentDecl())) return unknown(*a);
+        if (const auto why = unknown_attribute(*d.getMostRecentDecl())) return *why;
         if (d.getMostRecentDecl()->hasAttr<clang::ConstInitAttr>() && v->getTSCSpec() == clang::TSCS_thread_local)
             return unsupported("a thread_local variable with constinit, which may be used without the function that makes it");
         if (clang::isa<clang::VarTemplateSpecializationDecl>(d)) return unsupported("a variable made from a template");
@@ -878,7 +906,7 @@ private:
         if (def.hasAttr<clang::RandomizeLayoutAttr>()) return unsupported("randomize_layout");
         if (def.hasAttr<clang::AlignMac68kAttr>()) return unsupported("#pragma options align=mac68k");
         for (const clang::RecordDecl* one : {&def, clang::cast<clang::RecordDecl>(def.getMostRecentDecl())})
-            if (const clang::Attr* a = unknown_attribute(*one)) return unknown(*a);
+            if (const auto why = unknown_attribute(*one)) return *why;
         if (has_aligned_argument(def)) return unsupported("a class of a template with an aligned typedef as an argument, whose alignment cl keeps");
         if (def.hasFlexibleArrayMember() && def.field_empty()) return unsupported("an array without a size alone in a class");
         if (!by_clang() && packed_inside(def)) return unsupported("#pragma pack between the braces of a class, which each compiler takes in another way");
@@ -917,7 +945,7 @@ private:
     Result<bool> add_field(Record& r, const clang::FieldDecl& f) {
         const auto cannot = [&](const Error& e) { return Error{e.code, "field '" + f.getNameAsString() + "': " + e.message}; };
         if (f.isInvalidDecl()) return cannot(invalid("Clang found a mistake in it"));
-        if (const clang::Attr* a = unknown_attribute(f)) return cannot(unknown(*a));
+        if (const auto why = unknown_attribute(f)) return cannot(*why);
         if (f.hasAttr<clang::PackedAttr>() && !r.packed) return cannot(unsupported("packed on a field alone"));
         const Result<QualType> t = type(f.getType());
         if (!t) return cannot(t.error());

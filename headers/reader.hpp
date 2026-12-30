@@ -26,14 +26,20 @@ struct Pragmas {
 
 // On a class that stands for a type which Clang does not have: nothing that mentions it can be said.
 const char* const kOnlyGccHasIt = "linkrule: only GCC has this type";
-// In front of the name of an attribute of GCC that Clang does not know and that changes what is in a class: parse.cpp puts an annotation in
-// its place.
-const char* const kSkipped = "linkrule: Clang skips ";
+
+// An attribute that Clang does not know: its tree does not have it. What it stands on is found by the places in the source.
+struct Skipped {
+    std::string name;
+    clang::SourceLocation first, last; // from the last ; { or } in front of it to the next: what is declared there has it
+    clang::SourceLocation brace;       // the } right in front of `first`, as in `struct S {...} __attribute__((x));`, where S has it
+    bool placed = false;               // whether something was found that has it
+};
 
 struct Parsed {
     clang::Sema& sema;
     Target target;
     Pragmas pragmas;
+    std::vector<Skipped> skipped; // none if the library was made with Clang, which skipped them as well
     std::vector<Declaration> declarations;
     std::vector<const clang::Decl*> from; // for each of them what Clang has
 };

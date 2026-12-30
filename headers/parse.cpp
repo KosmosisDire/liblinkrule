@@ -83,13 +83,9 @@ std::string source_of(const HeaderRequest& request) {
 
 // From version 13 on GCC has these in C++ as types of their own, with names of their own in symbols, and glibc uses them without declaring
 // them. A class in the place of each keeps the headers around them readable; the reader declines what has one.
-std::string words_of_gcc(const HeaderRequest& request) {
-    if (request.target.compiler != Compiler::Gcc) return "";
-    // Another order of bytes in each field, which Clang skips.
+std::string types_of_gcc(const HeaderRequest& request) {
+    if (request.c || request.target.compiler != Compiler::Gcc || request.target.compiler_major < 13) return "";
     std::string text;
-    for (const std::string name : {"scalar_storage_order", "__scalar_storage_order__"})
-        text += "#define " + name + "(order) annotate(\"" + kSkipped + "scalar_storage_order\")\n";
-    if (request.c || request.target.compiler_major < 13) return text;
     for (const std::string name : {"_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x"})
         text += "struct __attribute__((annotate(\"" + std::string(kOnlyGccHasIt) + "\"))) " + name + " { " + name + "() = default; constexpr " + name +
                 "(long double x) : value(x) {} constexpr operator long double() const { return value; } long double value; };\n";
@@ -195,9 +191,17 @@ std::string contradiction(const clang::ASTContext& c, const Target& target) {
 // its tree does not have them.
 class SkippedAttributes {
 public:
-    SkippedAttributes(const clang::Preprocessor& preprocessor, std::vector<Message>& said) : preprocessor_(preprocessor), said_(said) {}
+    SkippedAttributes(const clang::Preprocessor& preprocessor, std::vector<Skipped>& all) : preprocessor_(preprocessor), all_(all) {}
 
     void see(const clang::Token& t) {
+        const clang::SourceLocation at = preprocessor_.getSourceManager().getExpansionLoc(t.getLocation());
+        if (kind_ == None && t.isOneOf(clang::tok::semi, clang::tok::l_brace, clang::tok::r_brace)) {
+            for (; open_ < all_.size(); ++open_) all_[open_].last = at;
+            first_ = clang::SourceLocation();
+            brace_ = t.is(clang::tok::r_brace) ? at : clang::SourceLocation();
+        } else if (first_.isInvalid()) {
+            first_ = at;
+        }
         if (kind_ == None) {
             if (t.is(clang::tok::kw___attribute)) begin(Gnu);
             else if (t.is(clang::tok::kw___declspec)) begin(Declspec);
@@ -220,10 +224,11 @@ private:
     enum Kind { None, Gnu, Declspec, Brackets }; // __attribute__((x)), __declspec(x), [[x]]
     struct Name {
         const clang::IdentifierInfo *scope, *name;
-        clang::SourceLocation where;
     };
     const clang::Preprocessor& preprocessor_;
-    std::vector<Message>& said_;
+    std::vector<Skipped>& all_;
+    size_t open_ = 0; // from there on `last` is still to come
+    clang::SourceLocation first_, brace_;
     Kind kind_ = None;
     int depth_ = 0;
     bool wanted_ = true, using_ = false; // the next word is a name; [[using gnu: x]]
@@ -247,7 +252,7 @@ private:
         else if (using_ && t.is(clang::tok::colon)) using_ = false;
         else if (kind_ == Brackets && t.is(clang::tok::coloncolon) && !names_.empty()) names_.back().scope = names_.back().name, names_.back().name = nullptr;
         else if (word && !names_.empty() && !names_.back().name) names_.back().name = word;
-        else if (word && (wanted_ || kind_ == Declspec)) names_.push_back(Name{using_scope_, word, t.getLocation()}), wanted_ = false;
+        else if (word && (wanted_ || kind_ == Declspec)) names_.push_back(Name{using_scope_, word}), wanted_ = false;
     }
     void end(bool complete) {
         for (const Name& n : names_)
@@ -264,11 +269,11 @@ private:
         llvm::StringRef bare = n.name->getName();
         if (bare.size() > 4 && bare.starts_with("__") && bare.ends_with("__")) bare = bare.drop_front(2).drop_back(2);
         if (is_harmless_when_skipped(bare)) return;
-        const clang::SourceManager& source = preprocessor_.getSourceManager();
-        const clang::PresumedLoc at = source.getPresumedLoc(source.getExpansionLoc(n.where));
-        const std::string where = at.isValid() ? std::string(at.getFilename()) + ":" + std::to_string(at.getLine()) + ": " : "";
-        said_.push_back(Message{true, where + "Clang skips the attribute '" + (n.scope ? n.scope->getName().str() + "::" : "") + bare.str() +
-                                          "', and what it changes is not known"});
+        Skipped s;
+        s.name = (n.scope ? n.scope->getName().str() + "::" : "") + bare.str();
+        s.first = first_;
+        s.brace = brace_;
+        all_.push_back(s);
     }
 };
 
@@ -300,12 +305,12 @@ private:
 
 class Action : public clang::ASTFrontendAction {
 public:
-    Action(const Reader& read, const std::string& first, Pragmas& pragmas, std::vector<Message>* skipped)
-        : read_(read), first_(first), pragmas_(pragmas), skipped_(skipped) {}
+    Action(const Reader& read, const std::string& first, Pragmas& pragmas, std::vector<Skipped>* skipped, std::vector<Message>& said)
+        : read_(read), first_(first), pragmas_(pragmas), skipped_(skipped), said_(said) {}
     std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance& compiler, llvm::StringRef) override {
         clang::Preprocessor& preprocessor = compiler.getPreprocessor();
         preprocessor.setPredefines(first_ + preprocessor.getPredefines());
-        if (skipped_) preprocessor.AddPragmaHandler(new SkippedPragma(*skipped_)); // which owns it
+        if (skipped_) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
         const std::shared_ptr<SkippedAttributes> attributes(skipped_ ? new SkippedAttributes(preprocessor, *skipped_) : nullptr);
         preprocessor.setTokenWatcher([this, attributes](const clang::Token& t) {
             if (attributes) attributes->see(t);
@@ -318,7 +323,8 @@ private:
     const Reader& read_;
     const std::string first_; // in front of everything
     Pragmas& pragmas_;
-    std::vector<Message>* skipped_; // where to say what Clang skips; null if the library was made with Clang, which skipped it as well
+    std::vector<Skipped>* skipped_; // null if the library was made with Clang
+    std::vector<Message>& said_;
 };
 } // namespace
 
@@ -348,6 +354,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     bool read = false;
     std::string contradicts;
     Pragmas pragmas;
+    std::vector<Skipped> skipped;
     const Reader reader = [&](clang::Sema& sema) {
         contradicts = contradiction(sema.Context, request.target);
         if (!contradicts.empty()) return;
@@ -359,8 +366,11 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
         const auto forms = sema.MSPointerToMemberRepresentationMethod;
         if (forms == clang::LangOptions::PPTMK_FullGeneralityMultipleInheritance || forms == clang::LangOptions::PPTMK_FullGeneralityVirtualInheritance)
             pragmas.member_pointers = sema.ImplicitMSInheritanceAttrLoc;
-        Parsed parsed{sema, request.target, pragmas, {}, {}};
+        Parsed parsed{sema, request.target, pragmas, skipped, {}, {}};
         read_declarations(context, messages.all, parsed);
+        const clang::SourceManager& source = sema.getSourceManager();
+        for (const Skipped& s : parsed.skipped)
+            if (!s.placed) out.messages.push_back({true, source.getPresumedLoc(s.first).getFilename() + (":" + std::to_string(source.getPresumedLoc(s.first).getLine())) + ": Clang does not know the attribute " + s.name + ", and what it stands on was not found"});
         if (look) look(parsed);
         out.declarations = std::move(parsed.declarations);
         read = true;
@@ -369,7 +379,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
     const bool by_clang = request.target.compiler == Compiler::Clang || request.target.compiler == Compiler::AppleClang;
-    Action action(reader, words_of_gcc(request), pragmas, by_clang ? nullptr : &messages.all);
+    Action action(reader, types_of_gcc(request), pragmas, by_clang ? nullptr : &skipped, messages.all);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
     with_room.join();

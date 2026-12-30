@@ -14,6 +14,22 @@ EVERY = (MICROSOFT, GNU, CLANG)
 Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called needs", defaults=(17, {}, (), None, None, (), None, (), None))
 
 KEPT = "a class of a template with an aligned typedef as an argument, whose alignment cl keeps"
+# A struct, a field, an enumeration and functions with it, and what has nothing to do with it. Nothing is lost inside of a body or on an enumerator.
+NEW = ("struct NEW S { int i; }; struct H { S s; }; struct G { NEW int i; int j; }; enum NEW E { one }; NEW void f(); NEW extern int v; void takes(S); struct Fine { int i; }; struct Holds { Fine f; }; "
+       "inline int body() { NEW int i = 1; return i; } template <class T> struct Never { NEW T t; };")
+HARMLESS = " ".join(
+    [f"__attribute__(({a})) int* f{i}(unsigned long);" for i, a in enumerate("""pure const noinline always_inline flatten cold hot leaf nothrow malloc returns_nonnull warn_unused_result deprecated unused used
+        no_instrument_function no_split_stack returns_twice noreturn weak constructor destructor retain noduplicate convergent minsize optnone disable_tail_calls not_tail_called nomerge nodebug
+        no_stack_protector no_sanitize("address") assume_aligned(16) alloc_size(1) alloc_align(1) section("x") visibility("hidden") visibility("default") no_profile_instrument_function
+        force_align_arg_pointer patchable_function_entry(2) zero_call_used_regs("used") function_return("keep") exclude_from_explicit_instantiation no_thread_safety_analysis nouwtable
+        xray_always_instrument speculative_load_hardening cfi_canonical_jump_table enforce_tcb("t")""".split())]
+    + ["inline __attribute__((gnu_inline, artificial)) int* g(unsigned long) { return nullptr; }"]
+    + [f"struct __attribute__(({a})) R{i} {{ char c; int i; virtual ~R{i}(); }}; struct H{i} : R{i} {{ char d; }}; R{i} r{i}(R{i}, H{i}*);" for i, a in enumerate("""deprecated unused may_alias visibility("hidden")
+        visibility("default") type_visibility("default") lockable scoped_lockable consumable(unknown) warn_unused lto_visibility_public capability("mutex") standalone_debug coro_return_type
+        coro_only_destroy_when_complete swift_name("S")""".split())]
+    + [f"extern __attribute__(({a})) int v{i};" for i, a in enumerate('unused weak section("y") visibility("hidden") nocommon deprecated no_destroy always_destroy selectany nodebug guarded_var'.split())]
+    + ['extern thread_local __attribute__((tls_model("initial-exec"))) int tls;']
+    + [f"enum __attribute__(({a})) E{i} {{ one{i} }}; void e{i}(E{i});" for i, a in enumerate('deprecated flag_enum enum_extensibility(open) unused visibility("hidden") type_visibility("default")'.split())])
 ASSIGNS = "a virtual assignment operator that is overridden by one that nobody wrote"
 # Fields with every kind of typedef that has an alignment.
 def aligned(typedef, own, kinds):
@@ -97,8 +113,12 @@ ODD = [
                         ("by a member", "template <class T> struct M { typedef __declspec(align(16)) T type; }; template <class T> struct W { X<typename M<T>::type> x; }; struct R { W<int> w; };"),
                         ("behind a pointer", "template <class T> struct P; template <class T> struct P<T*> { char c; T x; }; struct R { P<A*> p; };"), ("behind a function", "template <class T> struct P; template <class T> struct P<T()> { char c; T x; }; struct R { P<A()> p; };"),
                         ("by a call", "template <class T> X<T> make(T); extern A v; struct R { decltype(make(v)) m; };"))),
-    Odd("an attribute that only GCC knows", GNU, 'struct __attribute__((scalar_storage_order("big-endian"))) S { unsigned int x; }; struct H { struct S s; }; struct T { int i; } __attribute__((__packed__, __scalar_storage_order__("big-endian"))); struct F { int i; };', "c", reasons={GNU: ("the attribute scalar_storage_order",)}, flags=("-w",)),
-    Odd("an attribute that nobody has looked at", GNU, "struct [[gnu::deprecated, gnu::brand_new(1, 2)]] S { int i; };", refused="Clang skips the attribute 'gnu::brand_new'", flags=("-w",)),
+    Odd("an attribute that only GCC knows", GNU, 'struct __attribute__((scalar_storage_order("big-endian"))) S { unsigned int x; }; struct H { struct S s; }; struct T { int i; } __attribute__((__packed__, __scalar_storage_order__("big-endian"))); struct F { int i; }; typedef struct { int i; } __attribute__((scalar_storage_order("big-endian"))) U;', "c", reasons={GNU: ("the attribute scalar_storage_order, which Clang does not know",)}, flags=("-w",)),
+    *(Odd(f"an attribute that nobody has looked at, {how}", places, NEW.replace("NEW", text), reasons=dict.fromkeys((GNU, MICROSOFT), (f"the attribute {name}, which Clang does not know",)), flags=("-w",), version="19.43" if places == MICROSOFT else None)
+      for how, places, text, name in (("GNU's way", GNU, "__attribute__((packed, __brand_new__(1, 2)))", "brand_new"), ("in brackets", GNU, "[[deprecated, vendor::brand_new(1, 2)]]", "vendor::brand_new"),
+                                      ("in brackets with using", GNU, "[[using gnu: packed, brand_new]]", "gnu::brand_new"), ("Microsoft's way", MICROSOFT, "__declspec(deprecated brand_new(1))", "brand_new"))),
+    Odd("an attribute on what is no declaration", GNU, "namespace N __attribute__((brand_new)) { struct S { int i; }; }", refused="Clang does not know the attribute brand_new", flags=("-w",)),
+    Odd("harmless attributes, each alone", (GNU, CLANG), HARMLESS, 20),
     Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",)),
     Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; return a[[i] { return i; }()]; }", flags=("-Wall",)),
     Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),
