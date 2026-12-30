@@ -6,6 +6,7 @@ aarch64-android clang 21.1 | 11 14 17 20 23 | ran | compiled llvm names records 
 aarch64-android clang 22.1 | 11 14 17 20 23 | ran | compiled llvm | ab35a38
 aarch64-android clang 22.1 | 11 14 17 20 23 | ran | compiled names records scalars special tables typeinfo | 175bce3
 aarch64-ios appleclang 17.0 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
+aarch64-ios appleclang 21.0 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
 aarch64-ios clang 18.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
 aarch64-ios clang 20.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
 aarch64-ios clang 21.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
@@ -151,8 +152,7 @@ aarch64-linux-musl gcc 14.2 | 11 14 17 20 23 | ran llvm | compiled | 89e526a
 aarch64-linux-musl gcc 14.2 | 11 14 17 20 23 | ran scalars | compiled | 1b02a5e
 aarch64-linux-musl gcc 14.2 | 11 14 17 20 23 | ran | compiled names typeinfo | 1d29f73
 aarch64-macos appleclang 17.0 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
-aarch64-macos appleclang 21.0 | 11 14 17 20 | ran calls llvm | compiled | f785ab5
-aarch64-macos appleclang 21.0 | 11 14 17 20 | ran casts records vtables | compiled special tables | 92d8b14
+aarch64-macos appleclang 21.0 | 11 14 17 20 23 | ran calls casts llvm records scalars vtables | compiled names special tables typeinfo | 977d9c6
 aarch64-macos clang 18.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
 aarch64-macos clang 20.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
 aarch64-macos clang 21.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
@@ -306,8 +306,7 @@ x86_64-linux-gnu gcc 16.2 | 23 | ran calls casts records vtables | compiled spec
 x86_64-linux-musl gcc 14.2 | 11 14 17 20 23 | ran calls casts records vtables | compiled special tables | 23aec6a
 x86_64-linux-musl gcc 14.2 | 11 14 17 20 23 | ran llvm scalars | compiled names typeinfo | 1d29f73
 x86_64-macos appleclang 17.0 | 11 14 17 20 23 | ran calls casts llvm records scalars vtables | compiled names special tables typeinfo | 977d9c6
-x86_64-macos appleclang 21.0 | 11 14 17 20 | ran | compiled llvm | f785ab5
-x86_64-macos appleclang 21.0 | 11 14 17 20 | ran | compiled special tables | 92d8b14
+x86_64-macos appleclang 21.0 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
 x86_64-macos clang 18.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
 x86_64-macos clang 20.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
 x86_64-macos clang 21.1 | 11 14 17 20 23 | ran | compiled llvm names records scalars special tables typeinfo | 977d9c6
@@ -316,54 +315,67 @@ x86_64-macos clang 22.1 | 11 14 17 20 23 | ran | compiled names records scalars 
 x86_64-windows-gnu clang 7 | 11 14 17 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 7.1 | 11 14 17 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-gnu clang 7.1 | 11 14 17 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-gnu clang 7.1 | 17 | ran | compiled records | 23aec6a
+x86_64-windows-gnu clang 7.1 | 11 14 17 | ran | compiled records | dda6706
 x86_64-windows-gnu clang 8 | 11 14 17 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 8.0 | 11 14 17 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-gnu clang 8.0 | 11 14 17 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-gnu clang 8.0 | 11 14 17 | ran | compiled records | dda6706
 x86_64-windows-gnu clang 9 | 11 14 17 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 9.0 | 11 14 17 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-gnu clang 9.0 | 11 14 17 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-gnu clang 9.0 | 11 14 17 | ran | compiled records | dda6706
 x86_64-windows-gnu clang 10 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 10.0 | 11 14 17 20 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-gnu clang 10.0 | 11 14 17 20 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-gnu clang 10.0 | 11 14 17 20 | ran | compiled records | dda6706
 x86_64-windows-gnu clang 11 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 11.1 | 11 14 17 20 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-gnu clang 11.1 | 11 14 17 20 | ran | compiled records | dda6706
 x86_64-windows-gnu clang 12 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 12.0 | 11 14 17 20 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-gnu clang 12.0 | 11 14 17 20 | ran | compiled records | dda6706
 x86_64-windows-gnu clang 13 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 13.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-gnu clang 13.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-gnu clang 13.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-gnu clang 13.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 14 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 14.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-gnu clang 14.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-gnu clang 14.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-gnu clang 14.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 15 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 15 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 15.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-gnu clang 15.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-gnu clang 15.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-gnu clang 15.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 16 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 16 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 16.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-gnu clang 16.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-gnu clang 16.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-gnu clang 16.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 17 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 17 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 17.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-gnu clang 17.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-gnu clang 17.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-gnu clang 17.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 18 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 18 | 11 14 17 20 | ran | compiled special tables | 24639ed
-x86_64-windows-gnu clang 18.1 | 11 14 17 20 23 | ran | compiled llvm records special tables | 977d9c6
+x86_64-windows-gnu clang 18.1 | 11 14 17 20 23 | ran | compiled llvm special tables | 977d9c6
 x86_64-windows-gnu clang 18.1 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-gnu clang 18.1 | 11 14 17 20 23 | ran | compiled records | dda6706
 x86_64-windows-gnu clang 19 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 19 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 19.1 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-gnu clang 19.1 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-gnu clang 19.1 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-gnu clang 19.1 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 20 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 20 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 20.1 | 11 14 17 20 23 | ran calls casts llvm records scalars vtables | compiled special tables | 977d9c6
 x86_64-windows-gnu clang 20.1 | 11 14 17 20 23 | ran | compiled names typeinfo | 1d29f73
 x86_64-windows-gnu clang 21 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 21 | 11 14 17 20 | ran | compiled special tables | 24639ed
-x86_64-windows-gnu clang 21.1 | 11 14 17 20 23 | ran | compiled llvm records special tables | 977d9c6
+x86_64-windows-gnu clang 21.1 | 11 14 17 20 23 | ran | compiled llvm special tables | 977d9c6
 x86_64-windows-gnu clang 21.1 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-gnu clang 21.1 | 11 14 17 20 23 | ran | compiled records | dda6706
 x86_64-windows-gnu clang 22 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 22 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 22.1 | 11 14 17 20 23 | ran llvm | compiled | ab35a38
@@ -381,47 +393,59 @@ x86_64-windows-gnu gcc 15.2 | 11 14 17 20 23 | ran calls casts llvm records scal
 x86_64-windows-msvc clang 7 | 11 14 17 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 7.1 | 11 14 17 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-msvc clang 7.1 | 11 14 17 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 7.1 | 17 | ran | compiled records | 23aec6a
+x86_64-windows-msvc clang 7.1 | 11 14 17 | ran | compiled records | dda6706
 x86_64-windows-msvc clang 8 | 11 14 17 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 8.0 | 11 14 17 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-msvc clang 8.0 | 11 14 17 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-msvc clang 8.0 | 11 14 17 | ran | compiled records | dda6706
 x86_64-windows-msvc clang 9 | 11 14 17 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 9.0 | 11 14 17 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-msvc clang 9.0 | 11 14 17 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-msvc clang 9.0 | 11 14 17 | ran | compiled records | dda6706
 x86_64-windows-msvc clang 10 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 10.0 | 11 14 17 20 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-msvc clang 10.0 | 11 14 17 20 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-msvc clang 10.0 | 11 14 17 20 | ran | compiled records | dda6706
 x86_64-windows-msvc clang 11 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 11.1 | 11 14 17 20 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-msvc clang 11.1 | 11 14 17 20 | ran | compiled records | dda6706
 x86_64-windows-msvc clang 11.1 | 11 14 | ran | compiled llvm | 2c4fdb2
 x86_64-windows-msvc clang 12 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 12.0 | 11 14 17 20 | ran | compiled names scalars typeinfo | 1d29f73
+x86_64-windows-msvc clang 12.0 | 11 14 17 20 | ran | compiled records | dda6706
 x86_64-windows-msvc clang 13 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 13.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 13.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-msvc clang 13.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-msvc clang 13.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 14 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 14.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 14.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-msvc clang 14.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-msvc clang 14.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 15 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-msvc clang 15 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 15.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 15.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-msvc clang 15.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-msvc clang 15.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 16 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-msvc clang 16 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 16.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 16.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-msvc clang 16.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-msvc clang 16.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 17 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-msvc clang 17 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 17.0 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 17.0 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-msvc clang 17.0 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-msvc clang 17.0 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 18 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-msvc clang 18 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 18.1 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 18.1 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-msvc clang 18.1 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-msvc clang 18.1 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 19 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-msvc clang 19 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 19.1 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 19.1 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-msvc clang 19.1 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-msvc clang 19.1 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 20 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-msvc clang 20 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 20.1 | 11 14 17 20 23 | ran calls casts llvm records scalars vtables | compiled special tables | 977d9c6
@@ -429,7 +453,8 @@ x86_64-windows-msvc clang 20.1 | 11 14 17 20 23 | ran | compiled names typeinfo 
 x86_64-windows-msvc clang 21 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-msvc clang 21 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 21.1 | 11 14 17 20 23 | ran | compiled names scalars typeinfo | 1d29f73
-x86_64-windows-msvc clang 21.1 | 23 | ran | compiled records special tables | 23aec6a
+x86_64-windows-msvc clang 21.1 | 11 14 17 20 23 | ran | compiled records | dda6706
+x86_64-windows-msvc clang 21.1 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 22 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-msvc clang 22 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-msvc clang 22.1 | 11 14 17 20 23 | ran llvm | compiled | ab35a38

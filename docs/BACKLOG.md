@@ -25,16 +25,13 @@
 what counts (`linkrule-gen evidence`):
 - Function calls and calls of virtual functions wherever programs did not run: iOS, Android, Windows on arm64, Clang for macOS,
   Clang for Windows and MinGW other than 20 and 22, Apple's Clang 21 on x64 and 17 on arm64
-- Class layout up to C++20 with Clang for Windows and MinGW other than 20 and 22 (MinGW has 18 and 21, too; both have 7 in C++17):
-  the runs were before the check asked there whether a class is passed by its address
-- Apple's Clang 21: built-in types, symbol names and type info, on x64 class layout, too, for the same reason; and C++23
 - LLVM views: Windows on arm64; on x64 Linux GCC 16 and Clang 12 to 14, and in C++23 GCC 14 and Clang 15 to 17 and 19; with Clang for
   Windows 11 (C++17 and 20), 12 to 14, and in C++23 15 to 19 and 21; with Clang for MinGW 11 to 14, and in C++23 15 to 17 and 19
 - C++23 with cl 19.29, C++11 with cl, C++26
 - Whole targets: riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's systems, Clang with musl
 - Versions: MinGW GCC other than 13 and 15, cl other than 19.29, 19.43, 19.44, 19.50 and 19.52, GCC before 5 (7 on arm64), Clang
   before 7 (11 on arm64), GCC for musl other than 14, Clang other than 18 and 20 to 22 for macOS, iOS, Android and Windows on arm64,
-  Apple's Clang other than 17 and 21 (for iOS other than 17), everything newer
+  Apple's Clang other than 17 and 21, everything newer
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
