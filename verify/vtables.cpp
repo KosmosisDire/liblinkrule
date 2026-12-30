@@ -353,8 +353,16 @@ LR_NOINLINE static void lr_make(const LrObject& o) {
 }
 // delete[] finds the number of objects in front of its pointer, inside the object if that points to a base. With 0 it
 // calls nothing, so what is 0 there becomes 1. That leaves a vtordisp alone, which is the last 4 of the 8 bytes.
+// Microsoft's ABI has the number as far in front as the class is aligned, but cl no more than 16 bytes without an aligned new.
 template <class T> LR_NOINLINE T* lr_some(T* p) {
-    char* const at = reinterpret_cast<char*>(p) - 8;
+    size_t before = 8;
+#ifdef _MSC_VER
+    if (alignof(T) > before) before = alignof(T);
+#if !defined(__clang__) && !defined(__cpp_aligned_new)
+    if (before > 16) before = 16;
+#endif
+#endif
+    char* const at = reinterpret_cast<char*>(p) - before;
     long long count;
     memcpy(&count, at, 8);
     const int one = 1;

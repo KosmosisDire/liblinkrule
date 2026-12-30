@@ -2335,6 +2335,22 @@ void Generator::every_small_table() {
         add_base(*below, r, true);
         finish(below);
     }
+    // An array of a class with a large alignment has its length further in front, where this one has a 0.
+    for (unsigned align : {16u, 32u}) {
+        Record *zeros = start(Tag::Struct), *aligned = start(Tag::Struct), *both = start(Tag::Struct);
+        add_virtual(*zeros, 1);
+        for (int i = 0; i < 4; ++i) {
+            add_field(*zeros, context_.scalar(TypeKind::LongLong));
+            zeros->fields.back().has_initializer = true;
+        }
+        finish(zeros);
+        aligned->align = align;
+        add_virtual(*aligned, 3);
+        finish(aligned);
+        add_base(*both, zeros, false);
+        add_base(*both, aligned, false);
+        finish(both);
+    }
     every_vtordisp();
     every_vector();
 }
