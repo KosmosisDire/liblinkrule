@@ -307,7 +307,9 @@ private:
             s.kind = kind;
             s.type = type;
             const Result<std::string> name = symbol_name(abi_, s);
-            if (name) program_.allowed["type info that the library declines"].push_back(*name);
+            Asking asking(program_, "the name of the type info of " + spell(type));
+            if (name) program_.allowed["type info that the library declines"].push_back(*name), asking.shared();
+            else asking.declined(name.error());
         }
         if (type.type->element.type) declined(type.type->element);
         if (type.type->member_of) declined(context_.record(type.type->member_of));

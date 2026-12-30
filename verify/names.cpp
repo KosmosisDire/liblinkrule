@@ -770,10 +770,6 @@ private:
             f->abi_tags = some_tags();
             if (chance(25)) make_template(f, !is_static);
             else f->is_virtual = !is_static && can_be_virtual && chance(25);
-            if (f->type->conv != CallConv::Default) {
-                Asking(program_, f->name).skipped("a member function with a calling convention of its own");
-                continue;
-            }
             methods.push_back(f);
         }
         if (chance(50)) {
@@ -1908,7 +1904,7 @@ private:
         f->extern_c = extern_c;
         if (!extern_c) f->abi_tags = some_tags();
         f->is_inline = itanium_ && !extern_c && chance(50); // MSVC would leave it out as unused, and no rule there asks
-        if (extern_c && type.conv == CallConv::Vectorcall) return Asking(program_, f->name).skipped("the name of an extern \\\"C\\\" function with __vectorcall has the size of its parameters");
+        if (extern_c && type.conv == CallConv::Vectorcall) return Asking(program_, f->name).skipped("the name of an extern \"C\" function with __vectorcall has the size of its parameters");
         define(*f, local_body(*f));
     }
     void locals() {
