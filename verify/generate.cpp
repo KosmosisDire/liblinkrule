@@ -2853,6 +2853,21 @@ void Generator::every_moved_base() {
             }
         }
     }
+    // The second base is at offset zero and has its virtual base from another table then. cl does not see that this changes a
+    // pointer to member (docs/verification.md), in the form that a class has by itself and in the largest one.
+    for (MemberPointersNeeded needed : {MemberPointersNeeded::AfterClass, MemberPointersNeeded::BeforeClass}) {
+        const auto with = [&](std::initializer_list<Above> bases, std::initializer_list<unsigned> functions) -> const Record* {
+            Record* r = start(Tag::Struct);
+            for (const Above& b : bases) add_base(*r, b.record, b.is_virtual);
+            for (unsigned f : functions) add_virtual(*r, f);
+            add_field(*r, context_.scalar(TypeKind::Int));
+            r->member_pointers_needed = needed;
+            finish(r);
+            return r;
+        };
+        const Record* const shares = with({{with({}, {3}), true}}, {});
+        with({{shares, false}, {with({{with({}, {0, 1}), true}}, {0, 2}), false}}, {3});
+    }
 }
 
 void Generator::random_vtordisps(unsigned count) {

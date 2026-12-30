@@ -186,9 +186,16 @@ static void lr_print(const LrForm& form, const char* who, const unsigned char* p
 static bool lr_is_lost(const LrForm& form, void* object, const unsigned char* cpp, const unsigned char* ours) {
 #ifdef _MSC_VER
     void *const wanted = lr_reach(form, object, ours), *reached = nullptr;
+    unsigned char used[LrRoom];
+    memcpy(used, cpp, sizeof used);
+#ifndef __clang__
+    // Of a complete class cl does not read which vbtable pointer it is, but takes its own, which the library's pointer has.
+    for (int i = 0; i < form.fields; ++i)
+        if (lr_fields[form.first + i].kind == 2 && lr_get(form, form.skip_unless, ours)) lr_put(form, i, used, lr_get(form, i, ours));
+#endif
     // cl can read the entry of the vbtable where no vbtable is, and following that ends anywhere, or in a crash.
     __try {
-        reached = lr_reach(form, object, cpp);
+        reached = lr_reach(form, object, used);
     } __except (1) {
     }
     if (reached == wanted) return false;

@@ -511,7 +511,9 @@ the member in the same run.
   int (B::*own)() = &B::f;  // entry 4
   int (D::*to)() = own;     // still 4, which is X in D: calls X::f. With 8, as the library says, cl calls B::f
   ```
-  Without `g` cl writes 8, too.
+  Without `g` cl writes 8, too: `M` is then not at offset 0 of `D`. Where it is, cl thinks that nothing changes, also on the way back to
+  the base. In the largest form it leaves the place of the vbtable pointer as well (8 and 4 instead of 16 and 12). Read as numbers that
+  would lead to the member, but cl does not read that place once the class is complete (any number does) and takes the table of `D`. So the program judges cl's pointer by that table, too.
 - cl has an internal error (C1001) at converting from the largest form of a class without virtual bases to a class that has
   some, except for functions if both have the largest form. That side of C++ is left out and counted, too.
 - Clang (20) for Windows forgets the offset inside a virtual base. The pointer calls another function:
