@@ -103,7 +103,8 @@ void define_all(const Record& r, std::set<const Record*>& done, std::string& out
     for (const Base& b : r.bases) define_all(*b.record, done, out);
     for (const Field& f : r.fields)
         if (const Record* record = record_of(f.type)) define_all(*record, done, out);
-    out += define(r);
+    // LrHold is in the prelude, and a class inside another is defined with that one.
+    if (!r.is_template && !(r.scope && r.scope->kind == ScopeKind::Record)) out += define(r);
 }
 
 // What an abstract class's own default constructor is only shows in a class below that builds the virtual base itself, with
