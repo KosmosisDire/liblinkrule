@@ -4,10 +4,14 @@
 - Evidence: the library only answers where a compiler confirmed that kind of answer (design in PLAN.md, first list below)
 - Constructors, destructors and arrays: hidden parameters, who destroys what, array cookies, which `operator new` and `delete`
 - Member pointers: how one is stored, made, compared, converted and called through
-- Consistency audit of main: second implementations, missed siblings, what was left behind
 
 ## Next
+- Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
+  what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
+  every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
+  whichever compiler built the generator. Starts when Evidence is in, which changes the same places
 - Headers module: see PLAN.md, step 5; starts when all of the above are in
+- The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
 
 ## Answered, but never seen by a check
 Until Evidence is in, the library also answers for these: iOS, musl,
