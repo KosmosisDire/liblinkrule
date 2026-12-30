@@ -21,8 +21,6 @@ namespace linkrule {
 
 namespace {
 
-const char* const kThisFileOnly = "only the source file that includes it has it: no other can link with it";
-
 Operator operator_of(clang::OverloadedOperatorKind kind) {
     switch (kind) {
     case clang::OO_Array_New: return Operator::NewArray;
@@ -61,13 +59,19 @@ public:
         : context_(context), said_(said), out_(out), sema_(out.sema), ast_(out.sema.Context) {}
 
     void all() {
-        // Working out one thing can make Clang fill in a template that nothing had needed.
-        size_t before;
-        do {
-            before = seen_.size();
+        // What the headers declare first. Saying it can make Clang fill in more templates, which come behind it.
+        size_t said = 0;
+        for (may_complete_ = true;; may_complete_ = false) {
             walked_.clear();
             visit(ast_.getTranslationUnitDecl());
-        } while (seen_.size() != before);
+            if (found_.size() == said) break;
+            for (const size_t end = found_.size(); said < end; ++said) add(found_[said].first, *found_[said].second);
+        }
+        // Some were not filled in yet when their turn came.
+        for (size_t i = 0; i < found_.size(); ++i) {
+            Declaration& d = out_.declarations[i];
+            if (d.kind == Declaration::Class && d.model && !d.model->record->complete) d.model = class_model(*clang::cast<clang::RecordDecl>(found_[i].second));
+        }
     }
 
 private:
@@ -91,6 +95,10 @@ private:
     std::map<const clang::Type*, const Record*> dependent_; // Box<T> in the signature of a template
     std::set<const clang::Decl*> seen_;
     std::set<const clang::Decl*> walked_; // what was looked into this time: a friend can lead back to where it is declared
+    std::vector<std::pair<Declaration::Kind, const clang::NamedDecl*>> found_; // everything to say, in order
+    // Whether Clang may fill in a class because a function takes or returns it. Not for functions of classes that are only there because
+    // of that: in <valarray> of GNU's library each has operators that return a larger one, without end.
+    bool may_complete_ = true;
     // The template whose signature is being read: its parameters are allowed then.
     bool in_pattern_ = false;
 
@@ -546,6 +554,13 @@ private:
         f.scope = *scope;
         f.access = access_of(d.getAccess());
         f.abi_tags = abi_tags(d);
+        // A specialization does not have those that only a later declaration of its template has, but its name does.
+        if (const clang::FunctionTemplateDecl* made = d.getPrimaryTemplate()) {
+            const std::vector<std::string> own = abi_tags(*made->getTemplatedDecl());
+            std::set<std::string> both(own.begin(), own.end());
+            both.insert(f.abi_tags.begin(), f.abi_tags.end());
+            f.abi_tags.assign(both.begin(), both.end());
+        }
         f.link_name = label(d);
         f.extern_c = !cxx() || d.isExternC();
         f.is_inline = last.isInlined();
@@ -572,10 +587,12 @@ private:
             const Result<bool> fine = asked("the result", deduce);
             if (!fine) return fine.error();
         }
-        const auto* proto = last.getType()->getAs<clang::FunctionProtoType>();
+        // Names have the const of a parameter as the first declaration writes it, with cl and Clang.
+        const auto* proto = d.getType()->getAs<clang::FunctionProtoType>();
+        if (!proto) proto = last.getType()->getAs<clang::FunctionProtoType>(); // C: `f()`, and later `f(int)`
         if (!proto) return unsupported("a C function declared without its parameters, `f()` for any");
         if (clang::isUnresolvedExceptionSpec(proto->getExceptionSpecType())) {
-            const Result<bool> fine = asked("its noexcept", [&] { proto = sema_.ResolveExceptionSpec(last.getLocation(), proto); });
+            const Result<bool> fine = asked("its noexcept", [&] { proto = sema_.ResolveExceptionSpec(d.getLocation(), proto); });
             if (!fine) return fine.error();
         }
         if (!proto || d.getMostRecentDecl()->getReturnType()->isUndeducedType()) return unsupported("a deduced result of a function without a body");
@@ -665,7 +682,7 @@ private:
         const auto* r = t->getAs<clang::RecordType>();
         if (!r) return nullptr;
         // Nothing had needed it so far, as for the parameters of a function that is only declared.
-        if (!r->getDecl()->getDefinition()) asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
+        if (may_complete_ && !r->getDecl()->getDefinition()) asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
         Class& c = class_of(*r->getDecl());
         fill(c, *r->getDecl());
         return c.unknown.get();
@@ -861,10 +878,26 @@ private:
 
     // ---- The list ----------------------------------------------------------------------------------------------------------
 
-    bool first(const clang::Decl& d) { return seen_.insert(d.getCanonicalDecl()).second; }
+    void find(Declaration::Kind kind, const clang::NamedDecl& d) {
+        if (seen_.insert(d.getCanonicalDecl()).second) found_.emplace_back(kind, &d);
+    }
 
-    void add(Declaration::Kind kind, const clang::NamedDecl& d, const Result<Declaration::Model>& model) {
-        Declaration out{kind, "", "", 0, model};
+    Result<Declaration::Model> model_of(Declaration::Kind kind, const clang::NamedDecl& d) {
+        switch (kind) {
+        case Declaration::Class: return class_model(*clang::cast<clang::RecordDecl>(&d));
+        case Declaration::Enumeration: return enum_model(*clang::cast<clang::EnumDecl>(&d));
+        case Declaration::Typedef: return typedef_model(*clang::cast<clang::TypedefNameDecl>(&d));
+        case Declaration::Function: return function_model(*clang::cast<clang::FunctionDecl>(&d));
+        case Declaration::Variable: return variable_model(*clang::cast<clang::VarDecl>(&d));
+        case Declaration::Template: return unsupported("a template: only what is made from it can be linked with");
+        case Declaration::Other: break;
+        }
+        if (clang::isa<clang::DecompositionDecl>(d)) return unsupported("a structured binding");
+        return unsupported("a __declspec(property), which is a pair of functions");
+    }
+
+    void add(Declaration::Kind kind, const clang::NamedDecl& d) {
+        Declaration out{kind, "", "", 0, model_of(kind, d)};
         llvm::raw_string_ostream name(out.name);
         d.getNameForDiagnostic(name, ast_.getPrintingPolicy(), true);
         name.flush();
@@ -888,13 +921,25 @@ private:
         return m;
     }
 
+    Result<Declaration::Model> enum_model(const clang::EnumDecl& d) {
+        const Result<const Enum*> known = enum_of(d);
+        if (!known) return known.error();
+        Declaration::Model m;
+        m.enumeration = *known;
+        m.type = context_.enumeration(*known);
+        return m;
+    }
+
     Result<Declaration::Model> function_model(const clang::FunctionDecl& d) {
+        if (!d.isExternallyVisible()) return unsupported(kNothingToLink);
         const Result<const Function*> f = function_of(d);
         if (!f) return f.error();
-        if (!d.isExternallyVisible()) return unsupported(kThisFileOnly);
         if (d.isConsteval()) return unsupported("a consteval function, which only exists while compiling");
         std::vector<clang::QualType> values(1, d.getReturnType());
         for (const clang::ParmVarDecl* p : d.parameters()) values.push_back(p->getType());
+        // Which function makes or destroys a whole object depends on the virtual bases.
+        if (clang::isa<clang::CXXConstructorDecl>(d) || clang::isa<clang::CXXDestructorDecl>(d))
+            values.push_back(ast_.getRecordType(clang::cast<clang::CXXRecordDecl>(d.getParent())));
         for (clang::QualType t : values) {
             if (const Error* why = by_value(t)) return because(t, *why);
             if (odd_align(t)) return unsupported("a value passed as '" + t.getAsString() + "', a typedef with an alignment of its own");
@@ -905,9 +950,9 @@ private:
     }
 
     Result<Declaration::Model> variable_model(const clang::VarDecl& d) {
+        if (!d.isExternallyVisible()) return unsupported(kNothingToLink);
         const Result<const Variable*> v = variable_of(d);
         if (!v) return v.error();
-        if (!d.isExternallyVisible()) return unsupported(kThisFileOnly);
         if (const Error* why = by_value(d.getType())) return because(d.getType(), *why);
         Declaration::Model m;
         m.variable = *v;
@@ -951,53 +996,34 @@ private:
         if (const auto* t = clang::dyn_cast<clang::TemplateDecl>(&d)) {
             if (d.getDeclContext()->isDependentContext()) return;
             if (clang::isa<clang::FunctionTemplateDecl>(d) && clang::isa<clang::CXXDeductionGuideDecl>(t->getTemplatedDecl())) return;
-            if (first(d)) add(Declaration::Template, *t, unsupported("a template: only what is made from it can be linked with"));
+            find(Declaration::Template, *t);
             const auto* canonical = d.getCanonicalDecl();
             if (!walked_.insert(canonical).second) return;
-            if (const auto* c = clang::dyn_cast<clang::ClassTemplateDecl>(canonical)) each_made(*c, [&](const clang::Decl& made) { visit(made); });
-            if (const auto* f = clang::dyn_cast<clang::FunctionTemplateDecl>(canonical)) each_made(*f, [&](const clang::Decl& made) { visit(made); });
-            if (const auto* v = clang::dyn_cast<clang::VarTemplateDecl>(canonical)) each_made(*v, [&](const clang::Decl& made) { visit(made); });
+            const auto visit_made = [&](const clang::Decl& made) { visit(made); };
+            if (const auto* c = clang::dyn_cast<clang::ClassTemplateDecl>(canonical)) each_made(*c, visit_made);
+            if (const auto* f = clang::dyn_cast<clang::FunctionTemplateDecl>(canonical)) each_made(*f, visit_made);
+            if (const auto* v = clang::dyn_cast<clang::VarTemplateDecl>(canonical)) each_made(*v, visit_made);
             return;
         }
         if (clang::isa<clang::ClassTemplatePartialSpecializationDecl>(d) || clang::isa<clang::VarTemplatePartialSpecializationDecl>(d)) {
-            if (!d.getDeclContext()->isDependentContext() && first(d))
-                add(Declaration::Template, *named, unsupported("a template: only what is made from it can be linked with"));
+            if (!d.getDeclContext()->isDependentContext()) find(Declaration::Template, *named);
             return;
         }
         if (const auto* r = clang::dyn_cast<clang::RecordDecl>(&d)) {
             if (r->isDependentContext()) return;
-            if (first(d)) add(Declaration::Class, *r, class_model(*r));
+            find(Declaration::Class, *r);
             if (r->isThisDeclarationADefinition() && walked_.insert(r).second) visit(static_cast<const clang::DeclContext*>(r));
             return;
         }
         if (d.getDeclContext()->isDependentContext() || d.getLexicalDeclContext()->isDependentContext()) return;
-        if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d)) {
-            if (!first(d)) return;
-            const Result<const Enum*> known = enum_of(*e);
-            Declaration::Model m;
-            if (known) {
-                m.enumeration = *known;
-                m.type = context_.enumeration(*known);
-            }
-            return add(Declaration::Enumeration, *e, known ? Result<Declaration::Model>(m) : known.error());
-        }
-        if (const auto* t = clang::dyn_cast<clang::TypedefNameDecl>(&d)) {
-            if (first(d)) add(Declaration::Typedef, *t, typedef_model(*t));
-            return;
-        }
+        if (clang::isa<clang::EnumDecl>(d)) return find(Declaration::Enumeration, *named);
+        if (clang::isa<clang::TypedefNameDecl>(d)) return find(Declaration::Typedef, *named);
         if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) {
-            if (!clang::isa<clang::CXXDeductionGuideDecl>(d) && !f->isDependentContext() && first(d)) add(Declaration::Function, *f, function_model(*f));
+            if (!clang::isa<clang::CXXDeductionGuideDecl>(d) && !f->isDependentContext()) find(Declaration::Function, *f);
             return;
         }
-        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
-            if (clang::isa<clang::DecompositionDecl>(d)) {
-                if (first(d)) add(Declaration::Other, *v, unsupported("a structured binding"));
-            } else if (first(d)) {
-                add(Declaration::Variable, *v, variable_model(*v));
-            }
-            return;
-        }
-        if (clang::isa<clang::MSPropertyDecl>(d) && first(d)) add(Declaration::Other, *named, unsupported("a __declspec(property), which is a pair of functions"));
+        if (clang::isa<clang::DecompositionDecl>(d) || clang::isa<clang::MSPropertyDecl>(d)) return find(Declaration::Other, *named);
+        if (clang::isa<clang::VarDecl>(d)) return find(Declaration::Variable, *named);
         // The rest declares nothing of its own: fields and enumerators belong to their class, `using`, static_assert, `public:`...
     }
 };

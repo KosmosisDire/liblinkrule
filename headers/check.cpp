@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include <clang/AST/ASTContext.h>
+#include <clang/AST/Attr.h>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/Mangle.h>
 #include <clang/AST/RecordLayout.h>
@@ -29,7 +30,8 @@ struct Count {
     unsigned there = 0;    // by a walk of our own through what Clang has
     unsigned compared = 0; // = equal + different
     unsigned equal = 0;
-    unsigned declined = 0;
+    unsigned declined = 0; // what the reader or the core cannot do
+    unsigned unlinked = 0; // kNothingToLink
     unsigned unseen = 0;   // there, but the reader does not mention it
     unsigned answers = 0;  // single numbers and names that were compared
     std::map<std::string, unsigned> reasons;
@@ -75,11 +77,11 @@ public:
             } else if (d.kind == Declaration::Function) {
                 known_.insert(from->getCanonicalDecl());
                 if (!d.model) decline(functions, d, d.model.error());
-                else compare(d, *clang::cast<clang::FunctionDecl>(from)->getMostRecentDecl()); // it may have the label
+                else compare(d, labelled(*clang::cast<clang::FunctionDecl>(from)));
             } else if (d.kind == Declaration::Variable) {
                 known_.insert(from->getCanonicalDecl());
                 if (!d.model) decline(variables, d, d.model.error());
-                else compare(d, *clang::cast<clang::VarDecl>(from)->getMostRecentDecl());
+                else compare(d, labelled(*clang::cast<clang::VarDecl>(from)));
             }
         }
         unseen(classes, there_.classes);
@@ -143,6 +145,10 @@ private:
     }
 
     static void decline(Count& c, const Declaration& d, const Error& why) {
+        if (why.message == kNothingToLink) {
+            ++c.unlinked;
+            return;
+        }
         ++c.declined;
         if (!c.reasons[general(why.message)]++) c.examples[general(why.message)] = d.name + ": " + why.message;
     }
@@ -167,6 +173,12 @@ private:
             return;
         }
         if (c.differences.size() < 400) c.differences.push_back(d.name + " (" + d.file + ":" + std::to_string(d.line) + "): " + one.wrong);
+    }
+
+    // The first declaration makes the name, unless a later one has an asm label.
+    template <class D> static const D& labelled(const D& d) {
+        const D& last = *d.getMostRecentDecl();
+        return last.template hasAttr<clang::AsmLabelAttr>() ? last : *d.getCanonicalDecl();
     }
 
     void compare(const Declaration& d, const clang::RecordDecl& def) {
@@ -202,7 +214,7 @@ private:
         const clang::QualType type = ast_.getRecordType(&c);
         one.same("polymorphic", t->polymorphic, c.isPolymorphic());
         one.same("abstract", t->abstract, c.isAbstract());
-        one.same("empty", t->empty, c.isEmpty());
+        one.same("empty", t->empty, !c.isUnion() && c.isEmpty()); // as std::is_empty
         one.same("standard layout", t->standard_layout, c.isStandardLayout());
         one.same("trivially copyable", t->trivially_copyable, type.isTriviallyCopyableType(ast_));
         one.same("trivial destructor", t->dtor.trivial, c.hasTrivialDestructor());
@@ -334,7 +346,7 @@ llvm::json::Object to_json(const Count& c) {
     for (const auto& r : c.reasons) reasons[r.first] = r.second;
     llvm::json::Object examples;
     for (const auto& e : c.examples) examples[e.first] = e.second;
-    return llvm::json::Object{{"examples", std::move(examples)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unseen", c.unseen},
+    return llvm::json::Object{{"examples", std::move(examples)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
                               {"answers", c.answers}, {"reasons", std::move(reasons)}, {"differences", c.differences}};
 }
 
@@ -400,6 +412,7 @@ int main(int argc, char** argv) {
     llvm::json::Object read_kinds;
     for (const auto& k : kinds) read_kinds[k.first] = k.second;
     out["errors"] = std::move(errors);
+    out["core"] = "Clang " + std::to_string(CLANG_VERSION_MAJOR) + "." + std::to_string(CLANG_VERSION_MINOR) + " for " + target_name(ourselves);
     out["read"] = std::move(read_kinds);
     llvm::outs() << llvm::formatv("{0:2}", llvm::json::Value(std::move(out))) << "\n";
     return 0;

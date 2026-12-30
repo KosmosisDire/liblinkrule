@@ -62,7 +62,9 @@ struct Message {
 };
 
 struct Headers {
-    std::vector<Declaration> declarations; // each once, in the order of the source, but what a template makes behind the template
+    // Each once, in the order of the source, but what a template makes behind the template, and at the end the classes that are only there
+    // because a function takes or returns them. Classes that those would need in turn stay incomplete until `code` asks for them.
+    std::vector<Declaration> declarations;
     // With errors the declarations are what Clang understood in spite of them: do not rely on them.
     std::vector<Message> messages;
     bool has_errors() const {

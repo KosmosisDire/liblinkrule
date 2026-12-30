@@ -36,7 +36,9 @@ public:
             const clang::PresumedLoc at = info.getSourceManager().getPresumedLoc(info.getLocation());
             if (at.isValid()) where = std::string(at.getFilename()) + ":" + std::to_string(at.getLine()) + ":" + std::to_string(at.getColumn()) + ": ";
         }
-        all.push_back(Message{level >= clang::DiagnosticsEngine::Error, where + std::string(what.str())});
+        // __malloc__(free, 1) is GCC's from version 11 on, whose C library uses it. It says nothing about the binary interface.
+        const bool harmless = what == "'__malloc__' attribute takes no arguments";
+        all.push_back(Message{level >= clang::DiagnosticsEngine::Error && !harmless, where + std::string(what.str())});
     }
 };
 

@@ -29,15 +29,18 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 # Why something may have no answer: by the reader, or by the core about what the reader gave it.
 DECLINED = [
-    "only the source file that includes it has it",
     "a variable made from a template",
     "a template parameter declared auto, or whose type depends on another",
     "the model has no type like",
     "a template argument that is",
     "a template argument of more than 64 bits",
+    "#pragma vtordisp",
+    "this deduced result",
     "a typedef that lowers the alignment",
     "a function with a `requires` of its own",
+    "a function with enable_if",
     "a consteval function",
+    "Clang found a mistake in it",
     "Clang finds a mistake when it works out",
     "the signature of this function cannot be expressed as it is written",
     "the name of something that has none",
@@ -89,6 +92,13 @@ def linux_headers():
             return None
         (there / "done").touch()
     return there
+
+
+# Differences whose reason is known: (what it says, where, why, how many at most in one row). Not hidden: every run counts them.
+KNOWN = [
+    ("trivially copyable: the library says 1, Clang says 0", r"^std::sub_match<|_ResultHolder<std::pair<", "a base or field like Microsoft's "
+     "std::pair is copied with an operator= that is a template, because its real one takes const volatile&: Record::copy_assign cannot say it", 6),
+]
 
 
 def libcxx_headers():
@@ -178,7 +188,10 @@ def read(tool, row, mistake=None):
     command = [str(tool), "--target", row.target, "--compiler", row.compiler, "--version", row.version, *row.paths, "--code", row.code]
     command += ["--c"] if row.std == "c" else ["--std", str(row.std)]
     command += [a for h in row.headers for a in ("--header", h)] + (["--mistake", mistake] if mistake else [])
-    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
+    try:
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=120)
+    except subprocess.TimeoutExpired:
+        return None, "no end after two minutes"
     try:
         return json.loads(done.stdout), done.stderr
     except ValueError:
@@ -192,11 +205,17 @@ def wrong_with(answer, said):
     problems = [f"Clang: {e}" for e in answer["errors"][:5]]
     for kind in ("classes", "functions", "variables"):
         c = answer[kind]
-        problems += c["differences"]
-        if c["equal"] != c["compared"] and not c["differences"]:
+        fresh = list(c["differences"])
+        for what, where, _, most in KNOWN:
+            same = [d for d in fresh if what in d and re.search(where, d)]
+            if len(same) <= most:
+                fresh = [d for d in fresh if d not in same]
+                c["known"] = c.get("known", 0) + len(same)
+        problems += fresh
+        if c["compared"] - c["equal"] != c.get("known", 0) and not fresh:
             problems.append(f"{c['compared'] - c['equal']} {kind} differ")
-        if c["compared"] + c["declined"] + c["unseen"] != c["there"]:
-            problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unseen']} unseen")
+        if c["compared"] + c["declined"] + c["unlinked"] + c["unseen"] != c["there"]:
+            problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['unseen']} unseen")
         problems += [f"declined for a reason that is not expected: {n} {kind}, {c['examples'][reason]}" for reason, n in c["reasons"].items()
                      if not any(reason.startswith(("'...' ", "")) and known in reason for known in DECLINED)]
     if not answer["functions"]["compared"]:
@@ -228,36 +247,48 @@ def main():
     parser.add_argument("--tool", default=None, help="linkrule-headers-check; found in build*/ otherwise")
     parser.add_argument("--only", default="")
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--reasons", action="store_true", help="an example of everything that is declined")
+    parser.add_argument("--skip", default=None, help="and not this")
+    parser.add_argument("--problems", type=int, default=25, help="how many of them to print for each row")
     parser.add_argument("--jobs", type=int, default=6)
     options = parser.parse_args()
     tool = options.tool or next(iter(glob.glob(str(ROOT / "build*" / "**" / "linkrule-headers-check*"), recursive=True)), None)
     if not tool:
         sys.exit("build linkrule-headers-check first: cmake with -DLINKRULE_HEADERS=ON")
     found, missing = rows()
-    wanted = [row for row in found if options.only in row.name]
+    wanted = [row for row in found if options.only in row.name and not (options.skip and options.skip in row.name)]
     if not wanted:
         sys.exit("nothing to read here has such a name")
     if options.self_test:
         sys.exit(1 if self_test(tool, wanted) else 0)
-    failed, totals = 0, collections.Counter()
+    failed, total = 0, {kind: collections.Counter() for kind in ("classes", "functions", "variables")}
+    reasons, examples = collections.defaultdict(collections.Counter), {}
+
+    def numbers(kind, c):
+        return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers{', ' + str(c['known']) + ' known to differ' if c.get('known') else ''}), {c['declined']} declined, "
+                f"{c['unlinked']} with nothing to link to, {c['unseen']} not looked at")
+
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-        for row, (answer, said) in zip(wanted, pool.map(lambda r: read(tool, r), wanted)):
+        for at, (row, (answer, said)) in enumerate(zip(wanted, pool.map(lambda r: read(tool, r), wanted))):
             problems = wrong_with(answer, said)
             failed += bool(problems)
-            print(f"{'FAILED' if problems else 'passed'} {row.name}")
-            for kind in ("classes", "functions", "variables") if answer else ():
+            print(f"{'FAILED' if problems else 'passed'} {row.name}" + (f"; the core answers as for {answer['core']}" if answer else ""))
+            for kind in total if answer else ():
                 c = answer[kind]
-                totals.update({f"{kind} {k}": c[k] for k in ("there", "equal", "compared", "declined", "unseen", "answers")})
-                print(f"       {kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers), {c['declined']} declined, {c['unseen']} not looked at")
-                for reason, n in sorted(c["reasons"].items(), key=lambda r: -r[1]) if options.reasons else ():
-                    print(f"           {n} {reason}   e.g. {c['examples'][reason][:300]}")
-            for p in problems[:400]:
+                total[kind].update({k: n for k, n in c.items() if isinstance(n, int)})
+                print("       " + numbers(kind, c))
+                for reason, n in sorted(c["reasons"].items(), key=lambda r: -r[1]):
+                    print(f"           {n:6} {reason}")
+                    reasons[row.name.split()[0]][reason] += n
+                    examples.setdefault((row.name.split()[0], reason), c["examples"][reason])
+            for p in problems[:options.problems]:
                 print(f"       ! {p[:700]}")
-            sys.stdout.flush()
-    for kind in ("classes", "functions", "variables"):
-        t = {k: totals[f"{kind} {k}"] for k in ("there", "equal", "compared", "declined", "unseen", "answers")}
-        print(f"all {kind}: {t['there']} there, {t['equal']} of {t['compared']} equal ({t['answers']} answers), {t['declined']} declined, {t['unseen']} not looked at")
+            print(json.dumps({"done": at + 1, "total": len(wanted)}), flush=True)
+    for library, all_of_it in reasons.items():
+        print(f"declined in {library}, all rows together:")
+        for reason, n in all_of_it.most_common():
+            print(f"    {n:6} {reason}   e.g. {examples[library, reason][:200]}")
+    for kind, c in total.items():
+        print("all " + numbers(kind, c))
     for name in missing:
         print(f"not here: {name}")
     print(f"{len(wanted) - failed} of {len(wanted)} rows passed")

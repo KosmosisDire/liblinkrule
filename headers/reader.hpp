@@ -13,6 +13,9 @@ class Sema;
 
 namespace linkrule {
 
+// Not a gap: static, or in an anonymous namespace. Each source file that includes the header has its own.
+const char* const kNothingToLink = "nothing to link to: only the source file that includes it has it";
+
 struct Parsed {
     clang::Sema& sema;
     std::vector<Declaration> declarations;
