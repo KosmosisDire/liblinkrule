@@ -362,6 +362,20 @@ static bool holds_vector(const Record& r) {
     return false;
 }
 
+// The checks of the tables leave out what Clang for Windows can crash at because the library declines it, this one by the shape.
+// Both have to mean the same classes. One that only holds such a class says nothing: that one is asked about itself.
+static std::string compare_moved_tables(const Request& request, const Record& r) {
+    if (request.real.target.compiler != Compiler::Clang || request.real.facts.cxx_abi != CxxAbi::Microsoft || !has_virtual_functions(r)) return "";
+    for (const Base& b : r.bases)
+        if (has_new_function_in_moved_table(request.real, *b.record)) return "";
+    for (const Field& f : r.fields)
+        if (record_of(f.type) && has_new_function_in_moved_table(request.real, *record_of(f.type))) return "";
+    const Result<VirtualTables> tables = virtual_tables(request.real, r);
+    const bool declined = !tables && tables.error().message.find("a new function in the table of a base that an empty one has moved") != std::string::npos;
+    return "    lr_equal(\"" + r.name + " is declined for a new function in a moved table\", " + (declined && request.mistake != "moved_table_answered" ? "1, " : "0, ") +
+           (has_new_function_in_moved_table(request.real, r) ? "1" : "0") + ");\n";
+}
+
 Program check_records(const Request& request) {
     const Abi& abi = request.abi;
     Context context;
@@ -514,7 +528,11 @@ Program check_records(const Request& request) {
                 equal("offset of " + n + "'s base " + base, layout->base_offsets[i],
                       "lr_distance<" + base + ">(lr_clean<" + n + ">())");
         }
-        if (layout->vptr_offset >= 0 || layout->vbptr_offset >= 0) {
+        const std::string moved = compare_moved_tables(request, *r);
+        if (!moved.empty()) calls += moved, ++program.cases, ++program.planned;
+        const bool has_pointers = layout->vptr_offset >= 0 || layout->vbptr_offset >= 0;
+        if (has_pointers && has_new_function_in_moved_table(request.real, *r)) ++program.miscompiled;
+        else if (has_pointers) {
             body += "    if (" + n + "* p = LrBuild<" + n + ">::object()) {\n    (void)p;\n";
             if (layout->vptr_offset >= 0) {
                 ++program.cases;
