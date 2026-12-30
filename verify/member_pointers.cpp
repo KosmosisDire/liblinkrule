@@ -180,25 +180,32 @@ static void lr_print(const LrForm& form, const char* who, const unsigned char* p
     for (int i = 0; i < form.fields; ++i) printf(" %lld", lr_get(form, i, p));
     printf("\n");
 }
-// Whether C++'s own pointer, which is not as the library says, is wrong: it does not lead to the member. Only believed of the
+#ifdef _MSC_VER
+// cl can read the entry of the vbtable where no vbtable is, and following that ends anywhere, or in a crash.
+static bool lr_leads_elsewhere(const LrForm& form, void* object, const unsigned char* p, void* wanted) {
+    __try {
+        return lr_reach(form, object, p) != wanted;
+    } __except (1) {
+        return true;
+    }
+}
+#endif
+// Whether C++'s own pointer, which is not as the library says, is wrong: it does not lead to the member, by its numbers or as cl uses it. Only believed of the
 // compilers for Windows, whose conversions between classes with virtual bases forget something (docs/verification.md). That the
 // library's leads there is looked at in the same run.
 static bool lr_is_lost(const LrForm& form, void* object, const unsigned char* cpp, const unsigned char* ours) {
 #ifdef _MSC_VER
-    void *const wanted = lr_reach(form, object, ours), *reached = nullptr;
+    void* const wanted = lr_reach(form, object, ours);
     unsigned char used[LrRoom];
     memcpy(used, cpp, sizeof used);
+    bool lost = lr_leads_elsewhere(form, object, used, wanted);
 #ifndef __clang__
     // Of a complete class cl does not read which vbtable pointer it is, but takes its own, which the library's pointer has.
     for (int i = 0; i < form.fields; ++i)
         if (lr_fields[form.first + i].kind == 2 && lr_get(form, form.skip_unless, ours)) lr_put(form, i, used, lr_get(form, i, ours));
+    lost |= lr_leads_elsewhere(form, object, used, wanted);
 #endif
-    // cl can read the entry of the vbtable where no vbtable is, and following that ends anywhere, or in a crash.
-    __try {
-        reached = lr_reach(form, object, used);
-    } __except (1) {
-    }
-    if (reached == wanted) return false;
+    if (!lost) return false;
     ++lr_miscompiled;
     return true;
 #else

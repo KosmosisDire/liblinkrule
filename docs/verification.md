@@ -514,6 +514,8 @@ the member in the same run.
   Without `g` cl writes 8, too: `M` is then not at offset 0 of `D`. Where it is, cl thinks that nothing changes, also on the way back to
   the base. In the largest form it leaves the place of the vbtable pointer as well (8 and 4 instead of 16 and 12). Read as numbers that
   would lead to the member, but cl does not read that place once the class is complete (any number does) and takes the table of `D`. So the program judges cl's pointer by that table, too.
+- cl 19.43 and 19.50 keep the place of the vbtable pointer in the derived class if a pointer in the largest form is converted back to a
+  base that has its own elsewhere. cl's own calls do not read it, but `==` says that it is not the pointer it was, and it is wrong as a number: following it, as the library's way does, leads elsewhere.
 - cl has an internal error (C1001) at converting from the largest form of a class without virtual bases to a class that has
   some, except for functions if both have the largest form. That side of C++ is left out and counted, too.
 - Clang (20) for Windows forgets the offset inside a virtual base. The pointer calls another function:

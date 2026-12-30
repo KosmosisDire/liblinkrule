@@ -2867,6 +2867,8 @@ void Generator::every_moved_base() {
         };
         const Record* const shares = with({{with({}, {3}), true}}, {});
         with({{shares, false}, {with({{with({}, {0, 1}), true}}, {0, 2}), false}}, {3});
+        // On the way back to a base behind another one it keeps the place of the vbtable pointer of the derived class.
+        with({{with({}, {3}), false}, {with({{with({}, {0, 1}), true}}, {0}), false}}, {});
     }
 }
 
