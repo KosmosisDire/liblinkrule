@@ -58,7 +58,8 @@ FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64
 ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
 RUN = "^(?!.*compiled)"
 MSVC, GCC, CLANG, APPLE = " msvc", " gcc", "^(?!.*compiled).* clang", "^(?!.*compiled).* appleclang"
-NOT_OLD_CL = "^(?!.*msvc 19[.]29)"
+OLD_CL = " msvc 19[.](29|3[0-9]|4[0-2])"  # where [[msvc::no_unique_address]] is declined: before 19.43
+NOT_OLD_CL = f"^(?!.*{OLD_CL})"
 NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 # No facts, but mistakes in the answers, which linkrule-gen makes. Of llvm_call(): the last piece of a result left out, its later
 # pieces swapped, half of every integer of 8 bytes left out, every hidden argument taken for `this`, and no word about a `this` that
@@ -139,7 +140,7 @@ CHECKS = {
         "max_vector_align": GCC + "|^aarch64-macos|^x86_64-linux-gnu clang",
         "calls_ignore_moves": GCC + "|" + APPLE + "|^(?!.*-msvc).* clang .*compiled",  # there by LR_BY_ADDRESS alone
         # These are about classes that are declined before 19.43, so nothing can show them to be wrong there. Without the
-        # last one 19.29 agrees with the answers for all always-made classes.
+        # last one 19.29 agrees with the answers for all always-made classes; from 19.30 to 19.42 that is not known yet.
         **dict.fromkeys(["unnamed_bitfields_are_nothing", "empty_bases_with_fields", "has_overlapping_fields",
                          "overlapping_fields_are_unknown"], RUN + NOT_OLD_CL),
         **dict.fromkeys(["vector_arrays_lose_alignment", "vector_alignment_is_unknown"], "^x86_64-windows-msvc clang"),
@@ -240,7 +241,7 @@ DECLINED = {
     "casts": [("", "", 0.005)],
     # With Microsoft's compiler all of it has [[msvc::no_unique_address]] fields, before 19.43 every such class,
     # or in C++20 from 19.50 on an int : 0 in an empty class.
-    "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", "", 0.0005)],
+    "records": [("", OLD_CL, 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", "", 0.0005)],
     # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
     # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
     # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
