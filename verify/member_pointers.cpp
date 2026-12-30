@@ -40,6 +40,7 @@ struct LrMember {
     void (*cpp_down)(void*, const void*); // null if the member is the class's own
     void* (*cpp_direct)(void*); // the address of the field, or a call without any pointer to member
     void* (*cpp_use)(void*, const void*);
+    void* (*cpp_use_in_base)(void*, const void*); // of the object, too, but with a pointer of the base
     void* (*cpp_base)(void*);
     bool (*cpp_same)(const void*, const void*);
     bool (*cpp_null)(const void*);
@@ -191,20 +192,37 @@ static void lr_print(const LrForm& form, const char* who, const unsigned char* p
     for (int i = 0; i < form.fields; ++i) printf(" %lld", lr_get(form, i, p));
     printf("\n");
 }
-// Whether C++'s own pointer, which is not as the library says, is wrong: it does not lead to the member. Only believed of the
-// compilers for Windows, whose conversions between classes with virtual bases forget something (docs/verification.md). That the
-// library's leads there is looked at in the same run.
+// Whether C++'s own pointer, which is not as the library says, is wrong: the library's way to use it does not lead to the member.
+// Only believed of the compilers for Windows, whose conversions between classes with virtual bases forget something
+// (docs/verification.md). That the library's leads there is looked at in the same run.
 static bool lr_is_lost(const LrForm& form, void* object, const unsigned char* cpp, const unsigned char* ours) {
 #ifdef _MSC_VER
-    void *const wanted = lr_reach(form, object, ours), *reached = nullptr;
+    void* const wanted = lr_reach(form, object, ours);
     // cl can read the entry of the vbtable where no vbtable is, and following that ends anywhere, or in a crash.
     __try {
-        reached = lr_reach(form, object, cpp);
+        return lr_reach(form, object, cpp) != wanted;
     } __except (1) {
+        return true;
     }
-    return reached != wanted;
 #else
     (void)form, (void)object, (void)cpp, (void)ours;
+    return false;
+#endif
+}
+// The same as cl itself says: whether its own use of its own pointer does something else than its call without one.
+static bool lr_disagrees(const LrMember& m, void* (*use)(void*, const void*), const unsigned char* cpp, const LrLog& wanted, void* result) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    bool other = true;
+    lr_log.count = 0;
+    __try {
+        void* const got = use(lr_place, cpp);
+        other = !lr_same(wanted, lr_log) || (result && result != got);
+    } __except (1) {
+    }
+    lr_objects[m.object].make(lr_place); // what ran may have been a destructor
+    return other;
+#else
+    (void)m, (void)use, (void)cpp, (void)wanted, (void)result;
     return false;
 #endif
 }
@@ -294,7 +312,8 @@ static void lr_check(const LrMember& m) {
         lr_step_now = "in C++'s conversion";
         lr_garbage(cpp);
         m.cpp_up(cpp, base);
-        if (!lr_fields_equal(form, cpp, ours) && lr_is_lost(form, lr_place, cpp, ours)) lr_leave("miscompiled", kLost, 2);
+        const bool lost = !lr_fields_equal(form, cpp, ours) && (lr_is_lost(form, lr_place, cpp, ours) || lr_disagrees(m, m.cpp_use, cpp, wanted, result));
+        if (lost) lr_leave("miscompiled", kLost, 2);
         else {
             if (!lr_test(lr_as_said(form, cpp, ours), "another pointer to a member of the derived class")) lr_print(form, "C++", cpp), lr_print(form, "library", ours);
             lr_step_now = "when the library's way uses C++'s pointer";
@@ -327,7 +346,7 @@ static void lr_check(const LrMember& m) {
         lr_step_now = "in C++'s conversion to the base";
         lr_garbage(cpp);
         m.cpp_down(cpp, ours);
-        if (!lr_fields_equal(base_form, cpp, back) && lr_is_lost(base_form, in_base, cpp, back)) lr_leave("miscompiled", kLost, 1);
+        if (!lr_fields_equal(base_form, cpp, back) && (lr_is_lost(base_form, in_base, cpp, back) || lr_disagrees(m, m.cpp_use_in_base, cpp, wanted, result))) lr_leave("miscompiled", kLost, 1);
         else if (!lr_test(lr_as_said(base_form, cpp, back), "C++ converts the library's pointer to the base in another way"))
             lr_print(base_form, "C++", cpp), lr_print(base_form, "library", back);
     }
@@ -401,9 +420,9 @@ template <class P> LR_NOINLINE bool lr_cpp_same(const void* a, const void* b) { 
 template <class P> LR_NOINLINE bool lr_cpp_null(const void* a) { return lr_load<P>(a) == nullptr; }
 template <class R, class B> LR_NOINLINE void* lr_to_base(void* p) { return (B*)(R*)p; }
 template <class T> void* lr_address(T& field) { return const_cast<char*>(&reinterpret_cast<const volatile char&>(field)); }
-template <class P, class R> LR_NOINLINE void* lr_use_data(void* object, const void* p) {
+template <class P, class R, class B = R> LR_NOINLINE void* lr_use_data(void* object, const void* p) {
     const P pointer = lr_load<P>(p);
-    return lr_address(((R*)object)->*pointer);
+    return lr_address(((B*)(R*)object)->*pointer);
 }
 template <class R> LR_NOINLINE void lr_make(void* p) {
     memset(p, 0xCD, sizeof(R));
@@ -702,10 +721,11 @@ private:
         const std::string number = std::to_string(count_), probe = "LrProbe<" + number + ">", r = m.of->name, b = m.in->name;
         const std::string name = m.field ? m.field->name : m.function->name, self = "((" + r + "*)o)", in = "((" + b + "*)" + self + ")";
         const std::string p = "LrP" + number, q = "LrQ" + number;
-        std::string direct, use, shape = "LrPlain", said = "nullptr", last = "{-1, -1, nullptr}";
+        std::string direct, use, use_in_base, shape = "LrPlain", said = "nullptr", last = "{-1, -1, nullptr}";
         if (m.field) {
             direct = "return lr_address(" + in + "->" + b + "::" + name + ");";
             use = "lr_use_data<" + p + ", " + r + ">";
+            use_in_base = "lr_use_data<" + q + ", " + r + ", " + b + ">";
         } else {
             const FunctionType& type = *m.function->type;
             const bool returns = type.result.type->kind == TypeKind::Pointer;
@@ -723,10 +743,12 @@ private:
             };
             direct = call(in + "->" + name);
             use = probe + "::use";
+            use_in_base = probe + "::use_in_base";
             if (!value.empty()) shape = "LrValue", said = "lr_said<" + value + ">";
             else if (!type.params.empty()) shape = "LrNumber";
             code_ += "typedef " + spell(m.type) + " " + p + ";\ntypedef " + spell(m.base_type) + " " + q + ";\n";
-            code_ += "namespace { template <> struct " + probe + " {\n    LR_NOINLINE static void* use(void* o, const void* from) { const " + p + " p = lr_load<" + p + ">(from); " + call("(" + self + "->*p)") + " }\n";
+            code_ += "namespace { template <> struct " + probe + " {\n    LR_NOINLINE static void* use(void* o, const void* from) { const " + p + " p = lr_load<" + p + ">(from); " + call("(" + self + "->*p)") + " }\n"
+                     "    LR_NOINLINE static void* use_in_base(void* o, const void* from) { const " + q + " p = lr_load<" + q + ">(from); " + call("(" + in + "->*p)") + " }\n";
         }
         if (m.field)
             code_ += "typedef " + spell(m.type) + " " + p + ";\ntypedef " + spell(m.base_type) + " " + q + ";\nnamespace { template <> struct " + probe + " {\n";
@@ -765,7 +787,7 @@ private:
         const std::string cast = broken ? "nullptr" : "lr_cast<" + p + ", " + q + ">", back = m.has_down ? "lr_cast<" + q + ", " + p + ">" : "nullptr";
         members_ += "    {\"" + r + ", " + name + " of " + b + "\", " + std::to_string(objects_count_) + ", " + std::to_string(form(m.form, m.use, !m.field)) + ", " + std::to_string(form(m.base_form, m.base_use, !m.field)) + ", " +
                     std::to_string(size.size) + ", " + std::to_string(base_size.size) + ", " + text(m.value.numbers) + ", " + text(m.base_value.numbers) + ", " + std::to_string(thunk) + ", " +
-                    conversion(itself ? same : m.up) + ", " + conversion(m.down) + ", " + std::to_string(comparisons) + ", static_cast<int>(sizeof(" + p + ")), static_cast<int>(sizeof(" + q + ")), " + shape + ", " + said + ", " + last + ", " + probe + "::make, " + cast + ", " + back + ", " + probe + "::direct, " + use + ", lr_to_base<" + r + ", " + b + ">, lr_cpp_same<" + p +
+                    conversion(itself ? same : m.up) + ", " + conversion(m.down) + ", " + std::to_string(comparisons) + ", static_cast<int>(sizeof(" + p + ")), static_cast<int>(sizeof(" + q + ")), " + shape + ", " + said + ", " + last + ", " + probe + "::make, " + cast + ", " + back + ", " + probe + "::direct, " + use + ", " + use_in_base + ", lr_to_base<" + r + ", " + b + ">, lr_cpp_same<" + p +
                     ">, lr_cpp_null<" + p + ">, lr_make_null<" + p + ">, lr_make_null<" + q + ">},\n";
         ++count_;
     }
