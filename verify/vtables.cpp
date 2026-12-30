@@ -748,8 +748,8 @@ private:
 
     void add_deletes(const Record& r, const Record& from, const Function* f) {
         add_call(r, from, f, StructorVariant::Deleting);
-        // Only cl calls a virtual function for delete[]. Not asked from `abi_`: a wrong fact there would only leave this out.
-        if (real_.facts.cxx_abi == CxxAbi::Microsoft && !real_.facts.tables_have_scalar_destructors) add_call(r, from, f, StructorVariant::VectorDeleting);
+        // Only cl calls a virtual function for delete[]. Asked where either says so: a wrong fact must not leave it out, and shows where it adds it.
+        if (abi_.facts.cxx_abi == CxxAbi::Microsoft && !(real_.facts.tables_have_scalar_destructors && abi_.facts.tables_have_scalar_destructors)) add_call(r, from, f, StructorVariant::VectorDeleting);
     }
 
     // Every call of a virtual function of the class and its bases, from a pointer to the class.
