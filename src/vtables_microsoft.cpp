@@ -125,6 +125,13 @@ int64_t vbtable_offset(TableContext& context, const Record& r, const Record* bas
     return kVbTableEntry * (1 + (std::find(order.begin(), order.end(), base) - order.begin()));
 }
 
+int64_t vbtable_start(TableContext& context, const Record& r) {
+    const PlacedSubobjects all(context, r, 0, r);
+    size_t node = 0;
+    while (const size_t shared = Classes::shared_vbptr(context, all, node)) node = shared;
+    return all.offsets[node];
+}
+
 namespace {
 
 // From the class to a virtual base of it.
@@ -380,7 +387,7 @@ private:
         if (around_ && base != around_ && (careful || !(extra || forgets_vtordisp(node, f, o))) && layout.vtordisps.count(&all_.record(around_))) {
             const int64_t vtordisp = all_.offsets[around_] - at_ - 4;
             e.symbol.vtordisp_offset = vtordisp;
-            e.this_way.push_back(PointerStep{PointerStep::SubStored, vtordisp, 4});
+            e.this_way.push_back(PointerStep{PointerStep::SubStored, vtordisp, 4, -1});
             // The function may be in another virtual base, whose place only the object knows. cl looks for its class among them by
             // name, so with several copies of that class it finds the virtual one.
             const Record* through = base ? &all_.record(base) : nullptr;
@@ -448,31 +455,88 @@ VirtualTables microsoft_tables(TableContext& context, const Record& record) {
     return out;
 }
 
-VirtualCall microsoft_call(TableContext& context, const PlacedSubobjects& all, size_t node, const Function& function, StructorVariant variant) {
+namespace {
+// A table that has a function, for a call of it.
+struct Place {
+    size_t node; // that brought the table
+    int64_t slot;
+    bool in_virtual_base;
+};
+
+// The one cl takes for the class at `node`: the lowest in the object of those that need no virtual base of that class, else what it
+// takes for the first of its bases that has any.
+const Place* place_in(const PlacedSubobjects& all, const std::vector<Place>& places, size_t node) {
+    const Place* best = nullptr;
+    std::vector<size_t> inside(1, node);
+    for (size_t i = 0; i < inside.size(); ++i) {
+        for (const Place& p : places)
+            if (p.node == inside[i] && (!best || all.offsets[p.node] < all.offsets[best->node])) best = &p;
+        for (size_t b : all.nodes[inside[i]].bases)
+            if (!all.nodes[b].is_virtual) inside.push_back(b);
+    }
+    for (size_t b : all.nodes[node].bases)
+        if (!best) best = place_in(all, places, b);
+    return best;
+}
+
+// Whether that is all there is to it, for the `best` of the whole class. cl has more rules, which nobody found out, if the class that
+// brings that table is also in a virtual base; and if every table is in one: for a class that brings two of them, for one that has
+// several and does not override the function, and for a base that is also a base of the one next to it.
+bool is_place_certain(const PlacedSubobjects& all, const std::vector<Place>& places, const Place& best, const Function& function) {
+    if (places.size() < 2) return true;
+    std::set<const Record*> bring;
+    bool twice = false, best_in_virtual_base = false;
+    for (const Place& p : places) {
+        twice = !bring.insert(all.nodes[p.node].record).second || twice;
+        best_in_virtual_base = best_in_virtual_base || (p.in_virtual_base && all.nodes[p.node].record == all.nodes[best.node].record);
+    }
+    if (!best_in_virtual_base) return true;
+    if (!best.in_virtual_base || twice) return false;
+    for (size_t n = 0; n < all.nodes.size(); ++n) {
+        const std::vector<size_t>& bases = all.nodes[n].bases;
+        const std::vector<const Function*>& methods = all.nodes[n].record->methods;
+        if (all.overrides(n, function) && std::none_of(methods.begin(), methods.end(), [&function](const Function* m) { return same_function(*m, function); }))
+            return false;
+        for (size_t a : bases)
+            for (size_t b : bases)
+                if (all.contains(a, b)) return false;
+    }
+    return true;
+}
+} // namespace
+
+VirtualCall microsoft_call(TableContext& context, const PlacedSubobjects& all, size_t node, const Function& function, StructorVariant variant, bool for_pointer) {
     VirtualCall call;
     const Shift shift = all.shift(0, node);
     if (shift.virtual_base) append_virtual_base(context, all.record(0), shift.virtual_base, call.to_vptr);
     const Record& r = all.record(node);
     Classes classes(context, r);
-    // Several tables can have the function: the one that needs no virtual base, then the first.
-    bool found = false;
-    std::pair<int64_t, int64_t> best;
-    const Record* best_base = nullptr;
-    int64_t best_offset = 0;
+    // Any of the tables that have the function with its own result would do for a call, but a pointer to the function names one,
+    // and only then equals C++'s. Clang takes the one that needs no virtual base, then the first in the object.
+    std::vector<Place> places;
     for (const Pointer& p : classes.pointers(false)) {
         const Table table(context, classes, p);
         const auto slot = table.slots.find(&function);
         if (slot == table.slots.end() || slot->second.shadowed) continue;
-        const Shift to = classes.all().shift(0, p.node);
-        const std::pair<int64_t, int64_t> rank(to.virtual_base ? vbtable_offset(context, r, to.virtual_base) : 0, to.offset);
-        if (found && !(rank < best)) continue;
-        found = true;
-        best = rank;
-        best_base = to.virtual_base;
-        best_offset = to.offset;
-        call.slot = table.entries[slot->second.index].offset;
+        places.push_back(Place{p.node, table.entries[slot->second.index].offset, classes.all().shift(0, p.node).virtual_base != nullptr});
     }
-    if (!found) context.fail(unsupported("a function without a place in its class's virtual tables"));
+    if (places.empty()) {
+        context.fail(unsupported("a function without a place in its class's virtual tables"));
+        return call;
+    }
+    const std::vector<int64_t>& offsets = classes.all().offsets;
+    Place best = *std::min_element(places.begin(), places.end(), [&offsets](const Place& a, const Place& b) {
+        return a.in_virtual_base != b.in_virtual_base ? b.in_virtual_base : offsets[a.node] < offsets[b.node];
+    });
+    if (for_pointer && context.facts().overriders_compare_classes) {
+        best = *place_in(classes.all(), places, 0);
+        if (!is_place_certain(classes.all(), places, best, function))
+            context.fail(unsupported("a pointer to a virtual function that is in several tables, of which cl's choice is not known"));
+    }
+    call.slot = best.slot;
+    const Shift to = classes.all().shift(0, best.node);
+    const Record* const best_base = to.virtual_base;
+    const int64_t best_offset = to.offset;
     int64_t offset = shift.offset;
     if (best_base) {
         append(call.to_vptr, offset);

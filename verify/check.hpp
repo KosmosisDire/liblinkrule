@@ -98,6 +98,8 @@ std::string declaration_prelude();
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
+// Clang for Windows makes broken virtual tables for a class with a deleted function, or a base with one.
+bool has_broken_tables(const linkrule::Abi& abi, const linkrule::Record& record);
 
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.
 // `symbols`: the program gets their addresses as lr_symbols[]. `ours`: these functions exist nowhere else; a call of one goes to
@@ -122,6 +124,8 @@ Program check_names(const Request& request);
 Program check_records(const Request& request);
 Program check_tables(const Request& request);  // what is in the virtual tables, read from the assembly
 Program check_vtables(const Request& request); // what a program does with them
+Program check_member_constants(const Request& request); // the bytes of pointers to members, read from the assembly
+Program check_member_pointers(const Request& request);  // what a program does with them
 Program check_special(const Request& request);
 Program check_typeinfo(const Request& request); // what is in type info, read from the assembly
 Program check_casts(const Request& request);    // what dynamic_cast, typeid and catch make of it

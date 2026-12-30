@@ -391,7 +391,6 @@ namespace {
 // the address of their type info (macOS on x64), no copy can be equal to what the compiler wrote, so both sides are then ours.
 const char* const kRunner = R"(
 #include <setjmp.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _MSC_VER
@@ -490,8 +489,7 @@ static void lr_crashed(int) {
 #ifndef _WIN32
     if (lr_is_native) siglongjmp(lr_back, 1);
 #endif
-    printf("MISMATCH %s: crashed%s\n", lr_now ? lr_now->name : "at the start", lr_part_now);
-    fflush(stdout);
+    printf("CRASH in %s%s\n", lr_now ? lr_now->name : "at the start", lr_part_now);
     _Exit(1);
 }
 static void lr_wrong(const char* what, const char* name, long long found, long long wanted) {
@@ -797,7 +795,7 @@ public:
                table("LrPut", "lr_puts", puts_text_, "{0, 0}") + table("LrCast", "lr_casts", placed(casts_text_, places), "{}") + table("LrHandler", "lr_handlers", placed(handlers_text_, places), "{}") +
                table("LrClass", "lr_classes", placed(classes_, places), "{}") + R"(
 int main() {
-    signal(SIGSEGV, lr_crashed);
+    lr_catch_crashes(lr_crashed);
 #ifdef _MSC_VER
     AddVectoredExceptionHandler(1, lr_swap);
     const int passes = 2;

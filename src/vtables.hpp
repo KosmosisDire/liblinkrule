@@ -88,6 +88,13 @@ void append(PointerWay& way, int64_t offset); // an Add, if there is something t
 // Where the offset of a virtual base is. Itanium: in the vtable, from the address point. Microsoft: in the vbtable.
 int64_t vbase_offset_place(TableContext& context, const Record& record, const Record& base);
 int64_t vbtable_offset(TableContext& context, const Record& record, const Record* base);
+// Microsoft: where the first entry of the vbtable leads, from the start of `record`: to the base that brought the pointer.
+int64_t vbtable_start(TableContext& context, const Record& record);
+
+// How to call `function` of `record` or a base of it. What is wrong is in the context's error. Any table that has the function will
+// do for a call; `for_pointer` wants the one that C++'s pointer to member names, and fails if that is not known.
+VirtualCall call_of(TableContext& context, const Record& record, const Function& function,
+                    StructorVariant variant = StructorVariant::Complete, bool for_pointer = false);
 
 // What virtual_call() answers, for rules that need it themselves.
 Result<VirtualCall> way_to_call(const Abi& abi, const Record& record, const Function* function, StructorVariant variant);
@@ -95,8 +102,9 @@ Result<VirtualCall> way_to_call(const Abi& abi, const Record& record, const Func
 // One per ABI. `record` has virtual functions or bases, and its layout is known.
 VirtualTables itanium_tables(TableContext& context, const Record& record);
 VirtualTables microsoft_tables(TableContext& context, const Record& record);
-// `node` of `all` is the class that `function` belongs to.
+// For call_of(): `node` of `all` is the class that `function` belongs to.
 VirtualCall itanium_call(TableContext& context, const PlacedSubobjects& all, size_t node, const Function& function, StructorVariant variant);
-VirtualCall microsoft_call(TableContext& context, const PlacedSubobjects& all, size_t node, const Function& function, StructorVariant variant);
+VirtualCall microsoft_call(TableContext& context, const PlacedSubobjects& all, size_t node, const Function& function, StructorVariant variant,
+                           bool for_pointer);
 
 } // namespace linkrule

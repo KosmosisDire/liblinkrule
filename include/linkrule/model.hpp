@@ -193,6 +193,12 @@ enum class Special {
     Deleted,      // = delete
 };
 
+enum class MemberPointersNeeded {
+    AfterClass,  // or never
+    InsideClass, // between the braces, as by sizeof or a static array of them
+    BeforeClass, // below `struct C;`, as in a field of another class, or /vmg
+};
+
 struct Record {
     std::string name; // empty for an unnamed record
     const Scope* scope = nullptr;
@@ -222,6 +228,14 @@ struct Record {
     unsigned pack = 0;      // #pragma pack(n) in force, 0 for none
     unsigned align = 0;     // alignas, 0 for none
     bool empty_bases = false; // __declspec(empty_bases)
+    // For Windows with Microsoft's ABI: where the source first needed the size of a pointer to a member of this class, which decides
+    // how many bytes all of them have. A wrong value here gives wrong pointers without an error. A field that is one, or a field or
+    // base that holds one, is seen here and need not be said, unless the holder is an explicit specialization in front of the class
+    // (`template <> struct Hold<C> {...};`): say BeforeClass then.
+    // Which other uses need the size depends on the version of the compiler; docs/verification.md lists examples, not all. To find
+    // out, ask that compiler for `sizeof(void (C::*)())` behind the class and take the value with which layout_of() says the same: on
+    // x64, for the classes where it matters, 8 is InsideClass, 16 AfterClass and 24 BeforeClass.
+    MemberPointersNeeded member_pointers_needed = MemberPointersNeeded::AfterClass;
     bool trivial_abi = false; // [[clang::trivial_abi]]
     // With trivial_abi: its own copy and move constructors get their body outside the class, but before the classes that
     // hold one. Clang then passes this class in registers and those holders by address (seen in 7, 13, 20 and 21).

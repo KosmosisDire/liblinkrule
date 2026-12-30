@@ -284,7 +284,11 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.declared_empty_bases_move_vbptr = msvc > 1950;
     f.declared_empty_bases_start_at_zero = clang_for_microsoft && t.compiler_major < 18; // seen in 7, 17, 18 and 22
     f.declared_empty_bases_hide_edges = t.compiler == Compiler::Msvc;
-    f.member_pointers_ask_offsets = t.compiler == Compiler::Msvc;
+    f.virtual_bit_in_offset = f.cxx_abi == CxxAbi::Itanium && (arm || t.arch == Arch::Wasm32);
+    f.null_data_member_by_class = f.cxx_abi == CxxAbi::Microsoft && msvc < 1943; // seen: 0 in 19.29, 30, 34, 36, 38, 40 and 42, -1 in 43, 44, 50 and 52; Clang has 0
+    f.constant_conversions_lose_levels = clang_for_microsoft && t.compiler_major < 17; // seen in 7 to 16, right in 17 to 20
+    f.constant_conversions_lose_fields = clang_for_microsoft && t.compiler_major < 9;  // seen in 7 and 8, right in 9 to 20
+    f.member_pointers_ask_offsets = f.member_pointers_fixed_in_class = t.compiler == Compiler::Msvc;
     f.msvc_overlapping_fields = t.compiler == Compiler::Msvc;
     f.overlapping_fields_see_inside = t.compiler == Compiler::Msvc && t.cxx_std >= 20;
     f.overlapping_fields_take_room = msvc && msvc < 1950;
@@ -337,8 +341,8 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.deduced_results = clang_before(20) ? DeducedResults::Word
                         : old_cl         ? DeducedResults::Unknown
                                          : DeducedResults::AsWritten;
-    // cl 19.42 is the last that goes by the class as well.
-    f.null_data_member_by_class = msvc < 1943;
+    f.operators_name_their_thunks = t.compiler == Compiler::Msvc;
+    f.converted_pointers_have_vbptr = t.compiler == Compiler::Msvc;
     f.null_data_member_by_template = t.compiler == Compiler::Msvc;
     f.static_members_start_over = t.compiler == Compiler::Msvc;
     // Symbols that a compiler makes by itself: seen with cl from 19.20 to 19.50, GCC 5 to 16, Clang 7 to 22.

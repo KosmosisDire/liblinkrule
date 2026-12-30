@@ -51,6 +51,7 @@ const char* conv_text(CallConv conv) {
 }
 
 std::string scope_text(const Scope* scope);
+std::string function_name(const Function& f, QualType result);
 
 std::string number_text(int64_t n) { // the lowest number has no literal of its own
     return n == INT64_MIN ? "(-9223372036854775807LL - 1)" : std::to_string(n) + "LL";
@@ -70,7 +71,7 @@ std::string args_text(const std::vector<TemplateArg>& args) {
         switch (a.kind) {
         case TemplateArg::TypeArg: s += spell(a.type); break;
         case TemplateArg::Integral: s += "(" + spell(a.type) + ")" + number_text(a.value); break;
-        case TemplateArg::FunctionAddress: s += address(a) + scope_text(a.function->scope) + a.function->name +
+        case TemplateArg::FunctionAddress: s += address(a) + scope_text(a.function->scope) + function_name(*a.function, a.function->type->result) +
                  (a.function->is_template ? "<" + args_text(a.function->template_args) + ">" : "");
             break;
         case TemplateArg::VariableAddress: s += address(a) + scope_text(a.variable->scope) + a.variable->name; break;
@@ -131,6 +132,17 @@ const char* operator_text(Operator op) {
         "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<", ">>", "<<=", ">>=", "==", "!=", "<=", ">=", "<=>", "&&",
         "||", "++", "--", ",", "->*", "->", "()", "[]", " co_await"};
     return kText[static_cast<int>(op)];
+}
+
+// The last part of the name, without template arguments. A conversion is named after its result.
+std::string function_name(const Function& f, QualType result) {
+    switch (f.kind) {
+    case FunctionKind::Constructor: return f.scope->record->name;
+    case FunctionKind::Destructor: return "~" + f.scope->record->name;
+    case FunctionKind::Conversion: return "operator " + spell(result);
+    case FunctionKind::Literal: return "operator\"\"" + f.name;
+    default: return f.op != Operator::None ? std::string("operator") + operator_text(f.op) : f.name;
+    }
 }
 
 std::string unqualified(const Type& t) {
@@ -216,15 +228,7 @@ std::string attributes(const std::vector<std::string>& abi_tags) {
 std::string declare(const Function& f, Spelling how) {
     FunctionType type = f.is_template && how != Spelling::Instantiation ? *f.pattern : *f.type;
     if (f.deduced_result) type.result = f.pattern->result;
-    std::string name = f.name;
-    switch (f.kind) {
-    case FunctionKind::Constructor: name = f.scope->record->name; break;
-    case FunctionKind::Destructor: name = "~" + f.scope->record->name; break;
-    case FunctionKind::Conversion: name = "operator " + spell(type.result); break;
-    case FunctionKind::Literal: name = "operator\"\"" + f.name; break;
-    default:
-        if (f.op != Operator::None) name = std::string("operator") + operator_text(f.op);
-    }
+    std::string name = function_name(f, type.result);
     const bool deduced = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Conversion;
     std::string s;
     if (how == Spelling::Instantiation) {
@@ -299,8 +303,12 @@ std::string define(const Enum& e) {
 std::string define(const Record& r, const BodyOf& body) {
     if (!r.complete) return "struct " + r.name + ";\n";
     std::string s;
+    const std::string keyword = r.tag == Tag::Struct ? "struct " : r.tag == Tag::Class ? "class " : "union ";
+    if (r.member_pointers_needed == MemberPointersNeeded::BeforeClass) s += keyword + r.name + ";\ntypedef char lr_early_" + r.name + "[sizeof(int " + r.name + "::*)];\n";
+    for (const Field& f : r.fields) // the class can come later
+        if (f.type.type->kind == TypeKind::MemberPointer && f.type.type->member_of != &r && !r.scope && !f.type.type->member_of->scope) s += "struct " + f.type.type->member_of->name + ";\n";
     if (r.pack) s += "#pragma pack(push, " + std::to_string(r.pack) + ")\n";
-    s += r.tag == Tag::Struct ? "struct " : r.tag == Tag::Class ? "class " : "union ";
+    s += keyword;
     if (r.empty_bases) s += "__declspec(empty_bases) ";
     if (r.trivial_abi) s += "[[clang::trivial_abi]] ";
     if (r.align) s += "alignas(" + std::to_string(r.align) + ") ";
@@ -310,6 +318,10 @@ std::string define(const Record& r, const BodyOf& body) {
         s += std::string(i ? ", " : " : ") + (r.bases[i].is_virtual ? "virtual " : "") + access_text(r.bases[i].access) +
              " " + record_text(*r.bases[i].record);
     s += " {\npublic:\n    template <int> friend struct LrProbe;\n";
+    // cl does not mind where in the class it is, Clang refuses it in front of the first virtual function.
+    const bool in_class = r.member_pointers_needed == MemberPointersNeeded::InsideClass;
+    const std::string sized = "    enum { lr_sized = sizeof(void (" + r.name + "::*)()) };\n";
+    if (in_class) s += "#if defined(_MSC_VER) && !defined(__clang__)\n" + sized + "#endif\n";
 
     const std::string& n = r.name;
     s += special_text(r.default_ctor, n + "()", " {}");
@@ -333,12 +345,16 @@ std::string define(const Record& r, const BodyOf& body) {
         dtor.kind = FunctionKind::Destructor;
         s += special_text(r.dtor, "~" + n + "()", " " + body_text(dtor, body, "{}"));
     }
+    for (const Field& f : r.fields) // behind the virtual functions, or Clang refuses some
+        if (const Record* inner = f.type.type->kind == TypeKind::Record ? f.type.type->record : nullptr)
+            if (inner->scope && inner->scope->kind == ScopeKind::Record && inner->scope->record == &r) s += define(*inner, body);
     Access access = Access::Public;
     for (const Field& f : r.fields) {
         if (f.access != access) s += std::string(access_text(f.access)) + ":\n";
         access = f.access;
         s += field_text(f);
     }
+    if (in_class) s += "#ifdef __clang__\n" + sized + "#endif\n";
     s += "};\n";
     for (const Function* m : r.methods) // a derived class still calls a pure destructor
         if (m->kind == FunctionKind::Destructor && m->is_pure)
@@ -351,6 +367,7 @@ std::string prelude() {
     return R"(// Generated by linkrule-gen. Do not edit.
 #include <stddef.h>
 #ifndef LR_STATIC
+#include <signal.h>
 #include <stdio.h>
 #endif
 )" + declaration_prelude() +
@@ -387,12 +404,26 @@ static void lr_equal(const char* what, unsigned long long library, unsigned long
     ++lr_failures;
     printf("MISMATCH %s: the library says %llu, the compiler says %llu\n", what, library, compiler);
 }
+// For a wrong answer that sends the program anywhere. What it found before is written at once, for it can also end without a word.
+// `crashed` writes a line that starts with CRASH and ends the program: run.py takes only MISMATCH for a difference that was found.
+static void lr_catch_crashes(void (*crashed)(int)) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    signal(SIGSEGV, crashed);
+    signal(SIGILL, crashed);
+#ifdef SIGBUS // what macOS says of a jump into data
+    signal(SIGBUS, crashed);
+#endif
+#ifdef SIGTRAP
+    signal(SIGTRAP, crashed);
+#endif
+}
 #endif
 )";
 }
 
 std::string declaration_prelude() {
     return R"(
+template <class C> struct LrHold { int (C::*f0)(); }; // see Generator::every_own_pointer
 #ifdef _MSC_VER
 #define LR_CDECL __cdecl
 #define LR_STDCALL __stdcall

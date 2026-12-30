@@ -18,8 +18,10 @@ enum class Question {
     VirtualTables, // virtual_tables()
     VirtualCalls,  // virtual_call()
     TypeInfo,      // type_info_of()
+    MemberPointers,   // member_pointer_layout(), member_pointer_to(), member_pointer_conversion()
+    MemberPointerUse, // member_pointer_use(): only a program can show it
 };
-enum { kQuestions = static_cast<int>(Question::TypeInfo) + 1 };
+enum { kQuestions = static_cast<int>(Question::MemberPointerUse) + 1 };
 const char* question_name(Question question); // "function calls"
 
 enum class Seen {

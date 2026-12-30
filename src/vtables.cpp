@@ -158,8 +158,8 @@ Overrider PlacedSubobjects::overrider(TableContext& context, size_t node, const 
     return final_overriders(*this, node, f, context.facts().overriders_compare_classes)[0];
 }
 
-PointerStep add(int64_t offset) { return PointerStep{PointerStep::Add, offset, 0}; }
-PointerStep add_loaded(int64_t offset, unsigned size) { return PointerStep{PointerStep::AddLoaded, offset, size}; }
+PointerStep add(int64_t offset) { return PointerStep{PointerStep::Add, offset, 0, -1}; }
+PointerStep add_loaded(int64_t offset, unsigned size) { return PointerStep{PointerStep::AddLoaded, offset, size, -1}; }
 void append(PointerWay& way, int64_t offset) {
     if (offset) way.push_back(add(offset));
 }
@@ -177,6 +177,19 @@ Result<bool> check(TableContext& context, const Record& record) {
     return true;
 }
 } // namespace
+
+VirtualCall call_of(TableContext& context, const Record& record, const Function& function, StructorVariant variant, bool for_pointer) {
+    const PlacedSubobjects all(context, record, 0, record);
+    size_t found = 0, times = 0;
+    for (size_t n = 0; n < all.nodes.size(); ++n)
+        for (const Function* f : context.functions(all.record(n)))
+            if (f == &function) found = n, ++times;
+    if (!times) context.fail(invalid("no virtual function of '" + record.name + "' or its bases"));
+    if (times > 1) context.fail(invalid("a function of a base that '" + record.name + "' has more than once: ask for that base"));
+    if (context.failed) return VirtualCall();
+    return is_microsoft(context.abi) ? microsoft_call(context, all, found, function, variant, for_pointer)
+                                     : itanium_call(context, all, found, function, variant);
+}
 
 Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record) {
     if (!may_answer(abi, Question::VirtualTables)) return unverified(abi.target, Question::VirtualTables);
@@ -209,16 +222,7 @@ Result<VirtualCall> way_to_call(const Abi& abi, const Record& record, const Func
                            (is_microsoft(abi) && !abi.facts.tables_have_scalar_destructors && variant == StructorVariant::VectorDeleting);
         if (!known) return invalid("tables do not have this variant of a destructor");
     }
-    const PlacedSubobjects all(context, record, 0, record);
-    size_t found = 0, times = 0;
-    for (size_t n = 0; n < all.nodes.size(); ++n)
-        for (const Function* f : context.functions(all.record(n)))
-            if (f == function) found = n, ++times;
-    if (context.failed) return context.error;
-    if (!times) return invalid("no virtual function of '" + record.name + "' or its bases");
-    if (times > 1) return invalid("a function of a base that '" + record.name + "' has more than once: ask for that base");
-    const VirtualCall call = is_microsoft(abi) ? microsoft_call(context, all, found, *function, variant)
-                                               : itanium_call(context, all, found, *function, variant);
+    const VirtualCall call = call_of(context, record, *function, variant);
     if (context.failed) return context.error;
     return call;
 }
