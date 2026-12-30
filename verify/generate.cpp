@@ -2329,7 +2329,11 @@ void Generator::every_small_table() {
     add_base(*twice, one_way, false);
     add_converting(*twice, results[4]);
     finish(twice);
-    // The wrong slot holds a destructor in x; in y the right result is another class, which has to be converted for x.
+    // The wrong slot holds a destructor in x, and that of a field runs after it; in y the right result is another class, which has to be
+    // converted for x.
+    Record* field = start(Tag::Struct);
+    add_virtual(*field, 3);
+    finish(field);
     for (const bool destroys : {true, false}) {
         a = start(Tag::Struct), b = start(Tag::Struct), m = start(Tag::Struct), x = start(Tag::Struct), y = start(Tag::Struct);
         add_converting(*a, results[0]);
@@ -2338,6 +2342,7 @@ void Generator::every_small_table() {
         add_converting(*b, results[0]);
         add_virtual(*b, 2);
         add_virtual(*b, destroys ? 3 : 0);
+        if (destroys) add_field(*b, context_.record(field));
         finish(b);
         add_base(*m, a, true);
         add_base(*m, b, false);
