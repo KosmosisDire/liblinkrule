@@ -881,7 +881,7 @@ Without one, because sizes, places and names do not depend on it, but whoever li
   `__clang_major__`, and builtins like `__is_trivially_relocatable`. One answer is set right: Apple's Clang says no to `__has_feature(modules)` in C++20,
   LLVM's yes, and `__darwin_wchar_t` depends on it. Where Clang itself is the compiler of the library, `check.py`
   leaves out the private typedefs in `BY_VERSION` when it asks that compiler.
-- Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl or GCC. The questions to the real compiler find
+- For cl Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl. The questions to the real compiler find
   differences in what both sides declare; what only one side declares is counted as refused.
 
 ## Compilers and versions
