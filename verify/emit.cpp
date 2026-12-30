@@ -457,11 +457,15 @@ static void lr_catch_crashes(void (*crashed)(int)) {
 )";
 }
 
-std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first) {
+std::string all_runs(const Request& request, const std::vector<std::string>& runs) {
     const size_t step = request.mistake == "half_dropped" ? 2 : 1;
     std::string text;
     for (size_t i = 0; i < runs.size() && request.mistake != "nothing_compared"; i += step) text += runs[i];
-    return "static void lr_run() {\n" + text + "}\nint main() {\n" + first + "    lr_run();\n    return lr_finish();\n}\n";
+    return text;
+}
+
+std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first) {
+    return "static void lr_run() {\n" + all_runs(request, runs) + "}\nint main() {\n" + first + "    lr_run();\n    return lr_finish();\n}\n";
 }
 
 std::string declaration_prelude() {

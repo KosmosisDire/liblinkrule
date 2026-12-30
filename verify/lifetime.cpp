@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <deque>
 #include <map>
+#include <set>
 
 #include "src/overriders.hpp" // Subobjects
 #include "verify/calls_runtime.hpp"
@@ -16,6 +17,7 @@ using namespace linkrule;
 namespace verify {
 
 namespace {
+
 // For both kinds of program.
 const char* const kMemory = R"LR(
 #ifdef __cpp_aligned_new
@@ -85,11 +87,15 @@ static const LrByte lr_ones[64] = {255, 255, 255, 255, 255, 255, 255, 255, 255, 
                                    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255};
 extern const LrCase lr_cases[];
 
+// What was looked at of each of lr_cases, over all of its calls: see lr_settle(). Where this program calls it, and where C++ does.
+extern LrByte lr_called[][256], lr_captured[][256];
+
 // A call by the plan. The bits above an int hold garbage. A result that the plan has must be `returned`.
 static void lr_call(int of, void* function, void* self, const void* vtt, int most_derived, int flags, const void* returned) {
     const LrCase& c = lr_cases[of];
     lr_case = &c;
     lr_side = "C++ is called";
+    lr_state = lr_called[of];
     lr_object = self;
     lr_hidden[LR_VTT - LR_VTT] = reinterpret_cast<LrWord>(vtt);
     lr_hidden[LR_MOST_DERIVED - LR_VTT] = 0x5a5a5a5a00000000ull | static_cast<unsigned>(most_derived);
@@ -100,7 +106,8 @@ static void lr_call(int of, void* function, void* self, const void* vtt, int mos
     for (unsigned i = 0; c.returns_this && i < c.part_count; ++i)
         if (c.parts[i].arg == LR_RESULT) {
             const LrWord got = lr_word(lr_place(&lr_back.frame, nullptr, c.parts[i]));
-            if (got != reinterpret_cast<LrWord>(returned)) lr_fail(LR_RESULT, "address", reinterpret_cast<LrWord>(returned), got);
+            lr_saw(LR_RESULT);
+            if (LR_WRONG(got != reinterpret_cast<LrWord>(returned))) lr_fail(LR_RESULT, "address", reinterpret_cast<LrWord>(returned), got);
         }
 }
 static char* lr_result_address() {
@@ -120,8 +127,14 @@ template <class T> long long lr_number_at(const void* at) {
     memcpy(&n, at, sizeof n);
     return n;
 }
-static void lr_wrong_arguments(int id) {
-    if (++lr_failures < 20) printf("MISMATCH %d: arguments did not arrive\n", id);
+// What the constructors of C++ got, over all of their calls: 1, and 2 where it was wrong.
+extern LrByte lr_arrived[];
+static void lr_arrive(int which, int id, bool right) {
+    if (LR_WRONG(!right) && !(lr_arrived[which] & 2)) printf("MISMATCH %d: arguments did not arrive\n", id);
+    lr_arrived[which] |= LR_WRONG(!right) ? 3 : 1;
+}
+static void lr_check_count(int id, long long got, long long count) {
+    if (!lr_look(got + LR_SHIFT == count)) printf("MISMATCH %d: an array of %lld has the number %lld in front of it\n", id, count, got);
 }
 
 // The functions that only this program has.
@@ -141,10 +154,13 @@ static void lr_ours_called(LrFrame* f) {
     const LrOurs& o = lr_ours[f->gpr[LR_WHICH] & 0xffffffff];
     const LrCase& c = lr_cases[o.of];
     const LrCase* const before = lr_case;
+    LrByte* const state = lr_state;
     lr_case = &c;
+    lr_state = lr_captured[o.of];
     lr_side = "C++ calls";
     LrByte* const stack = reinterpret_cast<LrByte*>(f->sp);
-    if (f->sp % c.stack_align) lr_fail(LR_RESULT, "stack alignment", c.stack_align, f->sp);
+    lr_saw(LR_CALL);
+    if (LR_WRONG(f->sp % c.stack_align)) lr_fail(LR_CALL, "stack alignment", c.stack_align, f->sp);
     LrWord self = 0;
     LrWord hidden[3] = {0, 0, 0};
     for (unsigned i = 0; i < c.part_count; ++i) {
@@ -177,6 +193,7 @@ static void lr_ours_called(LrFrame* f) {
     for (unsigned i = 0; i < c.part_count; ++i)
         if (c.parts[i].arg == LR_RESULT) memcpy(lr_place(f, stack, c.parts[i]), &returned, sizeof returned);
     lr_case = before;
+    lr_state = state;
 }
 
 struct LrScenario {
@@ -194,7 +211,8 @@ static void lr_ended(int) {
     _Exit(1);
 }
 static void lr_tell(const char* name, int m, int e, const LrLog& wanted, const LrLog& got) {
-    if (++lr_failures > 40) return;
+    static int told;
+    if (++told > 40) return;
     int i = 0;
     while (i < wanted.count && i < got.count && i < 199 && !memcmp(&wanted.notes[i].at, &got.notes[i].at, sizeof(void*) + 16) &&
            wanted.notes[i].what == got.notes[i].what && wanted.notes[i].id == got.notes[i].id) ++i;
@@ -205,7 +223,7 @@ static void lr_tell(const char* name, int m, int e, const LrLog& wanted, const L
            static_cast<long long>(static_cast<const unsigned char*>(a.at) - lr_arena), a.a, a.b, wanted.count);
 }
 static bool lr_same(const LrLog& a, const LrLog& b) {
-    if (a.count != b.count || a.count > 200) return false;
+    if (a.count + LR_SHIFT != b.count || a.count > 200) return false;
     for (int i = 0; i < a.count; ++i) {
         const LrNote &x = a.notes[i], &y = b.notes[i];
         if (x.what != y.what || x.id != y.id || x.at != y.at || x.a != y.a || x.b != y.b) return false;
@@ -225,19 +243,22 @@ static void lr_play(const LrScenario& s) {
         void* const p = s.make[m]();
         memcpy(way ? now : bytes, lr_arena, sizeof lr_arena);
         // Before the end, which can crash if these are wrong: a crash alone does not say what was.
+        bool same = true;
         for (size_t i = 0; way && !s.pairs && i < sizeof lr_arena; ++i)
-            if (now[i] != bytes[i]) {
+            if (now[i] != static_cast<unsigned char>(bytes[i] + LR_SHIFT)) {
                 const size_t in = i - static_cast<size_t>(static_cast<unsigned char*>(p) - lr_arena); // huge in front of the object
                 if (in < strlen(s.bytes) && s.bytes[in] == 'x') continue;
-                if (++lr_failures < 40) printf("MISMATCH %s, made %s: byte %d is %x, C++ has %x\n", s.name, m ? "as the library says" : "by C++", static_cast<int>(i), now[i], bytes[i]);
+                same = false;
+                if (lr_failures < 40) printf("MISMATCH %s, made %s: byte %d is %x, C++ has %x\n", s.name, m ? "as the library says" : "by C++", static_cast<int>(i), now[i], bytes[i]);
                 break;
             }
+        if (way && !s.pairs) lr_look(same);
         s.end[e](p);
         if (!way) {
             wanted = lr_log;
             continue;
         }
-        if (!lr_same(wanted, lr_log)) lr_tell(s.name, m, e, wanted, lr_log);
+        if (!lr_look(lr_same(wanted, lr_log))) lr_tell(s.name, m, e, wanted, lr_log);
     }
 }
 )LR";
@@ -280,14 +301,15 @@ public:
         tables();
         refusals();
         Program& p = program_;
-        p.source = prelude() + kMemory + classes_ + "static void lr_found() {\n" + expectations_ + "}\n#ifdef LR_STATIC\nvoid lr_run() {\n    lr_found();\n" + arrays_ + "}\n#else\n";
+        p.planned += expectations_.size();
+        p.compiled_planned += expectations_.size();
+        p.source = prelude() + kMemory + classes_ + "static void lr_expect() {\n" + all_runs(request_, expectations_) + "}\n#ifdef LR_STATIC\nvoid lr_run() {\n    lr_expect();\n" +
+                   all_runs(request_, arrays_) + "}\n#else\n";
         add_stubs(abi_, p, symbols_, ours_);
         p.source += kCallsRuntime;
         p.source += kRunner + values_ + rows_ + "extern const LrCase lr_cases[] = {\n" + cases_ + "    {}\n};\n" + bodies_ + code_ +
-                    "extern const LrOurs lr_ours[] = {\n" + ours_rows_ + "    {}\n};\nstatic const LrScenario lr_scenarios[] = {\n" + scenarios_ +
-                    "    {}\n};\nint main() {\n    lr_instead = &lr_ours_called;\n    lr_found();\n" + setup_ +
-                    "    lr_catch_crashes(lr_ended);\n    for (const LrScenario* s = lr_scenarios; s->name; ++s) lr_play(*s);\n"
-                    "    return lr_failures != 0;\n}\n#endif\n";
+                    "extern const LrOurs lr_ours[] = {\n" + ours_rows_ + "    {}\n};\nstatic const LrScenario lr_scenarios[] = {\n" + scenarios_ + "    {}\n};\n" + settle() +
+                    run_all(request_, runs(), "    lr_instead = &lr_ours_called;\n" + setup_ + "    lr_catch_crashes(lr_ended);\n    lr_expect();\n") + "#endif\n";
         return p;
     }
 
@@ -301,7 +323,14 @@ private:
     std::vector<Row> rows_of_;
     std::deque<Made> made_;
     std::map<const Record*, const Made*> by_record_;
-    std::string classes_, bodies_, values_, rows_, cases_, code_, ours_rows_, scenarios_, setup_, expectations_, arrays_;
+    std::string classes_, bodies_, values_, rows_, cases_, code_, ours_rows_, scenarios_, setup_;
+    std::vector<std::string> expectations_, arrays_;
+    int arrived_ = 0; // constructors with arguments, in lr_arrived
+    std::set<int> called_, returns_; // of lr_cases, those that the program calls, and those whose plan has an address to return
+    std::map<int, unsigned> arriving_;     // how many arguments a constructor of these gets, without those that have no data
+    // Of the functions that only this program has: those that C++ calls, and those that it calls if a plan here calls them, too, as both
+    // do the same.
+    std::set<int> captured_, captured_if_called_;
     std::vector<std::string> symbols_, ours_;
     std::map<std::pair<const Function*, StructorVariant>, int> known_cases_;
     std::map<std::string, int> known_operators_;
@@ -309,10 +338,27 @@ private:
     int next_id_ = 1;
 
     static std::string str(int64_t n) { return std::to_string(n); }
-    // Wrong without asking a compiler. A line of both kinds of program, so that a row that is only compiled fails, too.
-    void mismatch(const std::string& what) {
-        expectations_ += "    lr_equal(\"" + what + "\", 1, 0);\n";
-        ++program_.planned;
+    // What needs no compiler. A line of both kinds of program, so that a row that is only compiled looks at it, too.
+    void expect(const std::string& what, bool right) { expectations_.push_back("    lr_equal(\"" + what + "\", 1, " + (right ? "1" : "0") + ");\n"); }
+    void mismatch(const std::string& what) { expect(what, false); }
+
+    std::vector<std::string> runs() const {
+        std::vector<std::string> all;
+        for (int i = 0; i < scenarios_made_; ++i) all.push_back("    lr_play(lr_scenarios[" + str(i) + "]);\n");
+        all.push_back("    lr_settle_all();\n");
+        return all;
+    }
+    // What is only known at the end: whether every function that was called by a plan, in all of its calls, was called rightly.
+    std::string settle() {
+        const std::string count = str(cases_made_ + 1);
+        std::string s = "LrByte lr_called[" + count + "][256], lr_captured[" + count + "][256], lr_arrived[" + str(arrived_ + 1) + "];\nstatic void lr_settle_all() {\n";
+        program_.planned += static_cast<uint64_t>(arrived_);
+        for (const int of : called_) program_.planned += 1 + (returns_.count(of) != 0);
+        for (const int of : captured_if_called_)
+            if (called_.count(of)) captured_.insert(of);
+        for (const int of : captured_) program_.planned += 1 + arriving_[of]; // the call and its arguments
+        return s + "    for (int i = 0; i < " + count + "; ++i) lr_settle(lr_called[i]), lr_settle(lr_captured[i]);\n    for (int i = 0; i < " + str(arrived_) +
+               "; ++i)\n        if (lr_arrived[i]) lr_look(!(lr_arrived[i] & 2));\n}\n";
     }
     // An answer that this check relies on: the library must have it.
     template <class T> bool good(const std::string& what, const Result<T>& r) {
@@ -323,6 +369,7 @@ private:
         ++program_.cases;
         if (r) mismatch(what + " is answered");
         else if (r.error().code != code) mismatch(what + " is refused for another reason: " + r.error().message);
+        else expect(what + " is refused", true);
     }
 
     // A plan that this check relies on, or on a target without rules for calls yet, that the library declines it.
@@ -482,7 +529,7 @@ private:
         const Result<RecordTraits> traits = record_traits(real_, *r);
         const Result<VirtualTables> tables = virtual_tables(real_, *r);
         if (!traits || !tables) {
-            ++program_.unsupported;
+            Asking(program_, "the class " + r->name).declined(traits ? tables.error() : traits.error());
             return nullptr;
         }
         made_.push_back(m);
@@ -507,9 +554,16 @@ private:
         const auto add = [&](const Function& f, StructorVariant v, char what) {
             Result<std::string> name = symbol_name(real_, f, v);
             if (name) name = own_name(m, *name);
-            const int of = case_of(f, v, f.kind == FunctionKind::Constructor && &f == m.other ? m.signature : 0);
+            const unsigned signature = f.kind == FunctionKind::Constructor && &f == m.other ? m.signature : 0;
+            const int of = case_of(f, v, signature);
             if (!good("the name of a function of " + m.record->name, name) || std::count(ours_.begin(), ours_.end(), *name)) return;
             ours_.push_back(*name);
+            // Only what deletes a quiet class goes through our table. Where that has a destructor for arrays, it does all the work.
+            const bool arrays = microsoft_ && !real_.facts.tables_have_scalar_destructors;
+            const StructorVariant frees = arrays ? StructorVariant::VectorDeleting : StructorVariant::Deleting;
+            const bool calls = what == 'X' ? v == frees : what == 'D' && microsoft_ ? !arrays : v == StructorVariant::Complete;
+            if (m.quiet && calls) captured_.insert(of);
+            if (!m.quiet && what != 'X') captured_if_called_.insert(of);
             int64_t shift = 0;
             if (f.kind == FunctionKind::Destructor && microsoft_) {
                 const Result<StructorCall> call = structor_call(abi_, *m.record, FunctionKind::Destructor, ObjectRole::Base);
@@ -588,7 +642,7 @@ private:
             bodies_ += "LR_NOINLINE " + n + "::" + n + "(" + params + ")" + first + " {\n    f = " + field_value(m, row) + ";\n    " + began(m, row, "this") + "\n";
             if (!with.extra.empty())
                 bodies_ += "    va_list list;\n    va_start(list, p0);\n    const bool lr_first = va_arg(list, int) == 20, lr_more = va_arg(list, double) == 2.5 && lr_first;\n    va_end(list);\n";
-            if (row) bodies_ += "    if (!(" + with.arrived + ")) lr_wrong_arguments(" + str(m.id) + ");\n";
+            if (row) bodies_ += "    lr_arrive(" + str(arrived_++) + ", " + str(m.id) + ", " + with.arrived + ");\n";
             bodies_ += "}\n";
         }
         bodies_ += "LR_NOINLINE " + n + "::~" + n + "() { " + ended(m, "this") + " }\n";
@@ -625,6 +679,7 @@ private:
         types.insert(types.end(), row.extra.begin(), row.extra.end());
         for (size_t i = 0; i < types.size(); ++i)
             values += value_row(plan->args[i], static_cast<size_t>(layout_of(real_, types[i])->size), "(const LrByte*)&lr_v" + str(signature) + "_" + str(i), "lr_ones", types[i]);
+        for (const ArgPlan& a : plan->args) arriving_[cases_made_] += a.mode != ArgPlan::Ignore;
         const char* const kinds[] = {"complete", "base", "deleting", "vector deleting"};
         return add_case(*plan, std::string(kinds[static_cast<int>(variant)]) + (f.kind == FunctionKind::Constructor ? " constructor of " : " destructor of ") + f.scope->record->name,
                         types, values);
@@ -637,8 +692,10 @@ private:
         cases_ += "    {\"" + name + "\", lr_parts_" + id + ", " + str(count) + ", lr_values_" + id + ", " + str(static_cast<int64_t>(types.size())) + ", " + str(static_cast<int64_t>(plan.stack_size)) + ", " + str(static_cast<int64_t>(plan.stack_used)) + ", " +
                   str(static_cast<int64_t>(plan.stack_align)) + ", " + str(static_cast<int64_t>(plan.callee_pops)) + ", " + (plan.set_vector_count ? "1" : "0") + ", nullptr, nullptr, nullptr, " + str(static_cast<int64_t>(types.size())) + ", " +
                   (plan.returns_this ? "true" : "false") + "},\n";
+        if (plan.returns_this && !plan.result.parts.empty()) returns_.insert(cases_made_);
         return cases_made_++;
     }
+    int will_call(int of) { return called_.insert(of), of; }
     std::string symbol(const Result<std::string>& name) {
         if (!good("a symbol", name)) return "nullptr";
         const auto at = std::find(symbols_.begin(), symbols_.end(), *name);
@@ -654,7 +711,7 @@ private:
         const Result<StructorCall> call = structor_call(abi_, *m.record, f->kind, role);
         if (!good("how to construct or destroy " + m.record->name, call)) return "";
         const std::string self = at + plus(call->this_offset);
-        std::string s = "    lr_call(" + str(case_of(*f, call->variant, f == m.other ? m.signature : 0)) + ", " + symbol(symbol_name(real_, *f, call->variant)) + ", " + self + ", " + vtt + ", " +
+        std::string s = "    lr_call(" + str(will_call(case_of(*f, call->variant, f == m.other ? m.signature : 0))) + ", " + symbol(symbol_name(real_, *f, call->variant)) + ", " + self + ", " + vtt + ", " +
                         str(call->most_derived) + ", 0, " + self + ");\n";
         if (!call->leaves_virtual_bases) return s;
         const Result<RecordLayout> layout = record_layout(real_, *m.record);
@@ -722,7 +779,7 @@ private:
             if (i) s += "    lr_words[" + str(static_cast<int64_t>(i)) + "] = " + (f.type->params[i].type->kind == TypeKind::Enum ? std::to_string(a->align) : size) + ";\n";
         }
         if (known.second) add_case(*plan, *name, f.type->params, values);
-        return s + "    lr_call(" + str(known.first->second) + ", " + symbol(name) + ", nullptr, nullptr, 0, 0, nullptr);\n";
+        return s + "    lr_call(" + str(will_call(known.first->second)) + ", " + symbol(name) + ", nullptr, nullptr, 0, 0, nullptr);\n";
     }
 
     // ---- Scenarios ----
@@ -738,6 +795,7 @@ private:
                      ways[i]->end + "}\n";
         scenarios_ += "    {\"" + name + "\", {lr_make0_" + id + ", lr_make1_" + id + "}, {lr_end0_" + id + ", lr_end1_" + id + "}, " + (pairs ? "true" : "false") + ", \"" + bytes + "\"},\n";
         program_.cases += pairs ? 1 : 3;
+        program_.planned += pairs ? 1 : 2 * 3; // the log of each other way, and for one class the bytes, too
     }
     // See LrScenario::bytes.
     std::string bytes_of(const Record& r) {
@@ -775,7 +833,7 @@ private:
     }
     // `delete` through a pointer `q` to `from`, by its table. `returned` is what a Microsoft destructor gives back.
     std::string by_table(const Made& from, const VirtualCall& call, StructorVariant variant, const std::string& q, const std::string& returned) {
-        return "    char* q = " + q + ";\n    char* self = q;\n" + way_text("q", call.to_vptr) + way_text("self", call.to_this) + "    lr_call(" + str(case_of(*from.dtor, variant, 0)) + ", lr_address_at(lr_address_at(q)" + plus(call.slot) +
+        return "    char* q = " + q + ";\n    char* self = q;\n" + way_text("q", call.to_vptr) + way_text("self", call.to_this) + "    lr_call(" + str(will_call(case_of(*from.dtor, variant, 0))) + ", lr_address_at(lr_address_at(q)" + plus(call.slot) +
                "), self, nullptr, 0, " + str(call.flags) + ", " + returned + ");\n";
     }
 
@@ -788,14 +846,17 @@ private:
         const std::string size = str(static_cast<int64_t>(layout->size)), room = "    char* const p = static_cast<char*>(lr_get('p', 0, " + size + ", " + str(static_cast<int64_t>(layout->align)) + "));\n";
         const bool tables = m.dtor && m.dtor->is_virtual;
         for (unsigned row : {0u, m.signature}) {
-            if (row == 0 && m.signature && r.bases.empty()) continue;
+            if (row == 0 && m.signature && r.bases.empty()) continue; // like the class without that signature
             const Function* const ctor = row ? m.other : m.plain;
             const std::string args = !m.plain ? "" : arguments(rows_of_[row]), title = n + args;
             // An object in memory that is there.
             const Way placed = {room + "    return ::new (LrPlace{p}) " + n + args + ";\n", m.dtor ? "    ((" + star + "))->" + n + "::~" + n + "();\n" : ""};
             if (m.plain) scenario(title, bytes, placed, Way{room + structor(m, ctor, ObjectRole::Complete, "p") + "    return p;\n", structor(m, m.dtor, ObjectRole::Complete, "p")});
             if (m.plain && !m.ours && !r.bases.empty()) scenario(title + " from its bases", bytes, placed, Way{room + by_hand(m, true, row) + "    return p;\n", by_hand(m, false, row)});
-            if (tables && m.ours) continue; // has no tables
+            if (tables && m.ours) { // C++ needs them for a delete
+                Asking(program_, title).skipped("a class that is only declared has no tables");
+                continue;
+            }
             // new and delete
             const std::string makes = allocates(type, Operator::New, "", 1) + "    char* const p = lr_result_address();\n" + structor(m, ctor, ObjectRole::Complete, "p") + "    return p;\n";
             const Way native = {"    return new " + n + args + ";\n", "    delete " + star + ";\n"};
@@ -807,7 +868,14 @@ private:
             const std::map<const Record*, unsigned> times = all.copies();
             for (const Subobjects::Node& node : all.nodes) { // not by the map: its order changes from run to run
                 const Made& from = *by_record_.at(node.record);
-                if (times.at(node.record) != 1 || !from.dtor->is_virtual) continue;
+                if (times.at(node.record) != 1) {
+                    Asking(program_, title).skipped(kTwice);
+                    continue;
+                }
+                if (!from.dtor->is_virtual) {
+                    Asking(program_, title).skipped("a delete through a base needs a virtual destructor there");
+                    continue;
+                }
                 const Result<VirtualCall> call = virtual_call(abi_, *node.record, from.dtor, StructorVariant::Deleting);
                 if (!good("delete through " + from.record->name, call)) continue;
                 const std::string q = "(" + from.record->name + "*)" + star;
@@ -817,7 +885,7 @@ private:
         }
         if (tables && m.ours) return;
         array_of(m, *layout, false);
-        if (r.bases.empty()) array_of(m, *layout, true);
+        if (r.bases.empty() && !request_.drops_group()) array_of(m, *layout, true); // or a mistake
     }
 
     // An array of three objects, or `nested`, of two arrays of three.
@@ -829,7 +897,7 @@ private:
         const QualType object = c_.record(m.record), type = nested ? QualType(c_.array(object, 3)) : object;
         const Result<ArrayCookie> cookie = cookie_of(type);
         if (!m.dtor && real_.facts.cookies_ignore_aligned_delete && !cookie && cookie.error().code == Errc::Unsupported) {
-            ++program_.unsupported; // refusals() has one that must be declined
+            Asking(program_, "the cookie of " + n).declined(cookie.error()); // refusals() has one that must be
             return;
         }
         if (runs_in_optimizer(m)) in_optimizer(m, type, layout, nested);
@@ -841,7 +909,8 @@ private:
         if (cookie->element_size_offset >= 0) make += "    lr_put_word(memory" + plus(cookie->element_size_offset) + ", " + size + ");\n";
         make += "    for (int i = 0; i < " + count + "; ++i) {\n    (void)i;\n" + structor(m, m.plain, ObjectRole::Complete, step) + "    }\n    return p;\n";
         std::string end = "    char* const memory = p" + plus(-front) + ";\n    const long long count = " + (cookie->count_offset >= 0 ? "lr_number_at<long long>(memory" + plus(cookie->count_offset) + ")" : count) +
-                          ";\n    if (count != " + count + ") lr_wrong_arguments(" + str(m.id) + ");\n";
+                          ";\n    (void)count;\n";
+        if (cookie->count_offset >= 0) end += "    lr_check_count(" + str(m.id) + ", count, " + count + ");\n", program_.planned += 2; // in two of the ways
         end += "    for (int i = " + count + "; i--;) {\n" + structor(m, m.dtor, ObjectRole::Complete, step) + "    }\n" + allocates(type, Operator::DeleteArray, "memory", static_cast<uint64_t>(many));
         const Way native = nested ? Way{"    return new " + n + "[2][3];\n", "    delete[] (" + n + "(*)[3])p;\n"} : Way{"    return new " + n + "[3];\n", "    delete[] (" + n + "*)p;\n"};
         const std::string title = (nested ? "an array of arrays of " : "an array of ") + n;
@@ -861,7 +930,8 @@ private:
         const std::string n = m.record->name, no = "~size_t(0)", which = (nested ? "an array of arrays of " : "an array of ") + n;
         const uint64_t many = nested ? 6 : 3;
         const int words = 8; // of the memory: the cookie of the largest alignment here
-        program_.planned += static_cast<uint64_t>(words) + 9;
+        program_.compiled_planned += static_cast<uint64_t>(words) + 9;
+        std::string text;
         const QualType object = c_.record(m.record);
         const Result<ArrayCookie> cookie = cookie_of(type);
         const Result<Allocation> makes = allocation_of(type, Operator::NewArray), frees = allocation_of(type, Operator::DeleteArray),
@@ -877,11 +947,11 @@ private:
         };
         const auto number = [](uint64_t v) { return std::to_string(v); };
         const auto equal = [&](const std::string& what, const std::string& library, const std::string& compiler) {
-            arrays_ += "    lr_equal(\"" + what + "\", " + library + ", " + compiler + ");\n";
+            text += "    lr_equal(\"" + what + "\", " + library + ", " + compiler + ");\n";
         };
         const auto aligned = [&](const Allocation& a) { return takes(a, true) ? number(a.align) : "0"; };
         const auto sized = [&](const Allocation& a, uint64_t count) { return takes(a, false) ? number(a.size(count)) : no; };
-        arrays_ += "    {\n    for (int i = 0; i < " + str(words) + "; ++i) reinterpret_cast<size_t*>(lr_arena)[i] = 77;\n    " +
+        text += "    {\n    for (int i = 0; i < " + str(words) + "; ++i) reinterpret_cast<size_t*>(lr_arena)[i] = 77;\n    " +
                    (nested ? n + "(*p)[3] = new " + n + "[2][3];\n" : n + "* p = new " + n + "[3];\n") + "    lr_seen = p;\n";
         equal("memory for " + which, number(makes->size(many)), "lr_size");
         equal("alignment asked for " + which, aligned(*makes), "lr_align");
@@ -889,16 +959,16 @@ private:
         for (int word = 0; word < words; ++word)
             equal("word " + str(word) + " in front of " + which, word * 8 == cookie->count_offset ? number(many) : word * 8 == cookie->element_size_offset ? number(layout.size) : "77",
                   "reinterpret_cast<size_t*>(lr_arena)[" + str(word) + "]");
-        arrays_ += "    delete[] p;\n";
+        text += "    delete[] p;\n";
         equal("size freed of " + which, sized(*frees, many), "lr_size");
         equal("alignment freed of " + which, aligned(*frees), "lr_align");
-        arrays_ += "    " + n + "* q = new " + n + ";\n    lr_seen = q;\n";
+        text += "    " + n + "* q = new " + n + ";\n    lr_seen = q;\n";
         equal("memory for " + n, number(makes_one->size(1)), "lr_size");
         equal("alignment asked for " + n, aligned(*makes_one), "lr_align");
-        arrays_ += "    delete q;\n";
+        text += "    delete q;\n";
         equal("size freed of " + n, sized(*frees_one, 1), "lr_size");
         equal("alignment freed of " + n, aligned(*frees_one), "lr_align");
-        arrays_ += "    }\n";
+        arrays_.push_back(text + "    }\n");
     }
 
     // ---- What there is ----
@@ -953,7 +1023,7 @@ private:
         for (size_t a : kinds)
             for (int b = -1; b < 4; ++b)
                 for (unsigned way = 0; way < (b < 0 ? 2u : 4u); ++way) {
-                    if (first_.size() < 16) return;
+                    if (first_.size() < 16) return program_.is_wrong("the classes of the lifetime check: there are only " + std::to_string(first_.size()));
                     std::vector<Base> bases(1, base(first_[a + turn % 4], way & 1));
                     if (b >= 0) bases.push_back(base(first_[kinds[b] + (turn + 1) % 4], (way & 2) != 0));
                     ++turn;

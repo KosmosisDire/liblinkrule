@@ -34,10 +34,12 @@ struct Program {
     std::string llvm;         // a second file in LLVM IR, see llvm.cpp
     std::string places;       // and where LLVM has to find each parameter of its functions, one per line
     // How many comparisons were written down, by whoever writes them. What was really compared has to add up to it, with what is
-    // left out for a reason (settle() in run.py). For LLVM's places they are bytes of values, counted from the plans alone, and
-    // for `lifetime` how many comparisons lr_run() must have for Clang's optimizer.
+    // left out for a reason (settle() in run.py).
     uint64_t planned = 0;
-    uint64_t uncompared = 0;  // and those of them that only a program can compare
+    // The same for a row that is only compiled, where that looks at something else: for LLVM's places bytes of values, counted from
+    // the plans alone, and for `lifetime` the comparisons that Clang's optimizer works out. With those that only a program can make.
+    uint64_t compiled_planned = 0;
+    std::map<std::string, unsigned> compiled_left;
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
     std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
@@ -157,6 +159,8 @@ std::string declaration_prelude();
 // The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
 // `first` comes before them.
 std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first = "");
+// Only these runs, for a program that has its own end: without those that a mistake on purpose loses.
+std::string all_runs(const Request& request, const std::vector<std::string>& runs);
 // Enough of std::type_info for a typeid in a program that has no headers.
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.

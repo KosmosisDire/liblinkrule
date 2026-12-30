@@ -28,7 +28,7 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    Only a line that names the difference counts as noticing, not a crash.
    The programs of the calls and vtables checks are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
    Leaving out is held to account as well: exactly in the cases that are always made (`verify/counts.txt`), within `LIMITS` in what
-   the seed draws (for `calls` and `llvm` still `DECLINED`). A limit alone never counts as noticing a mistake.
+   the seed draws. A limit alone never counts as noticing a mistake.
 5. **Real libraries.** Used end to end from the library's answers alone.
 6. **Nothing unverified is answered by default.** A question that no passing check has asked for a target returns
    `Errc::Unverified`, unless the caller sets `Target::accept_unverified`. See below.
@@ -42,8 +42,8 @@ asks with `how_seen()`. The rows are checked, not trusted:
   those of GitHub as they are, or folders of them.
 - A row counts only if it compared something. `--record` leaves out one that compared nothing, and refuses one with less than half of
   what is usual for the check unless `--thin ROW` names it. Usual is the median of the same logs, apart for each ABI, for programs that
-  ran and compiled rows, and for C++ before and from 17 on, where there is more to ask. Every row but those of
-  `calls`, `llvm` and `lifetime` says it itself: `planned` comparisons are `compared`, `uncompared` or `miscompiled`, or the row fails with LOST.
+  ran and compiled rows, and for C++ before and from 17 on, where there is more to ask. Every row says
+  it itself: `planned` comparisons are `compared`, `uncompared` or `miscompiled`, or the row fails with LOST.
   A program counts while it runs and prints the numbers last, so one that ends early fails, too.
 - What is left out has a reason and a limit. `declined` is what the library does not answer, `skipped` what the check cannot ask,
   `uncompared` what was planned and cannot be seen, `miscompiled` what the compiler is known to get wrong. An answer `InvalidInput`
@@ -52,7 +52,8 @@ asks with `how_seen()`. The rows are checked, not trusted:
   `covered.txt`: how much each check plans, declines, skips, and may find uncompared or miscompiled. So a group of questions that
   is gone shows, though it is gone from what was planned and from what was compared. Every run begins by asking the
   generator for them, for all targets and without a compiler (the row `counts`, some 20 s), and each row compares its own again. When a
-  change is meant, `python verify/run.py --write-counts` writes them anew, and the difference is part of the commit; for a new
+  change is meant, `python verify/run.py --write-counts` writes them anew and says for each check how much more or
+  less is asked and left out than before (`FEWER` is what to look at); the difference is part of the commit; for a new
   compiler, `--write-counts "x86_64-linux-gnu gcc 17"`.
 - `LIMITS` in `run.py` is only for what the seed adds to that: a share of all questions, twice the largest seen with seeds 1 to 20,
   and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
@@ -740,8 +741,8 @@ To find where a compiler changed a rule, run the check over all versions, then c
 the last version before it and the first one after it, and name the version in `facts_for`.
 
 A toolchain that is missing is listed as missing, never counted as passed. A case the library declines is counted as
-`unsupported` in the output, and a row fails when there are more than `DECLINED` in `run.py` allows, which is
-just above what the library declines today. Most is allowed for names with GCC 5 and 6, whose ABI tags have no known rule.
+`unsupported` in the output and under `declined` with its reason, and a row fails when that is not what `verify/counts.txt` says or
+more than `LIMITS` in `run.py` allows a seed to add. Most is allowed for names with GCC 5 and 6, whose ABI tags have no known rule.
 So a check makes no case of what the compiler itself lacks, such as `__int128` with cl, and tells that from the
 target, not from the library's facts. What the library must decline because any answer would be wrong is asked with `Program::refuse`, in the
 `names` and `special` checks.

@@ -1,11 +1,10 @@
 # Backlog
 
 ## Working now
-- Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
+- Every check says what it looked at. A program counts
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
-  whichever compiler built the generator. The cases that are always made have exact numbers in `verify/counts.txt`. After this:
-  `lifetime`, `calls` and `llvm`, which do not count yet
+  whichever compiler built the generator. The cases that are always made have exact numbers in `verify/counts.txt`
 
 ## Next
 - Headers module: see PLAN.md, step 5; starts when all of the above are in

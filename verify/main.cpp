@@ -14,6 +14,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
 
 #include "verify/check.hpp"
 
@@ -193,6 +194,20 @@ void lose(std::vector<std::string>& items, const std::string& mistake) {
         item = number ? item.substr(0, value) + std::to_string(std::strtoll(item.c_str() + value, nullptr, 10) + 1) + item.substr(end) : item + "_not";
     }
 }
+// The same of the lines of Program::places: "function gets|gives variable offset kind number size".
+void lose_places(std::string& places, const std::string& mistake) {
+    if (mistake != "nothing_compared" && mistake != "half_dropped" && mistake != "always_wrong") return;
+    std::istringstream lines(places);
+    std::string kept, function, way, variable, kind;
+    unsigned long long offset, number, size;
+    for (size_t i = 0; lines >> function >> way >> variable >> offset >> kind >> number >> size; ++i) {
+        if (mistake == "nothing_compared" || (mistake == "half_dropped" && i % 2)) continue;
+        // Wrong is where a value is not: where it really is, the judge must still find one.
+        if (mistake == "always_wrong") ++(way == "gets" ? number : offset);
+        kept += function + " " + way + " " + variable + " " + std::to_string(offset) + " " + kind + " " + std::to_string(number) + " " + std::to_string(size) + "\n";
+    }
+    places = kept;
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -258,6 +273,7 @@ int main(int argc, char** argv) {
     const bool of_object = !program.symbols.empty(), of_tables = !program.tables.empty();
     lose(program.symbols, mistake);
     lose(program.tables, mistake);
+    lose_places(program.places, mistake);
     if (mistake == "allowed_misnamed")
         for (auto& names : program.allowed)
             for (std::string& name : names.second) name += "_not";
@@ -291,8 +307,9 @@ int main(int argc, char** argv) {
                 json(program.declined).c_str(), json(program.skipped).c_str(), json(program.known_broken).c_str(),
                 same ? ",\"same\":true" : "");
     if (program.planned)
-        std::printf(",\"planned\":%llu,\"uncompared\":%llu,\"may_leave\":%s", static_cast<unsigned long long>(program.planned),
-                    static_cast<unsigned long long>(program.uncompared), json(program.may_leave).c_str());
+        std::printf(",\"planned\":%llu,\"may_leave\":%s", static_cast<unsigned long long>(program.planned), json(program.may_leave).c_str());
+    if (program.compiled_planned)
+        std::printf(",\"compiled\":{\"planned\":%llu,\"may_leave\":%s}", static_cast<unsigned long long>(program.compiled_planned), json(program.compiled_left).c_str());
     std::map<std::string, unsigned> allowed; // how many names of each kind
     for (const auto& names : program.allowed) allowed[names.first] = static_cast<unsigned>(names.second.size());
     std::printf(",\"may_write\":%s", json(allowed).c_str());
