@@ -235,7 +235,7 @@ int main(int argc, char** argv) {
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size", "hidden_as_this", "returned_this_left_out", "last_result_piece",
                                             "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
-                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined", 
+                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
                                             "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
@@ -267,7 +267,9 @@ int main(int argc, char** argv) {
 
     if (!program.wrong.empty()) return fail("the library is wrong about " + program.wrong);
 
-    const auto write = [](const std::string& path, const std::string& text) {
+    const bool wanted = options.count("--out") != 0; // or only the numbers
+    const auto write = [wanted](const std::string& path, const std::string& text) {
+        if (!wanted) return true;
         std::ofstream out(path.c_str(), std::ios::binary);
         out << text;
         out.close();

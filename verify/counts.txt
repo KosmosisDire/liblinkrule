@@ -1,0 +1,362 @@
+# Written by run.py --write-counts; do not edit. What a check asks and leaves out in the cases that are always made:
+# check, planned, declined, skipped, may_leave, miscompiled, may_write | compiler and releases | standards | targets
+scalars 120 0 0 0 0 0 | msvc 19.29 19.43 19.44 19.50 19.52 | 14 17 | x86_64-windows-msvc
+scalars 126 0 0 0 0 0 | msvc 19.29 | 20 | x86_64-windows-msvc
+scalars 126 0 0 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 20 23 | x86_64-windows-msvc
+scalars 132 0 0 0 0 0 | clang 7 8 9 10 11 12 13 14 | 11 14 17 | x86_64-windows-msvc
+scalars 132 0 0 0 0 0 | gcc 7 8 9 10 11 12 | 11 14 17 | aarch64-linux-gnu
+scalars 138 0 0 0 0 0 | appleclang 17 21 | 11 14 17 | aarch64-ios aarch64-macos x86_64-macos
+scalars 138 0 0 0 0 0 | clang 10 11 12 | 20 | x86_64-windows-msvc
+scalars 138 0 0 0 0 0 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 11 14 17 | aarch64-linux-gnu
+scalars 138 0 0 0 0 0 | clang 13 14 | 20 23 | x86_64-windows-msvc
+scalars 138 0 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 11 14 17 | x86_64-windows-msvc
+scalars 138 0 0 0 0 0 | clang 18 20 21 22 | 11 14 17 | aarch64-android aarch64-ios aarch64-macos aarch64-windows-msvc x86_64-macos
+scalars 138 0 0 0 0 0 | clang 7 8 9 10 11 12 13 14 | 11 14 17 | x86_64-linux-gnu x86_64-windows-gnu
+scalars 138 0 0 0 0 0 | gcc 10 | 20 | aarch64-linux-gnu
+scalars 138 0 0 0 0 0 | gcc 11 12 | 20 23 | aarch64-linux-gnu
+scalars 138 0 0 0 0 0 | gcc 13 14 15 16 | 11 14 17 | aarch64-linux-gnu
+scalars 138 0 0 0 0 0 | gcc 14 | 11 14 17 | aarch64-linux-musl
+scalars 138 0 0 0 0 0 | gcc 5 6 | 11 14 | x86_64-linux-gnu
+scalars 138 0 0 0 0 0 | gcc 7 8 9 10 11 | 11 14 17 | x86_64-linux-gnu
+scalars 144 0 0 0 0 0 | appleclang 17 21 | 20 23 | aarch64-ios aarch64-macos x86_64-macos
+scalars 144 0 0 0 0 0 | clang 10 11 12 | 20 | x86_64-linux-gnu x86_64-windows-gnu
+scalars 144 0 0 0 0 0 | clang 11 12 | 20 | aarch64-linux-gnu
+scalars 144 0 0 0 0 0 | clang 13 14 | 20 23 | x86_64-linux-gnu x86_64-windows-gnu
+scalars 144 0 0 0 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 20 23 | aarch64-linux-gnu
+scalars 144 0 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 11 14 17 | x86_64-linux-gnu x86_64-windows-gnu
+scalars 144 0 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 20 23 | x86_64-windows-msvc
+scalars 144 0 0 0 0 0 | clang 18 20 21 22 | 11 14 17 | x86_64-android
+scalars 144 0 0 0 0 0 | clang 18 20 21 22 | 20 23 | aarch64-android aarch64-ios aarch64-macos aarch64-windows-msvc x86_64-macos
+scalars 144 0 0 0 0 0 | gcc 10 | 20 | x86_64-linux-gnu
+scalars 144 0 0 0 0 0 | gcc 11 | 20 23 | x86_64-linux-gnu
+scalars 144 0 0 0 0 0 | gcc 12 13 14 15 16 | 11 14 17 | x86_64-linux-gnu
+scalars 144 0 0 0 0 0 | gcc 13 14 15 16 | 20 23 | aarch64-linux-gnu
+scalars 144 0 0 0 0 0 | gcc 13 15 | 11 14 17 | x86_64-windows-gnu
+scalars 144 0 0 0 0 0 | gcc 14 | 11 14 17 | x86_64-linux-musl
+scalars 144 0 0 0 0 0 | gcc 14 | 20 23 | aarch64-linux-musl
+scalars 150 0 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 20 23 | x86_64-linux-gnu x86_64-windows-gnu
+scalars 150 0 0 0 0 0 | clang 18 20 21 22 | 20 23 | x86_64-android
+scalars 150 0 0 0 0 0 | gcc 12 13 14 15 16 | 20 23 | x86_64-linux-gnu
+scalars 150 0 0 0 0 0 | gcc 13 15 | 20 23 | x86_64-windows-gnu
+scalars 150 0 0 0 0 0 | gcc 14 | 20 23 | x86_64-linux-musl
+records 87894 5913 9145 2159 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+records 90630 0 9326 1472 0 0 | clang 19 20 21 22 | 11 14 17 20 23 | x86_64-windows-gnu
+records 90630 0 9326 1472 1 0 | clang 16 17 18 | 11 14 17 20 23 | x86_64-windows-gnu
+records 90701 0 9255 1472 1 0 | clang 11 12 | 11 14 17 20 | x86_64-windows-gnu
+records 90701 0 9255 1472 1 0 | clang 13 14 15 | 11 14 17 20 23 | x86_64-windows-gnu
+records 94838 13 9765 1456 0 0 | gcc 13 15 | 14 17 | x86_64-windows-gnu
+records 94892 13 9711 1456 0 0 | gcc 13 15 | 20 23 | x86_64-windows-gnu
+records 94934 13 9784 1484 0 0 | gcc 13 15 | 11 | x86_64-windows-gnu
+records 97738 0 10389 1470 0 0 | clang 7 8 | 11 14 17 | x86_64-windows-gnu
+records 98331 0 9796 1470 0 0 | clang 10 | 11 14 17 20 | x86_64-windows-gnu
+records 98331 0 9796 1470 0 0 | clang 9 | 11 14 17 | x86_64-windows-gnu
+records 102356 60 5283 1472 0 0 | appleclang 17 21 | 11 14 17 20 23 | aarch64-ios aarch64-macos
+records 102631 0 5558 1484 0 0 | gcc 7 8 | 11 14 17 | aarch64-linux-gnu
+records 102742 0 5320 1456 0 0 | gcc 9 | 14 17 | aarch64-linux-gnu
+records 102758 0 5378 1472 0 0 | clang 16 17 18 19 20 21 22 | 11 14 17 20 23 | aarch64-linux-gnu
+records 102758 0 5378 1472 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-android
+records 102783 0 5353 1472 0 0 | clang 11 12 | 11 14 17 20 | aarch64-linux-gnu
+records 102783 0 5353 1472 0 0 | clang 13 14 15 | 11 14 17 20 23 | aarch64-linux-gnu
+records 102788 0 5274 1456 0 0 | gcc 10 11 | 14 17 | aarch64-linux-gnu
+records 102806 0 5256 1456 0 0 | gcc 10 | 20 | aarch64-linux-gnu
+records 102806 0 5256 1456 0 0 | gcc 11 | 20 23 | aarch64-linux-gnu
+records 102829 0 5233 1456 0 0 | gcc 12 13 14 15 | 14 17 | aarch64-linux-gnu
+records 102829 0 5233 1456 0 0 | gcc 14 | 14 17 | aarch64-linux-musl
+records 102829 0 5233 1456 0 0 | gcc 16 | 14 17 20 23 | aarch64-linux-gnu
+records 102839 0 5297 1472 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-ios aarch64-macos
+records 102847 0 5215 1456 0 0 | gcc 12 13 14 15 | 20 23 | aarch64-linux-gnu
+records 102847 0 5215 1456 0 0 | gcc 14 | 20 23 | aarch64-linux-musl
+records 102850 0 5339 1484 0 0 | gcc 9 | 11 | aarch64-linux-gnu
+records 102896 0 5293 1484 0 0 | gcc 10 11 | 11 | aarch64-linux-gnu
+records 102937 0 5252 1484 0 0 | gcc 12 13 14 15 16 | 11 | aarch64-linux-gnu
+records 102937 0 5252 1484 0 0 | gcc 14 | 11 | aarch64-linux-musl
+records 104753 60 2886 1472 0 0 | appleclang 17 21 | 11 14 17 20 23 | x86_64-macos
+records 105132 0 2930 1456 0 0 | gcc 9 | 14 17 | x86_64-linux-gnu
+records 105178 0 2884 1456 0 0 | gcc 10 | 14 17 20 | x86_64-linux-gnu
+records 105178 0 2884 1456 0 0 | gcc 11 12 13 14 15 16 | 14 17 20 23 | x86_64-linux-gnu
+records 105178 0 2884 1456 0 0 | gcc 14 | 14 17 20 23 | x86_64-linux-musl
+records 105228 0 2899 1470 0 0 | clang 10 | 11 14 17 20 | x86_64-linux-gnu
+records 105228 0 2899 1470 0 0 | clang 7 8 9 | 11 14 17 | x86_64-linux-gnu
+records 105236 0 2900 1472 0 0 | clang 11 12 | 11 14 17 20 | x86_64-linux-gnu
+records 105236 0 2900 1472 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 11 14 17 20 23 | x86_64-linux-gnu
+records 105236 0 2900 1472 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | x86_64-android x86_64-macos
+records 105240 0 2949 1484 0 0 | gcc 7 8 | 11 14 17 | x86_64-linux-gnu
+records 105240 0 2949 1484 0 0 | gcc 9 | 11 | x86_64-linux-gnu
+records 105240 0 2949 1484 1072 0 | gcc 5 6 | 11 14 | x86_64-linux-gnu
+records 105286 0 2903 1484 0 0 | gcc 10 11 12 13 14 15 16 | 11 | x86_64-linux-gnu
+records 105286 0 2903 1484 0 0 | gcc 14 | 11 | x86_64-linux-musl
+records 116399 3559 11490 2159 0 0 | msvc 19.50 19.52 | 20 23 | x86_64-windows-msvc
+records 120753 3091 11865 2159 0 0 | msvc 19.50 19.52 | 14 17 | x86_64-windows-msvc
+records 137791 1278 13736 2159 0 0 | msvc 19.43 19.44 | 20 23 | x86_64-windows-msvc
+records 137898 1274 13666 2159 0 0 | msvc 19.43 19.44 | 14 17 | x86_64-windows-msvc
+records 150362 112 15522 2140 0 0 | clang 7 | 11 14 17 | x86_64-windows-msvc
+records 151333 0 15634 2140 0 0 | clang 10 | 11 14 17 20 | x86_64-windows-msvc
+records 151333 0 15634 2140 0 0 | clang 8 9 | 11 14 17 | x86_64-windows-msvc
+records 151342 0 15635 2143 0 0 | clang 11 12 | 11 14 17 20 | x86_64-windows-msvc
+records 151342 0 15635 2143 0 0 | clang 13 14 15 16 17 | 11 14 17 20 23 | x86_64-windows-msvc
+records 151832 0 15145 2143 0 0 | clang 18 19 20 21 22 | 11 14 17 20 23 | x86_64-windows-msvc
+records 151832 0 15145 2143 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-windows-msvc
+names 5518 0 11 0 0 1 | msvc 19.29 | 20 | x86_64-windows-msvc
+names 5551 0 0 0 0 1 | msvc 19.29 | 14 17 | x86_64-windows-msvc
+names 5623 0 0 0 0 1 | clang 7 8 9 | 11 | x86_64-windows-msvc
+names 5647 0 0 0 0 1 | msvc 19.43 19.44 19.50 19.52 | 14 17 | x86_64-windows-msvc
+names 5688 3 1 0 0 1 | clang 18 20 21 22 | 11 | aarch64-windows-msvc
+names 5691 0 0 0 0 1 | clang 10 11 12 13 14 | 11 | x86_64-windows-msvc
+names 5691 0 1 0 0 1 | clang 15 16 17 18 19 20 21 22 | 11 | x86_64-windows-msvc
+names 5693 0 0 0 0 1 | clang 7 8 9 | 17 | x86_64-windows-msvc
+names 5702 0 0 0 0 1 | msvc 19.43 19.44 19.50 19.52 | 20 23 | x86_64-windows-msvc
+names 5765 0 0 0 0 1 | clang 7 8 9 | 14 | x86_64-windows-msvc
+names 5830 3 1 0 0 1 | clang 18 20 21 22 | 14 17 | aarch64-windows-msvc
+names 5833 0 0 0 0 1 | clang 10 11 12 13 14 | 14 17 | x86_64-windows-msvc
+names 5833 0 1 0 0 1 | clang 15 16 17 18 19 20 21 22 | 14 17 | x86_64-windows-msvc
+names 5885 3 1 0 0 1 | clang 18 20 21 22 | 20 23 | aarch64-windows-msvc
+names 5888 0 0 0 0 1 | clang 10 11 12 | 20 | x86_64-windows-msvc
+names 5888 0 0 0 0 1 | clang 13 14 | 20 23 | x86_64-windows-msvc
+names 5888 0 1 0 0 1 | clang 15 16 17 18 19 20 21 22 | 20 23 | x86_64-windows-msvc
+names 8254 1706 0 0 0 0 | gcc 6 | 11 | x86_64-linux-gnu
+names 8256 1704 0 0 0 0 | gcc 5 | 11 | x86_64-linux-gnu
+names 8565 1849 0 0 0 0 | gcc 6 | 14 | x86_64-linux-gnu
+names 8567 1847 0 0 0 0 | gcc 5 | 14 | x86_64-linux-gnu
+names 9215 0 248 0 0 0 | clang 7 8 9 | 11 | x86_64-linux-gnu x86_64-windows-gnu
+names 9280 0 248 0 0 0 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 11 | aarch64-linux-gnu
+names 9280 0 248 0 0 0 | clang 18 20 21 22 | 11 | aarch64-android
+names 9281 0 248 0 0 0 | appleclang 17 21 | 11 | aarch64-ios aarch64-macos
+names 9281 0 248 0 0 0 | clang 18 20 21 22 | 11 | aarch64-ios aarch64-macos
+names 9283 0 248 0 0 0 | appleclang 17 21 | 11 | x86_64-macos
+names 9283 0 248 0 0 0 | clang 10 11 12 13 14 | 11 | x86_64-linux-gnu x86_64-windows-gnu
+names 9283 0 248 0 0 0 | clang 18 20 21 22 | 11 | x86_64-macos
+names 9334 0 248 0 0 0 | clang 15 16 17 18 19 20 21 22 | 11 | x86_64-linux-gnu x86_64-windows-gnu
+names 9334 0 248 0 0 0 | clang 18 20 21 22 | 11 | x86_64-android
+names 9539 66 248 0 0 0 | clang 7 8 9 | 17 | x86_64-linux-gnu x86_64-windows-gnu
+names 9630 53 248 0 0 0 | clang 7 8 9 | 14 | x86_64-linux-gnu x86_64-windows-gnu
+names 9677 66 248 0 0 0 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 14 | aarch64-linux-gnu
+names 9677 66 248 0 0 0 | clang 18 20 21 22 | 14 | aarch64-android
+names 9680 66 248 0 0 0 | clang 10 11 12 13 14 | 14 | x86_64-linux-gnu x86_64-windows-gnu
+names 9680 66 248 0 0 0 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 17 | aarch64-linux-gnu
+names 9680 66 248 0 0 0 | clang 18 20 21 22 | 17 | aarch64-android
+names 9681 66 248 0 0 0 | clang 10 11 12 13 14 | 17 | x86_64-linux-gnu x86_64-windows-gnu
+names 9700 66 248 0 0 0 | appleclang 17 21 | 14 | aarch64-ios aarch64-macos
+names 9700 66 248 0 0 0 | clang 18 20 21 22 | 14 | aarch64-ios aarch64-macos
+names 9702 66 248 0 0 0 | appleclang 17 21 | 14 | x86_64-macos
+names 9702 66 248 0 0 0 | appleclang 17 21 | 17 | aarch64-ios aarch64-macos
+names 9702 66 248 0 0 0 | clang 18 20 21 22 | 14 | x86_64-macos
+names 9702 66 248 0 0 0 | clang 18 20 21 22 | 17 | aarch64-ios aarch64-macos
+names 9704 66 248 0 0 0 | appleclang 17 21 | 17 | x86_64-macos
+names 9704 66 248 0 0 0 | clang 18 20 21 22 | 17 | x86_64-macos
+names 9731 66 248 0 0 0 | clang 15 16 17 18 19 20 21 22 | 14 | x86_64-linux-gnu x86_64-windows-gnu
+names 9731 66 248 0 0 0 | clang 18 20 21 22 | 14 | x86_64-android
+names 9732 66 248 0 0 0 | clang 15 16 17 18 19 20 21 22 | 17 | x86_64-linux-gnu x86_64-windows-gnu
+names 9732 66 248 0 0 0 | clang 18 20 21 22 | 17 | x86_64-android
+names 9735 66 248 0 0 0 | clang 11 12 | 20 | aarch64-linux-gnu
+names 9735 66 248 0 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 20 23 | aarch64-linux-gnu
+names 9735 66 248 0 0 0 | clang 18 20 21 22 | 20 23 | aarch64-android
+names 9736 66 248 0 0 0 | clang 10 11 12 | 20 | x86_64-linux-gnu x86_64-windows-gnu
+names 9736 66 248 0 0 0 | clang 13 14 | 20 23 | x86_64-linux-gnu x86_64-windows-gnu
+names 9757 66 248 0 0 0 | appleclang 17 21 | 20 23 | aarch64-ios aarch64-macos
+names 9757 66 248 0 0 0 | clang 18 20 21 22 | 20 23 | aarch64-ios aarch64-macos
+names 9759 66 248 0 0 0 | appleclang 17 21 | 20 23 | x86_64-macos
+names 9759 66 248 0 0 0 | clang 18 20 21 22 | 20 23 | x86_64-macos
+names 9788 66 248 0 0 0 | clang 15 16 17 18 19 20 21 22 | 20 23 | x86_64-linux-gnu x86_64-windows-gnu
+names 9788 66 248 0 0 0 | clang 18 20 21 22 | 20 23 | x86_64-android
+names 9911 0 0 0 0 0 | gcc 7 | 11 | aarch64-linux-gnu
+names 9957 3 0 0 0 0 | gcc 7 | 11 | x86_64-linux-gnu
+names 9973 0 0 0 0 0 | gcc 8 9 | 11 | aarch64-linux-gnu
+names 9974 0 0 0 0 0 | gcc 10 11 12 | 11 | aarch64-linux-gnu
+names 10024 3 0 0 0 0 | gcc 8 9 10 11 | 11 | x86_64-linux-gnu
+names 10025 0 0 0 0 0 | gcc 13 14 15 16 | 11 | aarch64-linux-gnu
+names 10025 0 0 0 0 0 | gcc 14 | 11 | aarch64-linux-musl
+names 10075 3 0 0 0 0 | gcc 12 13 14 15 16 | 11 | x86_64-linux-gnu
+names 10075 3 0 0 0 0 | gcc 14 | 11 | x86_64-linux-musl
+names 10076 2 0 0 0 0 | gcc 13 15 | 11 | x86_64-windows-gnu
+names 10311 82 0 0 0 0 | gcc 7 | 17 | aarch64-linux-gnu
+names 10317 82 0 0 0 0 | gcc 7 | 14 | aarch64-linux-gnu
+names 10359 83 0 0 0 0 | gcc 7 | 17 | x86_64-linux-gnu
+names 10373 82 0 0 0 0 | gcc 8 9 | 17 | aarch64-linux-gnu
+names 10382 82 0 0 0 0 | gcc 10 11 12 | 17 | aarch64-linux-gnu
+names 10386 70 0 0 0 0 | gcc 7 | 14 | x86_64-linux-gnu
+names 10402 67 0 0 0 0 | gcc 8 9 | 14 | aarch64-linux-gnu
+names 10403 67 0 0 0 0 | gcc 10 11 12 | 14 | aarch64-linux-gnu
+names 10424 84 0 0 0 0 | gcc 8 9 | 17 | x86_64-linux-gnu
+names 10433 82 0 0 0 0 | gcc 13 14 15 16 | 17 | aarch64-linux-gnu
+names 10433 82 0 0 0 0 | gcc 14 | 17 | aarch64-linux-musl
+names 10433 84 0 0 0 0 | gcc 10 11 | 17 | x86_64-linux-gnu
+names 10435 82 1 0 0 0 | gcc 10 | 20 | aarch64-linux-gnu
+names 10437 82 0 0 0 0 | gcc 11 12 | 20 23 | aarch64-linux-gnu
+names 10453 70 0 0 0 0 | gcc 8 9 10 11 | 14 | x86_64-linux-gnu
+names 10454 67 0 0 0 0 | gcc 13 14 15 16 | 14 | aarch64-linux-gnu
+names 10454 67 0 0 0 0 | gcc 14 | 14 | aarch64-linux-musl
+names 10481 85 0 0 0 0 | gcc 12 13 14 15 16 | 14 | x86_64-linux-gnu
+names 10481 85 0 0 0 0 | gcc 14 | 14 | x86_64-linux-musl
+names 10482 84 0 0 0 0 | gcc 13 15 | 14 | x86_64-windows-gnu
+names 10483 85 0 0 0 0 | gcc 13 15 | 17 | x86_64-windows-gnu
+names 10484 84 0 0 0 0 | gcc 12 13 14 15 16 | 17 | x86_64-linux-gnu
+names 10484 84 0 0 0 0 | gcc 14 | 17 | x86_64-linux-musl
+names 10486 84 1 0 0 0 | gcc 10 | 20 | x86_64-linux-gnu
+names 10488 82 0 0 0 0 | gcc 13 14 15 16 | 20 23 | aarch64-linux-gnu
+names 10488 82 0 0 0 0 | gcc 14 | 20 23 | aarch64-linux-musl
+names 10488 84 0 0 0 0 | gcc 11 | 20 23 | x86_64-linux-gnu
+names 10538 85 0 0 0 0 | gcc 13 15 | 20 23 | x86_64-windows-gnu
+names 10540 83 0 0 0 0 | gcc 12 13 14 15 16 | 20 23 | x86_64-linux-gnu
+names 10540 83 0 0 0 0 | gcc 14 | 20 23 | x86_64-linux-musl
+vtables 29750 0 4066 107 0 0 | appleclang 17 21 | 11 14 17 20 23 | aarch64-ios aarch64-macos x86_64-macos
+vtables 29750 0 4066 107 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-linux-gnu x86_64-windows-gnu
+vtables 29750 0 4066 107 0 0 | clang 11 12 | 11 14 17 20 | aarch64-linux-gnu
+vtables 29750 0 4066 107 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 11 14 17 20 23 | aarch64-linux-gnu x86_64-linux-gnu x86_64-windows-gnu
+vtables 29750 0 4066 107 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-android aarch64-ios aarch64-macos x86_64-android x86_64-macos
+vtables 29750 0 4066 107 0 0 | clang 7 8 9 | 11 14 17 | x86_64-linux-gnu x86_64-windows-gnu
+vtables 29750 0 4066 107 0 0 | gcc 10 | 11 14 17 20 | aarch64-linux-gnu x86_64-linux-gnu
+vtables 29750 0 4066 107 0 0 | gcc 11 12 13 14 15 16 | 11 14 17 20 23 | aarch64-linux-gnu x86_64-linux-gnu
+vtables 29750 0 4066 107 0 0 | gcc 13 15 | 11 14 17 20 23 | x86_64-windows-gnu
+vtables 29750 0 4066 107 0 0 | gcc 14 | 11 14 17 20 23 | aarch64-linux-musl x86_64-linux-musl
+vtables 29750 0 4066 107 0 0 | gcc 5 6 | 11 14 | x86_64-linux-gnu
+vtables 29750 0 4066 107 0 0 | gcc 7 8 9 | 11 14 17 | aarch64-linux-gnu x86_64-linux-gnu
+vtables 30798 18 1467 0 0 0 | clang 7 | 11 14 17 | x86_64-windows-msvc
+vtables 30894 12 1467 0 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-windows-msvc
+vtables 30894 12 1467 0 0 0 | clang 13 14 15 16 17 18 19 20 21 | 11 14 17 20 23 | x86_64-windows-msvc
+vtables 30894 12 1467 0 0 0 | clang 18 20 21 | 11 14 17 20 23 | aarch64-windows-msvc
+vtables 30894 12 1467 0 0 0 | clang 8 9 | 11 14 17 | x86_64-windows-msvc
+vtables 33002 12 1457 0 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+vtables 33002 12 1457 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 14 17 20 23 | x86_64-windows-msvc
+vtables 33066 12 1467 0 0 0 | clang 22 | 11 14 17 20 23 | aarch64-windows-msvc x86_64-windows-msvc
+tables 12339 18 0 106 0 0 | clang 7 | 11 14 17 | x86_64-windows-msvc
+tables 12341 12 0 140 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+tables 12341 12 0 140 0 0 | msvc 19.43 19.44 19.50 19.52 | 14 17 20 23 | x86_64-windows-msvc
+tables 12381 12 0 106 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-windows-msvc
+tables 12381 12 0 106 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 11 14 17 20 23 | x86_64-windows-msvc
+tables 12381 12 0 106 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-windows-msvc
+tables 12381 12 0 106 0 0 | clang 8 9 | 11 14 17 | x86_64-windows-msvc
+tables 27797 0 0 408 0 0 | gcc 10 | 11 14 17 20 | aarch64-linux-gnu x86_64-linux-gnu
+tables 27797 0 0 408 0 0 | gcc 11 12 13 14 15 16 | 11 14 17 20 23 | aarch64-linux-gnu x86_64-linux-gnu
+tables 27797 0 0 408 0 0 | gcc 13 15 | 11 14 17 20 23 | x86_64-windows-gnu
+tables 27797 0 0 408 0 0 | gcc 14 | 11 14 17 20 23 | aarch64-linux-musl x86_64-linux-musl
+tables 27797 0 0 408 0 0 | gcc 5 6 | 11 14 | x86_64-linux-gnu
+tables 27797 0 0 408 0 0 | gcc 7 8 9 | 11 14 17 | aarch64-linux-gnu x86_64-linux-gnu
+tables 28092 0 0 408 0 0 | appleclang 17 21 | 11 14 17 20 23 | aarch64-ios aarch64-macos x86_64-macos
+tables 28092 0 0 408 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-linux-gnu x86_64-windows-gnu
+tables 28092 0 0 408 0 0 | clang 11 12 | 11 14 17 20 | aarch64-linux-gnu
+tables 28092 0 0 408 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 11 14 17 20 23 | aarch64-linux-gnu x86_64-linux-gnu x86_64-windows-gnu
+tables 28092 0 0 408 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-android aarch64-ios aarch64-macos x86_64-android x86_64-macos
+tables 28092 0 0 408 0 0 | clang 7 8 9 | 11 14 17 | x86_64-linux-gnu x86_64-windows-gnu
+typeinfo 21350 109 0 0 0 336 | gcc 7 8 9 10 11 12 | 11 14 | aarch64-linux-gnu
+typeinfo 21480 109 0 0 0 336 | gcc 13 14 15 16 | 11 14 | aarch64-linux-gnu
+typeinfo 21480 109 0 0 0 336 | gcc 14 | 11 14 | aarch64-linux-musl
+typeinfo 21480 109 0 0 0 336 | gcc 5 6 7 8 9 10 11 | 11 14 | x86_64-linux-gnu
+typeinfo 21610 109 0 0 0 336 | gcc 12 13 14 15 16 | 11 14 | x86_64-linux-gnu
+typeinfo 21610 109 0 0 0 336 | gcc 13 15 | 11 14 | x86_64-windows-gnu
+typeinfo 21610 109 0 0 0 336 | gcc 14 | 11 14 | x86_64-linux-musl
+typeinfo 21910 49 0 0 0 0 | appleclang 17 21 | 11 14 | aarch64-ios aarch64-macos x86_64-macos
+typeinfo 21910 49 0 0 0 0 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 11 14 | aarch64-linux-gnu
+typeinfo 21910 49 0 0 0 0 | clang 18 20 21 22 | 11 14 | aarch64-android aarch64-ios aarch64-macos x86_64-android x86_64-macos
+typeinfo 21910 49 0 0 0 0 | clang 7 8 9 10 11 12 13 14 | 11 14 | x86_64-linux-gnu x86_64-windows-gnu
+typeinfo 22050 49 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 11 14 | x86_64-linux-gnu x86_64-windows-gnu
+typeinfo 23326 109 0 0 0 336 | gcc 7 8 9 10 11 12 | 17 | aarch64-linux-gnu
+typeinfo 23508 109 0 0 0 336 | gcc 10 | 20 | aarch64-linux-gnu
+typeinfo 23508 109 0 0 0 336 | gcc 11 12 | 20 23 | aarch64-linux-gnu
+typeinfo 23508 109 0 0 0 336 | gcc 13 14 15 16 | 17 | aarch64-linux-gnu
+typeinfo 23508 109 0 0 0 336 | gcc 14 | 17 | aarch64-linux-musl
+typeinfo 23508 109 0 0 0 336 | gcc 7 8 9 10 11 | 17 | x86_64-linux-gnu
+typeinfo 23690 109 0 0 0 336 | gcc 10 | 20 | x86_64-linux-gnu
+typeinfo 23690 109 0 0 0 336 | gcc 11 | 20 23 | x86_64-linux-gnu
+typeinfo 23690 109 0 0 0 336 | gcc 12 13 14 15 16 | 17 | x86_64-linux-gnu
+typeinfo 23690 109 0 0 0 336 | gcc 13 14 15 16 | 20 23 | aarch64-linux-gnu
+typeinfo 23690 109 0 0 0 336 | gcc 13 15 | 17 | x86_64-windows-gnu
+typeinfo 23690 109 0 0 0 336 | gcc 14 | 17 | x86_64-linux-musl
+typeinfo 23690 109 0 0 0 336 | gcc 14 | 20 23 | aarch64-linux-musl
+typeinfo 23872 109 0 0 0 336 | gcc 12 13 14 15 16 | 20 23 | x86_64-linux-gnu
+typeinfo 23872 109 0 0 0 336 | gcc 13 15 | 20 23 | x86_64-windows-gnu
+typeinfo 23872 109 0 0 0 336 | gcc 14 | 20 23 | x86_64-linux-musl
+typeinfo 23938 49 0 0 0 0 | appleclang 17 21 | 17 | aarch64-ios aarch64-macos x86_64-macos
+typeinfo 23938 49 0 0 0 0 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 17 | aarch64-linux-gnu
+typeinfo 23938 49 0 0 0 0 | clang 18 20 21 22 | 17 | aarch64-android aarch64-ios aarch64-macos x86_64-android x86_64-macos
+typeinfo 23938 49 0 0 0 0 | clang 7 8 9 10 11 12 13 14 | 17 | x86_64-linux-gnu x86_64-windows-gnu
+typeinfo 24130 49 0 0 0 0 | appleclang 17 21 | 20 23 | aarch64-ios aarch64-macos x86_64-macos
+typeinfo 24130 49 0 0 0 0 | clang 10 11 12 | 20 | x86_64-linux-gnu x86_64-windows-gnu
+typeinfo 24130 49 0 0 0 0 | clang 11 12 | 20 | aarch64-linux-gnu
+typeinfo 24130 49 0 0 0 0 | clang 13 14 | 20 23 | x86_64-linux-gnu x86_64-windows-gnu
+typeinfo 24130 49 0 0 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 20 23 | aarch64-linux-gnu
+typeinfo 24130 49 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 17 | x86_64-linux-gnu x86_64-windows-gnu
+typeinfo 24130 49 0 0 0 0 | clang 18 20 21 22 | 20 23 | aarch64-android aarch64-ios aarch64-macos x86_64-android x86_64-macos
+typeinfo 24322 49 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 20 23 | x86_64-linux-gnu x86_64-windows-gnu
+typeinfo 63757 42 1 4206 0 0 | msvc 19.29 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
+typeinfo 64541 42 1 4206 0 0 | msvc 19.29 19.43 19.44 19.50 19.52 | 17 | x86_64-windows-msvc
+typeinfo 64653 42 1 4206 0 0 | msvc 19.29 | 20 | x86_64-windows-msvc
+typeinfo 64653 42 1 4206 0 0 | msvc 19.43 19.44 19.50 19.52 | 20 23 | x86_64-windows-msvc
+typeinfo 64947 49 1 3956 0 0 | clang 13 14 | 11 14 | x86_64-windows-msvc
+typeinfo 64947 49 1 3956 0 0 | clang 7 8 9 10 11 12 | 11 14 17 | x86_64-windows-msvc
+typeinfo 64947 49 2 3956 0 0 | clang 15 16 17 18 19 20 21 22 | 11 14 | x86_64-windows-msvc
+typeinfo 64947 49 2 3956 0 0 | clang 18 20 21 22 | 11 14 | aarch64-windows-msvc
+typeinfo 65031 49 1 3956 0 0 | clang 10 11 12 | 20 | x86_64-windows-msvc
+typeinfo 65787 49 1 3956 0 0 | clang 13 14 | 17 | x86_64-windows-msvc
+typeinfo 65787 49 2 3956 0 0 | clang 15 16 17 18 19 20 21 22 | 17 | x86_64-windows-msvc
+typeinfo 65787 49 2 3956 0 0 | clang 18 20 21 22 | 17 | aarch64-windows-msvc
+typeinfo 65899 49 1 3956 0 0 | clang 13 14 | 20 23 | x86_64-windows-msvc
+typeinfo 65899 49 2 3956 0 0 | clang 15 16 17 18 19 20 21 22 | 20 23 | x86_64-windows-msvc
+typeinfo 65899 49 2 3956 0 0 | clang 18 20 21 22 | 20 23 | aarch64-windows-msvc
+casts 10147 49 2069 0 0 0 | appleclang 17 21 | 11 14 17 20 23 | x86_64-macos
+casts 10147 49 2069 0 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | x86_64-macos
+casts 24481 49 2069 0 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-linux-gnu x86_64-windows-gnu
+casts 24481 49 2069 0 0 0 | clang 11 12 | 11 14 17 20 | aarch64-linux-gnu
+casts 24481 49 2069 0 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 11 14 17 20 23 | aarch64-linux-gnu x86_64-linux-gnu x86_64-windows-gnu
+casts 24481 49 2069 0 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-android x86_64-android
+casts 24481 49 2069 0 0 0 | clang 7 8 9 | 11 14 17 | x86_64-linux-gnu x86_64-windows-gnu
+casts 24481 49 2069 0 0 0 | gcc 10 | 11 14 17 20 | aarch64-linux-gnu x86_64-linux-gnu
+casts 24481 49 2069 0 0 0 | gcc 11 12 13 14 15 16 | 11 14 17 20 23 | aarch64-linux-gnu x86_64-linux-gnu
+casts 24481 49 2069 0 0 0 | gcc 13 15 | 11 14 17 20 23 | x86_64-windows-gnu
+casts 24481 49 2069 0 0 0 | gcc 14 | 11 14 17 20 23 | aarch64-linux-musl x86_64-linux-musl
+casts 24481 49 2069 0 0 0 | gcc 5 6 | 11 14 | x86_64-linux-gnu
+casts 24481 49 2069 0 0 0 | gcc 7 8 9 | 11 14 17 | aarch64-linux-gnu x86_64-linux-gnu
+casts 24979 49 2069 0 0 0 | appleclang 17 21 | 11 14 17 20 23 | aarch64-ios aarch64-macos
+casts 24979 49 2069 0 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-ios aarch64-macos
+casts 63024 42 5647 0 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+casts 63024 42 5647 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 14 17 20 23 | x86_64-windows-msvc
+casts 69620 49 5399 0 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-windows-msvc
+casts 69620 49 5399 0 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 11 14 17 20 23 | x86_64-windows-msvc
+casts 69620 49 5399 0 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-windows-msvc
+casts 69620 49 5399 0 0 0 | clang 7 8 9 | 11 14 17 | x86_64-windows-msvc
+special 1842 0 0 0 0 2883 | gcc 5 6 | 11 | x86_64-linux-gnu
+special 1918 0 0 0 0 3047 | gcc 5 6 | 14 | x86_64-linux-gnu
+special 2148 0 0 0 0 3345 | gcc 7 8 | 11 | aarch64-linux-gnu x86_64-linux-gnu
+special 2170 0 0 0 0 3179 | clang 18 20 21 22 | 11 | aarch64-android x86_64-android
+special 2182 0 0 0 0 3179 | gcc 13 15 | 11 | x86_64-windows-gnu
+special 2196 0 0 0 0 3166 | appleclang 21 | 11 | aarch64-ios aarch64-macos x86_64-macos
+special 2216 6 0 0 0 3323 | clang 18 20 21 22 | 14 | aarch64-android x86_64-android
+special 2232 0 0 0 0 3323 | gcc 13 15 | 14 | x86_64-windows-gnu
+special 2242 0 0 0 0 3533 | gcc 7 8 | 14 | aarch64-linux-gnu x86_64-linux-gnu
+special 2286 6 0 0 0 3354 | appleclang 21 | 14 | aarch64-ios aarch64-macos x86_64-macos
+special 2309 0 0 0 0 3345 | appleclang 17 | 11 | aarch64-ios aarch64-macos x86_64-macos
+special 2309 0 0 0 0 3345 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 11 | aarch64-linux-gnu
+special 2309 0 0 0 0 3345 | clang 18 20 21 22 | 11 | aarch64-ios aarch64-macos x86_64-macos
+special 2309 0 0 0 0 3345 | clang 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 | 11 | x86_64-linux-gnu x86_64-windows-gnu
+special 2321 0 0 0 0 3345 | gcc 14 | 11 | aarch64-linux-musl x86_64-linux-musl
+special 2321 0 0 0 0 3345 | gcc 9 10 11 12 13 14 15 16 | 11 | aarch64-linux-gnu x86_64-linux-gnu
+special 2341 6 0 0 0 3451 | clang 18 20 21 22 | 17 20 23 | aarch64-android x86_64-android
+special 2349 0 0 0 0 3670 | gcc 7 8 | 17 | aarch64-linux-gnu x86_64-linux-gnu
+special 2378 0 0 0 0 2030 | msvc 19.29 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
+special 2383 0 0 0 0 3451 | gcc 13 15 | 17 20 23 | x86_64-windows-gnu
+special 2399 6 0 0 0 3533 | appleclang 17 | 14 | aarch64-ios aarch64-macos x86_64-macos
+special 2399 6 0 0 0 3533 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 14 | aarch64-linux-gnu
+special 2399 6 0 0 0 3533 | clang 18 20 21 22 | 14 | aarch64-ios aarch64-macos x86_64-macos
+special 2399 6 0 0 0 3533 | clang 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 | 14 | x86_64-linux-gnu x86_64-windows-gnu
+special 2415 0 0 0 0 3533 | gcc 14 | 14 | aarch64-linux-musl x86_64-linux-musl
+special 2415 0 0 0 0 3533 | gcc 9 10 11 12 13 14 15 16 | 14 | aarch64-linux-gnu x86_64-linux-gnu
+special 2416 0 0 0 0 2123 | msvc 19.29 | 17 20 | x86_64-windows-msvc
+special 2416 0 0 0 0 2123 | msvc 19.43 19.44 19.50 19.52 | 17 20 23 | x86_64-windows-msvc
+special 2418 6 0 0 0 3489 | appleclang 21 | 17 20 23 | aarch64-ios aarch64-macos x86_64-macos
+special 2499 0 0 0 0 1914 | clang 18 20 21 22 | 11 | aarch64-windows-msvc
+special 2499 0 0 0 0 1914 | clang 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 | 11 | x86_64-windows-msvc
+special 2533 6 0 0 0 3670 | appleclang 17 | 17 20 23 | aarch64-ios aarch64-macos x86_64-macos
+special 2533 6 0 0 0 3670 | clang 10 11 12 | 17 20 | x86_64-linux-gnu x86_64-windows-gnu
+special 2533 6 0 0 0 3670 | clang 11 12 | 17 20 | aarch64-linux-gnu
+special 2533 6 0 0 0 3670 | clang 13 14 15 16 17 18 19 20 21 22 | 17 20 23 | aarch64-linux-gnu x86_64-linux-gnu x86_64-windows-gnu
+special 2533 6 0 0 0 3670 | clang 18 20 21 22 | 17 20 23 | aarch64-ios aarch64-macos x86_64-macos
+special 2533 6 0 0 0 3670 | clang 7 8 9 | 17 | x86_64-linux-gnu x86_64-windows-gnu
+special 2555 0 0 0 0 2078 | clang 18 20 21 22 | 14 | aarch64-windows-msvc
+special 2555 0 0 0 0 2078 | clang 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 | 14 | x86_64-windows-msvc
+special 2575 0 0 0 0 3670 | gcc 10 | 17 20 | aarch64-linux-gnu x86_64-linux-gnu
+special 2575 0 0 0 0 3670 | gcc 11 12 13 14 15 16 | 17 20 23 | aarch64-linux-gnu x86_64-linux-gnu
+special 2575 0 0 0 0 3670 | gcc 14 | 17 20 23 | aarch64-linux-musl x86_64-linux-musl
+special 2575 0 0 0 0 3670 | gcc 9 | 17 | aarch64-linux-gnu x86_64-linux-gnu
+special 2596 0 0 0 0 2171 | clang 10 11 12 | 17 20 | x86_64-windows-msvc
+special 2596 0 0 0 0 2171 | clang 7 8 9 | 17 | x86_64-windows-msvc
+special 2607 0 0 0 0 2171 | clang 13 14 15 16 17 18 19 20 21 22 | 17 20 23 | x86_64-windows-msvc
+special 2607 0 0 0 0 2171 | clang 18 20 21 22 | 17 20 23 | aarch64-windows-msvc

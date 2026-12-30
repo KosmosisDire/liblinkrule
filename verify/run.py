@@ -388,7 +388,7 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 # What the parts of a check are added up in.
 COUNTS = ["cases", "unsupported", "refused", "miscompiled", "undecided", "planned", "compared", "uncompared", "tolerated", "failed"]
 LEFT_OUT = ["declined", "skipped", "may_leave", "uncompared", "miscompiled"]  # each by reason, in the checks that count
-FIXED = ["planned", "declined", "skipped", "may_leave", "miscompiled", "may_write"]  # what counts.json has of the cases that are always made
+FIXED = ["planned", "declined", "skipped", "may_leave", "miscompiled", "may_write"]  # what counts.txt has of the cases that are always made
 # Which checks an answer needs before the library may say it was confirmed, by the name question_name() has for it: those that
 # look at what the compiler wrote, and those of which at least one has to run a program as well.
 ANSWERS = {
@@ -404,7 +404,7 @@ ANSWERS = {
     "type info": {"compiled": ["typeinfo"], "ran": ["typeinfo", "casts"]},
 }
 COVERED = ROOT / "verify" / "covered.txt"
-COUNTED = ROOT / "verify" / "counts.json"
+COUNTED = ROOT / "verify" / "counts.txt"
 WINDOWS = os.name == "nt"
 # How many cases at once. No more than ten: a compiler can take 1 GB for the thousands of classes of one program. On GitHub
 # nobody else needs the processors.
@@ -1174,22 +1174,25 @@ def left_out_too_much(check, tool, row, fixed):
 def fixed_cases(gen, check, tool, std, broken=None):
     """How much the check asks and leaves out in the cases that are always made, by the generator alone; nothing if it says itself
     that something is wrong."""
-    src = OUT / f"{stem_of(check, tool, std, False, 1, broken)}-fixed-{threading.get_ident()}.cpp"
-    code, text = output_of([*generator(gen, check, tool, std, 1, 0, broken), "--out", str(src)])
-    delete(OUT.glob(src.name + "*"))
+    code, text = output_of(generator(gen, check, tool, std, 1, 0, broken))
     answer = json.loads(text) if code == 0 else {}
     return {"planned": answer.get("planned", 0), "declined": answer["declined"], "skipped": answer["skipped"], "may_leave": answer.get("may_leave", {}),
             "miscompiled": answer["known_broken"], "may_write": answer.get("may_write", {})} if answer else {}
 
 
+def totals(fixed):
+    return tuple(sum(fixed[key].values()) if key != "planned" else fixed[key] for key in FIXED)
+
+
 def read_counts():
-    """verify/counts.json as {(check, target, compiler, release, standard): numbers of its fixed cases}."""
+    """verify/counts.txt as {(check, target, compiler, release, standard): totals() of its fixed cases}."""
     counts = {}
-    for row in json.loads(COUNTED.read_text(encoding="utf-8")) if COUNTED.exists() else []:
-        for line in row["for"]:
-            (target, compiler, *releases), stds = (part.split() for part in line.split(":"))
-            for version, std in itertools.product(releases, stds):
-                counts[row["check"], target, compiler, version, int(std)] = {key: row.get(key, {}) for key in FIXED}
+    for line in COUNTED.read_text(encoding="utf-8").splitlines() if COUNTED.exists() else []:
+        if line.startswith("#"):
+            continue
+        (check, *numbers), (compiler, *releases), stds, targets = (part.split() for part in line.split("|"))
+        for target, version, std in itertools.product(targets, releases, stds):
+            counts[check, target, compiler, version, int(std)] = tuple(map(int, numbers))
     return counts
 
 
@@ -1207,12 +1210,12 @@ def counted_as(tool):
 
 
 def check_counts(gen, checks):
-    """A row for the fixed cases of every target, which needs no compiler: one release and standard for each line of counts.json.
-    The others are asked where their compiler is."""
+    """A row for the fixed cases of every target, which needs no compiler: for each line of counts.txt, one release and
+    standard per target. The others are asked where their compiler is."""
     lines = {}
     for (check, target, compiler, version, std), numbers in read_counts().items():
         if check in checks:
-            lines.setdefault((check, target, compiler, json.dumps(numbers, sort_keys=True)), (version, std))
+            lines.setdefault((check, target, compiler, numbers), (version, std))
     wrong = [f"no numbers for {check} in {COUNTED.name}: python verify/run.py --write-counts" for check in checks if not any(check == key[0] for key in lines)]
 
     def ask(one):
@@ -1222,14 +1225,14 @@ def check_counts(gen, checks):
         other = other_count(check, tool, std, fixed) if fixed else "the generator finds something wrong"
         return f"{check} {tool} C++{std}: {other}" if other else ""
 
-    with concurrent.futures.ThreadPoolExecutor(min(JOBS, 4)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         wrong += filter(None, pool.map(ask, lines.items()))
     return {"row": "counts", "check": "counts", "cases": len(lines), "result": "failed" if wrong else "passed",
             **({"detail": "\n".join(wrong[:12])} if wrong else {})}
 
 
 def write_counts(gen, checks, only, more):
-    """Counts the fixed cases of every compiler release in covered.txt, in counts.json and in `more`, and writes counts.json."""
+    """Counts the fixed cases of every compiler release in covered.txt, in counts.txt and in `more`, and writes counts.txt."""
     counts = read_counts()
     tools = {}
     for target, compiler, version, _, std in read_covered():
@@ -1249,34 +1252,33 @@ def write_counts(gen, checks, only, more):
             if not numbers:
                 print("refused, the generator finds something wrong: " + " ".join(map(str, key)), file=sys.stderr)
                 return 1
-            counts[key] = numbers
+            counts[key] = totals(numbers)
             if n % 100 == 0:
                 print(json.dumps({"done": n, "total": len(asked)}), flush=True)
-    alike = collections.defaultdict(lambda: collections.defaultdict(set))  # numbers: tool: standards
-    for (check, *tool, std), numbers in counts.items():
-        alike[list(CHECKS).index(check), json.dumps(numbers, sort_keys=True)][tuple(tool)].add(std)
-    rows = []
-    for (check, numbers), those in sorted(alike.items()):
-        lines = collections.defaultdict(list)
-        for (target, compiler, version), stds in sorted(those.items(), key=lambda one: (*one[0][:2], float(one[0][2]))):
-            lines[target, compiler, " ".join(map(str, sorted(stds)))].append(version)
-        rows.append({"check": list(CHECKS)[check], **{key: json.loads(numbers)[key] for key in FIXED},
-                     "for": [f"{target} {compiler} {' '.join(versions)}: {stds}" for (target, compiler, stds), versions in lines.items()]})
-    COUNTED.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8", newline="\n")
-    print(f"{len(asked)} counted, {len(rows)} different", file=sys.stderr)
+    stds, releases, targets = (collections.defaultdict(set) for _ in range(3))
+    for (check, target, compiler, version, std), numbers in counts.items():
+        stds[check, numbers, compiler, target, version].add(std)
+    for (*same, version), those in stds.items():
+        releases[(*same, tuple(sorted(those)))].add(version)
+    for (check, numbers, compiler, target, those), versions in releases.items():
+        targets[list(CHECKS).index(check), numbers, compiler, tuple(sorted(versions, key=float)), those].add(target)
+    text = "# Written by run.py --write-counts; do not edit. What a check asks and leaves out in the cases that are always made:\n"
+    text += f"# check, {', '.join(FIXED)} | compiler and releases | standards | targets\n"
+    for (check, *parts), those in sorted(targets.items()):
+        numbers, compiler, versions, cxx = parts
+        text += " | ".join(" ".join(map(str, part)) for part in ((list(CHECKS)[check], *numbers), (compiler, *versions), cxx, sorted(those))) + "\n"
+    COUNTED.write_text(text, encoding="utf-8", newline="\n")
+    print(f"{len(asked)} counted, {len(targets)} lines", file=sys.stderr)
     return 0
 
 
 def other_count(check, tool, std, fixed):
-    """How the numbers of the fixed cases differ from those in counts.json, or nothing."""
+    """How the numbers of the fixed cases differ from those in counts.txt, or nothing."""
     known = read_counts().get((check, *counted_as(tool), std))
     if not known:
         return f"no numbers for this compiler in {COUNTED.name}: python verify/run.py --write-counts \"{tool}\""
-    other = [f"{fixed['planned']} planned, not {known['planned']}"] if fixed["planned"] != known["planned"] else []
-    for key in FIXED[1:]:
-        other += [f"{fixed[key].get(why, 0)} {key}, not {known[key].get(why, 0)}: {why}" for why in sorted({*fixed[key], *known[key]})
-                  if fixed[key].get(why, 0) != known[key].get(why, 0)]
-    return "the fixed cases are not those of counts.json (if that is meant, --write-counts): " + "; ".join(other) if other else ""
+    other = [f"{now} {key}, not {before}" for key, now, before in zip(FIXED, totals(fixed), known) if now != before]
+    return "the fixed cases are not those of counts.txt (if that is meant, --write-counts): " + "; ".join(other) if other else ""
 
 
 def settle(row):
@@ -1712,7 +1714,7 @@ def main():
     parser.add_argument("--record", nargs="+", metavar=("SHA", "LOG"), help="keep in verify/covered.txt what runs of a commit covered")
     parser.add_argument("--thin", action="append", default=[], metavar="ROW", help="record this row although it compared little")
     parser.add_argument("--write-counts", nargs="*", metavar="COMPILER",
-                        help="write verify/counts.json anew: how much each check asks and leaves out in the cases that are always made. "
+                        help="write verify/counts.txt anew: how much each check asks and leaves out in the cases that are always made. "
                              "With --check and --only a part; COMPILER, as in \"x86_64-linux-gnu clang 23.1\", adds one")
     args = parser.parse_args()
     if args.record:
