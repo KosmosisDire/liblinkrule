@@ -691,7 +691,8 @@ public:
 
     Casts(const Abi& abi, const Abi& real, Program& program) : abi_(abi), real_(real), program_(program), gathered_(abi) {}
 
-    void add(const Record& r) {
+    // `other`: the class made before this one, or null. The caller knows it, as in a part of the check it is not the last one added here.
+    void add(const Record& r, const Record* other) {
         const Result<VirtualTables> tables = virtual_tables(abi_, r);
         const Result<RecordLayout> layout = record_layout(real_, r);
         Asking asking(program_, "casts of " + r.name);
@@ -731,7 +732,8 @@ public:
             if (classes.insert(n.record).second) in_order.push_back(n.record);
         for (const Record* one : in_order) gathered_.add(context_.pointer(context_.record(one)));
         std::vector<const Record*> targets = in_order;
-        if (last_ && !classes.count(last_) && !drops_group) targets.push_back(last_); // a class that has nothing to do with it, or is derived from the same
+        // A class that has nothing to do with it, or is derived from the same.
+        if (other && !classes.count(other) && !drops_group && gathered_.add(context_.pointer(context_.record(other)))) targets.push_back(other);
         std::string casts;
         int cast_count = 0;
         // What the program compares: everything a second time in the Microsoft ABI, and less where type info is told apart by its address.
@@ -786,7 +788,6 @@ public:
         program_.cases += static_cast<unsigned>(1 + 2 * cast_count + (thrown ? 3 : 1) * handler_count);
         asking.compare("", comparisons * passes());
         names_.push_back(n);
-        last_ = &r;
     }
 
     std::string finish(const Request& request, const std::string& classes) {
@@ -847,7 +848,6 @@ private:
     Program& program_;
     Gathered gathered_;
     Context context_;
-    const Record* last_ = nullptr;
     std::vector<Waiting> waiting_; // entries of virtual tables, for the place of an object
     std::map<std::string, int> runtimes_;
     std::vector<std::string> names_; // of the classes, in the order of their rows
@@ -926,6 +926,7 @@ Program check_casts(const Request& request) {
     Casts casts(request.abi, request.real, program);
     casts.drops_group = request.drops_group();
     size_t question = 0;
+    const Record* before = nullptr;
     for (const Enum* e : generator.enums()) classes += define(*e);
     for (const Record* r : generator.records()) {
         classes += define(*r);
@@ -934,8 +935,10 @@ Program check_casts(const Request& request) {
             if (request.part == 0) Asking(program, r->name).skipped(why);
             continue;
         }
+        const Record* const other = before;
+        before = r;
         if (!request.asks(question++)) continue;
-        casts.add(*r);
+        casts.add(*r, other);
     }
     program.source = casts.finish(request, classes);
     return program;

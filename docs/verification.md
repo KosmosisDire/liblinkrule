@@ -55,6 +55,8 @@ asks with `how_seen()`. The rows are checked, not trusted:
   change is meant, `python verify/run.py --write-counts` writes them anew and says for each check how much more or
   less is asked and left out than before (`FEWER` is what to look at); the difference is part of the commit; for a new
   compiler, `--write-counts "x86_64-linux-gnu gcc 17"`.
+- With `--count 0` and seed 1 a row has to ask exactly that, over all the parts it is built in. So what a check chooses must not depend on the
+  part: `casts` once took another class to compare with in each part, and asked 132 comparisons fewer than its numbers say.
 - `LIMITS` in `run.py` is only for what the seed adds to that: a share of all that it adds, so that it holds for any `--count`, twice
   the largest seen with seeds 1 to 20, and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
   than the generator says of that program (`may_leave`).
