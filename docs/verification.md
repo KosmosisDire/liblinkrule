@@ -810,8 +810,10 @@ struct V { int a[4]; };
 struct A { int n; union { V x[]; V y[]; }; };  // cl 20, Clang 8: a union of size 0 is made as large as its alignment
 ```
 
-By value, as an argument, a result or for `...`, a class with such an array is declined for every compiler: how it travels differs
-between them, and in GCC between C and C++. By address, and as `this`, it is answered. The calls check asks for both.
+By value a class with such an array is declined for every compiler if the class itself travels (`trivial_for_calls`), since how it does differs
+between them, and in GCC between C and C++. Where only its address does, the array cannot matter, and it is answered: with a copy
+constructor of its own, for a result in a hidden slot, as `this`. So is the `std::string` of libc++, which holds `char x[0]`. With
+`__vectorcall` one that could be homogeneous is declined, too. The calls check asks for all of these and calls those that are answered.
 
 ```cpp
 struct A { int n; int x[]; };     // Clang for Windows passes its address, cl the value in ecx

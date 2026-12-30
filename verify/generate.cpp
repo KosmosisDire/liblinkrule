@@ -2251,6 +2251,61 @@ void Generator::every_empty_array() {
             }
 }
 
+void Generator::every_own_empty_array() {
+    const QualType letter = context_.scalar(TypeKind::Char), integer = context_.scalar(TypeKind::Int), wide = context_.scalar(TypeKind::ULongLong);
+    const bool last_only = abi_.target.compiler == Compiler::Msvc; // cl lets no field follow one
+    const auto own = [](Record& r, int kind) { // copy, copy and destructor, destructor, move, deleted copy
+        if (kind < 2) r.copy_ctor = Special::UserProvided;
+        if (kind == 1 || kind == 2) r.dtor = Special::UserProvided;
+        if (kind == 3) r.move_ctor = Special::UserProvided;
+        if (kind == 4) r.copy_ctor = Special::Deleted, r.default_ctor = Special::Defaulted, r.has_other_ctors = true;
+    };
+    Record* small = start(Tag::Struct); // text of up to 22 letters in the object itself
+    Record* large = start(Tag::Struct);
+    const auto bits = [&](Record& r, QualType type, unsigned width) {
+        add_field(r, type);
+        r.fields.back().is_bitfield = true;
+        r.fields.back().bit_width = width;
+    };
+    const QualType byte = context_.scalar(TypeKind::UChar), text = context_.array(letter, 23), pad = context_.array(letter, 0);
+    bits(*small, byte, 1), bits(*small, byte, 7);
+    add_field(*small, last_only ? text : pad);
+    add_field(*small, last_only ? pad : text);
+    bits(*large, wide, 1), bits(*large, wide, 63);
+    add_field(*large, wide);
+    add_field(*large, context_.pointer(letter));
+    if (!finish(small) || !finish(large)) return;
+    Record* both = start(Tag::Union);
+    add_field(*both, context_.record(large));
+    add_field(*both, context_.record(small));
+    if (!finish(both)) return;
+    for (int kind = 0; kind < 5; ++kind) {
+        for (int shape = 0; shape < 4; ++shape) // of 4 bytes, of 24, before another field, and of a class of which there is then none
+            for (bool unsized : {false, true}) {
+                if ((shape == 2 && (unsized || last_only)) || (shape == 3 && kind)) continue;
+                QualType element = shape == 1 ? letter : integer;
+                if (shape == 3) {
+                    Record* part = start(Tag::Struct);
+                    own(*part, 1);
+                    add_field(*part, integer);
+                    if (!finish(part)) continue;
+                    element = context_.record(part);
+                }
+                if (unsized && !may_be_unsized(element)) continue;
+                Record* r = start(Tag::Struct);
+                if (shape != 3) own(*r, kind);
+                add_field(*r, shape == 1 ? QualType(context_.array(wide, 3)) : integer);
+                add_field(*r, unsized ? context_.unsized_array(element) : context_.array(element, 0));
+                if (shape == 2) add_field(*r, integer);
+                finish(r);
+            }
+        Record* string = start(Tag::Struct);
+        own(*string, kind);
+        add_field(*string, context_.record(both));
+        finish(string);
+    }
+}
+
 void Generator::every_small_table() {
     with_tables_ = true;
     // The order in one class, with a name that a function that is not virtual had first, and below it.

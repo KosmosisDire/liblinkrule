@@ -119,6 +119,9 @@ public:
     // Arrays without a size and of size 0, of every kind of element, in unions with and without other fields and at the end of
     // structs, under #pragma pack and alignas, and classes that hold those.
     void every_empty_array();
+    // Such classes with a copy, a move or a destructor of their own, or a deleted copy, so that mostly their address is passed. One
+    // is made like the std::string of libc++.
+    void every_own_empty_array();
     // Virtual tables: the order of overloads, results that have to be converted on the way back, through one or more bases,
     // and functions that are pure, deleted or that nobody wrote.
     void every_small_table();
