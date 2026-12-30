@@ -158,7 +158,9 @@ public:
         case TypeKind::LValueRef: return component([&](Itanium& e) { e.wrapped("R", base.element); });
         case TypeKind::RValueRef: return component([&](Itanium& e) { e.wrapped("O", base.element); });
         case TypeKind::Complex: return component([&](Itanium& e) { e.wrapped("C", base.element); });
-        case TypeKind::PackExpansion: return component([&](Itanium& e) { e.wrapped("Dp", base.element); });
+        case TypeKind::PackExpansion:
+            if (!has_param(0)) return;
+            return component([&](Itanium& e) { e.wrapped("Dp", base.element); });
         case TypeKind::Vector:
             return component([&](Itanium& e) { e.wrapped("Dv" + std::to_string(base.count) + "_", base.element); });
         case TypeKind::Array: return component([&](Itanium& e) { e.array(base, base.element); });
@@ -238,6 +240,7 @@ public:
 
 private:
     void variable_name(const Variable& v) {
+        const Inside outside(*this, nullptr);
         FromType from;
         if (derive_) from = from_type(v.type, has_linkage(v.scope), [&](Itanium& e) { e.encoding(v); });
         check_implied(from, enclosing_function(v.scope) != nullptr);
@@ -273,6 +276,7 @@ private:
     Itanium inner(bool raw) const {
         Itanium e(abi_, raw);
         e.shared_ = shared_;
+        e.template_ = template_;
         return e;
     }
     // Makes a component different from one that is written the same.
@@ -335,6 +339,7 @@ private:
     FromType from_type(const Function& f, const FunctionType& signature) {
         // Clang takes the result with the template arguments filled in, which can have tags that the pattern has not.
         const QualType result = abi_.facts.tags_by_declaration ? signature.result : f.type->result;
+        const Inside inside(*this, abi_.facts.tags_by_declaration && f.is_template ? &f : nullptr);
         return from_type(result, has_linkage(f.scope), [&](Itanium& e) {
             e.encoding_with(f, signature, StructorVariant::Complete, false, {});
         });
@@ -389,6 +394,7 @@ private:
         type(element);
     }
     void template_param(uint64_t index) {
+        if (!has_param(index)) return;
         out_ += "T" + (index ? std::to_string(index - 1) : std::string()) + "_";
     }
 
@@ -430,7 +436,12 @@ private:
     void encoding_with(const Function& f, const FunctionType& signature, StructorVariant variant, bool in_local_name,
                        const std::vector<std::string>& implied, bool plain_signature = false) {
         const bool member = f.scope && f.scope->kind == ScopeKind::Record;
-        const auto own_name = [&](Itanium& e) { e.function_name(f, signature, variant, in_local_name, implied); };
+        const Function* const pattern = f.is_template ? &f : nullptr;
+        const auto own_name = [&](Itanium& e) {
+            const Inside inside(e, pattern);
+            e.function_name(f, signature, variant, in_local_name, implied);
+        };
+        const Inside outside(*this, nullptr); // its scope and its arguments
         local_part(f.scope);
         const bool nested = is_nested(f.scope);
         if (nested) out_ += "N";
@@ -444,6 +455,7 @@ private:
                 own_name(e);
                 if (!e.raw_) return;
                 Itanium overload = inner(true); // another template of the same name is another component
+                const Inside inside(overload, pattern);
                 overload.function_type(signature);
                 e.absorb(overload);
                 e.out_ += "#" + overload.out_ + "#";
@@ -455,6 +467,7 @@ private:
         }
         if (nested) out_ += "E";
 
+        const Inside inside(*this, pattern);
         const bool before = derive_;
         derive_ = derive_ && !plain_signature;
         // 5.1.5.3: only templates have their result in the name, and only when it was written.

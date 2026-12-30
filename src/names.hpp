@@ -86,6 +86,27 @@ protected:
         if (!other.ok_) fail(other.error_);
     }
 
+    // The function template whose pattern is being written, or null: only there do template parameters mean something.
+    const Function* template_ = nullptr;
+    // While it lives, `f` is that template.
+    class Inside {
+    public:
+        Inside(NameWriter& writer, const Function* f) : writer_(writer), before_(writer.template_) { writer.template_ = f; }
+        ~Inside() { writer_.template_ = before_; }
+        Inside(const Inside&) = delete;
+        Inside& operator=(const Inside&) = delete;
+
+    private:
+        NameWriter& writer_;
+        const Function* const before_;
+    };
+    // Whether the template has a parameter with this index; fails when not.
+    bool has_param(uint64_t index) {
+        if (template_ && index < template_->template_args.size()) return true;
+        fail(Error{Errc::InvalidInput, "a template parameter outside of a template's signature"});
+        return false;
+    }
+
 private:
     bool ok_ = true;
     Error error_ = Error();

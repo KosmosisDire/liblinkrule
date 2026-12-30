@@ -152,7 +152,7 @@ public:
         case TypeKind::Auto: out_ += "_P"; return;
         case TypeKind::DecltypeAuto: out_ += "_T"; return;
         case TypeKind::TemplateParam:
-        case TypeKind::PackExpansion: return fail(invalid("a template parameter outside of a template's signature"));
+        case TypeKind::PackExpansion: has_param(base.count); return; // never: names have the real types, not the pattern's
         default: return fail(unsupported("Microsoft names of this kind of type"));
         }
     }
@@ -574,7 +574,7 @@ private:
             if (a.pack.empty()) out_ += a.type.type ? "$S" : "$$V";
             for (const TemplateArg& p : a.pack) template_arg(p, of_function);
             return;
-        case TemplateArg::ParamValue: return fail(invalid("a template parameter outside of a template's signature"));
+        case TemplateArg::ParamValue: has_param(static_cast<uint64_t>(a.value)); return;
         }
     }
 };
