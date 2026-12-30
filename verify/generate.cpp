@@ -2638,6 +2638,10 @@ void Generator::every_vtordisp() {
     // cl calls w() of the last one by the wrong slot: one of the table of `other`, where a function was added.
     const Record* added = derive({{derive({{one, true}, {other, false}}, true, {0, 5}), false}}, false, {2});
     derive({{added, true}}, false, {5}, 3);
+    // The wrong slot of w() is behind the end of a table, and the next one has a thunk to the right function there, with another `this`.
+    // Result 2 is not at the start of 4, so that the slot in front of the right one gives another pointer (the mistake `lost_slot`).
+    const Record *four = derive({}, false, {0, 1, 5, 3}), *two_slots = derive({}, false, {5, 1}), *third = derive({}, false, {5}, 4);
+    derive({{derive({{four, true}, {two_slots, false}}, false, {5}, 2), true}, {third, true}}, false, {5}, 4);
     // A base with a table that cl moves because of an empty one, and a new function in that table.
     Record* empty = start(Tag::Struct);
     finish(empty);

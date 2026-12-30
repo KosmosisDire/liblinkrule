@@ -162,8 +162,10 @@ Program check_tables(const Request& request) {
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (!traits || !traits->dynamic) continue;
         const bool kept = r->bases.empty() && r->dtor == Special::Deleted && has_virtual_dtor(*r);
-        const bool asked = (kept || can_be_built(request.real, *r)) && request.asks(question++);
         const bool abstract = traits->abstract;
+        // An abstract class is asked for by one that derives from it, and cl lets no class with an array without elements be a base.
+        const bool derives = !abstract || request.real.target.compiler != Compiler::Msvc || !holds_empty_array(*r);
+        const bool asked = (kept || can_be_built(request.real, *r)) && request.asks(question++) && derives;
         tables.add(*r, abstract, asked);
         if (!asked) continue; // a destructor of another class may still need its tables
         if (abstract) uses += "struct LrUse" + r->name + " final : " + r->name + " { LrUse" + r->name + "(); };\nLrUse" + r->name + "::LrUse" + r->name + "() {}\n";
@@ -361,18 +363,19 @@ static bool lr_is_lost(const LrCall& call, bool strayed, void* result, void* got
     return false;
 #endif
 }
-// Whether the function ran that a call through this base has to run, with the `this` that C++ itself converts to.
-static bool lr_is_right(const LrBase& base, const LrCall& call, const LrLog& log) {
+// Which function a call through this base has to run, and with which `this`, as C++ itself converts to it; null if that is not known.
+static const LrFinal* lr_final_of(const LrBase& base, const LrCall& call) {
     for (int i = base.last; i < base.last + base.lasts; ++i)
-        if (lr_finals[i].asked == call.function && lr_is_final(lr_finals[i], log, lr_place)) return true;
-    return false;
+        if (lr_finals[i].asked == call.function && lr_finals[i].to) return &lr_finals[i];
+    return nullptr;
 }
-// The slot that cl calls can also be another one of the right function, whose thunk then takes `this` elsewhere.
-static bool lr_misses(const LrBase& base, const LrCall& call, const LrLog& cpp, const LrLog& ours) {
+// Whether cl's own call ran anything else. Behind the end of the table can also be a thunk to the right function out of another table,
+// which takes `this` elsewhere.
+static bool lr_misses(const LrFinal* due, const LrLog& cpp) {
 #if defined(_MSC_VER) && !defined(__clang__)
-    return !lr_is_right(base, call, cpp) && lr_is_right(base, call, ours);
+    return due && !lr_is_final(*due, cpp, lr_place);
 #else
-    (void)base, (void)call, (void)cpp, (void)ours;
+    (void)due, (void)cpp;
     return false;
 #endif
 }
@@ -473,8 +476,10 @@ static void lr_check(const LrObject& o) {
             void* const q = base.to(lr_place);
             lr_log.count = 0;
             void* result = nullptr;
-            const bool strayed = lr_call_strays(o, call, q, result);
+            bool strayed = lr_call_strays(o, call, q, result);
             wanted = lr_log;
+            const LrFinal* const due = lr_final_of(base, call);
+            strayed = strayed || (!destructor && lr_misses(due, wanted));
 
             if (strayed) { // cl's own call is all that can go through the library's tables, too
                 lr_step_now = "as the library says";
@@ -484,8 +489,8 @@ static void lr_check(const LrObject& o) {
                 said.slot += lr_lost_slot;
                 void* const got = lr_call_as_said(said, q);
                 // C++'s call says nothing here.
-                if (lr_is_right(base, call, lr_log) && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
-                else ++lr_failures, printf("MISMATCH %s, %s: crashed or ran another function as C++ calls it\n", o.name, call.what);
+                if (due && lr_is_final(*due, lr_log, lr_place) && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
+                else ++lr_failures, printf("MISMATCH %s, %s: crashed, ran another function or one with another `this` as C++ calls it\n", o.name, call.what);
                 continue;
             }
 
@@ -516,9 +521,7 @@ static void lr_check(const LrObject& o) {
             lr_log.count = lr_entered = 0;
             void* const mine = lr_call_as_said(call, q);
             if (lr_entered != 1) ++lr_failures, printf("MISMATCH %s, %s: the library's call entered %d of the library's tables' functions\n", o.name, call.what, lr_entered);
-            else if (!lr_same(entered, lr_log)) {
-                if (!lr_misses(base, call, entered, lr_log)) lr_wrong("as the library says, in its own tables", entered, lr_log, lr_place);
-            }
+            else if (!lr_same(entered, lr_log)) lr_wrong("as the library says, in its own tables", entered, lr_log, lr_place);
             else if (lr_last_entered != entered_slot && lr_table_of[lr_last_entered] == lr_table_of[entered_slot] && !(!destructor && lr_is_lost(call, strayed, result, mine)))
                 ++lr_failures, printf("MISMATCH %s, %s: slot %d of the tables, the compiler calls %d\n", o.name, call.what, lr_last_entered, entered_slot);
 
@@ -526,10 +529,8 @@ static void lr_check(const LrObject& o) {
             lr_make(o);
             lr_log.count = 0;
             void* const got = lr_call_as_said(call, q);
-            if (!lr_same(wanted, lr_log)) {
-                if (lr_misses(base, call, wanted, lr_log)) ++lr_miscompiled;
-                else lr_wrong("as the library says", wanted, lr_log, lr_place);
-            } else if (!destructor && result != got && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
+            if (!lr_same(wanted, lr_log)) lr_wrong("as the library says", wanted, lr_log, lr_place);
+            else if (!destructor && result != got && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
             else if (!destructor && call.native && result != got && result) ++lr_failures, printf("MISMATCH %s, %s: another result\n", o.name, call.what);
         }
     }

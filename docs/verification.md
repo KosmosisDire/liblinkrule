@@ -763,6 +763,17 @@ struct X : virtual M { D* w(); };
 D* call(X* x) { return x->w(); }  // gets the R in the D
 ```
 
+What is behind the end can also be a slot of the right function, out of the next table, so that only its `this` is wrong. The checks take that for the
+same mistake, on the same terms:
+
+```cpp
+struct R {}; struct P {}; struct Q : P, R {}; struct S : Q {};
+struct A { virtual void a(); virtual void b(); virtual R* w(); virtual void e(); }; struct C { virtual R* w(); virtual void c(); };
+struct D : virtual A, C { Q* w(); }; struct F { virtual S* w(); };
+struct X : virtual D, virtual F { S* w(); };
+S* call(X* x) { return x->w(); }  // runs X::w with a `this` 16 bytes in front of the right one: slot 5 is of A's table, C's has four
+```
+
 **A class that cl refuses.** cl goes through the direct bases in order and reports C2250 once neither of two overriders overrides the other,
 although one that overrides both may follow: with `struct B : virtual A`, `struct C : virtual A` and `struct D : virtual B, virtual C` that all
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
