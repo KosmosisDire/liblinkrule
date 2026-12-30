@@ -341,6 +341,7 @@ private:
             variants.push_back({StructorVariant::Complete, clang::GlobalDecl(&f)});
         }
         One one;
+        one.same("dllimport", d.dll_import, f.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
         for (const auto& v : variants) {
             const Result<std::string> name = symbol_name(abi_, ours, v.first);
             if (!name) return decline(functions, d, name.error(), &f);
@@ -353,6 +354,7 @@ private:
         const Result<std::string> name = symbol_name(abi_, *d.model->variable);
         if (!name) return decline(variables, d, name.error(), &v);
         One one;
+        one.same("dllimport", d.dll_import, v.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
         one.same("name", *name, mangled(clang::GlobalDecl(&v)));
         settle(variables, d, one);
     }
@@ -370,17 +372,18 @@ public:
             if (!d.model) continue;
             if (d.model->record && d.model->record->complete) add(d, *clang::cast<clang::RecordDecl>(parsed_.from[i]));
             if (d.model->function) add(d, *clang::cast<clang::FunctionDecl>(parsed_.from[i]));
+            if (abi_.target.os == OS::Windows && (d.model->function || d.model->variable)) link(d);
         }
         llvm::json::Object skipped;
         for (const auto& s : skipped_) skipped[s.first] = s.second;
         return llvm::json::Object{{"prelude", verify::declaration_prelude()}, {"classes", std::move(classes_)},
-                                  {"functions", std::move(functions_)}, {"skipped", std::move(skipped)}};
+                                  {"functions", std::move(functions_)}, {"linked", std::move(linked_)}, {"skipped", std::move(skipped)}};
     }
 
 private:
     const Abi& abi_;
     const Parsed& parsed_;
-    llvm::json::Array classes_, functions_;
+    llvm::json::Array classes_, functions_, linked_;
     std::map<std::string, unsigned> skipped_;
 
     // Why a program cannot write this name; nothing if it can.
@@ -496,7 +499,14 @@ private:
         Context c;
         if (ours.kind == FunctionKind::Method) spelled = verify::spell(c.member_pointer(ours.scope->record, c.function(type)));
         else spelled = verify::spell(c.pointer(c.function(type)));
-        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", "static_cast<" + spelled + ">(&::" + name + ")"}, {"symbol", *symbol}});
+        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", "static_cast<" + spelled + ">(&::" + name + ")"}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}});
+    }
+
+    // For the DLL of check.py: every name there is to link with, and how.
+    void link(const Declaration& d) {
+        const Result<std::string> symbol =
+            d.model->function ? symbol_name(abi_, *d.model->function, StructorVariant::Complete) : symbol_name(abi_, *d.model->variable);
+        if (symbol) linked_.push_back(llvm::json::Object{{"name", d.name}, {"symbol", *symbol}, {"variable", d.kind == Declaration::Variable}, {"dll_import", d.dll_import}});
     }
 };
 
@@ -564,8 +574,14 @@ bool plant(const std::string& mistake, const Parsed& parsed) {
         {"lost_extern_c", [](Function& f) { return f.extern_c && (f.extern_c = false, true); }},
         {"lost_access", [](Function& f) { return f.access != Access::Public && (f.access = Access::Public, true); }},
     };
+    typedef std::function<bool(Declaration&)> InDeclaration;
+    const std::map<std::string, InDeclaration> in_declarations = {
+        {"lost_dll_import", [](Declaration& d) { return d.dll_import && (d.dll_import = false, true); }},
+    };
     unsigned made = 0;
-    if (in_records.count(mistake))
+    if (in_declarations.count(mistake))
+        for (const Declaration& d : parsed.declarations) made += in_declarations.at(mistake)(const_cast<Declaration&>(d));
+    else if (in_records.count(mistake))
         for (Record* r : records) made += in_records.at(mistake)(*r);
     else if (in_functions.count(mistake))
         for (Function* f : functions) made += in_functions.at(mistake)(*f);

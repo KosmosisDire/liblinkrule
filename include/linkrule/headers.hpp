@@ -51,6 +51,12 @@ struct Declaration {
     std::string name; // as C++ writes it, with everything around it. Only to be read by people
     std::string file;
     unsigned line;
+    // Function and Variable: declared dllimport, so it is in a DLL. What there is to link with is a pointer to it, whose symbol is
+    // "__imp_" and then the whole symbol: load the address from there. A function also has a stub under the symbol itself, which can be
+    // called as if it were the function; a variable has not, and linking with its symbol fails. Also set where `model` is a reason.
+    // Libraries often say it only if a define asks for it (Microsoft's: _DLL, as /MD sets it). False for a variable that is in a DLL all
+    // the same: the headers were read without that define.
+    bool dll_import;
     // Or why the model cannot say it. Then nothing that needs it by value has an answer, either.
     // InvalidInput: Clang found a mistake in it. Unsupported: everything else.
     Result<Model> model;

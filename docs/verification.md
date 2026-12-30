@@ -654,6 +654,9 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   - Clang alone: a class with an anonymous union whose member has copy or move functions of its own is not trivially copyable, although
     its own are deleted. With a named union it is, and for the core with both.
   - A union with an array that has no size, or size 0, for cl: it counts as one element there.
+- **DLLs:** `Declaration::dll_import` says what is reached through `__imp_`. A program that knows only the symbols and this bool is linked with a
+  DLL made for it (the row `dll`): every address has to be the one the DLL gives, a function also works by its own symbol, and a variable must
+  not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.
 - **What a user misses:** of what is declined, the run lists apart what a library can have a symbol for: `dllimport`, `extern template`, or
   no body in the headers, also not in the template it was made from. Microsoft's headers are read as with `/MD`; otherwise they do not say
   what their library exports.
@@ -668,7 +671,6 @@ typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_v
 `_Atomic`, address spaces and other types the model lacks; `regparm`, `pass_object_size`; C functions without a prototype.
 
 Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
-- `dllimport`: the symbol is right; that the address is behind `__imp_` is not said.
 - `__declspec(novtable)`: constructors do not set the table.
 - `mutable`.
 

@@ -273,7 +273,7 @@ def ask_compiler(row, sample):
 
     asked, outs = compiled("functions", sample["functions"], lambda f: f"lr_use({f['text']});", ["void lr_all() {"], ["}"])
     symbols = {name for out in outs for name in re.findall(r"\S+$", run.output_of(["llvm-nm", str(out)])[1], re.M)}
-    missing = [f for f in asked if f["symbol"] not in symbols and "__imp_" + f["symbol"] not in symbols]
+    missing = [f for f in asked if f["symbol"] not in symbols]  # cl asks for __imp_... exactly where the headers say dllimport
     result["differences"] += [f"{f['name']}: the library says {f['symbol']}, which the compiler does not use" for f in missing]
     result["functions"].update(equal=len(asked) - len(missing), numbers=len(asked))
     return result
@@ -325,6 +325,102 @@ def wrong_with(answer, said):
     return problems
 
 
+SHOP = """
+#ifdef MAKING_THE_DLL
+#define SHOP __declspec(dllexport)
+#else
+#define SHOP __declspec(dllimport)
+#endif
+namespace shop {
+extern SHOP int count;
+SHOP int add(int a, int b);
+struct SHOP Till { Till(); virtual ~Till(); int sum(int more) const; static int open; static int opened(); int total; };
+struct Half { SHOP int one() const; int other() const; SHOP static int many; };
+template <class T> struct Box { T get() const; static T last; T value; };
+extern template struct SHOP Box<int>;
+int here(int a);
+extern int here_too;
+}
+extern "C" { extern SHOP int c_count; SHOP int c_add(int a, int b); int c_here(int a); }
+"""
+SHOP_COUNTS = (13, 5, 4)  # imported, variables among them, not imported
+SHOP_MADE = """
+#include "shop.h"
+#include <cstring>
+template <class T> T shop::Box<T>::get() const { return value; }
+template <class T> T shop::Box<T>::last = 7;
+template struct __declspec(dllexport) shop::Box<int>;
+int shop::count = 1; int shop::Till::open = 2; int shop::Half::many = 3; int c_count = 4;
+int shop::add(int a, int b) { return a + b; }
+shop::Till::Till() : total(5) {} shop::Till::~Till() {} int shop::Till::sum(int more) const { return total + more; } int shop::Till::opened() { return open; }
+int shop::Half::one() const { return 1; }
+int c_add(int a, int b) { return a - b; }
+template <class T> const void* at(T what) { const void* p; std::memcpy(&p, &what, sizeof p); return p; }
+extern "C" __declspec(dllexport) const void* where(int n) {
+    switch (n) { WHERE }
+    return nullptr;
+}
+"""
+SHOP_HERE = """
+#include "shop.h"
+int shop::here(int a) { return a; } int shop::here_too = 6; int shop::Half::other() const { return 2; } int c_here(int a) { return a; }
+"""
+
+
+def link_with_a_dll(tool, version):
+    """Links a program with a DLL as another language would: by the symbols and `dll_import` alone, without the headers. The DLL says where
+    each thing really is. What is wrong, as lines, and how many names were linked."""
+    cl, env = next((cl, env) for cl, v, env in run.msvc_toolchains() if v == version)
+    there = OUT / f"dll-{version}"
+    there.mkdir(parents=True, exist_ok=True)
+    (there / "shop.h").write_text(SHOP)
+    done = subprocess.run([str(tool), "--target", "x86_64-windows-msvc", "--compiler", "msvc", "--version", version, "--include", str(there), "--header", "shop.h",
+                           "--sample", str(there / "read.json")], capture_output=True, text=True)
+    if done.returncode:
+        return [f"not read: {done.stderr[-300:]}"], 0
+    names = json.loads((there / "read.json").read_text(encoding="utf-8"))["linked"]
+    imported = [n for n in names if n["dll_import"]]
+    # A constructor or destructor has no address in C++: those are only linked.
+    known = [n for n in imported if not re.search(r"::(~?Till|operator=)$", n["name"])]
+    where = " ".join(f"case {i}: return {'&' if n['variable'] else 'at(&'}{n['name']}{'' if n['variable'] else ')'};" for i, n in enumerate(known))
+    (there / "shop.cpp").write_text(SHOP_MADE.replace("WHERE", where))
+    (there / "here.cpp").write_text(SHOP_HERE)
+
+    def program(file, linked):
+        """Links each symbol, under a name lr_N that C can write, and checks what is said about it."""
+        lines = ["#include <cstdio>", 'extern "C" const void* where(int);']
+        for i, (symbol, _) in enumerate(linked):
+            lines += [f'#pragma comment(linker, "/include:{symbol}")', f'#pragma comment(linker, "/alternatename:lr_{i}={symbol}")', f'extern "C" const void* lr_{i};']
+        lines += ["int main() { int bad = 0;"]
+        lines += [f'if (!({right.replace("LR", f"lr_{i}")})) {{ ++bad; std::printf("%s\\n", R"({symbol} leads somewhere else)"); }}' for i, (symbol, right) in enumerate(linked) if right]
+        (there / file).write_text("\n".join([*lines, "return bad; }"]) + "\n")
+
+    program("good.cpp", [("__imp_" + n["symbol"], f"LR == where({known.index(n)})" if n in known else None) for n in imported])
+    # The stub of a function, and what is not in the DLL, by the symbol itself.
+    program("plain.cpp", [(n["symbol"], "reinterpret_cast<int (*)(int, int)>(&LR)(2, 3) == 5" if n["name"] == "shop::add" else None)
+                          for n in names if not n["dll_import"] or not n["variable"]])
+    variables = [n["symbol"] for n in imported if n["variable"]]
+    program("bad.cpp", [(s, None) for s in variables])
+
+    def build(*command):
+        return run.output_of([cl, "/nologo", "/W3", "/EHsc", "/MD", *command], env=env, cwd=there)
+    problems = []
+    for command in (["/LD", "/DMAKING_THE_DLL", "shop.cpp"], ["/c", "here.cpp"], ["good.cpp", "shop.lib"], ["plain.cpp", "here.obj", "shop.lib"]):
+        code, text = build(*command)
+        if code:
+            return [f"{' '.join(command)}: {text[-900:]}"], 0
+    for exe in ("good.exe", "plain.exe"):
+        code, text = run.output_of([str(there / exe)], cwd=there)
+        if code:
+            problems.append(f"{exe}: exit code {code}: {text[-400:]}")
+    code, text = build("bad.cpp", "shop.lib")
+    problems += [f"{s}: a variable of the DLL was linked by its own symbol, which `dll_import` says cannot be" for s in variables if not re.search(r"unresolved external symbol .*" + re.escape(s), text)]
+    counts = (len(imported), len(variables), len(names) - len(imported))
+    if counts != SHOP_COUNTS:
+        problems.append(f"imported, variables among them, and the others: {counts} instead of {SHOP_COUNTS}")
+    return problems, len(names)
+
+
 def self_test(tool, wanted):
     """Every mistake is made in a row that has something of that kind, and the comparison has to notice.
     By a difference: neither a crash nor what is known to be wrong without the mistake counts."""
@@ -360,10 +456,19 @@ def main():
     tool = pathlib.Path(tool).resolve()
     found, missing = rows(run.output_of([str(tool), "--clang-version"])[1].strip())
     wanted = [row for row in found if options.only in row.name and not (options.skip and options.skip in row.name)]
-    if not wanted:
+    dlls = [v for v in sorted({row.version for row in found if row.compiler == "msvc"})
+            if options.only in f"dll {v}" and not (options.skip and options.skip in f"dll {v}")]
+    if not wanted and (options.self_test or not dlls):
         sys.exit("nothing to read here has such a name")
     if options.self_test:
         sys.exit(1 if self_test(tool, wanted) else 0)
+    dll_failed = 0
+    for version in dlls:
+        problems, names = link_with_a_dll(tool, version)
+        dll_failed += bool(problems)
+        print(f"{'FAILED' if problems else 'passed'} dll {version}: {names} names linked with a DLL and an object file")
+        for p in problems:
+            print(f"       ! {p}")
     failed, total = 0, {kind: collections.Counter() for kind in ("classes", "functions", "variables")}
     real = {"classes": collections.Counter(), "functions": collections.Counter()}
     reasons, examples = collections.defaultdict(collections.Counter), {}
@@ -422,7 +527,8 @@ def main():
         print(f"all {kind} asked of the real compiler: {c['equal']} of {c['asked']} equal ({c['numbers']} answers), {c['refused']} it does not take")
     for name in missing:
         print(f"not here: {name}")
-    print(f"{len(wanted) - failed} of {len(wanted)} rows passed")
+    failed += dll_failed
+    print(f"{len(wanted) + len(dlls) - failed} of {len(wanted) + len(dlls)} rows passed")
     sys.exit(1 if failed else 0)
 
 

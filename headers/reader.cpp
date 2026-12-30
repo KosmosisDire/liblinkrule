@@ -899,7 +899,8 @@ private:
     }
 
     void add(Declaration::Kind kind, const clang::NamedDecl& d) {
-        Declaration out{kind, "", "", 0, model_of(kind, d)};
+        const bool linked = kind == Declaration::Function || kind == Declaration::Variable;
+        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), model_of(kind, d)};
         llvm::raw_string_ostream name(out.name);
         d.getNameForDiagnostic(name, ast_.getPrintingPolicy(), true);
         name.flush();
