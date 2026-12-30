@@ -389,6 +389,24 @@ struct B : A { R1* w(); };                       // two slots in both
 struct C : B { R1* w(); virtual void last(); };  // `last` is the third function with cl, the fourth with Clang
 ```
 
+**`#pragma vtordisp(n)`** (`Record::vtordisps`). It says which virtual bases get the four bytes in front of them, for the classes written
+under it. A class that is derived later keeps those that a base has, also under 0, and goes by its own value for the rest. With 2 every
+virtual base with a table for virtual functions gets them, without a constructor and without an override; one whose only table is in a
+virtual base of its own does not, though that one does. cl 19.43, 19.50 and Clang agree on `every_vtordisp_pragma()`, in the layout and in
+every table entry that the library names.
+
+```cpp
+struct A { virtual void f(); int a; };
+struct N : virtual A { int n; };                                  // no vtordisp: no constructor, no override
+#pragma vtordisp(push, 2)
+struct T : virtual A { int t; };                                  // one in front of A
+#pragma vtordisp(pop)
+#pragma vtordisp(push, 0)
+struct U : virtual A { U(); void f(); int u; };                   // none
+struct K : T { K(); void f(); int k; };                           // the one that T has
+#pragma vtordisp(pop)
+```
+
 **What cl leaves out of a thunk.** While a base with a vtordisp is under construction, only the object knows how far it is from the
 function's class. So a thunk has to take the vtordisp off (`$4` in its name) and, to get to another virtual base, go through the
 vbtable (`$R4`). Clang does both. cl (19.43 and 19.50) does not always, which is a bug: the function can get a wrong `this` from a constructor.

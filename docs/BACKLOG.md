@@ -9,7 +9,7 @@
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
 - Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
   `/permissive-`, which new Visual Studio projects set;
-  the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
+  the destructor's name of a class that is only declared; `_Atomic`
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
@@ -89,7 +89,7 @@ what counts (`linkrule-gen evidence`):
 - Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
   headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
-- Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
+- Record layout, declined today: C's empty structs, bit-fields with their own alignment, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
   `#pragma pack` (both in docs/verification.md; in C++20 also with `int : 0` instead of such a field), or on an
   empty class made of several empty ones, or with MSVC before 19.43 (19.29 agrees with the answers for all always-made classes, random ones were not tried); classes above one with only unnamed

@@ -96,6 +96,7 @@ void generate(Generator& generator, const Request& request) {
     generator.every_small_table();
     generator.every_earlier_name();
     generator.every_small_hierarchy();
+    generator.every_vtordisp_pragma();
     Features features;
     features.bases = features.overriding = true;
     generator.random_records(request.count * 3, features);

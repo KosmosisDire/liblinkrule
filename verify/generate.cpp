@@ -3140,6 +3140,39 @@ void Generator::every_small_table() {
 }
 
 // What cl does in a thunk to a function in one virtual base when it is called through another that has a vtordisp.
+void Generator::every_vtordisp_pragma() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    const auto make = [&](std::initializer_list<const Record*> bases, bool is_virtual, bool constructor, int function, Vtordisps pragma) {
+        Record* r = start(Tag::Struct);
+        for (const Record* b : bases) add_base(*r, b, is_virtual);
+        if (constructor) r->default_ctor = Special::UserProvided;
+        if (function >= 0) add_virtual(*r, static_cast<unsigned>(function));
+        r->vtordisps = pragma;
+        add_field(*r, context_.scalar(TypeKind::Int));
+        return finish(r) ? static_cast<const Record*>(r) : nullptr;
+    };
+    const Vtordisps usual = Vtordisps::Default;
+    Record* empty = start(Tag::Struct);
+    finish(empty);
+    const Record *data = make({}, false, false, -1, usual), *own = make({}, false, false, 0, usual);
+    // The table of its own, of a base in front or behind, only in its own virtual base, beside one; none; and only a destructor.
+    const Record* const shared[] = {own, make({own}, true, false, -1, usual), make({data}, true, false, 0, usual), make({own}, false, false, -1, usual),
+                                    make({data, own}, false, false, -1, usual), data, empty, make({}, false, false, 3, usual)};
+    const Vtordisps all[] = {usual, Vtordisps::None, Vtordisps::Needed, Vtordisps::All};
+    for (const Record* const& base : shared)
+        for (bool constructor : {false, true})
+            for (int function : {-1, 0, 1})
+                for (Vtordisps pragma : all) {
+                    const Record* const middle = make({base}, true, constructor, function, pragma);
+                    if (!middle || &base - shared > 2 || function == 1 || pragma == Vtordisps::Needed) continue;
+                    for (bool is_virtual : {false, true})
+                        for (Vtordisps above : {usual, Vtordisps::None, Vtordisps::All}) {
+                            make({middle}, is_virtual, false, -1, above);
+                            make({middle}, is_virtual, true, 0, above);
+                        }
+                }
+}
+
 void Generator::every_vtordisp() {
     if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
     struct Above {
@@ -3330,7 +3363,10 @@ void Generator::random_record(const Features& features) {
             else if (features.overriding && results_for(*r).empty()) r->bases.pop_back();
         }
     }
-    if (features.bases && !is_union && abi_.facts.cxx_abi == CxxAbi::Microsoft) r->empty_bases = random_.chance(10);
+    if (features.bases && !is_union && abi_.facts.cxx_abi == CxxAbi::Microsoft) {
+        r->empty_bases = random_.chance(10);
+        if (random_.chance(20)) r->vtordisps = static_cast<Vtordisps>(1 + random_.below(3));
+    }
     if (features.alignment) {
         if (random_.chance(25)) r->pack = 1u << random_.below(5);
         if (random_.chance(15) && abi_.target.compiler != Compiler::Msvc) r->packed = true;
@@ -3577,6 +3613,7 @@ void Generator::random_vtordisps(unsigned count) {
                 if (mixes_virtual(*r) || results_for(*r).empty()) r->bases.pop_back();
             }
             if (random_.chance(60)) r->default_ctor = Special::UserProvided;
+            if (random_.chance(30)) r->vtordisps = static_cast<Vtordisps>(1 + random_.below(3));
             for (unsigned name : {0u, 1u, 3u})
                 if (random_.chance(name == 3 ? 20 : 40)) add_virtual(*r, name);
             if (random_.chance(40)) add_converting(*r, random_.pick(results_for(*r)));
