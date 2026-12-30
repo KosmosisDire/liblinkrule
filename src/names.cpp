@@ -1,4 +1,6 @@
+#include "src/evidence.hpp"
 #include "src/names.hpp"
+#include "src/records.hpp"
 
 namespace linkrule {
 
@@ -67,7 +69,7 @@ std::string with_prefix(const Abi& abi, const std::string& symbol) {
 Result<std::string> vectorcall_c_name(const Abi& abi, const Function& f) {
     uint64_t bytes = 0;
     for (QualType p : f.type->params) {
-        Result<SizeAlign> layout = layout_of(abi, p);
+        Result<SizeAlign> layout = Records(abi).size_of(p);
         if (!layout) return layout.error();
         const uint64_t word = abi.facts.pointer_size;
         bytes += (layout->size + word - 1) / word * word;
@@ -93,7 +95,7 @@ Result<bool> check_integral(const Abi& abi, const TemplateArg& a) {
     const Type* t = a.type.type;
     if (t && t->kind == TypeKind::Enum) t = t->enumeration->underlying.type;
     if (!t) return invalid("a template argument or its enumeration has no type");
-    Result<SizeAlign> layout = layout_of(abi, QualType(t));
+    Result<SizeAlign> layout = Records(abi).size_of(QualType(t));
     if (!layout) return layout.error();
     bool is_signed = false;
     switch (t->kind) {
@@ -127,7 +129,7 @@ Result<std::string> symbol_of(const Abi& abi, const std::vector<NamePiece>& piec
 }
 std::string microsoft_hash(const std::string& name) { return "??@" + md5(name) + "@"; }
 
-Result<std::string> symbol_name(const Abi& abi, const Function& f, StructorVariant variant) {
+Result<std::string> name_of(const Abi& abi, const Function& f, StructorVariant variant) {
     if (!f.link_name.empty()) return f.link_name;
     if (!f.type) return invalid("the function has no type");
     if (has_plain_name(abi.facts, f)) {
@@ -144,7 +146,13 @@ Result<std::string> symbol_name(const Abi& abi, const Function& f, StructorVaria
     return symbol_of(abi, {NamePiece(NamePiece::Function, f, variant)});
 }
 
+Result<std::string> symbol_name(const Abi& abi, const Function& f, StructorVariant variant) {
+    if (!may_answer(abi, Question::Names)) return unverified(abi.target, Question::Names);
+    return name_of(abi, f, variant);
+}
+
 Result<std::string> symbol_name(const Abi& abi, const Variable& v) {
+    if (!may_answer(abi, Question::Names)) return unverified(abi.target, Question::Names);
     if (!v.link_name.empty()) return v.link_name;
     if (v.name.empty()) return invalid("the variable has no name");
     const Result<bool> known = check_thread_local(abi, v);

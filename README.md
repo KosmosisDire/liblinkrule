@@ -9,7 +9,14 @@ called by them. It answers questions; it never makes a call or reads a binary it
   the reason there is none. It never guesses.
 - Every rule is checked against the real compilers: see [How it is checked](docs/verification.md).
 
-**Status: early.** Only built-in types work so far. [PLAN.md](PLAN.md) has the order of work.
+## What it is sure of
+By default you only get answers of a kind that a real compiler confirmed for exactly your target: processor, system, compiler,
+version and C++ standard. Anything else is `Errc::Unverified`, and the message names the nearest that was seen. To get the answer
+anyway, for a compiler newer than this library for example, set `Target::accept_unverified`: then it is your risk. What is known
+to be wrong stays declined. `how_seen(target, question)` tells whether programs ran or were only compiled, and `confirmed()` has
+the whole table.
+
+**Status: early.** Layouts, calls, symbol names, virtual tables and type info work; the interface may still change. [PLAN.md](PLAN.md) has the order of work.
 
 ## Build
 

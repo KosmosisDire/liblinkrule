@@ -146,12 +146,7 @@ private:
     void build_world() {
         for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k) {
             const TypeKind kind = static_cast<TypeKind>(k);
-            const bool clang = abi_.target.compiler != Compiler::Gcc && !msvc_;
-            if (kind == TypeKind::Char8 && std_ < 20) continue;
-            if ((kind == TypeKind::Int128 || kind == TypeKind::UInt128) && !has_int128(abi_.target)) continue;
-            if (kind == TypeKind::Float16 && !(clang && itanium_)) continue;
-            if (kind == TypeKind::Float16 && abi_.target.arch == Arch::X86_64 && before(Compiler::Clang, 15)) continue;
-            if (kind == TypeKind::Float128 && !(itanium_ && abi_.target.arch == Arch::X86_64 && abi_.target.os != OS::MacOS)) continue;
+            if (!has_scalar(abi_.target, kind) || (kind == TypeKind::Float16 && !itanium_)) continue; // Microsoft's name is declined
             scalars_.push_back(scalar(kind));
         }
         FunctionType takes_int;
@@ -565,7 +560,7 @@ private:
         const auto name = [&](StructorVariant v) { return symbol_name(abi_, f, v); };
         // Where no other file can call it, only the base variant is made if both are the same code: by Clang except for
         // macOS, also of a class in a function, and by GCC for templates, before 10 for all but virtual destructors.
-        const bool same_code = abi_.target.compiler == Compiler::Gcc ? f.is_template || (before(Compiler::Gcc, 10) && !f.is_virtual) : abi_.target.os != OS::MacOS;
+        const bool same_code = abi_.target.compiler == Compiler::Gcc ? f.is_template || (before(Compiler::Gcc, 10) && !f.is_virtual) : !is_apple(abi_.target);
         const Result<std::string> base = name(StructorVariant::Base);
         const bool in_function = abi_.target.compiler != Compiler::Gcc && f.scope && f.scope->record && f.scope->record->scope &&
                                  f.scope->record->scope->kind == ScopeKind::Function;

@@ -24,6 +24,9 @@ struct Target {
     int compiler_major = 0; // MSVC: the _MSC_VER form, 19.44 is major 19 minor 44
     int compiler_minor = 0;
     int cxx_std = 17; // 11, 14, 17, 20, 23, 26: the standard the OTHER side was compiled with
+    // Answer also where no compiler has confirmed this kind of answer (evidence.hpp), such as for one that is newer than this
+    // library. Without it that is Errc::Unverified. What is known to be wrong stays declined with it, too.
+    bool accept_unverified = false;
 };
 
 // "x86_64-windows-msvc", "aarch64-linux-gnu", "aarch64-macos", "wasm32-wasi"... Fills arch, os and env only.
@@ -119,6 +122,7 @@ struct AbiFacts {
     SizeAlign long_double;
     bool has_int128;
     bool has_float128; // __float128 as a type of its own
+    bool has_float16;  // _Float16 in C++
 
     CallRules call_rules;              // of a function without a calling convention attribute
     bool has_sysv_abi, has_ms_abi;     // the attributes that choose a convention on x86-64

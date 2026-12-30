@@ -34,7 +34,7 @@ arm32, riscv64.
 1. [x] Model, facts, harness, built-in types
 2. [x] Record layout · call plans · symbol names
 3. [x] Names of compiler-made symbols · virtual tables · type info · LLVM view · [ ] object lifetime (in review) · member pointers (started)
-4. [ ] Evidence table that turns unverified answers into errors (started)
+4. [x] Evidence table that turns unverified answers into errors
 5. [ ] Headers module, wrappers, exceptions as results, standard library types
 6. [ ] C API, real C++ libraries end to end
 7. [ ] Remaining platforms
@@ -58,3 +58,10 @@ Decided on 30 Dec:
   that needed it, so a library may not contain it.
 - Constructors and destructors are ordinary call plans with hidden arguments; there is no second way of calling.
 - Member pointers are a piece of work of their own: they share almost nothing with the rest.
+
+## Member pointers (step 3)
+Decided on 30 Dec:
+- `Record` says which form its member pointers have, if a header chose one (keyword, pragma, use before the definition): it cannot
+  be seen from the class, and a wrong guess would be silent.
+- Conversion through a virtual base is refused for every compiler. It is not C++, and only cl takes it.
+- Where cl converts wrongly, the answer is the value that works in cl's own code, and the check proves both in one program.

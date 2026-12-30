@@ -5,6 +5,7 @@
 //      arguments and results alike
 #include <algorithm>
 
+#include "evidence.hpp"
 #include "records.hpp"
 
 namespace linkrule {
@@ -573,9 +574,6 @@ Result<bool> check_parts(Records& records, const Rules& rules, const Type& t) {
         }
         return true;
     case TypeKind::Float16: return unsupported("passing _Float16 is not confirmed by a compiler yet");
-    case TypeKind::Float128:
-        if (!f.has_float128) return unsupported("the compiler has no __float128 for this target");
-        return true;
     case TypeKind::MemberPointer:
         // Of a pointer to a data member 8 bytes on the stack are torn apart, and of 12 only 8 are passed.
         if (rules.document == CallRules::SysV64 && f.cxx_abi == CxxAbi::Microsoft &&
@@ -933,6 +931,7 @@ private:
 
 Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Record* self,
                            const std::vector<QualType>& variadic_args) {
+    if (!may_answer(abi, Question::Calls)) return unverified(abi.target, Question::Calls);
     const AbiFacts& f = abi.facts;
     if (!variadic_args.empty() && !type.variadic) return invalid("variadic arguments for a function without `...`");
     Result<Rules> rules = rules_for(f, type.conv);

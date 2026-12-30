@@ -4,6 +4,7 @@
 #include <deque>
 #include <set>
 
+#include "src/evidence.hpp"
 #include "src/names.hpp"
 #include "src/records.hpp"
 
@@ -292,6 +293,11 @@ QualType typeid_type(const Abi& abi, QualType type, std::deque<Type>& made) {
 }
 
 Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol) {
+    if (!may_answer(abi, Question::SpecialNames)) return unverified(abi.target, Question::SpecialNames);
+    return name_of(abi, symbol);
+}
+
+Result<std::string> name_of(const Abi& abi, const SpecialSymbol& symbol) {
     SpecialSymbol s = symbol;
     std::deque<Type> made;
     for (const Record* r : s.path)
@@ -355,7 +361,7 @@ Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol) {
         nothing.kind = TypeKind::Void;
         type.result = QualType(&nothing);
         f.type = &type;
-        return symbol_name(abi, f, StructorVariant::Complete);
+        return name_of(abi, f, StructorVariant::Complete);
     }
     }
     if (s.kind == SpecialKind::Guard || s.kind == SpecialKind::ReferenceTemporary || s.kind == SpecialKind::ReferenceTemporaryGuard) {

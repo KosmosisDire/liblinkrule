@@ -105,6 +105,10 @@ Result<AbiFacts> facts_for(const Target& t) {
     }
     f.has_int128 = (bits64 || t.arch == Arch::Wasm32) && t.compiler != Compiler::Msvc;
     f.has_float128 = x86 && !apple && t.env != Env::Msvc;
+    // Seen in GCC 12 on x86-64 and not in 11, in 13 on arm64; on x86-64 in Clang 15 and not in 14, and in Apple's 17.
+    f.has_float16 = t.compiler == Compiler::Gcc          ? t.compiler_major >= (x86 ? 12 : 13)
+                    : t.compiler == Compiler::AppleClang ? !x86 || t.compiler_major >= 17
+                                                         : t.compiler == Compiler::Clang && (!x86 || t.compiler_major >= 15);
 
     f.call_rules = CallRules::Unknown;
     if (t.arch == Arch::X86_64) f.call_rules = windows ? CallRules::Win64 : CallRules::SysV64;

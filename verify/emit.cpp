@@ -155,10 +155,19 @@ std::string unqualified(const Type& t) {
 }
 } // namespace
 
-bool has_int128(const Target& target) {
-    const bool wide = target.arch == Arch::X86_64 || target.arch == Arch::AArch64 || target.arch == Arch::RiscV64 ||
-                      target.arch == Arch::Wasm32;
-    return wide && target.compiler != Compiler::Msvc;
+bool has_scalar(const Target& target, TypeKind kind) {
+    const bool x86 = target.arch == Arch::X86_64;
+    switch (kind) {
+    case TypeKind::Char8: return target.cxx_std >= 20;
+    case TypeKind::Int128:
+    case TypeKind::UInt128: return target.compiler != Compiler::Msvc;
+    case TypeKind::Float128: return x86 && !is_apple(target) && target.env != Env::Msvc;
+    case TypeKind::Float16:
+        if (target.compiler == Compiler::Msvc) return false;
+        if (target.compiler == Compiler::Gcc) return target.compiler_major >= (x86 ? 12 : 13);
+        return !x86 || target.compiler_major >= 15;
+    default: return true;
+    }
 }
 
 std::string spell(QualType type) {

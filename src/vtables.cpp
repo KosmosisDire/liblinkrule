@@ -1,5 +1,6 @@
 // Virtual tables: what both ABIs share, and the questions. The tables themselves are in vtables_itanium.cpp and
 // vtables_microsoft.cpp.
+#include "evidence.hpp"
 #include "vtables.hpp"
 
 namespace linkrule {
@@ -178,6 +179,7 @@ Result<bool> check(TableContext& context, const Record& record) {
 } // namespace
 
 Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record) {
+    if (!may_answer(abi, Question::VirtualTables)) return unverified(abi.target, Question::VirtualTables);
     TableContext context(abi);
     const Result<bool> good = check(context, record);
     if (!good) return good.error();
@@ -190,6 +192,7 @@ Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record) {
 }
 
 Result<VirtualCall> virtual_call(const Abi& abi, const Record& record, const Function* function, StructorVariant variant) {
+    if (!may_answer(abi, Question::VirtualCalls)) return unverified(abi.target, Question::VirtualCalls);
     TableContext context(abi);
     const Result<bool> good = check(context, record);
     if (!good) return good.error();

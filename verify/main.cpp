@@ -1,5 +1,6 @@
 // linkrule-gen <check> --target T --compiler C --version MAJOR.MINOR --std N [--seed S] [--count N] --out FILE
 //     [--sabotage FACT]   answers from one wrong fact: the check must then fail, which shows it can
+// linkrule-gen evidence   what the library says was confirmed, for run.py to compare, after asking every public question
 // Prints one JSON line: how many cases the program holds, how many the library declined and why, and for a check that is
 // judged on its object file the symbols that must be in it; with --sabotage also "same" when the wrong fact changed no
 // answer, because no rule for this target reads it.
@@ -20,7 +21,7 @@ int fail(const std::string& why) {
     return 2;
 }
 
-bool compiler_named(const std::string& name, Compiler& out) {
+bool compiler_named(const std::string& name, Compiler& out) { // as compiler_text() in evidence.cpp writes them
     if (name == "msvc") out = Compiler::Msvc;
     else if (name == "clang") out = Compiler::Clang;
     else if (name == "gcc") out = Compiler::Gcc;
@@ -176,6 +177,7 @@ int main(int argc, char** argv) {
         {"typeinfo", verify::check_typeinfo},
         {"casts", verify::check_casts},
     };
+    if (argc == 2 && argv[1] == std::string("evidence")) return verify::check_evidence();
     if (argc < 2 || !checks.count(argv[1])) return fail("the first argument must name a check");
 
     std::map<std::string, std::string> options = {{"--seed", "1"}, {"--count", "0"}, {"--std", "17"}, {"--part", "0"}, {"--parts", "1"}};
@@ -192,6 +194,8 @@ int main(int argc, char** argv) {
     const size_t dot = version.find('.');
     if (dot != std::string::npos) target->compiler_minor = std::atoi(version.c_str() + dot + 1);
     target->cxx_std = std::atoi(options["--std"].c_str());
+
+    target->accept_unverified = true; // a check is what confirms
 
     Result<Abi> abi = make_abi(*target);
     if (!abi) return fail(abi.error().message);

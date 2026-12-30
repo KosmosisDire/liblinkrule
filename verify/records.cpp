@@ -239,7 +239,12 @@ template <size_t at> struct LrBits<at, 1> {
 #define lr_pointer_at(what, offset) /* the name must be that of a table; to Clang before 12 it may be null */ \
     const LrAnswer<void*> LR_JOINED(lr_answer_, __LINE__)(__LINE__, *reinterpret_cast<void**>(lr_room + offset))
 #define lr_same_traits(what, library, compiler) lr_equal(what, library, compiler)
-#define LR_BY_ADDRESS(what, library, T) (void)0 // needs a call that really happens
+// A function writes the register that holds the address of its parameter. By address that is where the first argument came in,
+// for a value it had to be worked out, and goes to another one.
+template <class T, int line, int library> __attribute__((noinline, used)) void lr_received(T value) {
+    __asm__ volatile("# LR_BY_ADDRESS %0 %1 %2 ." : : "i"(line), "i"(library), "r"(&reinterpret_cast<char&>(value)));
+}
+#define LR_BY_ADDRESS(what, library, T) (void)&lr_received<T, __LINE__, library>
 #else
 // The first bit that is set and how many are.
 static void lr_bits(const char* what, size_t size, unsigned long long first, unsigned long long count) {
