@@ -7,9 +7,14 @@
 - LLVM view of a call plan: types and attributes with which LLVM passes everything as the plan says
 
 ## Next
+- Evidence: the library only answers where a compiler confirmed that kind of answer, anything else is `Unverified` unless
+  the caller asks for it (design in PLAN.md). Until then it also answers for these, which no check has ever seen: iOS, musl,
+  Android on arm64 (on x64 only compiled), riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's
+  systems, LLVM's own Clang for macOS beyond 20, function calls with Clang for MinGW and with Clang for Windows other than
+  20 and 22, MinGW GCC other than 13 and 15, cl before 19.29, 19.30 to 19.42, 19.45 to 19.49 and 19.51, GCC before 5, Clang
+  before 7, Apple's Clang other than 17 on Intel and 21 on arm64, every newer version, C++23 and C++26
 - Symbol names: refuse the one that is known to be wrong (below) instead of only listing it
 - Constructors, destructors and member pointers: hidden parameters, who calls what, how a member pointer is stored
-- Evidence table: unverified answers become errors
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,

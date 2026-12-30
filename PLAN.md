@@ -38,3 +38,14 @@ arm32, riscv64.
 5. [ ] Headers module, wrappers, exceptions as results, standard library types
 6. [ ] C API, real C++ libraries end to end
 7. [ ] Remaining platforms
+
+## Evidence (step 4)
+Decided by the coordinator on 29 Dec: a caller must be able to trust an answer without reading our test logs.
+- One table says what was seen: target, compiler, range of versions, standards, and for each kind of answer (scalars, layout,
+  calls, names, tables, type info, LLVM view) whether programs ran, whether it was only compiled, or nothing.
+- By default a question outside of it is `Errc::Unverified`, and the message says what the nearest confirmed thing is.
+- A caller can accept unseen answers for a target by saying so in `Target`, because compilers rarely change and a new version
+  of GCC must not stop a project. It is their decision then, and visible in their code. What is known wrong stays declined.
+- The table is not written from memory: `run.py` reports what it covered, and a check fails if the table claims more.
+- What is cheap to cover is covered before it is declined: C++23, musl (an Alpine image), iOS and Android and more versions of
+  Clang for Windows and MinGW as compile-only targets.
