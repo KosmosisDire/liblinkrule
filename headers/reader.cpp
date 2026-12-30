@@ -13,6 +13,7 @@
 #include <clang/Basic/SourceManager.h>
 #include <clang/Basic/TargetInfo.h>
 #include <clang/Sema/Sema.h>
+#include <clang/Sema/Template.h>
 
 #include "headers/reader.hpp"
 
@@ -56,8 +57,8 @@ template <class T> bool failed(const Result<T>& r) { return !r; }
 
 class Reader {
 public:
-    Reader(Context& context, const Target& target, const std::function<unsigned()>& errors, Parsed& out)
-        : context_(context), target_(target), errors_(errors), out_(out), sema_(out.sema), ast_(out.sema.Context) {}
+    Reader(Context& context, const std::vector<Message>& said, Parsed& out)
+        : context_(context), said_(said), out_(out), sema_(out.sema), ast_(out.sema.Context) {}
 
     void all() {
         // Working out one thing can make Clang fill in a template that nothing had needed.
@@ -71,8 +72,7 @@ public:
 
 private:
     Context& context_;
-    const Target& target_;
-    const std::function<unsigned()>& errors_;
+    const std::vector<Message>& said_; // by Clang, up to now
     Parsed& out_;
     clang::Sema& sema_;
     clang::ASTContext& ast_;
@@ -98,10 +98,12 @@ private:
     bool cxx() const { return ast_.getLangOpts().CPlusPlus; }
 
     // Lets Clang work something out, which may turn out to be a mistake in the headers that nobody had met.
-    template <class Ask> bool asked(Ask ask) {
-        const unsigned before = errors_();
+    template <class Ask> Result<bool> asked(const char* what, Ask ask) {
+        const size_t before = said_.size();
         ask();
-        return errors_() == before;
+        for (size_t i = before; i < said_.size(); ++i)
+            if (said_[i].is_error) return invalid(std::string("Clang finds a mistake when it works out ") + what + ": " + said_[i].text);
+        return true;
     }
 
     // ---- Types --------------------------------------------------------------------------------------------------
@@ -406,11 +408,28 @@ private:
         std::vector<TemplateArg> out;
         for (size_t i = 0; i < args.size(); ++i) {
             const clang::NamedDecl* const param = params.size() ? params.getParam(static_cast<unsigned>(std::min<size_t>(i, params.size() - 1))) : nullptr;
-            const Result<TemplateArg> a = argument(args[i], param);
+            Result<TemplateArg> a = argument(args[i], param);
+            if (a && a->kind == TemplateArg::Pack && a->pack.empty() && !a->type.type) a = typed_pack(*a, *clang::cast<clang::NamedDecl>(param), args);
             if (!a) return a.error();
             out.push_back(*a);
         }
         return out;
+    }
+
+    // An empty pack of values whose type is another argument, as in integer_sequence<int>.
+    Result<TemplateArg> typed_pack(const TemplateArg& pack, const clang::NamedDecl& param, llvm::ArrayRef<clang::TemplateArgument> args) {
+        const auto* value = clang::dyn_cast<clang::NonTypeTemplateParmDecl>(&param);
+        if (!value) return pack; // of types or templates
+        clang::QualType t = value->getType();
+        if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
+        if (t->getContainedDeducedType()) return unsupported("an empty pack of values of any type");
+        clang::MultiLevelTemplateArgumentList all;
+        all.addOuterTemplateArguments(args);
+        clang::QualType real;
+        const Result<bool> fine = asked("a template argument", [&] { real = sema_.SubstType(t, all, param.getLocation(), param.getDeclName()); });
+        if (!fine) return fine.error();
+        if (real.isNull()) return unsupported("an empty pack of values of a type that depends on others");
+        return with_type(pack, real);
     }
 
     Result<TemplateArg> with_type(TemplateArg a, clang::QualType t) {
@@ -548,14 +567,17 @@ private:
             f.is_final = method->hasAttr<clang::FinalAttr>();
         }
 
-        if (d.getReturnType()->isUndeducedType() &&
-            !asked([&] { sema_.DeduceReturnType(const_cast<clang::FunctionDecl*>(&last), last.getLocation(), false); }))
-            return invalid("Clang finds a mistake when it works out the result");
+        if (d.getReturnType()->isUndeducedType()) {
+            const auto deduce = [&] { sema_.DeduceReturnType(const_cast<clang::FunctionDecl*>(&last), last.getLocation(), false); };
+            const Result<bool> fine = asked("the result", deduce);
+            if (!fine) return fine.error();
+        }
         const auto* proto = last.getType()->getAs<clang::FunctionProtoType>();
         if (!proto) return unsupported("a C function declared without its parameters, `f()` for any");
-        if (clang::isUnresolvedExceptionSpec(proto->getExceptionSpecType()) &&
-            !asked([&] { proto = sema_.ResolveExceptionSpec(last.getLocation(), proto); }))
-            return invalid("Clang finds a mistake when it works out its noexcept");
+        if (clang::isUnresolvedExceptionSpec(proto->getExceptionSpecType())) {
+            const Result<bool> fine = asked("its noexcept", [&] { proto = sema_.ResolveExceptionSpec(last.getLocation(), proto); });
+            if (!fine) return fine.error();
+        }
         if (!proto || d.getMostRecentDecl()->getReturnType()->isUndeducedType()) return unsupported("a deduced result of a function without a body");
         const Result<FunctionType> s = signature(*proto, method && !method->isStatic());
         if (!s) return s.error();
@@ -643,7 +665,7 @@ private:
         const auto* r = t->getAs<clang::RecordType>();
         if (!r) return nullptr;
         // Nothing had needed it so far, as for the parameters of a function that is only declared.
-        if (!r->getDecl()->getDefinition()) asked([&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
+        if (!r->getDecl()->getDefinition()) asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
         Class& c = class_of(*r->getDecl());
         fill(c, *r->getDecl());
         return c.unknown.get();
@@ -982,8 +1004,8 @@ private:
 
 } // namespace
 
-void read_declarations(Context& context, const Target& target, const std::function<unsigned()>& errors, Parsed& parsed) {
-    Reader(context, target, errors, parsed).all();
+void read_declarations(Context& context, const std::vector<Message>& said, Parsed& parsed) {
+    Reader(context, said, parsed).all();
 }
 
 } // namespace linkrule

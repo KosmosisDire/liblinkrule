@@ -166,7 +166,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
         if (!contradicts.empty()) return;
         out.messages = messages.all; // what comes later is about our own questions
         Parsed parsed{sema, {}, {}};
-        read_declarations(context, request.target, [&] { return messages.getNumErrors(); }, parsed);
+        read_declarations(context, messages.all, parsed);
         if (look) look(parsed);
         out.declarations = std::move(parsed.declarations);
         read = true;

@@ -33,6 +33,7 @@ struct Count {
     unsigned unseen = 0;   // there, but the reader does not mention it
     unsigned answers = 0;  // single numbers and names that were compared
     std::map<std::string, unsigned> reasons;
+    std::map<std::string, std::string> examples; // one for each reason
     std::vector<std::string> differences; // the first ones, all are counted
 };
 
@@ -48,7 +49,8 @@ std::string general(const std::string& reason) {
             s += c;
         }
     }
-    const size_t inner = s.rfind("by value: ");
+    const size_t inner = s.rfind("by value: "), mistake = s.find("Clang finds a mistake");
+    if (mistake != std::string::npos) return s.substr(0, s.find(':', mistake)); // the rest is Clang's own message
     return inner == std::string::npos ? s : "by value: " + s.substr(inner + 10);
 }
 
@@ -68,16 +70,16 @@ public:
                 const auto* def = clang::cast<clang::RecordDecl>(from)->getDefinition();
                 if (!def) continue; // nothing to ask about
                 known_.insert(def->getCanonicalDecl());
-                if (!d.model) decline(classes, d.model.error());
+                if (!d.model) decline(classes, d, d.model.error());
                 else compare(d, *def);
             } else if (d.kind == Declaration::Function) {
                 known_.insert(from->getCanonicalDecl());
-                if (!d.model) decline(functions, d.model.error());
-                else compare(d, *clang::cast<clang::FunctionDecl>(from));
+                if (!d.model) decline(functions, d, d.model.error());
+                else compare(d, *clang::cast<clang::FunctionDecl>(from)->getMostRecentDecl()); // it may have the label
             } else if (d.kind == Declaration::Variable) {
                 known_.insert(from->getCanonicalDecl());
-                if (!d.model) decline(variables, d.model.error());
-                else compare(d, *clang::cast<clang::VarDecl>(from));
+                if (!d.model) decline(variables, d, d.model.error());
+                else compare(d, *clang::cast<clang::VarDecl>(from)->getMostRecentDecl());
             }
         }
         unseen(classes, there_.classes);
@@ -140,9 +142,9 @@ private:
         }
     }
 
-    static void decline(Count& c, const Error& why) {
+    static void decline(Count& c, const Declaration& d, const Error& why) {
         ++c.declined;
-        ++c.reasons[general(why.message)];
+        if (!c.reasons[general(why.message)]++) c.examples[general(why.message)] = d.name + ": " + why.message;
     }
 
     // The answers about one declaration. It counts once, whatever is wrong with it.
@@ -164,13 +166,13 @@ private:
             ++c.equal;
             return;
         }
-        if (c.differences.size() < 40) c.differences.push_back(d.name + " (" + d.file + ":" + std::to_string(d.line) + "): " + one.wrong);
+        if (c.differences.size() < 400) c.differences.push_back(d.name + " (" + d.file + ":" + std::to_string(d.line) + "): " + one.wrong);
     }
 
     void compare(const Declaration& d, const clang::RecordDecl& def) {
         const Record& r = *d.model->record;
         const Result<RecordLayout> ours = record_layout(abi_, r);
-        if (!ours) return decline(classes, ours.error());
+        if (!ours) return decline(classes, d, ours.error());
         One one;
         const clang::ASTRecordLayout& theirs = ast_.getASTRecordLayout(&def);
         one.same("size", ours->size, static_cast<uint64_t>(theirs.getSize().getQuantity()));
@@ -204,7 +206,8 @@ private:
         one.same("standard layout", t->standard_layout, c.isStandardLayout());
         one.same("trivially copyable", t->trivially_copyable, type.isTriviallyCopyableType(ast_));
         one.same("trivial destructor", t->dtor.trivial, c.hasTrivialDestructor());
-        one.same("passed like a C struct", t->trivial_for_calls, c.canPassInRegisters());
+        // Clang does not work it out for an anonymous union, which nothing can pass.
+        if (!c.isAnonymousStructOrUnion()) one.same("passed like a C struct", t->trivial_for_calls, c.canPassInRegisters());
     }
 
     std::string mangled(clang::GlobalDecl d) {
@@ -237,7 +240,7 @@ private:
         One one;
         for (const auto& v : variants) {
             const Result<std::string> name = symbol_name(abi_, ours, v.first);
-            if (!name) return decline(functions, name.error());
+            if (!name) return decline(functions, d, name.error());
             one.same("name", *name, mangled(v.second));
         }
         settle(functions, d, one);
@@ -245,7 +248,7 @@ private:
 
     void compare(const Declaration& d, const clang::VarDecl& v) {
         const Result<std::string> name = symbol_name(abi_, *d.model->variable);
-        if (!name) return decline(variables, name.error());
+        if (!name) return decline(variables, d, name.error());
         One one;
         one.same("name", *name, mangled(clang::GlobalDecl(&v)));
         settle(variables, d, one);
@@ -329,7 +332,9 @@ bool plant(const std::string& mistake, const Parsed& parsed) {
 llvm::json::Object to_json(const Count& c) {
     llvm::json::Object reasons;
     for (const auto& r : c.reasons) reasons[r.first] = r.second;
-    return llvm::json::Object{{"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unseen", c.unseen},
+    llvm::json::Object examples;
+    for (const auto& e : c.examples) examples[e.first] = e.second;
+    return llvm::json::Object{{"examples", std::move(examples)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unseen", c.unseen},
                               {"answers", c.answers}, {"reasons", std::move(reasons)}, {"differences", c.differences}};
 }
 
