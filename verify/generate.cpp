@@ -2414,7 +2414,18 @@ void Generator::every_vtordisp() {
         const Record *a = derive({{overrides, false}}, true, {0, 1}), *b = derive({{overrides, true}}, true, {0, 1});
         for (bool is_virtual : {false, true}) derive({{a, is_virtual}, {b, true}}, false, {0, 1});
     }
-    // A function of a class between the one with the pointer and the last, whose result only one of two ways converts: declined.
+    // A diamond in which one side converts the result, as clone() does, and the last class converts it again or not; and the
+    // same base reached directly and through the side.
+    const Record* shape = derive({{derive({}, false, {0}), false}}, false, {5});
+    for (bool constructor : {false, true}) {
+        const Record *circle = derive({{shape, true}}, constructor, {5}, 1), *named = derive({{shape, true}}, constructor, {1});
+        for (unsigned result : {1u, 3u})
+            for (const Record* second : {named, shape}) {
+                derive({{circle, false}, {second, second == shape}}, constructor, {5}, result);
+                derive({{second, second == shape}, {circle, false}}, constructor, {5}, result);
+            }
+    }
+    // A function of a class between the one with the pointer and the last, whose result only one of two ways converts.
     const Record* between = derive({{derive({}, false, {0}), false}}, false, {5});
     const Record* converts = derive({{between, true}}, true, {1, 5}, 1);
     for (bool overrides : {false, true}) {

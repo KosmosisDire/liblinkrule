@@ -227,36 +227,38 @@ private:
     size_t around_;    // the virtual base it is in
     std::vector<size_t> way_; // from the pointer's class out to the class itself
 
-    void ways_to(size_t node, std::vector<size_t>& way, std::vector<std::vector<size_t>>& out) const {
-        if (!node) {
-            out.push_back(way);
-            return;
-        }
-        for (size_t n = 0; n < all_.nodes.size(); ++n)
-            for (size_t b : all_.nodes[n].bases)
-                if (b == node) {
-                    way.push_back(n);
-                    ways_to(n, way, out);
-                    way.pop_back();
-                }
+    // From the class down in the order of its bases; each way is written from the pointer's class out.
+    void ways_to(size_t target, size_t node, std::vector<size_t>& way, std::vector<std::vector<size_t>>& out) const {
+        way.push_back(node);
+        if (node == target) out.emplace_back(way.rbegin(), way.rend());
+        else
+            for (size_t b : all_.nodes[node].bases) ways_to(target, b, way, out);
+        way.pop_back();
     }
+    // The first way that no other one goes along with a detour.
     void find_way(size_t node) {
-        std::vector<std::vector<size_t>> ways;
-        std::vector<size_t> way(1, node);
-        ways_to(node, way, ways);
-        way_ = ways[0];
-        if (ways.size() == 1) return;
-        // The way decides which results get slots of their own. A class that is on all of them has the same say on each.
-        const auto on_all = [&](size_t n) {
-            return std::all_of(ways.begin(), ways.end(), [n](const std::vector<size_t>& w) { return std::find(w.begin(), w.end(), n) != w.end(); });
-        };
+        std::vector<std::vector<size_t>> ways, kept;
+        std::vector<size_t> way;
+        ways_to(node, 0, way, ways);
+        const auto is_on = [](size_t n, const std::vector<size_t>& w) { return std::find(w.begin(), w.end(), n) != w.end(); };
         for (const std::vector<size_t>& w : ways)
-            for (size_t n : w)
-                for (size_t above : way_)
+            if (std::none_of(ways.begin(), ways.end(), [&](const std::vector<size_t>& other) {
+                    return other.size() > w.size() && std::all_of(w.begin(), w.end(), [&](size_t n) { return is_on(n, other); });
+                }))
+                kept.push_back(w);
+        way_ = kept[0];
+        // The way decides which results get slots of their own. A class that is on all of them has the same say on each.
+        const bool unknown = c_.facts().covariant_ways_are_unknown;
+        const std::vector<std::vector<size_t>>& asked = unknown ? ways : kept;
+        for (const std::vector<size_t>& w : asked)
+            for (size_t n : w) {
+                if (std::all_of(asked.begin(), asked.end(), [&](const std::vector<size_t>& other) { return is_on(n, other); })) continue;
+                for (size_t above : unknown ? way_ : std::vector<size_t>(1, node))
                     for (const Function* f : c_.functions(all_.record(above)))
-                        if (const Function* o = on_all(n) || !all_.contains(n, above) ? nullptr : c_.same_in(all_.record(n), *f))
+                        if (const Function* o = all_.contains(n, above) ? c_.same_in(all_.record(n), *f) : nullptr)
                             if (!c_.result_shift(*o, *f).empty())
                                 c_.fail(unsupported("a covariant function in a virtual base that is reached in several ways"));
+            }
     }
 
     void add_functions(size_t node, size_t left, std::vector<const Record*>& visited) {

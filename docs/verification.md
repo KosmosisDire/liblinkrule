@@ -411,9 +411,14 @@ struct O : virtual I { O(); void f(); int o; }; struct V : Pad, O { int v; };
 struct D : virtual V { D(); virtual ~D(); int d; };  // ((I*)&d)->f(): right with cl 19.43 and 19.50
 ```
 
-**Declined as well:** with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some of them
-converts its result (one on all of them, such as the last of a diamond, is answered; Clang refuses some of these
-classes itself). That counts for the functions of every class between the one that brings the pointer and the last. And everywhere an assignment operator nobody wrote that overrides a virtual one.
+**Several ways to a virtual base** (Microsoft's ABI). The classes on the way from the last one to the one that brings the pointer decide
+which converted results get slots. Clang lists the ways in the order of the bases, drops each whose classes are all on another one, and
+takes the first. So `struct NC : Circle, Named` is answered, where both have a virtual `Shape` and only `Circle` converts `clone()`.
+
+**Declined as well:** a function of the class that brings the pointer, if a class on only some of the ways left converts its result (one on
+all of them, such as the last of a diamond, is answered; Clang refuses some of these classes itself). For cl no rule is known for which way
+it takes, so there all ways count, and the functions of every class between that one and the last (`covariant_ways_are_unknown`). Some of what
+that declines would be right, but only by the order of the bases. And everywhere an assignment operator nobody wrote that overrides a virtual one.
 
 ## Type info
 Two checks again, on every way to inherit from up to two classes that share a base (`every_small_inheritance()`), and on random
@@ -579,7 +584,7 @@ void set(D* d) { d->f = -1; }  // clang++-18 --target=x86_64-w64-mingw32 -O1 -S 
 **The wrong slot of cl, not a rule.** cl 19.43 and 19.50 call the wrong function of `X` here: the number of the slot is from the
 table of `A`, the table is that of `M`. So they take an `R*` for a `D*`. The tables are right, and the library names the right slot.
 Clang calls that one, too. The wrong slot can also be behind the end of the table: with `struct A { virtual R* w(); }`,
-`struct B : A { virtual void b(); D* w(); }` and `struct X : B, A { D* w(); }` the call crashes. The check only believes this if the function
+`struct B : A { virtual void b(); D* w(); }` and `struct X : B, A { D* w(); }` the call crashes, or runs whatever is in the table behind it. The check only believes this if the function
 that ran returns the class that was asked for, and its own result arrives with the library's call and not with cl's.
 
 ```cpp

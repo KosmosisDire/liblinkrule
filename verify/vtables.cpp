@@ -216,8 +216,10 @@ struct LrObject {
     int vtordisp, vtordisps; // in lr_vtordisps
     int part, parts, built, builts; // in lr_parts, lr_builts
     const void* const* vtt; // or null
+    int inside, insides; // in lr_insides
 };
-struct LrFunction { long long this_in_class; void* (*result)(); bool value; };
+struct LrFunction { long long this_in_class; void* (*result)(); bool value; int owner; };
+extern const int lr_insides[]; // the owners of functions that are in an object
 extern const LrStep lr_steps[];
 extern const LrCall lr_calls[];
 extern const LrClass lr_classes[];
@@ -377,19 +379,21 @@ template <class T> LR_NOINLINE T* lr_some(T* p) {
 R"(static int lr_miscompiled;
 // cl can call the slot of another result (docs/verification.md). Only believed where the function that ran returns the same class
 // as the one that was asked for: that needs no conversion then, the library's call gives it and C++'s own does not.
-static bool lr_is_lost(const LrCall& call, bool crashed, void* result, void* got) {
+static bool lr_is_lost(const LrCall& call, bool strayed, void* result, void* got) {
 #if defined(_MSC_VER) && !defined(__clang__)
     if (call.function < 0 || lr_log.count != 1 || lr_log.events[0].who < 0) return false;
     const LrFunction &asked = lr_functions[call.function], &ran = lr_functions[lr_log.events[0].who];
     if (!asked.result || !ran.result || asked.result() != ran.result()) return false;
-    return got == ran.result() && (crashed || result != got);
+    return got == ran.result() && (strayed || result != got);
 #else
-    (void)call, (void)crashed, (void)result, (void)got;
+    (void)call, (void)strayed, (void)result, (void)got;
     return false;
 #endif
 }
-// Calls it as C++ does. The wrong slot of cl can be behind the end of the table: whether that crashed.
-static bool lr_call_crashes(const LrCall& call, void* q, void*& result) {
+// Calls it as C++ does. The wrong slot of cl can be behind the end of the table: whether that crashed, or was in the table of
+// another class and ran a function that C++ cannot mean: one of a class that is not in the object, or one without such a result,
+// which overrides nothing that has one.
+static bool lr_call_strays(const LrObject& o, const LrCall& call, void* q, void*& result) {
 #if defined(_MSC_VER) && !defined(__clang__)
     if (call.function >= 0 && lr_functions[call.function].result) {
         __try {
@@ -397,8 +401,14 @@ static bool lr_call_crashes(const LrCall& call, void* q, void*& result) {
         } __except (GetExceptionCode() == 0xC0000005 || GetExceptionCode() == 0xC000001D) { // memory, instruction
             return true;
         }
-        return false;
+        if (lr_log.count != 1 || lr_log.events[0].who < 0) return false;
+        const LrFunction& ran = lr_functions[lr_log.events[0].who];
+        for (int i = o.inside; i < o.inside + o.insides; ++i)
+            if (lr_insides[i] == ran.owner) return !ran.result;
+        return true;
     }
+#else
+    (void)o;
 #endif
     result = call.native(q);
     return false;
@@ -478,20 +488,20 @@ static void lr_check(const LrObject& o) {
             void* const q = base.to(lr_place);
             lr_log.count = 0;
             void* result = nullptr;
-            const bool crashed = lr_call_crashes(call, q, result);
+            const bool strayed = lr_call_strays(o, call, q, result);
             wanted = lr_log;
 
             lr_step_now = "as the library says";
             lr_make(o);
             lr_log.count = 0;
             void* const got = lr_call_as_said(call, q);
-            if (crashed) { // cl's own call is all that can go through the library's tables, too
-                if (lr_is_lost(call, crashed, result, got)) ++lr_miscompiled;
-                else ++lr_failures, printf("MISMATCH %s, %s: crashed as C++ calls it\n", o.name, call.what);
+            if (strayed) { // cl's own call is all that can go through the library's tables, too
+                if (lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
+                else ++lr_failures, printf("MISMATCH %s, %s: crashed or ran another function as C++ calls it\n", o.name, call.what);
                 continue;
             }
             if (!lr_same(wanted, lr_log)) lr_wrong("as the library says", wanted, lr_log, lr_place);
-            else if (!destructor && result != got && lr_is_lost(call, crashed, result, got)) ++lr_miscompiled;
+            else if (!destructor && result != got && lr_is_lost(call, strayed, result, got)) ++lr_miscompiled;
             else if (!destructor && call.native && result != got && result) ++lr_failures, printf("MISMATCH %s, %s: another result\n", o.name, call.what);
 
             lr_step_now = "through the library's tables";
@@ -535,7 +545,8 @@ public:
         const std::string result = returns ? spell(f.type->result.type->element) : "";
         const std::string value = value_of(f);
         functions_ += returns ? "lr_any_result<" + result + ">" : "nullptr";
-        functions_ += value.empty() ? ", false},\n" : ", true},\n";
+        const int owner = owners_.insert(std::make_pair(f.scope->record, static_cast<int>(owners_.size()))).first->second;
+        functions_ += (value.empty() ? ", false, " : ", true, ") + std::to_string(owner) + "},\n";
         if (!value.empty()) return "{ lr_note(" + std::to_string(id) + ", this); return lr_next(p0); }";
         return "{ lr_note(" + std::to_string(id) + ", this); " + (returns && !destructor ? "return lr_result<" + result + ">(); " : "") + "}";
     }
@@ -601,11 +612,19 @@ public:
             code_ += "LR_VTT(lr_vtt_" + n + ", \"" + (symbol ? *symbol : symbol.error().message) + "\")\n";
             vtt = "LR_VTT_OF(lr_vtt_" + n + ")";
         }
+        int inside = 0;
+        for (const Subobjects::Node& node : all.nodes) {
+            const auto owner = owners_.find(node.record);
+            if (owner == owners_.end()) continue;
+            insides_text_ += std::to_string(owner->second) + ", ";
+            ++inside;
+        }
         program_.cases += static_cast<unsigned>(part_count + built_count);
         objects_ += "    {\"" + n + "\", " + std::to_string(layout->size) + ", lr_make_" + n + ", " + std::to_string(bases_) + ", " + std::to_string(found) +
                     ", " + std::to_string(tables_) + ", " + std::to_string(count) + ", " + std::to_string(destructor ? destructor->this_in_class : 0) + ", " +
                     std::to_string(vtordisps_) + ", " + std::to_string(tables->vtordisps.size()) + ", " + std::to_string(parts_) + ", " + std::to_string(part_count) + ", " +
-                    std::to_string(builts_) + ", " + std::to_string(built_count) + ", " + vtt + "},\n";
+                    std::to_string(builts_) + ", " + std::to_string(built_count) + ", " + vtt + ", " + std::to_string(insides_) + ", " + std::to_string(inside) + "},\n";
+        insides_ += inside;
         ++objects_count_;
         parts_text_ += parts;
         builts_text_ += builts;
@@ -642,7 +661,7 @@ public:
                table("LrStep", "lr_steps", steps_text_, "{3, 0, 0}") + table("LrCall", "lr_calls", calls_text_, "{}") +
                table("LrClass", "lr_classes", classes_text_, "{}") + table("LrBase", "lr_bases", bases_text_, "{}") +
                table("LrWord", "lr_words", words_text_, "{}") + table("LrTable", "lr_tables", tables_text_, "{}") +
-               table("long long", "lr_vtordisps", vtordisps_text_, "0") + table("LrFunction", "lr_functions", functions_, "{}") +
+               table("long long", "lr_vtordisps", vtordisps_text_, "0") + table("LrFunction", "lr_functions", functions_, "{}") + table("int", "lr_insides", insides_text_, "0") +
                table("LrPart", "lr_parts", parts_text_, "{}") + table("LrBuilt", "lr_builts", builts_text_, "{}") +
                "static " + table("LrObject", "lr_objects", objects_, "{}") +
                "int main() {\n    signal(SIGSEGV, lr_crashed);\n    signal(SIGILL, lr_crashed);\n    for (int i = 0; i < " + std::to_string(objects_count_) +
@@ -655,12 +674,13 @@ private:
     Program& program_;
     std::map<const Function*, int> ids_;
     std::map<const Record*, int> constructors_;
+    std::map<const Record*, int> owners_; // the classes of the functions
     std::set<std::string> conversions_;
     std::map<const Record*, int> known_; // in lr_classes; -1 for one with nothing to call
     std::vector<unsigned> counts_;
     std::map<std::string, int> ways_;
-    int steps_ = 0, calls_ = 0, bases_ = 0, words_ = 0, tables_ = 0, vtordisps_ = 0, objects_count_ = 0, parts_ = 0, builts_ = 0;
-    std::string value_, code_, functions_, steps_text_, calls_text_, classes_text_, bases_text_, words_text_, tables_text_, vtordisps_text_, objects_, parts_text_, builts_text_;
+    int steps_ = 0, calls_ = 0, bases_ = 0, words_ = 0, tables_ = 0, vtordisps_ = 0, objects_count_ = 0, parts_ = 0, builts_ = 0, insides_ = 0;
+    std::string value_, code_, functions_, steps_text_, calls_text_, classes_text_, bases_text_, words_text_, tables_text_, vtordisps_text_, objects_, parts_text_, builts_text_, insides_text_;
 
     std::string conversion(const Record& r, const Record& base) {
         const std::string name = "lr_to_" + r.name + "_" + base.name;
