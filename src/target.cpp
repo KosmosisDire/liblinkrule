@@ -240,7 +240,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.zero_bitfields_are_fields = t.compiler != Compiler::Msvc && (!gcc || t.compiler_major >= 12);
     f.unnamed_bitfields_are_nothing = msvc > 1930 && t.cxx_std < 20;
     f.own_unnamed_bitfields_are_fields = t.compiler != Compiler::Msvc || t.cxx_std >= 20;
-    f.alignas_ends_empty = msvc && msvc <= 1930; // like the bit-fields: seen in 19.29 and 30, not in 34, 38 or from 43 on
+    f.alignas_ends_empty = msvc && msvc <= 1930; // like the bit-fields: seen in 19.29 and 30, not in 34, 38, 40 or from 42 on
     f.unnamed_bitfields_leave_empty = apple_clang || f.unnamed_bitfields_are_nothing;
     f.empty_bases_with_fields = gcc                              ? EmptyBases::CountDirectly
                                 : t.compiler == Compiler::Msvc ? EmptyBases::OnlyEmptinessCounts
