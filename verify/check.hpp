@@ -102,8 +102,8 @@ std::string declaration_prelude();
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
-// Whether the compiler allows a class below this one. None does below one with `T x[]` (of GCC 15 nobody has seen it), nor cl below one
-// with `T x[0]`. An abstract class can only be made as part of another, so a check leaves such a one out and counts it as `unasked`.
+// Whether the compiler allows a class below this one. Clang does not below one with `T x[]`, and cl neither below one with `T x[0]`;
+// GCC (13 to 15) allows both. An abstract class can only be made as part of another, so a check leaves such a one out and counts it as `unasked`.
 bool can_be_base(const linkrule::Abi& abi, const linkrule::Record& record);
 // C++ that needs all tables of the class: a function that makes one, or for an abstract class a class below it.
 std::string making(const linkrule::Record& record, bool abstract);

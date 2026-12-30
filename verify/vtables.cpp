@@ -26,7 +26,7 @@ bool can_be_built(const Abi& abi, const Record& r) {
     return t && t->dynamic && t->default_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
 }
 
-bool can_be_base(const Abi& abi, const Record& r) { return !holds_empty_array(r, abi.target.compiler != Compiler::Msvc); }
+bool can_be_base(const Abi& abi, const Record& r) { return abi.target.compiler == Compiler::Gcc || !holds_empty_array(r, abi.target.compiler != Compiler::Msvc); }
 
 std::string making(const Record& r, bool abstract) {
     const std::string use = "LrUse" + r.name;
