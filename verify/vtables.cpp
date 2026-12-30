@@ -109,7 +109,7 @@ Program check_tables(const Request& request) {
     Generator generator(context, request.real, request.seed);
     generate(generator, request);
     Program program;
-    program.wrong = generator.wrong();
+    generator.tell(request, program);
     program.source = prelude();
     for (const Enum* e : generator.enums()) program.source += define(*e);
     Tables tables(request.abi, program);
@@ -751,8 +751,7 @@ Program check_vtables(const Request& request) {
     Generator generator(context, request.real, request.seed);
     generate(generator, request);
     Program program;
-    program.wrong = generator.wrong();
-    if (request.part == 0) program.unsupported = generator.unsupported();
+    generator.tell(request, program);
     std::string classes;
     for (const Enum* e : generator.enums()) classes += define(*e);
     Calls calls(request.abi, request.real, program);

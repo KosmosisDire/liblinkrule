@@ -31,11 +31,15 @@ struct Program {
     std::string assembly;     // for a compiler without inline assembly: a second file, for its assembler
     std::string llvm;         // a second file in LLVM IR, see llvm.cpp
     std::string places;       // and where LLVM has to find each parameter of its functions, one per line
-    uint64_t planned = 0;     // how many bytes of values have a place there, counted from the plans alone
+    // How many comparisons were written down, by whoever writes them. What was really compared has to add up to it, with what is
+    // left out for a reason (settle() in run.py). For LLVM's places they are bytes of values, counted from the plans alone,
+    uint64_t planned = 0;
     uint64_t uncompared = 0;  // and those of them that only a program can compare
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
     std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
+    std::map<std::string, unsigned> skipped;  // things that the check itself does not ask, and why
+    std::map<std::string, unsigned> known_broken; // of the planned comparisons, those left out as `miscompiled`, and why
     unsigned miscompiled = 0; // things not asked because this compiler is known to emit broken code for the question
     // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
     // which it has to accept.
@@ -62,6 +66,55 @@ struct Program {
         refuse(what, name);
         if (!name && name.error().code != linkrule::Errc::InvalidInput) symbols.push_back("<not called invalid: " + what + ">");
     }
+    // The library calls a question wrong that is meant to be right: an error of one of the two. The first is reported.
+    void is_wrong(const std::string& what) {
+        if (wrong.empty()) wrong = what;
+    }
+    void decline(const std::string& reason, unsigned times = 1) {
+        unsupported += times;
+        declined[reason] += times;
+    }
+};
+
+// One thing that a check sets out to ask. It has to end in comparisons, in an answer that the library declines, or in a reason why
+// the check does not ask: one that ends without any was passed over silently, and then there is no program at all.
+class Asking {
+public:
+    Asking(Program& program, const std::string& what) : program_(program), what_(what) {}
+    Asking(const Asking&) = delete;
+    Asking& operator=(const Asking&) = delete;
+    ~Asking() {
+        if (!ended_) program_.is_wrong(what_ + ", which the check passes over silently");
+    }
+    // `text` holds this many comparisons.
+    std::string compare(const std::string& text, unsigned comparisons = 1) {
+        ended_ = ended_ || comparisons;
+        program_.planned += comparisons;
+        return text;
+    }
+    std::string equal(const std::string& what, uint64_t library, const std::string& compiler) {
+        return compare("    lr_equal(\"" + what + "\", " + std::to_string(library) + ", " + compiler + ");\n");
+    }
+    void declined(const linkrule::Error& error) {
+        ended_ = true;
+        if (error.code == linkrule::Errc::Unsupported) program_.decline(error.message);
+        else program_.is_wrong(what_ + ": " + error.message);
+    }
+    void skipped(const std::string& reason) {
+        ended_ = true;
+        ++program_.skipped[reason];
+    }
+    // The compiler is known to emit broken code for so many comparisons.
+    void miscompiled(const std::string& reason, unsigned comparisons = 1) {
+        compare("", comparisons);
+        program_.miscompiled += comparisons;
+        program_.known_broken[reason] += comparisons;
+    }
+
+private:
+    Program& program_;
+    const std::string what_;
+    bool ended_ = false;
 };
 
 // Whether the target's compiler has this built-in type. Not asked from the facts: a wrong one would hide itself.
@@ -92,6 +145,8 @@ std::string define(const linkrule::Enum& enumeration);
 // second, which needs no headers, so that it compiles for systems whose headers are not here.
 std::string prelude();
 std::string declaration_prelude();
+// The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
+std::string run_all(const Request& request, const std::vector<std::string>& runs);
 // Enough of std::type_info for a typeid in a program that has no headers.
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.

@@ -360,8 +360,7 @@ Program check_typeinfo(const Request& request) {
     generator.random_records(request.count, features);
     generator.every_moved_base();
     Program program;
-    program.wrong = generator.wrong();
-    program.unsupported = generator.unsupported();
+    generator.tell(request, program);
     program.source = prelude() + declare_type_info(request.abi) + "void lr_touch(const volatile void*) noexcept;\n";
     for (const Enum* e : generator.enums()) program.source += define(*e);
     Objects objects(request.abi, program);
@@ -897,8 +896,7 @@ Program check_casts(const Request& request) {
     generator.random_families(request.count * 3);
     generator.every_moved_base();
     Program program;
-    program.wrong = generator.wrong();
-    if (request.part == 0) program.unsupported = generator.unsupported();
+    generator.tell(request, program);
     std::string classes;
     Casts casts(request.abi, request.real, program);
     size_t question = 0;

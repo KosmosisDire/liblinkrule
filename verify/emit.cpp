@@ -366,7 +366,7 @@ template <class T> struct Show; // an incomplete type: naming Show<X> in an erro
 // its line and its answer into the assembly, which is all that is made. An answer is the number 0 or 1, for a pointer 0 or the
 // name of what it points to, or the register that would hold it if the optimizer cannot work it out. See judge_comparisons() in run.py.
 #define lr_answers(line, answer) __asm__ volatile("# LR_ANSWER %0 %1 ." : : "ri"(line), "ri"(answer))
-static const int lr_failures = 0;
+static int lr_finish() { return 0; }
 #define printf(...) (void)0
 // It writes at the end of the block: for all the optimizer knows an assembly statement changes memory, and then it could not
 // work out what the next comparison finds there.
@@ -382,13 +382,46 @@ template <class T> struct LrAnswer {
     const LrAnswer<int> LR_JOINED(lr_answer_, __LINE__)(__LINE__, static_cast<unsigned long long>(__VA_ARGS__) == (library))
 #else
 static int lr_failures = 0;
+static unsigned long long lr_compared = 0;
+// Every comparison goes through here: what is not counted was not looked at.
+static bool lr_look(bool same) {
+    ++lr_compared;
+    lr_failures += !same;
+    return same;
+}
 static void lr_equal(const char* what, unsigned long long library, unsigned long long compiler) {
-    if (library == compiler) return;
-    ++lr_failures;
-    printf("MISMATCH %s: the library says %llu, the compiler says %llu\n", what, library, compiler);
+    if (!lr_look(library == compiler)) printf("MISMATCH %s: the library says %llu, the compiler says %llu\n", what, library, compiler);
+}
+// Comparisons that were planned and cannot be made: "uncompared", or "miscompiled" where the compiler's own code is wrong.
+static struct LrLeft { const char *field, *reason; unsigned long long count; } lr_left[8];
+static void lr_leave(const char* field, const char* reason, unsigned long long count) {
+    int i = 0;
+    while (lr_left[i].count && lr_left[i].reason != reason) ++i;
+    lr_left[i].field = field, lr_left[i].reason = reason, lr_left[i].count += count;
+}
+// The last line of every program.
+static int lr_finish() {
+    printf("{\"compared\":%llu", lr_compared);
+    static const char* const fields[] = {"uncompared", "miscompiled"};
+    for (int f = 0; f < 2; ++f) {
+        const char* between = "";
+        printf(",\"%s\":{", fields[f]);
+        for (const LrLeft& left : lr_left)
+            if (left.count && left.field[0] == fields[f][0]) printf("%s\"%s\":%llu", between, left.reason, left.count), between = ",";
+        printf("}");
+    }
+    printf("}\n");
+    return lr_failures != 0;
 }
 #endif
 )";
+}
+
+std::string run_all(const Request& request, const std::vector<std::string>& runs) {
+    const size_t step = request.mistake == "half_dropped" ? 2 : 1;
+    std::string text;
+    for (size_t i = 0; i < runs.size() && request.mistake != "nothing_compared"; i += step) text += runs[i];
+    return "static void lr_run() {\n" + text + "}\nint main() {\n    lr_run();\n    return lr_finish();\n}\n";
 }
 
 std::string declaration_prelude() {

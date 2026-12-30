@@ -15,6 +15,7 @@
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
   refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
   commit: those have to be recorded again
+  The same run tells which labels of `allowed` names no compiler ever writes: those are deleted then.
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is

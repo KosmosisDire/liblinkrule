@@ -1,7 +1,8 @@
 // linkrule-gen <check> --target T --compiler C --version MAJOR.MINOR --std N [--seed S] [--count N] --out FILE
 //     [--sabotage FACT]   answers from one wrong fact: the check must then fail, which shows it can
 // linkrule-gen evidence   what the library says was confirmed, for run.py to compare, after asking every public question
-// Prints one JSON line: how many cases the program holds, how many the library declined and why, and for a check that is
+//     [--mistake NAME]    one mistake on purpose, of an answer or of the check itself
+// Prints one JSON line: how many cases the program holds, how many comparisons are planned, what is left out and why, and for a check that is
 // judged on its object file the symbols that must be in it; with --sabotage also "same" when the wrong fact changed no
 // answer, because no rule for this target reads it.
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 
 #include "verify/check.hpp"
 
@@ -155,6 +157,11 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     return true;
 }
 
+std::string json_counts(const std::map<std::string, unsigned>& counts) {
+    std::string s;
+    for (const auto& one : counts) s += (s.empty() ? "\"" : ",\"") + one.first + "\":" + std::to_string(one.second);
+    return "{" + s + "}";
+}
 // Symbols never hold a quote or a backslash.
 std::string json_list(const std::vector<std::string>& items) {
     std::string s;
@@ -201,8 +208,9 @@ int main(int argc, char** argv) {
     if (!abi) return fail(abi.error().message);
     const Abi real = *abi;
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
-    if (!mistake.empty() && mistake != "last_result_piece" && mistake != "later_result_pieces" && mistake != "eight_byte_integers")
-        return fail("no such mistake");
+    const std::set<std::string> mistakes = {"last_result_piece", "later_result_pieces", "eight_byte_integers", "nothing_compared", "half_dropped",
+                                            "objects_never_made"};
+    if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
                                static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
@@ -233,11 +241,9 @@ int main(int argc, char** argv) {
     if (!program.assembly.empty() && !write(options["--out"] + ".asm", program.assembly)) return fail("cannot write beside --out");
     if (!program.llvm.empty() && !(write(options["--out"] + ".ll", program.llvm) && write(options["--out"] + ".places", program.places)))
         return fail("cannot write beside --out");
-    std::string declined;
-    for (const auto& reason : program.declined)
-        declined += (declined.empty() ? "\"" : ",\"") + reason.first + "\":" + std::to_string(reason.second);
-    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"declined\":{%s}%s", program.cases,
-                program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled, declined.c_str(),
+    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"declined\":%s,\"skipped\":%s,\"known_broken\":%s%s",
+                program.cases, program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled,
+                json_counts(program.declined).c_str(), json_counts(program.skipped).c_str(), json_counts(program.known_broken).c_str(),
                 same ? ",\"same\":true" : "");
     if (program.planned)
         std::printf(",\"planned\":%llu,\"uncompared\":%llu", static_cast<unsigned long long>(program.planned),
