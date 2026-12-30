@@ -998,6 +998,11 @@ although one that overrides both may follow: with `struct B : virtual A`, `struc
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
 not make such classes for cl.
 
+cl 19.29 also refuses a class with two defaulted copies in C++14 and 17, `struct S { S(const S&) = default; S(S&) = default; };` ("multiple versions of
+a defaulted special member functions are not allowed", C2580). In C++20 it takes them, and so do 19.43 and 19.50 in every standard; 19.30 to 19.42
+were not asked. For 19.29 before C++20 the generator makes none, counts them as `unasked`, and records checks that those with two such constructors are
+refused. Two such assignments are left out as well, though nobody has seen what it says about them.
+
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a
 single one loses it, too, if its type comes from a template, and keeps it if it is written like `__m128`. The library is not told

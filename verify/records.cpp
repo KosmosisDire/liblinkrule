@@ -470,7 +470,7 @@ Program check_records(const Request& request) {
     generator.random_records(request.count * 2, features);
 
     Program program;
-    if (request.part == 0) program.unsupported = generator.unsupported();
+    if (request.part == 0) program.unsupported = generator.unsupported(), program.unasked = generator.unmade();
     size_t question = 0;
     for (const Record* r : generator.forbidden()) {
         if (request.part != 0) break;

@@ -216,6 +216,19 @@ void Generator::finish(Record* r, bool answered) {
 }
 
 bool Generator::finish(Record* r) {
+    // cl 19.29 refuses a second defaulted copy before C++20 (C2580). Seen with constructors, which the check of what is refused asks about
+    // again; assignments are only left out.
+    const Target& target = abi_.target;
+    if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 29 && target.cxx_std < 20) {
+        const auto defaults_two = [](Special usual, const std::vector<CopyFunction>& more) {
+            int defaulted = usual == Special::Defaulted;
+            for (const CopyFunction& f : more) defaulted += f.written == Special::Defaulted && !f.is_template && f.takes != CopyFunction::MovedRef;
+            return defaulted > 1;
+        };
+        const bool ctors = defaults_two(r->copy_ctor, r->more_copy_ctors);
+        if (ctors) forbid(*r);
+        if (ctors || defaults_two(r->copy_assign, r->more_assigns)) return ++unmade_, false;
+    }
     // A destructor that is written overrides a virtual one, and may not be deleted then.
     bool listed = false;
     for (const Function* m : r->methods) listed |= m->kind == FunctionKind::Destructor;
