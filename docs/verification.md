@@ -731,6 +731,14 @@ struct V { int a[4]; };
 struct A { int n; union { V x[]; V y[]; }; };  // cl 20, Clang 8: a union of size 0 is made as large as its alignment
 ```
 
+By value, as an argument, a result or for `...`, a class with such an array is declined for every compiler: how it travels differs
+between them, and in GCC between C and C++. By address, and as `this`, it is answered. The calls check asks for both.
+
+```cpp
+struct A { int n; int x[]; };     // Clang for Windows passes its address, cl the value in ecx
+struct B { float n; int x[0]; };  // on x86-64 Linux GCC passes it in edi, Clang in xmm0
+```
+
 The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. cl lets no
 field follow such a class, so there its data size cannot be asked.
 

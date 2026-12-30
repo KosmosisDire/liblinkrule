@@ -9,8 +9,7 @@
   name that cl does not write. Found with seed 2, so the other checks now run with more seeds, too
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the two above
-- Gaps in the core that real headers have shown: wrong calls with a class that holds an array without a size, by value;
-  wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with `/permissive-`, which new Visual Studio projects set;
+- Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with `/permissive-`, which new Visual Studio projects set;
   `trivially_copyable` is wrong for a class that holds one with several assignments, such as
   Microsoft's `std::pair`; the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
 
@@ -99,6 +98,8 @@ what counts (`linkrule-gen evidence`):
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
+- Calls, declined: classes with an array without elements by value (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
+  out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions
