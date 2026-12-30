@@ -480,16 +480,25 @@ LR_NOINLINE static void lr_make(const LrClass& c, unsigned char* at, bool ours) 
 }
 static const std::type_info& lr_info(int at) { return *reinterpret_cast<const std::type_info*>(lr_ours + at); }
 static int lr_miscompiled;
-#ifndef _WIN32
+#ifndef _MSC_VER
 // libstdc++ crashes in some casts between classes with several ways to a virtual base, in any C++ program: what crashes with
 // the compiler's own type info is not asked with ours.
+#ifdef _WIN32 // MinGW, where signals have no mask to put back. (Clang's __builtin_longjmp crashes there itself.)
+typedef jmp_buf sigjmp_buf;
+#define sigsetjmp(back, mask) setjmp(back)
+#define siglongjmp longjmp
+#endif
 static sigjmp_buf lr_back;
-static bool lr_is_native;
+static volatile bool lr_is_native;
 #endif
-static void lr_crashed(int) {
-#ifndef _WIN32
-    if (lr_is_native) siglongjmp(lr_back, 1);
+static void lr_crashed(int number) {
+#ifndef _MSC_VER
+    if (lr_is_native) {
+        signal(number, lr_crashed); // Windows forgets it at the first one
+        siglongjmp(lr_back, 1);
+    }
 #endif
+    (void)number;
     printf("CRASH in %s%s\n", lr_now ? lr_now->name : "at the start", lr_part_now);
     _Exit(1);
 }
@@ -618,7 +627,7 @@ static void lr_check(const LrClass& c) {
         unsigned char* const from = lr_object + cast.offset;
         lr_make(c, lr_object, false);
         long long asked = 0;
-#ifndef _WIN32
+#ifndef _MSC_VER
         if (sigsetjmp(lr_back, 1)) {
             lr_is_native = false;
             ++lr_miscompiled;
@@ -630,7 +639,7 @@ static void lr_check(const LrClass& c) {
 #ifndef _MSC_VER
         if (cast.to >= 0) asked = lr_ask_cast(from, *cast.from_type(false), *cast.to_type(false));
 #endif
-#ifndef _WIN32
+#ifndef _MSC_VER
         lr_is_native = false;
 #endif
         (void)asked;

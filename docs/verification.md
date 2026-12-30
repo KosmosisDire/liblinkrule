@@ -631,7 +631,7 @@ does the library. Clang writes it as internal if such a class comes first in the
 with ours next to them, so `typeinfo` does not compare this one bit for Clang.
 
 **A bug of libstdc++.** Some casts between classes with several ways to a virtual base crash in any C++ program (GCC 5 to 16, and Clang with the
-same library). A cast that crashes with the compiler's own type info is not asked with ours, and counted as `miscompiled`,
+same library, on Linux and with MinGW). A cast that crashes with the compiler's own type info is not asked with ours, and counted as `miscompiled`,
 of which there may only be a few (0 to 3 of 23000 seen, with 13 seeds):
 
 ```cpp
