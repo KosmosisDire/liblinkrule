@@ -574,7 +574,7 @@ target, not from the library's facts. What the library must decline because any 
 
 A question that a compiler is known to answer with broken code is not asked of that version and counted as `miscompiled`.
 There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
-the program itself proves that cl is wrong each time, and one class that shows it is always made.
+the program itself proves that cl is wrong each time, and classes that show it are always made.
 
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
@@ -612,11 +612,6 @@ Clang calls that one, too. The wrong slot can also be behind the end of the tabl
 a destructor, too, which then runs. The check only believes this if the library's call gives what C++ itself makes of the result of the function
 that ran, as a pointer to the class that was asked for, and cl's call does not.
 
-**A class that cl refuses.** cl goes through the direct bases in order and reports C2250 once neither of two overriders overrides the other,
-although one that overrides both may follow: with `struct B : virtual A`, `struct C : virtual A` and `struct D : virtual B, virtual C` that all
-override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
-not make such classes for cl.
-
 ```cpp
 struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};
 struct A { virtual R* w(); virtual void a(); }; struct B { virtual V* w(); virtual void b(); };
@@ -624,6 +619,11 @@ struct M : virtual A, B { R* w(); };
 struct X : virtual M { D* w(); };
 D* call(X* x) { return x->w(); }  // gets the R in the D
 ```
+
+**A class that cl refuses.** cl goes through the direct bases in order and reports C2250 once neither of two overriders overrides the other,
+although one that overrides both may follow: with `struct B : virtual A`, `struct C : virtual A` and `struct D : virtual B, virtual C` that all
+override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
+not make such classes for cl.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a
