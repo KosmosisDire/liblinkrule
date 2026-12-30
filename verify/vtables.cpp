@@ -495,9 +495,13 @@ class Calls {
 public:
     Calls(const Request& request, Program& program) : abi_(request.abi), real_(request.real), mistake_(request.mistake), program_(program) { way(PointerWay()); }
 
-    std::string body(const Function& f) {
-        const int id = static_cast<int>(ids_.size());
-        ids_[&f] = id;
+    std::string body(const Function& f) { return noting_body(id(f), f); }
+
+    // Its place in lr_functions. A pure one has it, too: it has no body, but it can be called, and another overrides it.
+    int id(const Function& f) {
+        const auto known = ids_.insert(std::make_pair(&f, static_cast<int>(ids_.size())));
+        const int number = known.first->second;
+        if (!known.second) return number;
         const Record& r = *f.scope->record;
         const bool returns = f.type->result.type->kind == TypeKind::Pointer;
         const Result<VirtualCall> call = virtual_call(abi_, r, &f);
@@ -507,8 +511,8 @@ public:
         functions_ += returns ? "lr_any_result<" + result + ">" : "nullptr";
         const int owner = owners_.insert(std::make_pair(f.scope->record, static_cast<int>(owners_.size()))).first->second;
         functions_ += (value.empty() ? ", false, " : ", true, ") + std::to_string(owner) + "},\n";
-        results_.add(id, f);
-        return noting_body(id, f);
+        results_.add(number, f);
+        return number;
     }
 
     // The class that a function takes and returns by value; all of them have the same.
@@ -560,7 +564,7 @@ public:
             for (size_t in = 0; in < all.nodes.size(); ++in)
                 for (const Function* f : all.nodes[in].record->methods)
                     if ((in == at || all.contains(at, in)) && f->is_virtual && !f->is_deleted && f->type->result.type->kind == TypeKind::Pointer) {
-                        finals_text_ += "    " + final_of(all, in, *f, real_.facts.overriders_compare_classes, [this](const Function& g) { return ids_.at(&g); },
+                        finals_text_ += "    " + final_of(all, in, *f, real_.facts.overriders_compare_classes, [this](const Function& g) { return id(g); },
                                                           [&](const Record& to) { return conversion(r, to); }) + ",\n";
                         ++finals_;
                     }
@@ -702,7 +706,7 @@ private:
         ++slots;
         if (e.kind != VtableEntry::Function) return "    {3, 0, 0, 0},\n";
         const bool destructor = e.function->kind == FunctionKind::Destructor;
-        const int who = !destructor ? ids_.at(e.function) : e.variant == StructorVariant::Complete ? -2 : -3;
+        const int who = !destructor ? id(*e.function) : e.variant == StructorVariant::Complete ? -2 : -3;
         return "    {2, " + std::to_string(who) + ", " + way(e.this_way) + ", " + way(e.result_way) + "},\n";
     }
 
@@ -724,13 +728,13 @@ private:
                  "; " + (returns && !destructor ? "" : "return nullptr; ") + "}\n";
         calls_text_ += "    {\"" + (what.empty() ? deletes : what.substr(2)) + " of " + from.name + " in " + r.name + "\", " +
                        (!value.empty() ? "LrValue" : !destructor ? takes ? "LrNumber" : "LrPlain" : what.empty() ? deletes == "delete" ? "LrDelete" : "LrDeleteArray" : "LrDestroy") + ", lr_native" + number + ", " +
-                       way(call->to_vptr) + ", " + way(call->to_this) + ", " + std::to_string(call->slot) + ", " + std::to_string(call->flags) + ", " + std::to_string(ids_.count(f) ? ids_.at(f) : -1) + ", " + (value.empty() ? "nullptr" : "lr_said<" + value + ">") + "},\n";
+                       way(call->to_vptr) + ", " + way(call->to_this) + ", " + std::to_string(call->slot) + ", " + std::to_string(call->flags) + ", " + std::to_string(destructor ? -1 : id(*f)) + ", " + (value.empty() ? "nullptr" : "lr_said<" + value + ">") + "},\n";
     }
 
     void add_deletes(const Record& r, const Record& from, const Function* f) {
         add_call(r, from, f, StructorVariant::Deleting);
-        // Only cl calls a virtual function for delete[].
-        if (virtual_call(abi_, r, f, StructorVariant::VectorDeleting)) add_call(r, from, f, StructorVariant::VectorDeleting);
+        // Only Microsoft's compilers call a virtual function for delete[], Clang from 22 on. Where they do, the library may not refuse it.
+        if (virtual_call(abi_, r, f, StructorVariant::VectorDeleting) || virtual_call(real_, r, f, StructorVariant::VectorDeleting)) add_call(r, from, f, StructorVariant::VectorDeleting);
     }
 
     // Every call of a virtual function of the class and its bases, from a pointer to the class.

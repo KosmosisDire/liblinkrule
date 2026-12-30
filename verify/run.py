@@ -1157,7 +1157,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     code, text = output_of([*generator(gen, check, tool, std, seed, count, broken), "--out", src, "--part", str(part),
                             "--parts", str(parts)])
     if code != 0:  # the generator itself may see that an answer is wrong
-        return {**row, "result": "passed" if broken and "the library is wrong about" in text else "failed", "detail": text.strip()}
+        return {**row, "result": "passed" if broken and "the library is wrong about" in text else "failed",
+                "detail": text.strip() or f"linkrule-gen ended without a word, exit code {code}"}
     if broken == "every_answer":
         program = pathlib.Path(src).read_text(encoding="utf-8")
         pathlib.Path(src).write_text(program.replace("void lr_run() {\n", "void lr_run() {\n" + EVERY_ANSWER), encoding="utf-8")
