@@ -210,6 +210,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     const bool apple_clang = t.compiler == Compiler::AppleClang;
     f.packs_every_field = t.compiler != Compiler::Gcc && (apple || t.compiler_major < 16);
     f.packs_bases = apple_clang; // as Clang did up to version 6
+    f.empty_arrays_fill_unions = t.compiler == Compiler::Msvc; // seen in 19.43 and 19.50, and not in Clang 20 for Windows
     f.max_register_class = t.arch == Arch::AArch64 ? 16 : 8;
 
     const bool gcc = t.compiler == Compiler::Gcc;

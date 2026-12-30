@@ -721,6 +721,19 @@ struct E1 {}; struct E2 {}; struct EE : E1, E2 {}; struct I { int a; };
 struct __declspec(empty_bases) A : I, EE {};  // 8 bytes; EE at 0 up to Clang 17, at 4 from 18 on
 ```
 
+**Arrays without elements in unions.** For cl `T x[]` and `T x[0]` take the room of one `T` in a union, named or anonymous
+(`empty_arrays_fill_unions`; 19.43 and 19.50). Of `T x[0][4]` they take four. For Clang for Windows and GCC they take none, and in
+a struct they take none for cl either. Real headers have them: `_STORAGE_QUERY_DEPENDENT_VOLUME_RESPONSE` of `<winioctl.h>` has 76
+bytes with cl and 12 with Clang.
+
+```cpp
+struct V { int a[4]; };
+struct A { int n; union { V x[]; V y[]; }; };  // cl 20, Clang 8: a union of size 0 is made as large as its alignment
+```
+
+The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. cl lets no
+field follow such a class, so there its data size cannot be asked.
+
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so
 writing one destroys the other. The library declines these classes. With every version: an ordinary field after such an empty
 one, with bases that take room (data, a vtable pointer, or two empty bases, which take a byte together); it is put on top of the

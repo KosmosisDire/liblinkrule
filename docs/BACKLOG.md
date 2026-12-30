@@ -9,6 +9,10 @@
   name that cl does not write. Found with seed 2, so the other checks now run with more seeds, too
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the two above
+- Gaps in the core that real headers have shown: wrong calls with a class that holds an array without a size, by value;
+  wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with `/permissive-`, which new Visual Studio projects set;
+  `trivially_copyable` is wrong for a class that holds one with several assignments, such as
+  Microsoft's `std::pair`; the destructor's name of a class that is only declared; `#pragma vtordisp`; `_Atomic`
 
 ## Next
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
@@ -83,6 +87,8 @@ what counts (`linkrule-gen evidence`):
   pointers with several fields, which these compilers get wrong in constants (docs/verification.md)
 
 ## Later
+- Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
+  headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
 - Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
