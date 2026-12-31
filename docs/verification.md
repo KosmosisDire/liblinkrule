@@ -84,7 +84,8 @@ asks with `how_seen()`. The rows are checked, not trusted:
 - A run says how many rows it planned before the first and how many have a result after the last; a difference fails, and `--record`
   refuses a log that has not all of them. An exception in `run.py` itself fails only its row.
 - Every run of `run.py` begins by comparing the two. A row that claims a version, a standard or a kind of answer that is not in
-  `covered.txt` fails (`ANSWERS` in `run.py` says which checks each kind needs). What was covered and has no row is only mentioned.
+  `covered.txt` fails (`ANSWERS` in `run.py` says which checks each kind needs). What was covered and has no row is only mentioned. A minor release of
+  cl inside a row (19.35) needs no run of its own if the one before and the one after it are covered.
 - The same step asks every public question for every row, once as it is and once without that row: then it must refuse, under its own name.
 
 **A range of versions has no gaps:** every release in it was seen, a release being a major version of GCC and Clang and a minor one of cl.

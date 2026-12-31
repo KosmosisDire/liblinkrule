@@ -1837,7 +1837,8 @@ def release(compiler, version):
 
 
 def not_covered(claims, covered):
-    """What the library says was confirmed and no run covered, and how much was covered that it does not say, as lines."""
+    """What the library says was confirmed and no run covered, and how much was covered that it does not say, as lines. A minor
+    release of cl inside a claim counts as covered if the ones before and after it are: 19.35 between 19.34 and 19.36."""
     seen = collections.defaultdict(set)
     for (target, compiler, version, check, std), (how, _) in covered.items():
         seen[(target, compiler, release(compiler, version), std)].add((check, how))
@@ -1849,7 +1850,9 @@ def not_covered(claims, covered):
                 for how in ("ran", "compiled"):
                     for question in claim[how]:
                         claimed.add((key, question, how))
-                        if not is_covered(seen[key], question, how):
+                        between = claim["compiler"] == "msvc" and claim["first"] < number < claim["last"] and not seen[key]
+                        keys = [(*key[:2], number + n, std) for n in (-1, 1)] if between else [key]
+                        if not all(is_covered(seen[k], question, how) for k in keys):
                             missing.append(f"{' '.join(map(str, key[:3]))} C++{std}: {question}, {how}")
     unsaid = [f"{' '.join(map(str, key[:3]))} C++{key[3]}: {question}, {how}" for key in sorted(seen) for question, ways in ANSWERS.items()
               for how in [next((h for h in ("ran", "compiled") if h in ways and is_covered(seen[key], question, h)), None)]

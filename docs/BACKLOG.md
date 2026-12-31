@@ -42,9 +42,9 @@ what counts (`linkrule-gen evidence`):
 - Pointers to members with GCC 13 for MinGW and with Clang 22 for macOS, iOS, Android and Windows on arm64. How one is used, also wherever
   programs did not run, as for function calls below, and with Clang 22 for Windows and MinGW
 - LLVM views: Windows on arm64
-- C++23 with cl 19.29, C++11 with cl, C++26
+- C++23 with cl 19.29 to 19.42, C++11 with cl, C++26
 - Whole targets: riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's systems, Clang with musl
-- Versions: MinGW GCC other than 13 and 15, cl other than 19.29, 19.43, 19.44, 19.50 and 19.52, GCC before 5 (7 on arm64), Clang
+- Versions: MinGW GCC other than 13 and 15, cl before 19.29, 19.45 to 19.49 and 19.51, GCC before 5 (7 on arm64), Clang
   before 7 (11 on arm64), GCC for musl other than 14, Clang other than 18 and 20 to 22 for macOS, iOS, Android and Windows on arm64,
   Apple's Clang other than 17 and 21, everything newer
 
