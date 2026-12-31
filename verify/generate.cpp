@@ -216,21 +216,25 @@ void Generator::finish(Record* r, bool answered) {
 }
 
 bool Generator::finish(Record* r) {
-    // Before C++20 cl 19.29 refuses a defaulted copy beside any other copy of an R that is not a temporary (C2580), however that is written,
-    // and the same for assignments, where one from `R` by value counts, too. Asked of it about all pairs; a template or a move does not count.
+    // Before C++20 cl up to 19.39 takes some constructors or assignments for the same one twice, if one of them is defaulted (C2580). A
+    // template does not count. 19.29 was asked about all pairs, and of 19.30 to 19.38 these are all that a whole program had wrong.
     const Target& target = abi_.target;
-    if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 29 && target.cxx_std < 20) {
-        const auto refused = [](Special usual, const std::vector<CopyFunction>& more) {
-            bool defaulted = usual == Special::Defaulted;
-            unsigned copies = usual != Special::Implicit;
+    if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor < 40 && target.cxx_std < 20) {
+        struct Count { unsigned all, defaulted; };
+        const auto count = [](Special usual, const std::vector<CopyFunction>& more, bool moves) {
+            Count n = {usual != Special::Implicit, usual == Special::Defaulted};
             for (const CopyFunction& f : more) {
-                if (f.is_template || f.takes == CopyFunction::MovedRef || f.takes == CopyFunction::ConstMovedRef) continue;
-                defaulted |= f.written == Special::Defaulted;
-                ++copies;
+                const bool is_move = f.takes == CopyFunction::MovedRef || f.takes == CopyFunction::ConstMovedRef;
+                if (!f.is_template && is_move == moves) ++n.all, n.defaulted += f.written == Special::Defaulted;
             }
-            return defaulted && copies > 1;
+            return n;
         };
-        if (refused(r->copy_ctor, r->more_copy_ctors) || refused(r->copy_assign, r->more_assigns)) return forbid(*r), false;
+        const Count copies = count(r->copy_ctor, r->more_copy_ctors, false), moves = count(r->move_ctor, r->more_copy_ctors, true),
+                    assigns = count(r->copy_assign, r->more_assigns, false); // from an R by value, too
+        const bool refused = target.compiler_minor > 29 ? copies.defaulted > 1
+                                                        : (copies.defaulted && copies.all > 1) || (moves.defaulted && moves.all > 1) ||
+                                                              (assigns.defaulted && assigns.all > 1);
+        if (refused) return forbid(*r), false;
     }
     // A destructor that is written overrides a virtual one, and may not be deleted then.
     bool listed = false;
