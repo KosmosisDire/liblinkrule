@@ -812,7 +812,10 @@ private:
             f->abi_tags = some_tags();
             methods.push_back(f);
         }
-        if (chance(30)) {
+        // In C++20 cl 19.30 (in alpha::beta::alpha) and 19.34 to 19.40 (elsewhere, too) do not understand the definition of such
+        // a template outside its class: `template <class T0> C::operator ::alpha::Box<T0>() {}`.
+        const bool misread = msvc_ && std_ >= 20 && abi_.target.compiler_minor >= 30 && abi_.target.compiler_minor < 42;
+        if (!misread && chance(30)) {
             FunctionType pattern;
             pattern.result = instance(templates_[pick(2)], {type_arg(c_.template_param(0))});
             Function* f = method(r, FunctionKind::Conversion, pattern);

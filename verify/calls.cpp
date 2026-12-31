@@ -240,6 +240,7 @@ public:
                   std::to_string(plan->stack_align) + ", " + std::to_string(plan->callee_pops) + ", " +
                   (plan->set_vector_count ? "1" : "0") + ", " + (s.structor ? "nullptr" : "lr_caller_" + id) + ", " + address + ", " + method + ", " +
                   std::to_string(s.type.params.size()) + (plan->returns_this ? ", true" : ", false") +
+                  (may_lose(s.type.result, plan->result) ? ", true" : ", false") +
                   (llvm_ ? ", reinterpret_cast<void*>(&lr_take_" + id + "), &lr_give_" + id + ", &lr_both_" + id + ", " +
                            std::to_string(slot_align(*written)) + ", " + std::to_string(widened(*written)) + "ull, " +
                            (written->result.size() == 1 && is_widened(written->result[0]) ? "true" : "false") : "") + "},\n";
@@ -388,6 +389,15 @@ private:
         return s + "\"";
     }
 
+    // With /O2 a __vectorcall function of cl 19.30 can lose such a result: its listing says `mov xmm0, DWORD PTR [rcx]`, which no
+    // processor has, and xmm0 keeps what was in it. 19.34 writes `movss xmm0, ...` there, and 19.31 to
+    // 19.33 are right, too. The caller does read xmm0 with both. Seen for classes of 4 and 8 bytes with a copy constructor and a destructor written by the user.
+    bool may_lose(QualType t, const ArgPlan& result) const {
+        const Target& target = abi_.target;
+        return target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 30 && is_record(t) &&
+               result.mode == ArgPlan::Direct && result.parts[0].reg_class == RegClass::Float && result.parts.back().value_offset + result.parts.back().size <= 8 &&
+               t.type->record->copy_ctor == Special::UserProvided && t.type->record->dtor == Special::UserProvided;
+    }
     static uint64_t widened(const LlvmCall& call) {
         uint64_t bits = 0;
         for (size_t i = 0; i < call.fixed; ++i)

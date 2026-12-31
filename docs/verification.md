@@ -26,6 +26,8 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    One comparison can look at an answer that has several parts: the bytes of a value, the notes of who was called, the fields of a pointer to
    member. Each part is wrong alone once, with all others right (`ANSWER_PARTS`), or a part that nobody looks at would never show. Of bytes, notes and
    fields it is another one in every comparison, and each of them has to notice: also behind padding, and what is behind the object.
+   Each toolchain is tested with C++17, or with its newest standard where it has none (`self_test_standard()`): GCC 5 and 6 with C++14.
+   What a compiler or a standard cannot show is in `SILENT` in `run.py` with its reason, and its row says `unused` and why.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here. These general mistakes are no wrong answers, so
    each check also has to notice a mistake of its own for every toolchain it runs on, or the self-test fails and names both.
    That all of them are unused is no excuse. A share that holds only unused ones runs those of the other shares, until one is noticed.
@@ -215,6 +217,11 @@ int main() {
 
 GCC 8 and 9 with `-O2` stop with an internal error while merging functions that differ only in their convention; the check
 forbids that merging for its functions (`no_icf`).
+
+cl 19.30 with `/O2` loses the result of some `__vectorcall` functions: those that return a class of 4 or 8 bytes of floating-point
+numbers with a copy constructor and a destructor. The listing says `mov xmm0, DWORD PTR [rcx]`, which no processor has, and xmm0 keeps
+what was in it. The caller reads xmm0, as the library says, and cl from 19.31 on fills it. `calls` and `llvm` compare these results
+all the same, and count a wrong one as `miscompiled`, for 19.30 and this shape only. A program built with 19.30 has the bug with or without the library.
 
 **A bug of GCC, not a rule.** From version 12 on (11.5 in larger programs) GCC with AVX, by `-mavx` or by how the
 distribution built it, can make a frame that is addressed through `rsp`. After a call to an `ms_abi` function it then uses
@@ -693,7 +700,7 @@ does the library. Clang writes it as internal if such a class comes first in the
 with ours next to them, so `typeinfo` does not compare this one bit for Clang.
 
 **A bug of libstdc++.** Some casts between classes with several ways to a virtual base crash in any C++ program (GCC 5 to 16, and Clang with the
-same library). A cast that crashes with the compiler's own type info is not asked with ours, only the `typeid` of its object, and counted as `miscompiled`,
+same library, on Linux and with MinGW). A cast that crashes with the compiler's own type info is not asked with ours, only the `typeid` of its object, and counted as `miscompiled`,
 of which there may only be a few (0 to 3 of 23000 seen, with 13 seeds):
 
 ```cpp
@@ -759,8 +766,9 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   standard unless `--std` names others. It never downloads: an image that is not here is listed as missing.
 - `run.py --all-versions` uses every standard of every image of `verify/images.json`: GCC from 5 and Clang from 7, for x64 and arm64, and
   downloads what is not here, about 45 GB in all. Narrow it with `--only docker-linux-x64-gcc`, `--check` and `--std`.
-- Clang with MinGW's headers and libraries is a toolchain of its own (`windows-x64-mingw-clang`), if there is a `g++` in the
-  path that Clang finds them through. It is only listed when a small program of it builds and runs.
+- Clang with MinGW's headers and libraries is a toolchain of its own (`windows-x64-mingw-clang`), if there is a `g++` that
+  Clang finds them through. It is only listed when a small program of it builds and runs. `run.py` takes the first `g++` in the path
+  that makes programs for x64, else the one CLion brings, and says which when it is not the first.
 - Each Clang image for x64 is asked about Windows, too, in every check that needs no running program: for MinGW
   (`docker-linux-x64-clang-N-for-mingw`) and for Microsoft's ABI (`...-for-windows`). For MinGW, bit-fields follow
   System V up to version 10, and Microsoft's rule from 11 on. What differs for Microsoft's ABI, by version:
@@ -772,6 +780,9 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   | Every empty base at 0 under `empty_bases` | up to 17; not from 18 on |
   | Destructors for arrays in tables, and `delete[]` through them | from 22 on; not in 20 and 21 |
 - C++23 is `gnu++2b` from GCC 11 and Clang 13 on, and `/std:c++latest` from cl 19.43 on: in 19.29 that was still an unfinished C++20.
+- cl 19.30, 19.34, 19.36, 19.38 and 19.40 in C++20, but not 19.42, do not compile `template <class T0> C::operator ::alpha::Box<T0>() {}`
+  outside its class: 19.30 only where another `alpha` is around `C`, the others already in `std::__cxx11`. `names` has no conversion
+  templates there for 19.30 to 19.41 (19.31 to 19.33 and 19.41 were not asked); in C++14 and 17 it has them.
 - musl is GCC 14 in an image made from Alpine (`...-musl`): Alpine's own has no compiler, and our containers have no network.
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that

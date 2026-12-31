@@ -22,6 +22,7 @@ import argparse
 import collections
 import concurrent.futures
 import contextlib
+import ctypes
 import functools
 import glob
 import itertools
@@ -58,7 +59,8 @@ FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64
 ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
 RUN = "^(?!.*compiled)"
 MSVC, GCC, CLANG, APPLE = " msvc", " gcc", "^(?!.*compiled).* clang", "^(?!.*compiled).* appleclang"
-NOT_OLD_CL = "^(?!.*msvc 19[.]29)"
+OLD_CL = " msvc 19[.](29|3[0-9]|4[0-2])"  # where [[msvc::no_unique_address]] is declined: before 19.43
+NOT_OLD_CL = f"^(?!.*{OLD_CL})"
 NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 # No facts, but mistakes in the answers, which linkrule-gen makes. Of llvm_call(): the last piece of a result left out, its later
 # pieces swapped, half of every integer of 8 bytes left out, every hidden argument taken for `this`, and no word about a `this` that
@@ -163,7 +165,7 @@ CHECKS = {
         "max_vector_align": GCC + "|^aarch64-macos|^x86_64-linux-gnu clang",
         "calls_ignore_moves": GCC + "|" + APPLE + "|^(?!.*-msvc).* clang .*compiled",  # there by LR_BY_ADDRESS alone
         # These are about classes that are declined before 19.43, so nothing can show them to be wrong there. Without the
-        # last one 19.29 agrees with the answers for all always-made classes.
+        # last one 19.29 agrees with the answers for all always-made classes; from 19.30 to 19.42 that is not known yet.
         **dict.fromkeys(["unnamed_bitfields_are_nothing", "empty_bases_with_fields", "has_overlapping_fields",
                          "overlapping_fields_are_unknown"], RUN + NOT_OLD_CL),
         **dict.fromkeys(["vector_arrays_lose_alignment", "vector_alignment_is_unknown"], "^x86_64-windows-msvc clang"),
@@ -300,7 +302,7 @@ LIMITS = {
     ],
     "scalars": [],
     "records": [
-        ("declined", "[[msvc::no_unique_address]] before MSVC 19.43", " msvc 19[.]29", 0.032),
+        ("declined", "[[msvc::no_unique_address]] before MSVC 19.43", OLD_CL, 0.032),
         ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.0020),
         ("declined", "a bit-field wider than its type in a packed class, by GCC for Windows", "windows-gnu gcc", 0.0025),
         ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.021),
@@ -378,7 +380,7 @@ LIMITS = {
     "casts": [
         ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.0017),
         ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0024),
-        ("only_ran", "libstdc++ crashes in this cast in any program", "linux", 0.00015),
+        ("only_ran", "libstdc++ crashes in this cast in any program", "linux|windows-gnu", 0.00015),
         ("skipped", "a cast to a base does not look at the object", MICROSOFT, 0.14),
         ("skipped", "a cast to a base does not look at the object", "^x86_64-macos", 0.38),
         ("skipped", "a cast to a base does not look at the object", ITANIUM, 0.17),
@@ -435,12 +437,14 @@ LIMITS = {
         ("declined", "this compiler's va_start miscounts a named class without data in a register", GCC, 0.00037),
         ("declined", "this compiler's va_start miscounts a named class without data of this size", GCC, 0.0015),
         ("declined", "this compiler's va_start miscounts a named class without data when the registers are full", GCC, 0.00036),
+        ("only_ran", "cl loses the result of a __vectorcall function", " msvc 19[.]30", 0.0002),
         ("skipped", "no program can make, pass and destroy a value of this class", "", 0.013),
     ],
     "llvm": [
         ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "-msvc clang", 0.14),
         ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "windows-gnu clang", 0.22),
         ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", ITANIUM, 0.40),
+        ("only_ran", "cl loses the result of a __vectorcall function", " msvc 19[.]30", 0.0001),
         ("skipped", "no program can make, pass and destroy a value of this class", "", 0.0065),
         ("skipped", "the calls check counts what the library has no plan for", "", 0.011),
     ],
@@ -456,7 +460,7 @@ TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu"
            "aarch64-windows-msvc": "aarch64-pc-windows-msvc", "x86_64-android": "x86_64-linux-android24",
            "aarch64-android": "aarch64-linux-android24", "aarch64-ios": "arm64-apple-ios15"}
 OLDEST_LLVM = 15  # pointers without a type
-# Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
+# Facts that these compilers cannot show to be wrong, or not in this standard, and why. Another one has to. The pattern sees " C++14" at the end.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),
     **dict.fromkeys(["win64_named_floats_twice", "win64_unnamed_floats_once"],
@@ -467,6 +471,13 @@ SILENT = {
                      "half_empty_floats_uncounted", "va_arg_misreads_half_empty"],
                     (" (gcc|clang|appleclang) ", "breaking it only makes the library decline; older Clangs show it")),
     "empty_results_ignored": (GCC, "nobody writes to the slot of a class without data; Clang shows it"),
+    **dict.fromkeys(["empty_bases_with_fields", "empty_fields_stand_aside", "nearly_empty_by_parts", "overlapping_fields_end_at_bits",
+                     "overlapping_fields_keep_padding", "overlapping_fields_span_virtual_bases", "pod_allows_overlapping_fields"],
+                    (" gcc [5-8][.]", "it only matters with [[no_unique_address]], which GCC has from version 9 on")),
+    "unwritten_copies_count_as_usable": (" gcc [5-7][.]", "it only matters where a class with only deleted copies goes by address, in GCC from version 8 on"),
+    **dict.fromkeys(["const_class", "const_members_move_by_code", "unnamed_bitfields_need_initializer"],
+                    (" gcc [56][.]", "GCC before 7 fails to compile the question for the classes that would show it")),
+    "cookies_ignore_aligned_delete": (r" gcc .* C\+\+1[14]$", "a delete that takes the alignment came with C++17"),
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
 UNOPTIMIZED = {"vtt_not_compared": "", "lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
@@ -1116,7 +1127,9 @@ def judge_tables(text, expected, unused, others, allowed):
 
 
 def standards(compiler, version):
-    """The standards a GCC or Clang has, not counting those whose support had only begun."""
+    """The standards a compiler has, not counting those whose support had only begun."""
+    if compiler == "msvc":  # which has no switch below C++14
+        return [14, 17, 20] + [23] * (version >= "19.43")
     major = int(version.split(".")[0])
     first = {17: 7, 20: 10, 23: 11} if compiler == "gcc" else {17: 5, 20: 10, 23: 13}
     return [11, 14] + [std for std, since in first.items() if major >= since]
@@ -1159,6 +1172,23 @@ def containers(only, every):
         return list(pool.map(start, wanted))
 
 
+def find_mingw():
+    """Makes the first g++ that compiles for x64 the first in this process's PATH, from where it also needs its own DLLs. A 32-bit one is
+    often before it, or it is only in CLion. The answer is what Clang must be told to use that one, too."""
+    if gnu_version(["g++"], Here(), "x86_64"):
+        return []
+    path = os.environ["PATH"]
+    clion = glob.glob(os.path.join(os.environ.get("ProgramFiles", ""), "JetBrains", "CLion*", "bin", "mingw", "bin"))
+    for folder in [*path.split(os.pathsep), *sorted(clion, reverse=True)]:
+        if folder and os.path.isfile(os.path.join(folder, "g++.exe")):
+            os.environ["PATH"] = folder + os.pathsep + path
+            if gnu_version(["g++"], Here(), "x86_64"):
+                print(f"MinGW for x64: {folder}", file=sys.stderr)
+                return [f"--sysroot={os.path.dirname(folder)}"]
+    os.environ["PATH"] = path
+    return []
+
+
 def discover(only="", every=False):
     """The toolchains found, and the names of those missing. `only` and `every` limit what is started in Docker."""
     found, missing, asked = [], [], []
@@ -1188,23 +1218,29 @@ def discover(only="", every=False):
                 return f"{name} (no program of it runs here: {why_not(code, text).splitlines()[0]})"
         return tool
 
-    def add(*args, **kw):
-        asked.append(pool.submit(ask, *args, **kw))
+    # Only the toolchains that `only` can mean: one that does not answer (WSL, Docker) would hold up a run that has no use for it. The
+    # version that ends most names is not known before it answers.
+    stem = re.sub(r"-?\d*$", "", only)
+
+    def add(name, *args, numbered=True, **kw):
+        if only in name or (numbered and name.endswith(stem)):
+            asked.append(pool.submit(ask, name, *args, numbered=numbered, **kw))
 
     if WINDOWS:
+        sysroot = find_mingw()
         msvc = msvc_toolchains()
         missing += [f"windows-x64-msvc-{version} (vcvarsall fails)" for _, version, env in msvc if not env]
         msvc = [m for m in msvc if m[2]]
         for cl, version, env in msvc:
             found.append(Toolchain(f"windows-x64-msvc-{version}", "x86_64-windows-msvc", "msvc", version,
-                                   [14, 17, 20] + [23] * (version >= "19.43"), cl_compile(cl), here, env=env))
+                                   standards("msvc", version), cl_compile(cl), here, env=env))
         if not msvc:
             missing.append("windows-x64-msvc")
         add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"],
             env=msvc[-1][2] if msvc else None)
         add("windows-x64-mingw", "x86_64-windows-gnu", "gcc", ["g++"], extra=["-static", "-Wa,-mbig-obj"])
         # Clang finds the headers and libraries by the g++ in the PATH. That libstdc++ needs threads, which only GCC adds unasked.
-        add("windows-x64-mingw-clang", "x86_64-windows-gnu", "clang", ["clang++", "--target=x86_64-w64-mingw32"],
+        add("windows-x64-mingw-clang", "x86_64-windows-gnu", "clang", ["clang++", "--target=x86_64-w64-mingw32", *sysroot],
             extra=["-static", "-pthread"], tried=True)
         add("linux-x64-gcc", "x86_64-linux-gnu", "gcc", ["g++"], place=Wsl("Ubuntu-22.04"))
     else:
@@ -1672,8 +1708,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             noticed = "UNDECIDED 1 like lr_equal(\"open\"" in text and "lr_equal(\"lost\"" in text and "MISMATCH" not in text
         if broken == "allowed_misnamed" and not noticed and not any(row["allowed"].values()):
             return {**row, "result": "unused", "detail": "this compiler writes none of these names"}
-        who, why = SILENT.get(broken, ("", "")) if CHECKS[check].get("some_unused") else ("", "")
-        if why and not noticed and re.search(who, str(tool)):
+        who, why = SILENT.get(broken, ("", ""))
+        if why and not noticed and re.search(who, f"{tool} C++{std}"):
             return {**row, "result": "unused", "detail": why}
         return {**row, "result": "passed" if noticed else "failed", "detail": (named or text.strip().split("\n"))[0].strip()
                 if noticed else "not noticed: " + (text.strip()[:600] or ("the check passes" if code == 0 else f"it ended without a word, exit code {code}"))}
@@ -1890,6 +1926,8 @@ def main():
                         help="write verify/counts.txt anew: how much each check asks and leaves out in the cases that are always made. "
                              "With --check and --only a part; COMPILER, as in \"x86_64-linux-gnu clang 23.1\", adds one")
     args = parser.parse_args()
+    if os.name == "nt":  # what is started here inherits it: a crash opens no window, the exit code still tells
+        ctypes.windll.kernel32.SetErrorMode(0x8003)
     if args.record:
         return record(args.record[0], args.record[1:], args.thin)
 
@@ -1911,6 +1949,11 @@ def chosen_standards(args, tool):
     if isinstance(tool.place, Container) and not args.all_versions:  # one is enough for a run that should not take long
         return [max(s for s in tool.stds if s <= 17)]
     return tool.stds
+
+
+def self_test_standard(stds):
+    """Which of these --self-test takes: C++17, or the newest where that is not among them."""
+    return 17 if 17 in stds else max(stds)
 
 
 def share(text):
@@ -1960,10 +2003,9 @@ def check_all(args, found, missing):
             for o in optimizations(c, t.object_only)]
     untested = set()
     if args.self_test:
-        untested = {(c, t.name) for c, t, s, *_ in jobs if s == 17}
-        for name in sorted({t.name for _, t, *_ in jobs} - {name for _, name in untested}):
-            print(f"not tested here: {name}, which has no C++17", file=sys.stderr)
-        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in (CHECKS[c]["facts"] | ANSWER_PARTS.get(c, {}) | dict.fromkeys(LOSSES[:5], "")).items()
+        jobs = [job for job in jobs if job[2] == self_test_standard(chosen_standards(args, job[1]))]
+        untested = {(c, t.name) for c, t, *_ in jobs}
+        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs for fact, who in (CHECKS[c]["facts"] | ANSWER_PARTS.get(c, {}) | dict.fromkeys(LOSSES[:5], "")).items()
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     own = {}  # the mistakes of a check itself: those of every check say nothing about its answers
