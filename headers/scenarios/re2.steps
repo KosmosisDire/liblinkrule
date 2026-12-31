@@ -1,0 +1,95 @@
+# The same as re2.cpp, for a client that knows no C++.
+room text std::string_view
+call `std::string_view::basic_string_view(char const*)` text "on 2026-12-31 and on 2027-01-02"
+room date re2::RE2
+call `re2::RE2::RE2(char const*)` date "(\\d+)-(\\d+)-(\\d+)"
+call ok = re2::RE2::ok date
+print ok
+call n = re2::RE2::NumberOfCapturingGroups date
+print n
+call s = re2::RE2::pattern date
+call t = std::string::c_str s
+text t
+
+room year int
+room month int
+room args re2::RE2::Arg 2
+call `re2::RE2::Arg::Arg<int, 0>(int*)` args.0 &year
+call `re2::RE2::Arg::Arg<int, 0>(int*)` args.1 &month
+room list ptr 2
+set list.0 &args.0
+set list.1 &args.1
+call ok = re2::RE2::PartialMatchN text date list 2
+print ok
+print year
+print month
+call ok = re2::RE2::FullMatchN text date list 2
+print ok
+repeat 3
+call ok = re2::RE2::FindAndConsumeN &text date list 2
+print ok
+print year
+end
+
+call `std::string_view::basic_string_view(char const*)` text "on 2026-12-31 and on 2027-01-02"
+room found std::string_view 4
+call ok = re2::RE2::Match date text 5 31 re2::RE2::UNANCHORED &found 4
+print ok
+text found.0._Mydata found.0._Mysize
+text found.3._Mydata found.3._Mysize
+
+room words std::string
+call `std::string::basic_string()` words
+call `std::string::assign(char const*)` words "on 2026-12-31 and on 2027-01-02, two dates that need the heap"
+room rewrite std::string_view
+call `std::string_view::basic_string_view(char const*)` rewrite "\\3.\\2.\\1"
+call n = re2::RE2::GlobalReplace &words date rewrite
+print n
+call t = std::string::c_str words
+text t
+call `std::string_view::basic_string_view(char const*)` rewrite "1.5-2?"
+call quoted = re2::RE2::QuoteMeta rewrite
+call t = std::string::c_str quoted
+text t
+end quoted
+
+room options re2::RE2::Options
+call `re2::RE2::Options::Options()` options
+call re2::RE2::Options::set_log_errors options 0
+call re2::RE2::Options::set_case_sensitive options 0
+call `std::string_view::basic_string_view(char const*)` rewrite "a(b"
+room broken re2::RE2
+call `re2::RE2::RE2(std::string_view, re2::RE2::Options const&)` broken rewrite options
+call ok = re2::RE2::ok broken
+print ok
+call code = re2::RE2::error_code broken
+print code
+call s = re2::RE2::error broken
+call t = std::string::c_str s
+text t
+
+room set re2::RE2::Set
+call `re2::RE2::Set::Set(re2::RE2::Options const&, re2::RE2::Anchor)` set options re2::RE2::UNANCHORED
+room problem std::string
+call `std::string::basic_string()` problem
+call `std::string_view::basic_string_view(char const*)` rewrite "DATES"
+call n = re2::RE2::Set::Add set rewrite &problem
+print n
+call `std::string_view::basic_string_view(char const*)` rewrite "times"
+call n = re2::RE2::Set::Add set rewrite &problem
+print n
+call n = re2::RE2::Set::Add set rewrite &problem
+print n
+call ok = re2::RE2::Set::Compile set
+print ok
+call `std::string_view::basic_string_view(char const*)` rewrite "two dates"
+call ok = `re2::RE2::Set::Match(std::string_view, std::vector<int, std::allocator<int>>*)` set rewrite null
+print ok
+call `std::string_view::basic_string_view(char const*)` rewrite "no"
+call ok = `re2::RE2::Set::Match(std::string_view, std::vector<int, std::allocator<int>>*)` set rewrite null
+print ok
+end problem
+end set
+end broken
+end words
+end date

@@ -122,8 +122,15 @@ private:
     };
 
     static size_t scope_end(const std::string& name) {
-        const size_t at = name.rfind("::");
-        return at == std::string::npos ? 0 : at + 2;
+        int depth = 0; // the arguments of templates have scopes of their own
+        for (size_t i = name.size(); i-- > 1;) {
+            const size_t before = name.find_last_not_of("<>=-", i); // operator<, operator->
+            const bool op = before != std::string::npos && before >= 7 && name.compare(before - 7, 8, "operator") == 0;
+            if (name[i] == '>' && !op) ++depth;
+            else if (name[i] == '<' && !op && depth) --depth;
+            else if (name[i] == ':' && name[i - 1] == ':' && !depth) return i + 1;
+        }
+        return 0;
     }
 
     static std::vector<std::string> words(const std::string& line) {
@@ -606,6 +613,9 @@ private:
             all += " " + text;
             if (params.empty() || text == params) found.push_back(&d);
         }
+        if (all.empty()) // what the steps may have meant
+            for (const Declaration& d : headers_.declarations)
+                if (d.kind == Declaration::Function && plain(d.name).compare(0, bare.find('<', scope_end(bare)), bare, 0, bare.find('<', scope_end(bare))) == 0) all += " " + d.name + ";";
         if (found.size() != 1) throw Wrong((found.empty() ? "no function " : "several functions ") + name + ":" + all);
         return *found[0];
     }

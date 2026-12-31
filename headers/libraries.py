@@ -34,8 +34,13 @@ LIBRARIES = [
             code="template std::shared_ptr<spdlog::sinks::sink>::shared_ptr(spdlog::sinks::sink*);", own=["/include/spdlog/"],
             libs=["spdlog*"], defines=["SPDLOG_COMPILED_LIB"]),
     Library("bullet", "source", 17, ["btBulletDynamicsCommon.h"], "bullet", own=["/include/bullet/"], libs=["BulletDynamics*", "BulletCollision*", "LinearMath*"]),
-    Library("yaml-cpp", "source", 17, ["yaml-cpp/yaml.h"], own=["/yaml-cpp/"], libs=["yaml-cpp*"], defines=["YAML_CPP_STATIC_DEFINE"]),
-    Library("re2", "source", 17, ["re2/re2.h", "re2/set.h"], own=["/re2/"], libs=["re2*"], needs=["absl_*"]),
+    Library("yaml-cpp", "source", 17, ["yaml-cpp/yaml.h", "yaml-cpp/eventhandler.h"],
+            code="template YAML::Node YAML::Node::operator[](const std::string&); template YAML::Node YAML::Node::operator[](const int&);"
+                 "template YAML::Node& YAML::Node::operator=(const int&); template YAML::Node::Node(const std::string&);"
+                 "template int YAML::Node::as<int>() const; template double YAML::Node::as<double>() const;"
+                 "template std::string YAML::Node::as<std::string>() const; template class std::basic_istringstream<char>;",
+            own=["/yaml-cpp/"], libs=["yaml-cpp*"], defines=["YAML_CPP_STATIC_DEFINE"]),
+    Library("re2", "source", 17, ["re2/re2.h", "re2/set.h"], code="template re2::RE2::Arg::Arg(int*);", own=["/re2/"], libs=["re2*"], needs=["absl_*"]),
 ]
 
 
