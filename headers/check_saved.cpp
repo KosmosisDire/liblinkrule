@@ -75,7 +75,7 @@ std::vector<std::string> through_a_file(const Abi& abi, const Headers& headers, 
 std::vector<std::string> when_files_change(const std::string& folder, const std::string& mistake) {
     namespace fs = std::filesystem;
     std::vector<std::string> problems;
-    const fs::path in = folder;
+    const fs::path in = fs::absolute(folder);
     fs::remove_all(in / "first"), fs::remove_all(in / "second");
     fs::create_directories(in / "first"), fs::create_directories(in / "second");
     const auto write = [&](const char* name, const std::string& text) { std::ofstream(in / name, std::ios::binary) << text; };
@@ -137,6 +137,11 @@ std::vector<std::string> when_files_change(const std::string& folder, const std:
         change.second(other);
         expect(false, std::string("asked with ") + change.first, other);
     }
+    const fs::path here = fs::current_path();
+    fs::current_path(in / "first");
+    expect(false, "asked from another folder, where #include looks first", request);
+    fs::current_path(here);
+    expect(true, "asked from the same folder again", request);
 
     // A damaged file. Any byte of it, and every length.
     const auto content = [&] {

@@ -11,7 +11,6 @@
 #include <llvm/Support/BLAKE3.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
-#include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include "headers/fields.hpp"
@@ -314,17 +313,13 @@ private:
         else fields(one, *this);
     }
 };
-std::string key_of(const HeaderRequest& request) {
+// Nothing if the current folder is not known: relative paths start there, and #include "..." looks there first.
+std::optional<std::string> key_of(const HeaderRequest& request) {
+    llvm::SmallString<256> folder;
+    if (llvm::sys::fs::current_path(folder)) return std::nullopt;
     Key key;
     fields(request, key);
-    // Paths that start in the current folder lead elsewhere from another one.
-    bool here = false;
-    for (const auto* paths : {&request.include_paths, &request.cxx_library_paths, &request.system_include_paths})
-        for (const std::string& path : *paths) here |= !llvm::sys::path::is_absolute(path);
-    for (const std::string& flag : request.flags) here |= flag.compare(0, 2, "-I") == 0 || flag.compare(0, 8, "-include") == 0;
-    here |= !request.clang_headers.empty() && !llvm::sys::path::is_absolute(request.clang_headers);
-    llvm::SmallString<256> folder;
-    if (here && !llvm::sys::fs::current_path(folder)) key.text += folder.str();
+    key.text += folder.str();
     return key.text;
 }
 
@@ -354,15 +349,15 @@ std::string bytes_of(const Headers& headers, std::map<std::string, size_t>* part
 std::optional<Headers> headers_from(Context& context, const std::string& bytes) { return Loader(context, bytes).all(); }
 
 std::optional<Headers> load(Context& context, const HeaderRequest& request, const std::string& file) {
-    const std::optional<std::string> whole = content(file);
-    if (!whole) return std::nullopt;
+    const std::optional<std::string> asked = key_of(request), whole = content(file);
+    if (!asked || !whole) return std::nullopt;
     llvm::StringRef rest = *whole;
     if (!rest.consume_front(kMagic) || rest.size() < kHash) return std::nullopt;
     const std::string hash = rest.take_front(kHash).str();
     rest = rest.drop_front(kHash);
     if (hash_of(rest.data(), rest.size()) != hash) return std::nullopt;
     const std::optional<std::string> key = next(rest), files = next(rest);
-    if (!key || *key != key_of(request) || !files) return std::nullopt;
+    if (!key || *key != *asked || !files) return std::nullopt;
     for (llvm::StringRef left = *files; !left.empty();) {
         const std::optional<std::string> path = next(left), was = next(left);
         if (!path || !was || !still_there(*path, *was)) return std::nullopt;
@@ -371,9 +366,11 @@ std::optional<Headers> load(Context& context, const HeaderRequest& request, cons
 }
 
 bool save(const Headers& headers, const HeaderRequest& request, const Inputs& inputs, const std::string& file) {
+    const std::optional<std::string> key = key_of(request);
+    if (!key) return false;
     std::string files, rest;
     for (const auto& one : inputs.found) add(files, one.first), add(files, one.second);
-    add(rest, key_of(request));
+    add(rest, *key);
     add(rest, files);
     rest += bytes_of(headers);
     // Under a name of its own first: whoever reads or writes the same file meanwhile has a whole one.

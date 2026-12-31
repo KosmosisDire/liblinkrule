@@ -151,7 +151,7 @@ struct Headers {
 //
 // `saved` names a file that keeps the answer, since reading large headers takes seconds. If it holds the answer to this request, that is
 // taken from there and Clang does not run; it is the same answer. If not, the headers are read and the file is written: when it is not
-// there or damaged, the request, a header or this library is another one, or a header is now in a folder where it is found first. All
+// there or damaged, the request, the current folder, a header or this library is another one, or a header is now in a folder where it is found first. All
 // headers are looked at each time to tell. The file can always be deleted, and is good for one request: another one replaces it. Several
 // programs may use it at the same time. Headers with errors are not kept, and if it cannot be written Headers::messages has a warning.
 Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::string& saved = std::string());

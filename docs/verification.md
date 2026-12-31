@@ -930,7 +930,7 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.
 - **A saved model** (`read_headers` with a file): in every row the model goes through the file's tables and back, and has to be the same byte for byte and give the
   same answers. The row `saved model` (`headers/check_saved.cpp`) changes what the file depends on, one thing at a time: a header (of the same length), one that
-  comes to stand in an earlier folder, one that `__has_include` asked for, each kind of thing in the request, any byte of the file, its length. It must
+  comes to stand in an earlier folder, one that `__has_include` asked for, each kind of thing in the request, the current folder, any byte of the file, its length. It must
   not be taken then, and must be when all is as before. Four threads write and load one file at once. `--self-test` plants four mistakes in that, and a new field
   in each struct of the model in turn, which has to stop the build.
 - **On GitHub** (`.github/workflows/headers.yml`): Ubuntu with its GCC, GNU's and LLVM's library, and macOS on arm64 with Apple's SDK, compared with
