@@ -130,6 +130,11 @@ from `f`, but for the type of the exception.
   wrong place; `this` is that of the slot's neighbour; two parameters are swapped. By the audit's mechanism, as all others.
 - Refused texts: `g` declared with another parameter, result or `const`, and without `noexcept` where the header has it.
 
+Tried (30 Dec) with the text of the library: 14 functions `f` with a `g` each (members, a static one, operators, namespaces, references, an array, classes with and
+without a move, a callback, a slot of a table), exceptions at up to nine points, two layouts, plus five answers made by hand. All right with GCC 13 for
+MinGW (C++11, 17), Clang 20 for Windows, cl 19.43 and 19.50 (C++14, 17), plain and optimized, without a warning from the text. Six faults planted in
+the text by hand were seen; one of them, the text read from the wrong place, only as a crash: the check has to compare the address first, as `lr_malloc` allows.
+
 **Used, not copied:** `Speller` for both heads, `ResultLayout` with `lay_out()`, the symbol rule and the C parameters of `src/wrappers.cpp`; the case list, both layouts and the
 judge of `verify/wrappers.cpp`. New are the two heads, one body and the few lines about the original.
 
