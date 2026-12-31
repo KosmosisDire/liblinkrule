@@ -131,6 +131,8 @@ ODD = [
     Odd("an attribute on what is no declaration", GNU, "namespace N __attribute__((brand_new)) { struct S { int i; }; }", refused="Clang does not know the attribute brand_new", flags=("-w",)),
     Odd("harmless attributes, each alone", (GNU, CLANG), HARMLESS, 20),
     Odd("builtins that Clang has under another name", GNU, "inline int f(float v) { return __builtin_isnanf(v) + __builtin_isinff(v); } inline int g(long double v) { return __builtin_isnanl(v) + __builtin_isinfl(v); }"),
+    Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); }"),
+    Odd("a delete that is told the size", GNU, "#ifndef __cpp_sized_deallocation\n#error\n#endif\ninline void f(int* p) { __builtin_operator_delete(p, sizeof(int)); }", 14),
     Odd("a builtin that only GCC has", GNU, "inline void* f() { return __builtin_apply_args(); }", refused="use of undeclared identifier '__builtin_apply_args'"),
     Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",)),
     Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; int b[2] = {0, 1}; return a[b[i]]; }", flags=("-Wall",)),

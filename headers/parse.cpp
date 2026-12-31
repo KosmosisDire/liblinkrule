@@ -122,6 +122,7 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     const std::string version = std::to_string(t.compiler_major) + "." + std::to_string(t.compiler_minor);
     if (t.compiler == Compiler::Msvc) args.push_back("-fms-compatibility-version=" + version);
     if (t.compiler == Compiler::Gcc) args.push_back("-fgnuc-version=" + version);
+    if (t.compiler == Compiler::Gcc && !request.c && gcc_has_sized_deallocation(t.compiler_major, t.cxx_std)) args.push_back("-fsized-deallocation");
     const std::string own = request.clang_headers.empty() ? LINKRULE_CLANG_HEADERS : request.clang_headers;
     // Without them Clang goes on with headers of the same name from other compilers.
     if (!llvm::sys::fs::exists(own + "/include/stddef.h")) return invalid("Clang's own headers are not in '" + own + "': it has no include/stddef.h");

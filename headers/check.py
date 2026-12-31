@@ -466,7 +466,7 @@ extern int here;
 
 def by_macros(tool, gcc, triple):
     """Whether a header read for GCC sees the macros of GCC, and none of Clang: what is wrong, and how many were asked about. gcc: runs it."""
-    known = {f"__cpp_{name}" for name in re.findall(r'\{"(\w+)", \d', (ROOT / "headers" / "gcc_macros.hpp").read_text(encoding="utf-8"))}
+    known = {name if name[0] == "_" else f"__cpp_{name}" for name in re.findall(r'\{"(\w+)", \d', (ROOT / "headers" / "gcc_macros.hpp").read_text(encoding="utf-8"))}
     version = gcc("-dumpversion").split(".")[0]
     problems, asked = [], 0
     for std in (11, 14, 17, 20, 23):
