@@ -313,7 +313,8 @@ arguments stay as they were:
 | `template <C T>` with `int` | `ITk1CiE`, declined | the same, declined | `IiE` |
 | `template <auto>` with 1 | declined | declined | declined |
 
-What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one. The rule is
+What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
+A front end has to set it, as `deduced_type`: the library cannot see that it is missing, and would answer with the older name. The rule is
 from the source of both compilers. The names check makes each kind but `auto` for every compiler, as functions with names inside of them, and the
 first also as members. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
 

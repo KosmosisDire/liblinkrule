@@ -92,7 +92,7 @@ struct TemplateArg {
     // concept, `template <C T>`; a template whose own parameters are others than those asked for, V for `template <class...> class`
     // with `template <class T> struct V`; an empty pack of templates, of types with a concept, or of values whose type depends on
     // another parameter. Clang from 18 and GCC from 14 on write some of those parameters into the names of function templates,
-    // which are then declined.
+    // which are then declined. Whoever fills in the model has to set it: without it those names are wrong, and nothing says so.
     bool unlike_param = false;
     // Integral: a value that `type` can have. One above the highest int64_t is stored with the same bits.
     // ParamValue: the index.
