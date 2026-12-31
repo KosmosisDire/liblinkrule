@@ -872,7 +872,8 @@ does link it, under a name that the model does not have: a reason there.
 `using X = struct {...};` has no name for GCC that others can link with.
 
 `void f() __restrict;`: the reader takes the word over as it is written. In which names it stands, and what the core declines, is said above under
-"`__restrict` behind a member function".
+"`__restrict` behind a member function". Behind a header of Apple's system the word is a macro for nothing in C++
+(`sys/cdefs.h`), for the reader as for the compiler: a member function declared there has none.
 
 Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
 - `__declspec(novtable)`: constructors do not set the table.

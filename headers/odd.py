@@ -149,6 +149,7 @@ ODD = [
     Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; int b[2] = {0, 1}; return a[b[i]]; }", flags=("-Wall",)),
     Odd("attributes that Clang skips and nobody misses, Microsoft's", MICROSOFT, "struct __declspec(no_init_all) S { S(); char c; double d; }; struct H { char c; S s; }; S f(S, H*); __declspec(noalias) int g(int*); __declspec(safebuffers) int h(S); __declspec(spectre(nomitigation)) int i(H);", flags=("-w",)),
     Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),
+    Odd("__restrict as a macro behind the header, as in Apple's sys/cdefs.h", EVERY, "struct S { void r() __restrict; void c() const __restrict; virtual void w() __restrict; };\n#define __restrict"),
     Odd("__restrict in a type", EVERY, "struct S; void f(void (S::*)() __restrict); void g(void (S::*)() const __restrict);", reasons={p: ("a type of a member function, or a template of one, with __restrict",) if p == MICROSOFT else ("a type of a member function with __restrict",) for p in BOTH}),
     Odd("a class that only using names", EVERY, "using X = struct { int a; }; void f(X*); using E = enum { e }; void g(E); typedef struct { int a; } Y; void h(Y*); struct O { using I = struct { int b; }; void m(I*); };", reasons={GNU: ("a class or enumeration that only `using` names",)}),
 
@@ -251,7 +252,7 @@ struct Em {}; struct N { NO_ADDRESS Em e; int i; };
 class Pr { Pr(const Pr&) = default; Pr& operator=(const Pr&) = default; int i; friend struct Fr; public: Pr(); explicit Pr(int); }; struct Fr { Pr p; }; struct Np { Pr p; };
 struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; };
 struct Or { template <class T> void f(T); virtual void g(); virtual void f(int); };
-struct Rq { void l() &; void r() &&; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
+struct Rq { void l() &; void r() &&; }; struct Re { void r() __restrict; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
 struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };
 template <int N> struct Tv { int a; }; void tv(Tv<-3>);
 """
@@ -263,8 +264,8 @@ union u { int i; double d; }; enum e { one, two }; typedef int (*cb)(const char*
 int f(struct s*, t, enum e); void g(cb, int[4]); extern int v; extern s w;
 """
 SMALL = [
-    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct Re { void r() __restrict; };\nstruct E2 {}; struct __declspec(empty_bases) Eb : Em, E2 { int i; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;", reasons={MICROSOFT: ("a typedef with an alignment of its own",)}),
-    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other");'),
-    Odd("small for Windows", GNU, "struct S { int i; }; __declspec(dllimport) int im(S);", target="x86_64-windows-gnu"),
+    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct E2 {}; struct __declspec(empty_bases) Eb : Em, E2 { int i; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;", reasons={MICROSOFT: ("a typedef with an alignment of its own",)}),
+    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other"); struct __attribute__((packed)) Pa { char c; int x __attribute__((aligned(4))); };'),
+    Odd("small for Windows", GNU, "struct S { int i; }; __declspec(dllimport) int im(S);", target="x86_64-windows-gnu", needs="gcc"),
     Odd("small", BOTH, _C, "c"),
 ]

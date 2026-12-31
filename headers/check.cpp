@@ -18,8 +18,7 @@ namespace {
 
 // Mistakes in what only one ABI or system asks for: no mistake with the others, and not made there. check.py reads which. Any other mistake
 // has to be possible in the small headers of every place.
-const std::set<std::string> only_microsoft = {"lost_alignment_that_is_natural", "lost_earlier_names", "lost_vtordisps", "lost_empty_bases",
-                                              "other_member_pointers", "lost_restrict"};
+const std::set<std::string> only_microsoft = {"lost_earlier_names", "lost_vtordisps", "lost_empty_bases", "other_member_pointers"};
 const std::set<std::string> only_itanium = {"lost_record_tags", "lost_asm_label"};
 const std::set<std::string> only_windows = {"lost_dll_import"}; // with either ABI
 
@@ -69,7 +68,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
              return any;
          }},
         {"lost_alignment_that_is_natural", [&](Record& r) {
-             return r.pack && each_field(r, [](Field& f) { return f.align == 4 && f.type.type->kind == TypeKind::Int && (f.align = 0, true); });
+             return (r.pack || r.packed) && each_field(r, [](Field& f) { return f.align == 4 && f.type.type->kind == TypeKind::Int && (f.align = 0, true); });
          }},
         {"lost_bit_width", [](Record& r) {
              bool any = false;
