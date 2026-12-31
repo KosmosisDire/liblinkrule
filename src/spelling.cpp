@@ -141,13 +141,13 @@ std::string Speller::scope(const Scope* scope) {
     return fail(invalid("a scope that does not exist"));
 }
 
-std::string Speller::qualifiers(const FunctionType& f) {
+std::string Speller::qualifiers(const FunctionType& f, bool with_noexcept) {
     std::string s;
     if (f.this_quals & QualConst) s += " const";
     if (f.this_quals & QualVolatile) s += " volatile";
     if (f.ref_qual == RefQual::LValue) s += " &";
     if (f.ref_qual == RefQual::RValue) s += " &&";
-    if (f.is_noexcept) s += " noexcept";
+    if (f.is_noexcept && with_noexcept) s += " noexcept";
     return s;
 }
 
@@ -187,7 +187,7 @@ std::string Speller::unqualified(const Type& t) {
     case TypeKind::Array: return place_.aliases + "Id<" + type(t.element) + "[" + (t.unsized ? "" : std::to_string(t.count)) + "]>";
     case TypeKind::FunctionProto:
         if (!t.function) break;
-        return place_.aliases + "Id<" + result_and_convention(*t.function) + params(*t.function) + qualifiers(*t.function) + ">";
+        return place_.aliases + "Id<" + result_and_convention(*t.function) + params(*t.function) + qualifiers(*t.function, place_.noexcept_in_types) + ">";
     case TypeKind::Complex: return "_Complex " + type(t.element);
     case TypeKind::Vector: return place_.aliases + "Vec<" + type(t.element) + ", " + std::to_string(t.count) + ">";
     case TypeKind::Record:
@@ -217,6 +217,68 @@ std::string Speller::type(QualType type) {
     if (type.quals & QualVolatile) s += " volatile";
     if (type.quals & QualRestrict) s += " __restrict";
     return s;
+}
+
+namespace {
+// With the macros and the namespace of this place.
+std::string put(const SpellingPlace& place, std::string macros, std::string aliases) {
+    for (std::string* s : {&macros, &aliases})
+        for (size_t at = 0; (at = s->find("LR_", at)) != std::string::npos; at += place.macros.size()) s->replace(at, 3, place.macros);
+    if (place.aliases.empty()) return macros + aliases;
+    return macros + "namespace " + place.aliases.substr(0, place.aliases.size() - 2) + " {\n" + aliases + "}\n"; // without ::
+}
+} // namespace
+
+std::string spelling_helpers(const SpellingPlace& place) {
+    return put(place, R"(#ifdef _MSC_VER
+#define LR_CDECL __cdecl
+#define LR_STDCALL __stdcall
+#define LR_FASTCALL __fastcall
+#define LR_THISCALL __thiscall
+#define LR_VECTORCALL __vectorcall
+#else
+#define LR_CDECL __attribute__((cdecl))
+#define LR_STDCALL __attribute__((stdcall))
+#define LR_FASTCALL __attribute__((fastcall))
+#define LR_THISCALL __attribute__((thiscall))
+#define LR_VECTORCALL __attribute__((vectorcall))
+#endif
+#define LR_SYSV64 __attribute__((sysv_abi))
+#define LR_WIN64 __attribute__((ms_abi))
+)", R"(template <class T> using Id = T;
+template <class T, class C> using MemberPtr = T C::*;
+)");
+}
+
+std::string vector_helpers(const SpellingPlace& place) {
+    return put(place, "#if defined(_MSC_VER) && !defined(__clang__)\n#include <immintrin.h>\n#endif\n", R"(#if defined(_MSC_VER) && !defined(__clang__) // only the types of the intrinsics exist
+template <class T, int Size> struct LrVec { typedef typename LrVec<long long, Size>::type type; };
+template <> struct LrVec<long long, 8> { typedef __m64 type; };
+template <> struct LrVec<long long, 16> { typedef __m128i type; };
+template <> struct LrVec<long long, 32> { typedef __m256i type; };
+template <> struct LrVec<long long, 64> { typedef __m512i type; };
+template <> struct LrVec<float, 16> { typedef __m128 type; };
+template <> struct LrVec<float, 32> { typedef __m256 type; };
+template <> struct LrVec<float, 64> { typedef __m512 type; };
+template <> struct LrVec<double, 16> { typedef __m128d type; };
+template <> struct LrVec<double, 32> { typedef __m256d type; };
+template <> struct LrVec<double, 64> { typedef __m512d type; };
+template <class T, int N> using Vec = typename LrVec<T, N * sizeof(T)>::type;
+#elif defined(_MSC_VER) // like __m128, which has the alignment attribute as well; on arm64 it is never above 16
+#ifdef _M_ARM64
+#define LR_VEC_ALIGN(size) ((size) > 16 ? 16 : (size))
+#else
+#define LR_VEC_ALIGN(size) (size)
+#endif
+template <class T, int N> struct LrVec {
+    typedef T type __attribute__((vector_size(N * sizeof(T)), aligned(LR_VEC_ALIGN(N * sizeof(T)))));
+};
+template <class T, int N> using Vec = typename LrVec<T, N>::type;
+#else
+template <class T, int N> struct LrVec { typedef T type __attribute__((vector_size(N * sizeof(T)))); };
+template <class T, int N> using Vec = typename LrVec<T, N>::type;
+#endif
+)");
 }
 
 } // namespace linkrule

@@ -1,0 +1,323 @@
+#include "linkrule/wrappers.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <set>
+
+#include "src/records.hpp"
+#include "src/spelling.hpp"
+
+namespace linkrule {
+
+namespace {
+SpellingPlace place(const Abi& abi) { return SpellingPlace{"linkrule_text::", "LINKRULE_", false, abi.target.cxx_std >= 17}; }
+
+std::string text_of(uint64_t n) { return std::to_string(n); }
+
+bool is_identifier(const std::string& s) {
+    return !s.empty() && !std::isdigit(static_cast<unsigned char>(s[0])) &&
+           std::all_of(s.begin(), s.end(), [](unsigned char c) { return c < 128 && (std::isalnum(c) || c == '_'); });
+}
+
+// FNV-1a: the same everywhere, unlike std::hash.
+std::string hash_of(const std::string& text) {
+    uint64_t hash = 14695981039346656037ull;
+    for (unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
+    std::string digits;
+    for (int shift = 60; shift >= 0; shift -= 4) digits += "0123456789abcdef"[hash >> shift & 15];
+    return digits;
+}
+
+// Integers up to 64 bits, float and double: what C has on every target.
+bool is_simple(TypeKind kind) {
+    return (kind >= TypeKind::Bool && kind <= TypeKind::ULongLong) || kind == TypeKind::Float || kind == TypeKind::Double;
+}
+
+// Whether a value of the type can be made from another one, which its owner no longer needs unless it is `constant`.
+struct Taking {
+    bool possible = true;
+    bool by_copy = false; // the move is deleted, so it has to be asked for a copy
+};
+Result<Taking> taking(const Abi& abi, QualType type, bool constant) {
+    Taking t;
+    if (type.type->kind != TypeKind::Record) return t;
+    const Result<RecordTraits> traits = traits_of(abi, *type.type->record);
+    if (!traits) return traits.error();
+    typedef RecordTraits::Member Member;
+    const bool copy = traits->copy_ctor.state == Member::Usable;
+    t.by_copy = traits->move_ctor.state == Member::Deleted && copy;
+    t.possible = !traits->abstract && (copy || (!constant && traits->move_ctor.state == Member::Usable));
+    return t;
+}
+
+// One wrapper. The first error wins.
+class Writer {
+public:
+    Writer(const Abi& abi, Context& context, const std::string& unit, const WrapperItem& item)
+        : abi_(abi), c_(context), unit_(unit), item_(item), speller_(place(abi)) {}
+
+    Result<Wrapper> write(std::string& source) {
+        signature_.result = c_.scalar(TypeKind::Void);
+        add("out", c_.pointer(c_.scalar(TypeKind::Void)));
+        std::string call;
+        if (item_.function) call = function(*item_.function);
+        else if (item_.variable) call = variable(*item_.variable);
+        else fail(invalid("there is nothing to wrap"));
+        if (!error_.message.empty()) return error_;
+        Wrapper w;
+        lay_out(w.result);
+
+        std::string body = asserts_ + "    char* const at = static_cast<char*>(out);\n";
+        const char* const kStates[] = {"unsigned char", "unsigned short", "unsigned int", "unsigned long long"};
+        const ResultLayout& r = w.result;
+        const std::string state = kStates[r.state_size == 1 ? 0 : r.state_size == 2 ? 1 : r.state_size == 4 ? 2 : 3];
+        const auto literal = [&](int64_t n) { return "static_cast<" + state + ">(" + text_of(static_cast<uint64_t>(n)) + "ull)"; };
+        body += "    " + state + " state = " + literal(r.value_state) + ";\n    LINKRULE_TRY {\n";
+        const std::string room = "::new (static_cast<void*>(at + " + text_of(r.value_offset) + ")) ";
+        if (!result_.type) body += "        " + call + ";\n";
+        else if (is_reference(result_)) body += "        Value value = " + call + ";\n        " + room + "Address(::std::addressof(value));\n";
+        else body += "        " + room + "Value(" + call + ");\n";
+        body += "    }\n    LINKRULE_CATCH(" + unit_ + "_failed, state, " + literal(r.exception_state) + ", " + literal(r.other_state) +
+                ", at + " + text_of(r.text_offset) + ", at + " + text_of(r.length_offset) + ")\n";
+        body += "    ::std::memcpy(at + " + text_of(r.state_offset) + ", &state, sizeof state);\n";
+
+        Function& f = *c_.new_function();
+        f.extern_c = true;
+        f.type = c_.function(signature_)->function;
+        // Of what is wrapped alone, so that the symbol does not change with the layout.
+        f.name = unit_ + "_" + name_ + "_" + hash_of(identity_ + call);
+        w.function = &f;
+        std::string params;
+        for (size_t i = 0; i < signature_.params.size(); ++i)
+            params += (i ? ", " : "") + spell(signature_.params[i]) + " " + names_[i];
+        const Result<std::string> all = speller_.finish("\nextern \"C\" LINKRULE_EXPORT void " + f.name + "(" + params + ") noexcept {\n" + body + "}\n");
+        if (!all) return all.error();
+        if (!error_.message.empty()) return error_;
+        source = *all;
+        return w;
+    }
+
+private:
+    void fail(const Error& error) {
+        if (error_.message.empty()) error_ = error;
+    }
+    std::string spell(QualType type) { return speller_.type(type); }
+
+    std::string add(const std::string& name, QualType type) {
+        signature_.params.push_back(type);
+        names_.push_back(name);
+        return name;
+    }
+
+    // A name for a type, and that the compiler has the same idea of it. Without an answer there is nothing to compare, and a name that is
+    // not `used` elsewhere would be one too many for some warnings.
+    Result<SizeAlign> name_type(const std::string& name, QualType type, bool used) {
+        Records all(abi_);
+        const Result<SizeAlign> size = all.size_of(type);
+        if (size || used) asserts_ += "    typedef " + spell(type) + " " + name + ";\n";
+        if (size) asserts_ += "    static_assert(sizeof(" + name + ") == " + text_of(size->size) + " && sizeof(linkrule_text::Beside<" + name + ">) == " +
+                              text_of(size->size + size->align) + ", \"liblinkrule was asked about another library or compiler\");\n";
+        return size;
+    }
+
+    // The parameter of the wrapper, and what C++ gets: always exactly the type of its own parameter.
+    std::string argument(QualType type, size_t index) {
+        const std::string name = "a" + std::to_string(index);
+        if (!type.type) return fail(invalid("a type is missing")), "";
+        type.quals = QualNone;
+        const Type& t = *type.type;
+        if (is_simple(t.kind) || t.kind == TypeKind::Pointer) return "static_cast<" + spell(type) + ">(" + add(name, type) + ")";
+        if (t.kind == TypeKind::Enum && t.enumeration->underlying.type && is_simple(t.enumeration->underlying.type->kind))
+            return "static_cast<" + spell(type) + ">(" + add(name, t.enumeration->underlying) + ")";
+        if (is_reference(type)) return "static_cast<" + spell(type) + ">(*" + add(name, c_.pointer(t.element)) + ")";
+        const Result<Taking> take = taking(abi_, type, false);
+        if (!take) return fail(take.error()), "";
+        if (!take->possible) return fail(unsupported("a parameter that can be neither moved nor copied")), "";
+        name_type("A" + std::to_string(index), type, false);
+        return "static_cast<" + spell(take->by_copy ? QualType(c_.lvalue_ref(QualType(&t, QualConst))) : QualType(c_.rvalue_ref(type))) + ">(*" + add(name, c_.pointer(type)) + ")";
+    }
+
+    std::string function(const Function& f) {
+        if (!f.type) return fail(invalid("the function has no type")), "";
+        if (f.type->variadic) return fail(unsupported("a function with `...`: which arguments it gets is not known")), "";
+        if (f.access != Access::Public) return fail(unsupported("a function that is not public")), "";
+        if (f.is_deleted) return fail(invalid("the function is deleted")), "";
+        const bool structor = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor;
+        const bool on_object = structor || f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
+        const Record* const self = f.scope && f.scope->kind == ScopeKind::Record ? f.scope->record : nullptr;
+        if (!self && (on_object || f.kind == FunctionKind::StaticMethod)) return fail(invalid("a member function outside of a class")), "";
+        const std::string& word = structor ? self->name : f.name;
+        name_ = is_identifier(word) ? word : f.op != Operator::None ? "operator" : "function";
+
+        FunctionType type = *f.type;
+        type.is_noexcept = false; // a pointer to a function that promises it becomes one without
+        if (on_object) {
+            // First of all, so that a wrong size is said about the class and not about what follows from it.
+            identity_ = spell(c_.record(self)) + " ";
+            name_type("Self", c_.record(self), structor);
+            add("self", c_.pointer(QualType(c_.record(self), type.this_quals)));
+        }
+        std::string args;
+        for (size_t i = 0; i < type.params.size(); ++i) args += (i ? ", " : "") + argument(type.params[i], i);
+        if (structor) return whole(f, *self, args);
+
+        result(type.result);
+        const std::string name = speller_.scope(f.scope) + speller_.function_name(f, type.result);
+        const std::string address = "(&" + (f.is_template && f.kind != FunctionKind::Conversion ? speller_.with_args(name, f.template_args) : name) + ")";
+        const Type* const proto = c_.function(type);
+        if (!on_object) return "static_cast<" + spell(c_.pointer(proto)) + ">" + address + "(" + args + ")";
+        const std::string object = type.ref_qual == RefQual::RValue ? "static_cast<" + spell(c_.rvalue_ref(QualType(c_.record(self), type.this_quals))) + ">(*self)" : "*self";
+        return "((" + object + ").*static_cast<" + spell(c_.member_pointer(self, proto)) + ">" + address + ")(" + args + ")";
+    }
+
+    // A constructor or destructor.
+    std::string whole(const Function& f, const Record& self, const std::string& args) {
+        const Result<RecordTraits> traits = traits_of(abi_, self);
+        if (!traits) return fail(traits.error()), "";
+        if (f.kind == FunctionKind::Destructor) {
+            if (traits->dtor.state != RecordTraits::Member::Usable) return fail(invalid("the destructor of '" + self.name + "' is deleted")), "";
+            return "static_cast<void>(self), self->~Self()"; // cl calls `self` unused if there is nothing to do
+        }
+        if (traits->abstract) return fail(invalid("'" + self.name + "' is abstract: it is only a base")), "";
+        return "::new (static_cast<void*>(self)) Self(" + args + ")";
+    }
+
+    std::string variable(const Variable& v) {
+        if (!v.type.type) return fail(invalid("the variable has no type")), "";
+        if (v.access != Access::Public) return fail(unsupported("a variable that is not public")), "";
+        name_ = is_identifier(v.name) ? v.name : "variable";
+        const std::string name = speller_.scope(v.scope) + v.name;
+        if (v.name.empty()) return fail(invalid("the variable has no name")), "";
+        asserts_ += "    static_assert(::std::is_same<decltype(" + name + "), " + spell(v.type) + ">::value, \"liblinkrule was told another type\");\n";
+        result(is_reference(v.type) ? v.type : QualType(c_.lvalue_ref(v.type)));
+        return is_reference(v.type) ? "static_cast<Value>(" + name + ")" : name;
+    }
+
+    void result(QualType type) {
+        if (!type.type) return fail(invalid("a type is missing"));
+        if (type.type->kind == TypeKind::Void) return;
+        const bool constant = type.quals & QualConst;
+        type.quals = QualNone;
+        result_ = type;
+        if (is_reference(type)) {
+            asserts_ += "    typedef " + spell(type) + " Value;\n";
+            asserts_ += "    typedef " + spell(c_.pointer(type.type->element)) + " Address;\n";
+            value_ = SizeAlign{abi_.facts.pointer_size, abi_.facts.pointer_size};
+            return;
+        }
+        const Result<SizeAlign> size = name_type("Value", type, true);
+        if (!size) return fail(size.error());
+        value_ = *size;
+        const Result<Taking> take = taking(abi_, type, constant);
+        if (!take) return fail(take.error());
+        if (abi_.target.cxx_std >= 17) return; // what a function returns is made in place
+        if (!take->possible || take->by_copy) fail(unsupported("a result that can be neither moved nor copied, before C++17"));
+    }
+
+    void lay_out(ResultLayout& r) {
+        const uint64_t pointer = abi_.facts.pointer_size;
+        const uint64_t align = std::max<uint64_t>(value_.align, 1);
+        if (!item_.result) {
+            r.align = std::max(align, pointer);
+            r.value_offset = r.text_offset = round_up(r.state_size, r.align);
+            r.length_offset = r.text_offset + pointer;
+            r.size = round_up(r.value_offset + std::max(value_.size, 2 * pointer), r.align);
+            return;
+        }
+        r = *item_.result;
+        const unsigned n = r.state_size;
+        if (n != 1 && n != 2 && n != 4 && n != 8) return fail(invalid("the state of a result has 1, 2, 4 or 8 bytes"));
+        const auto fits = [&](int64_t v) { return n == 8 || (v >= -(int64_t(1) << (8 * n - 1)) && v < int64_t(1) << 8 * n); };
+        const auto same = [&](int64_t a, int64_t b) { return n == 8 ? a == b : ((a ^ b) & ((int64_t(1) << 8 * n) - 1)) == 0; };
+        if (!fits(r.value_state) || !fits(r.exception_state) || !fits(r.other_state)) return fail(invalid("a state does not fit its bytes"));
+        if (same(r.value_state, r.exception_state) || same(r.value_state, r.other_state))
+            return fail(invalid("a value and an exception have the same state"));
+        if (!r.align || r.align & (r.align - 1) || r.align < align || (value_.size && r.value_offset % align) || r.state_offset % n)
+            return fail(invalid("the value or the state of a result is not aligned"));
+        const auto inside = [&](uint64_t at, uint64_t size) { return at <= r.size && size <= r.size - at; };
+        const auto apart = [](uint64_t a, uint64_t size_a, uint64_t b, uint64_t size_b) { return a + size_a <= b || b + size_b <= a; };
+        if (!inside(r.state_offset, n) || !inside(r.value_offset, value_.size) || !inside(r.text_offset, pointer) || !inside(r.length_offset, pointer))
+            return fail(invalid("a result is larger than its memory"));
+        if (!apart(r.state_offset, n, r.value_offset, value_.size) || !apart(r.state_offset, n, r.text_offset, pointer) ||
+            !apart(r.state_offset, n, r.length_offset, pointer) || !apart(r.text_offset, pointer, r.length_offset, pointer))
+            return fail(invalid("two parts of a result share their memory"));
+    }
+
+    const Abi& abi_;
+    Context& c_;
+    const std::string& unit_;
+    const WrapperItem& item_;
+    Speller speller_;
+    FunctionType signature_;
+    std::vector<std::string> names_; // of its parameters
+    std::string name_, asserts_;
+    std::string identity_;           // what the text of the call leaves out
+    QualType result_;                // none for void
+    SizeAlign value_ = SizeAlign{0, 1};
+    Error error_ = Error{Errc::Unsupported, ""}; // without a message: none
+};
+} // namespace
+
+Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::string& unit, const std::vector<std::string>& includes,
+                                const std::vector<WrapperItem>& items) {
+    if (!is_identifier(unit)) return invalid("the unit begins every symbol, so it has to be an identifier");
+    Wrappers all;
+    std::string functions;
+    std::set<std::string> symbols;
+    for (const WrapperItem& item : items) {
+        std::string source;
+        Result<Wrapper> one = Writer(abi, context, unit, item).write(source);
+        if (one && !symbols.insert(one->function->name).second) one = invalid("the same is wrapped twice");
+        else if (one) functions += source;
+        all.items.push_back(one);
+    }
+
+    std::string& s = all.source;
+    for (const std::string& name : includes) s += "#include " + (name[0] == '<' || name[0] == '"' ? name : '"' + name + '"') + "\n";
+    s += R"(#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <memory>
+#include <new>
+#include <type_traits>
+#ifndef LINKRULE_EXPORT
+#define LINKRULE_EXPORT
+#endif
+)";
+    s += "#ifndef LINKRULE_TEXT\n#define LINKRULE_TEXT\n" + spelling_helpers(place(abi)) + R"(#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324) // cl says of a class with alignas that it has room at the end
+#endif
+namespace linkrule_text {
+template <class T> struct Beside { char before; T value; }; // its size has the alignment that a field gets: cl's alignof(decltype(nullptr)) is 1
+}
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+#endif
+)";
+    if (functions.find("linkrule_text::Vec<") != std::string::npos)
+        s += "#ifndef LINKRULE_VECTORS\n#define LINKRULE_VECTORS\n" + vector_helpers(place(abi)) + "#endif\n";
+    s += "extern \"C\" LINKRULE_EXPORT void " + unit + "_free(void* text) noexcept { ::std::free(text); }\n";
+    s += "#if defined __cpp_exceptions || defined __EXCEPTIONS || defined _CPPUNWIND\n";
+    s += "static inline void " + unit + R"(_failed(char* text_at, char* length_at, const char* what) noexcept {
+    ::std::size_t length = what ? ::std::strlen(what) : 0;
+    char* const text = what ? static_cast<char*>(::std::malloc(length + 1)) : nullptr;
+    if (text) ::std::memcpy(text, what, length + 1);
+    else length = 0;
+    ::std::memcpy(text_at, &text, sizeof text);
+    ::std::memcpy(length_at, &length, sizeof length);
+}
+#define LINKRULE_TRY try
+#define LINKRULE_CATCH(failed, state, on_exception, on_other, text_at, length_at) \
+    catch (const ::std::exception& e) { state = on_exception; failed(text_at, length_at, e.what()); } \
+    catch (...) { state = on_other; failed(text_at, length_at, nullptr); }
+#else
+#define LINKRULE_TRY
+#define LINKRULE_CATCH(failed, state, on_exception, on_other, text_at, length_at)
+#endif
+)" + functions;
+    return all;
+}
+
+} // namespace linkrule

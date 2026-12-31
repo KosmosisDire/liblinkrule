@@ -9,8 +9,8 @@ using namespace linkrule;
 namespace verify {
 
 namespace {
-// Every program declares what it uses, and declaration_prelude() has the aliases and macros.
-Speller speller(const Function* pattern_of = nullptr) { return Speller(SpellingPlace{"", "LR_", true}, pattern_of); }
+const SpellingPlace kHere{"", "LR_", true, true}; // every program declares what it uses
+Speller speller(const Function* pattern_of = nullptr) { return Speller(kHere, pattern_of); }
 
 // A check that asks for what has no spelling is wrong itself.
 std::string said(const Speller& speller, const std::string& text) {
@@ -330,29 +330,15 @@ std::string run_all(const Request& request, const std::vector<std::string>& runs
 }
 
 std::string declaration_prelude() {
-    return R"(
-template <class C> struct LrHold { int (C::*f0)(); }; // see Generator::every_own_pointer
+    return "\ntemplate <class C> struct LrHold { int (C::*f0)(); }; // see Generator::every_own_pointer\n" + spelling_helpers(kHere) + vector_helpers(kHere) + R"(
 #ifdef _MSC_VER
-#define LR_CDECL __cdecl
-#define LR_STDCALL __stdcall
-#define LR_FASTCALL __fastcall
-#define LR_THISCALL __thiscall
-#define LR_VECTORCALL __vectorcall
 #define LR_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
 #define LR_USED
 #define LR_ABI_TAG(...)
-#ifndef __clang__
-#include <immintrin.h>
-#endif
 #else
 #define LR_NO_UNIQUE_ADDRESS [[no_unique_address]]
 #define LR_USED __attribute__((used))
 #define LR_ABI_TAG(...) __attribute__((abi_tag(__VA_ARGS__)))
-#define LR_CDECL __attribute__((cdecl))
-#define LR_STDCALL __attribute__((stdcall))
-#define LR_FASTCALL __attribute__((fastcall))
-#define LR_THISCALL __attribute__((thiscall))
-#define LR_VECTORCALL __attribute__((vectorcall))
 #endif
 #if defined(_MSC_VER) && !defined(__clang__)
 #define LR_PACKED
@@ -363,37 +349,6 @@ template <class C> struct LrHold { int (C::*f0)(); }; // see Generator::every_ow
 #define LR_ALIGNOF(T) __alignof__(T)
 #else
 #define LR_ALIGNOF(T) alignof(T)
-#endif
-#define LR_SYSV64 __attribute__((sysv_abi))
-#define LR_WIN64 __attribute__((ms_abi))
-template <class T> using Id = T;
-template <class T, class C> using MemberPtr = T C::*;
-#if defined(_MSC_VER) && !defined(__clang__) // only the types of the intrinsics exist
-template <class T, int Size> struct LrVec { typedef typename LrVec<long long, Size>::type type; };
-template <> struct LrVec<long long, 8> { typedef __m64 type; };
-template <> struct LrVec<long long, 16> { typedef __m128i type; };
-template <> struct LrVec<long long, 32> { typedef __m256i type; };
-template <> struct LrVec<long long, 64> { typedef __m512i type; };
-template <> struct LrVec<float, 16> { typedef __m128 type; };
-template <> struct LrVec<float, 32> { typedef __m256 type; };
-template <> struct LrVec<float, 64> { typedef __m512 type; };
-template <> struct LrVec<double, 16> { typedef __m128d type; };
-template <> struct LrVec<double, 32> { typedef __m256d type; };
-template <> struct LrVec<double, 64> { typedef __m512d type; };
-template <class T, int N> using Vec = typename LrVec<T, N * sizeof(T)>::type;
-#elif defined(_MSC_VER) // like __m128, which has the alignment attribute as well; on arm64 it is never above 16
-#ifdef _M_ARM64
-#define LR_VEC_ALIGN(size) ((size) > 16 ? 16 : (size))
-#else
-#define LR_VEC_ALIGN(size) (size)
-#endif
-template <class T, int N> struct LrVec {
-    typedef T type __attribute__((vector_size(N * sizeof(T)), aligned(LR_VEC_ALIGN(N * sizeof(T)))));
-};
-template <class T, int N> using Vec = typename LrVec<T, N>::type;
-#else
-template <class T, int N> struct LrVec { typedef T type __attribute__((vector_size(N * sizeof(T)))); };
-template <class T, int N> using Vec = typename LrVec<T, N>::type;
 #endif
 )";
 }

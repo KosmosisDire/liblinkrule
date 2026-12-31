@@ -225,6 +225,7 @@ int main(int argc, char** argv) {
         {"member_pointers", verify::check_member_pointers},
         {"typeinfo", verify::check_typeinfo},
         {"casts", verify::check_casts},
+        {"wrappers", verify::check_wrappers},
     };
     if (argc == 2 && argv[1] == std::string("evidence")) return verify::check_evidence();
     if (argc < 2 || !checks.count(argv[1])) return fail("the first argument must name a check");
@@ -253,7 +254,9 @@ int main(int argc, char** argv) {
     const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size", "hidden_as_this", "returned_this_left_out", "last_result_piece",
                                             "later_result_pieces", "eight_byte_integers", "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot", "nothing_compared", "half_dropped",
                                             "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
-                                            "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment", "own_empty_arrays_declined", "moved_table_answered", "bases_not_public"};
+                                            "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment", "own_empty_arrays_declined", "moved_table_answered", "bases_not_public",
+                                            "no_catch_all", "text_not_copied", "neighbour_wrapped", "value_never_ended", "states_swapped", "other_state",
+                                            "result_state", "result_value", "result_text", "result_length", "result_size"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
@@ -299,6 +302,7 @@ int main(int argc, char** argv) {
         if (!write(stem + ".refused.cpp", program.refused[i].first) || !write(stem + ".parts.cpp", program.refused[i].second))
             return fail("cannot write beside --out");
     }
+    if (!program.strict.empty() && !write(options["--out"] + ".strict.cpp", program.strict)) return fail("cannot write beside --out");
     if (!program.assembly.empty() && !write(options["--out"] + ".asm", program.assembly)) return fail("cannot write beside --out");
     if (!program.llvm.empty() && !(write(options["--out"] + ".ll", program.llvm) && write(options["--out"] + ".places", program.places)))
         return fail("cannot write beside --out");

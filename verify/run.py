@@ -52,7 +52,7 @@ FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64
 # a pattern for "x86_64-linux-gnu gcc 12.5", with " compiled" behind it where the programs cannot run; whether an object file
 # is enough to judge the check, or the virtual tables in the assembly (tables), or Clang's optimizer (static); whether to compile its programs with optimization, too, because
 # only then a compiler uses what the ABI lets it assume (optimized); and whether a fact may change nothing for a target, which
-# linkrule-gen finds out (some_unused); and which targets it is for, if not for all (targets).
+# linkrule-gen finds out (some_unused); which targets it is for, if not for all (targets), and where C++11 is not enough (headers_need_14).
 # A check with functions in LLVM IR (ir) has a second file for Clang, whatever compiler the C++ is for. Where programs cannot run,
 # the places in which LLVM finds the parameters are compared with those the library expects.
 ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
@@ -72,11 +72,14 @@ MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversio
             "lost_slot",  # only where cl calls a wrong slot itself
             "own_empty_arrays_declined",  # those of which only the address is passed
             "moved_table_answered",  # tables that Clang for Windows can crash at
-            "bases_not_public"]  # no base in type info is, so that no cast finds one
+            "bases_not_public",  # no base in type info is, so that no cast finds one
+            *(WRAPPER_MISTAKES := ["no_catch_all", "text_not_copied", "neighbour_wrapped", "states_swapped",  # in the text of the wrappers,
+                                   # and each part of the result that is told about them, alone
+                                   "other_state", "result_state", "result_value", "result_text", "result_length", "result_size"])]
 # Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first three; with
 # `always_wrong` every single comparison has to fail, and `only_a_comment` is no mistake, so nothing may notice it; the others belong to one.
 LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "only_a_comment", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
-          "tables_too_small", "vtt_not_compared", "base_places_moved"]
+          "tables_too_small", "vtt_not_compared", "base_places_moved", "value_never_ended"]
 AT_START = "GCC before 8 stores some converted pointers when the program starts"  # as the generator says it
 # Without the targets whose calling convention the library does not know yet: it declines every call there, so nothing is left to compare.
 WITH_CALLS = "^(?!aarch64-windows)"
@@ -102,6 +105,8 @@ CHECKS = {
         "homogeneous_counts_empty", "calls_ignore_moves", "has_trivial_abi", "vectorcall_heeds_copies",
         "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector", "own_empty_arrays_declined"], "")},
     # Of the plan only what llvm_call() reads as well: the rest is the calls check's to notice.
+    # It has real C++ headers in it: Microsoft's need C++14, which only Clang can be told not to use.
+    "wrappers": {"optimized": True, "static": True, "headers_need_14": "^(?!.*compiled).*-msvc clang", "facts": {"long_double": "", **dict.fromkeys([*WRAPPER_MISTAKES, "value_never_ended"], RUN)}},
     "llvm": {"targets": WITH_CALLS, "optimized": True, "some_unused": True, "static": True, "ir": True, "facts": {**dict.fromkeys([
         "call_rules", "stack_args_packed", "variadic_args_on_stack"], ""),
         # What is above a small integer only shows in a program.
@@ -282,6 +287,7 @@ LIMITS = {
         ("skipped", "nothing can point to a deleted function", ITANIUM, 0.0012),
     ],
     "scalars": [],
+    "wrappers": [],
     "records": [
         ("declined", "[[msvc::no_unique_address]] before MSVC 19.43", " msvc 19[.]29", 0.032),
         ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.0020),
@@ -710,6 +716,7 @@ def instructions(target):
 
 def gnu_compile(target, driver, *extra):
     kinds = {"program": ["-w", *extra], "object": ["-w", "-c"],
+             "strict": ["-Wall", "-Wextra", "-Werror", "-c"],
              "tables": ["-w", "-S", "-DLR_STATIC"],
              # Without the limit a constructor with several callers is called, and then what it writes is not known.
              "static": ["-Wno-everything", "-DLR_STATIC", "-O2", "-mllvm", "-inline-threshold=100000", "-fno-exceptions", "-S"]}
@@ -723,6 +730,8 @@ def cl_compile(cl):
             return [cl.replace("cl.exe", "ml64.exe"), "/nologo", "/c", f"/Fo{out}", src]
         kinds = {"object": ["/c", f"/Fo{out}"], "tables": ["/c", "/FA", f"/Fa{out}", f"/Fo{out}.obj"],
                  "program": [f"/Fe{out}", f"/Fo{out}.obj"]}
+        if kind == "strict":
+            return [cl, "/nologo", "/W4", "/WX", "/bigobj", f"/std:c++{max(std, 14)}" if std != 23 else "/std:c++latest", src, "/c", f"/Fo{out}"]
         return [cl, "/nologo", "/w", "/EHsc", "/bigobj", "/std:c++latest" if std == 23 else f"/std:c++{max(std, 14)}", src, *kinds[kind]]
     return command
 
@@ -1511,6 +1520,11 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
                                       ["-DLR_STATIC"] if kind == "static" else [])
             if code in (-1, 124) or (code == 0) != accepted:  # out of time is not refused
                 return {**row, "result": "failed", "detail": f"{name} {i}: the compiler does not agree: {why_not(code, text)}"}
+    if not broken and pathlib.Path(f"{src}.strict.cpp").exists():
+        for how, flags in {"with": ["/EHsc"], "without": ["/D_HAS_EXCEPTIONS=0"]}.items() if tool.compiler == "msvc" else {"with": [], "without": ["-fno-exceptions"]}.items():
+            code, text = tool.compile(f"{src}.strict.cpp", f"{src}.strict.o", std, "strict", flags + ["-DLR_STATIC"] * (kind == "static") + ["/O2" if tool.compiler == "msvc" else "-O2"] * optimize)
+            if code != 0:
+                return {**row, "result": "failed", "detail": f"not without a warning, {how} exceptions: {why_not(code, text)}"}
     result = exe if kind == "program" else f"{stem}.o"
     flags = []
     if CHECKS[check].get("ir"):
@@ -1541,6 +1555,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
                 flags.append("-maccumulate-outgoing-args")
             if tool.version.startswith("7."):  # or its va_arg of an __int128 can crash with -O2
                 flags.append("-mno-stv")
+    if check == "wrappers" and str(tool).startswith("x86_64-windows-gnu clang"):
+        flags.append("-pthread")  # for GCC's thread_local
     if check == "lifetime" and kind == "static":  # or Clang before 16 takes operator delete for free(), which changes no variable
         flags.append("-fno-builtin")
     if check in ("calls", "llvm", "lifetime"):
@@ -1552,7 +1568,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     if not (CHECKS[check].get("ir") and kind == "static"):  # there LLVM's own code is all there is to see
         code, text = tool.compile(src, result, std, kind, flags)
     if code != 0:  # a size is compared by the compiler; cl 19.29 says only C2338. No other error counts as noticed
-        noticed = broken and re.search(r"(static.assert(ion)? failed.*|error C2338: )MISMATCH.*", text)
+        noticed = broken and re.search(r"(static.assert(ion)? failed.*|error C2338: )(MISMATCH|liblinkrule was asked about another).*", text)
         return {**row, "result": "passed" if noticed else "failed", "detail": noticed[0] if noticed else "does not compile: " + why_not(code, text)}
     if kind == "object":
         wrong, row["compared"], row["failed"] = judge_object(result, symbols, others, row["allowed"])
@@ -1889,6 +1905,7 @@ def check_all(args, found, missing):
     jobs = [(c, t, s, o, None) for c in args.check or CHECKS for t in found
             if {"object", "static", "tables"} & CHECKS[c].keys() or not t.object_only for s in chosen_standards(args, t)
             if re.search(CHECKS[c].get("targets", ""), str(t))
+            and (s >= 14 or not re.search(CHECKS[c].get("headers_need_14", "^$"), str(t) + " compiled" * t.object_only))
             for o in optimizations(c, t.object_only)]
     untested = set()
     if args.self_test:

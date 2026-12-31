@@ -10,14 +10,15 @@ namespace linkrule {
 
 // What the text around a spelled name has.
 struct SpellingPlace {
-    // In front of the alias templates that the text has to define: Id<T> is T, Vec<T, N> a vector of N elements, and
-    // MemberPtr<T, C> is T C::*.
+    // In front of what spelling_helpers() and vector_helpers() define. The alias templates: Id<T> is T, Vec<T, N> a vector of N elements, and
+    // MemberPtr<T, C> is T C::*. Nothing, or a namespace with :: behind it.
     std::string aliases;
-    // In front of the macros for calling conventions, which it has to define as well: CDECL, STDCALL...
+    // The macros for calling conventions: CDECL, STDCALL...
     std::string macros;
     // The names it uses are declared in the same file, and local ones in the same function. Only there can a name in an unnamed
     // namespace be said, by leaving the namespace out, and a local one, by its name alone.
     bool beside_declarations;
+    bool noexcept_in_types; // from C++17 on it is part of a type; before, an alias for a type cannot have it
 };
 
 // The first thing that has no spelling wins, as in NameWriter; the text is then of no use. Every type can have a name straight
@@ -40,7 +41,7 @@ public:
     std::string result_and_convention(const FunctionType& function);
     // In parentheses. Those that `named` picks are called p0, p1... by their place.
     std::string params(const FunctionType& function, bool (*named)(QualType) = nullptr);
-    static std::string qualifiers(const FunctionType& function);
+    static std::string qualifiers(const FunctionType& function, bool with_noexcept = true);
 
     // The text, unless something in it had no spelling.
     Result<std::string> finish(const std::string& text) const { return ok_ ? Result<std::string>(text) : Result<std::string>(error_); }
@@ -57,5 +58,9 @@ private:
     bool ok_ = true;
     Error error_ = Error();
 };
+
+// The aliases and macros that spelled names use, and Vec, which needs <immintrin.h> with cl.
+std::string spelling_helpers(const SpellingPlace& place);
+std::string vector_helpers(const SpellingPlace& place);
 
 } // namespace linkrule
