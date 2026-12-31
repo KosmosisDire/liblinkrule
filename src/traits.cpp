@@ -441,6 +441,8 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
                 if (has_overlapping_fields(*record) || inner->nv_size)
                     return unsupported("an empty [[msvc::no_unique_address]] field of a class made of several empty ones");
             }
+            if (facts_.aligned_empty_fields_unknown && f.no_unique_address && f.align && field->empty)
+                return unsupported("an empty [[no_unique_address]] field with alignas, by GCC 9");
             traits_of_field = &*field;
         }
         if (is_member(f)) parts.push_back(Piece{traits_of_field, &f, Piece::Own, record ? &copies(*record) : nullptr, record});
@@ -515,6 +517,7 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
 
     // ---- Copies and moves. One that nobody wrote uses the function that is chosen for each part.
     bool nested_too_deep = false; // for the rule about anonymous members, which was only found for a union directly in a class
+    bool unclear_assign = false;  // of a class with an anonymous member that cannot be assigned
     bool qualified_assign = false; // a field that only an assignment of its own kind could reach
     bool template_constructs = false, template_assigns = false; // one that nobody wrote uses a template for a part
     const auto made = [&](Special written, CopySource from, bool assigns, bool leaves) {
@@ -536,6 +539,7 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
             const bool looks_inside = anonymous && moves && own.lost_move && facts_.anonymous_members_are_own;
             nested_too_deep |= looks_inside && facts_.nested_anonymous_unknown && (is_union || !holds_only_named(*p.field->type.type->record));
             const Member used = looks_inside ? member(Member::Deleted, false) : p.seen_by(r, own.used(source), own.access(source));
+            unclear_assign |= assigns && facts_.anonymous_assigns_unknown && anonymous && !works(used);
             // Assignment leaves indirect virtual bases to the direct bases.
             if (!assigns || p.kind != Piece::IndirectVirtual) possible &= works(used) || (p.kind != Piece::Own && leaves);
             trivial &= used.trivial;
@@ -621,6 +625,7 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
         if (facts_.assigned_values_are_destroyed) argument.made &= usable(settle(r.dtor, destroy, false)) && r.dtor_access == Access::Public;
     }
     if (qualified_assign) return unsupported("a const or volatile field of a class with an assignment that is itself const or volatile");
+    if (unclear_assign) return unsupported("a class around an anonymous member that cannot be assigned, by Clang before 8");
     if (nested_too_deep)
         return unsupported("this compiler's answers about moving a class depend on how deep its anonymous unions and structs are nested");
     const auto quiet_for_cl = [&](Special written) {
