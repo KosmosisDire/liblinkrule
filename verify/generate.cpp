@@ -777,6 +777,12 @@ void Generator::every_table_choice() {
         made({{one, true}, {both, true}});
         made({{made({{both, false}}), true}});
     }
+    // The same class again, directly or not, in front or behind.
+    const Record *one = made({{b, false}}), *other = made({{b, false}});
+    made({{one, false}, {other, false}});
+    for (const Bases& bases : {Bases{{one, false}, {b, false}}, Bases{{b, false}, {one, false}}, Bases{{one, false}, {other, false}, {b, false}},
+                               Bases{{a, false}, {one, false}, {b, false}}, Bases{{one, false}, {b, false}, {a, true}}})
+        made({{made(bases), false}});
 }
 
 void Generator::every_destroyed() {
