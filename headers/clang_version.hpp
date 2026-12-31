@@ -24,6 +24,15 @@ inline unsigned bit_width_of(const clang::FieldDecl& f) {
 #endif
 }
 
+// The computer's files, where every question whether one is there comes as status(), or by opening it.
+class RealFiles : public llvm::vfs::ProxyFileSystem {
+public:
+    RealFiles() : ProxyFileSystem(llvm::vfs::getRealFileSystem()) {}
+#if CLANG_VERSION_MAJOR >= 20
+    bool exists(const llvm::Twine& path) override { return FileSystem::exists(path); }
+#endif
+};
+
 inline llvm::IntrusiveRefCntPtr<clang::DiagnosticsEngine> diagnostics_for(clang::DiagnosticConsumer& consumer) {
 #if CLANG_VERSION_MAJOR >= 20
     return clang::CompilerInstance::createDiagnostics(*llvm::vfs::getRealFileSystem(), new clang::DiagnosticOptions, &consumer, false);

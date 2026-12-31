@@ -407,7 +407,7 @@ def wrong_with(row, answer, said):
     library = row.reasons is None or "#include" in row.code  # or a few lines of ours
     if answer is None:
         return [f"no answer: {said[-600:]}"]
-    problems = [f"Clang: {e}" for e in answer["errors"][:5]]
+    problems = [f"Clang: {e}" for e in answer["errors"][:5]] + [f"through a file: {p}" for p in answer["saved"]]
     for kind in KINDS:
         c = answer[kind]
         problems += c["differences"]
@@ -598,6 +598,52 @@ def link_with_a_dll(tool, version):
     return problems, len(names)
 
 
+def saved_model(tool, mistake=None):
+    """What is wrong with a saved model when headers, the request or the file change."""
+    folder = WORK[0] / f"saved-{mistake or 'model'}"
+    folder.mkdir(exist_ok=True)
+    code, said = run.output_of([str(tool), "--files-change", str(folder), *(["--mistake", mistake] if mistake else [])])[:2]
+    return said.split("\n")[:-1] or ([f"exit code {code}"] if code else [])
+
+
+def saved_model_mistakes(tool):
+    """Mistakes in what is saved, and a field that model.hpp or headers.hpp gets and fields.hpp does not: the build has to stop."""
+    failed = 0
+    for mistake in ("lost_in_the_file", "forgotten_headers", "forgotten_places", "forgotten_request"):
+        problems = saved_model(tool, mistake)
+        noticed = bool(problems) and not problems[0].startswith("exit code")
+        failed += not noticed
+        print(f"{'noticed' if noticed else 'MISSED ':8} {mistake:32} by {problems[0][:120] if problems else 'nothing'}")
+    compiler = next((c for c in ("clang++", "clang++-20", "clang++-18", "g++") if shutil.which(c)), None)
+    if not compiler:
+        print("not here: a compiler for a new field in the model")
+        return failed + 1
+    public = {file: (ROOT / "include" / "linkrule" / file).read_text(encoding="utf-8") for file in ("model.hpp", "headers.hpp", "target.hpp", "result.hpp")}
+    listed = re.findall(r"^LINKRULE_FIELDS\((\w+(?:::\w+)?),", (ROOT / "headers" / "fields.hpp").read_text(encoding="utf-8"), re.M)
+
+    def compiles(struct):
+        folder = WORK[0] / "fields" / struct.replace("::", "-")
+        (folder / "linkrule").mkdir(parents=True, exist_ok=True)
+        planted = 0
+        for file, text in public.items():
+            text, n = re.subn(rf"^( *struct {struct.split('::')[-1]} \{{)", r"\1 int planted;", text, flags=re.M)
+            planted += n
+            (folder / "linkrule" / file).write_text(text, encoding="utf-8")
+        assert planted == (struct != "nothing"), f"{struct} is defined {planted} times"
+        (folder / "fields.cpp").write_text('#include "headers/fields.hpp"\n', encoding="utf-8")
+        code, said = run.output_of([compiler, "-std=c++17", "-fsyntax-only", "-I", str(folder), "-I", str(ROOT), str(folder / "fields.cpp")])
+        return code == 0, said
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for struct, (fine, said) in zip(["nothing", *listed], pool.map(compiles, ["nothing", *listed])):
+            noticed = fine if struct == "nothing" else not fine and "decomposes into" in said
+            failed += not noticed
+            if not noticed:
+                print(f"MISSED   a new field in {struct}: {said[:300]}")
+    print(f"a new field in each of {len(listed)} structs, one at a time: {'the build stops' if not failed else 'see above'}")
+    return failed
+
+
 def self_test(tool, wanted):
     """Every mistake is made in the small headers, and the comparison with Clang has to notice it by a difference: neither a crash nor what
     is known to be wrong without the mistake counts. The real compilers are asked with the mistake as well; there what they refuse, and
@@ -659,11 +705,18 @@ def main():
     gnu = next((row for row in found if row.compiler == "gcc"), None)
     if gnu and (options.only not in "macros of GCC" or (options.skip and options.skip in "macros of GCC")):
         gnu = None
-    if not wanted and (options.self_test or not (dlls or gnu or options.only in "surroundings")):
+    if not wanted and (options.self_test or not (dlls or gnu or options.only in "surroundings" or options.only in "saved model")):
         sys.exit("nothing to read here has such a name")
     if options.self_test:
-        sys.exit(1 if self_test(tool, wanted) else 0)
+        sys.exit(1 if self_test(tool, wanted) + saved_model_mistakes(tool) else 0)
     dll_failed = 0
+    if options.only in "saved model" and not (options.skip and options.skip in "saved model"):
+        problems = saved_model(tool)
+        dll_failed += bool(problems)
+        dlls_and_more += 1
+        print(f"{'FAILED' if problems else 'passed'} saved model: taken from its file as long as it holds")
+        for p in problems[:options.problems]:
+            print(f"       ! {p}")
     if options.only in "surroundings" and not (options.skip and options.skip in "surroundings"):
         problems = by_surroundings(tool)
         dll_failed += bool(problems)

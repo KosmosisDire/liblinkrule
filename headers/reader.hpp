@@ -6,6 +6,7 @@
 
 #include <clang/Basic/SourceLocation.h>
 
+#include "headers/saved.hpp"
 #include "linkrule/headers.hpp"
 
 namespace clang {
@@ -55,7 +56,7 @@ Value value_of(const clang::ASTContext& ast, const clang::Expr* e);
 std::vector<Macro> macros_of(clang::Sema& sema, std::string& questions);
 void read_macros(clang::Sema& sema, std::vector<Macro>& macros);
 
-// read_headers(), and `look` sees Clang's side before it is gone. For the check.
-Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look);
+// read_headers(), and `look` sees Clang's side before it is gone, for the check. `inputs` gets what was read.
+Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look, Inputs* inputs = nullptr);
 
 } // namespace linkrule

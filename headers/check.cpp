@@ -266,12 +266,12 @@ llvm::json::Object values_of(const Headers& read) {
 int main(int argc, char** argv) {
     llvm::sys::PrintStackTraceOnErrorSignal(argv[0]); // a crash has to say where
     HeaderRequest request;
-    std::string mistake, sample, compiler = "clang", version, target = "x86_64-linux-gnu";
+    std::string mistake, sample, saved_in, compiler = "clang", version, target = "x86_64-linux-gnu";
     int std_version = 17;
     const std::map<std::string, std::vector<std::string>*> lists = {{"--header", &request.headers}, {"--include", &request.include_paths},
                                                                     {"--cxx-library", &request.cxx_library_paths}, {"--system", &request.system_include_paths},
                                                                     {"--define", &request.defines}, {"--flag", &request.flags}};
-    const std::map<std::string, std::string*> texts = {{"--code", &request.code}, {"--mistake", &mistake}, {"--sample", &sample}, {"--target", &target},
+    const std::map<std::string, std::string*> texts = {{"--code", &request.code}, {"--mistake", &mistake}, {"--sample", &sample}, {"--files-change", &saved_in}, {"--target", &target},
                                                        {"--compiler", &compiler}, {"--version", &version}};
     for (int i = 1; i < argc; ++i) {
         const std::string name = argv[i];
@@ -290,6 +290,11 @@ int main(int argc, char** argv) {
         else if (name == "--std") std_version = std::atoi(argv[i]);
         else if (name == "--c-std") request.c_std = std::atoi(argv[i]);
         else return std::cerr << "unknown argument " << name << "\n", 2;
+    }
+    if (!saved_in.empty()) {
+        const std::vector<std::string> problems = when_files_change(saved_in, mistake);
+        for (const std::string& p : problems) std::cout << p << "\n";
+        return problems.empty() ? 0 : 1;
     }
     const Result<Target> named = parse_target(target);
     if (!named) return std::cerr << named.error().message << "\n", 2;
@@ -335,6 +340,9 @@ int main(int argc, char** argv) {
     for (const auto& k : kinds) read_kinds[k.first] = k.second;
     if (request.headers.empty() || request.macros) out["values"] = values_of(*read);
     out["errors"] = std::move(errors);
+    llvm::json::Array saved;
+    for (const std::string& p : through_a_file(*theirs, *read)) saved.push_back(p);
+    out["saved"] = std::move(saved);
     out["core"] = "Clang " + std::to_string(CLANG_VERSION_MAJOR) + "." + std::to_string(CLANG_VERSION_MINOR) + " for " + target_name(ourselves);
     out["read"] = std::move(read_kinds);
     llvm::outs() << llvm::formatv("{0:2}", llvm::json::Value(std::move(out))) << "\n";

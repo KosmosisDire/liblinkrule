@@ -25,6 +25,7 @@
 #include "headers/clang_version.hpp"
 #include "headers/gcc_macros.hpp"
 #include "headers/reader.hpp"
+#include "headers/watched_files.hpp"
 
 namespace linkrule {
 
@@ -406,7 +407,7 @@ private:
 Error failed(const std::string& what, const Messages& messages) { return invalid(what + (messages.all.empty() ? "" : ": " + messages.all.front().text)); }
 
 // Clang on the headers and `behind` them, up to `reader`. What is given to it is filled by then.
-Result<bool> start(const HeaderRequest& request, const std::string& behind, const Reader& reader, Pragmas& pragmas, std::vector<Skipped>& skipped, Messages& messages) {
+Result<bool> start(const HeaderRequest& request, const std::string& behind, const Reader& reader, Pragmas& pragmas, std::vector<Skipped>& skipped, Messages& messages, Inputs* inputs) {
     const Result<std::vector<std::string>> args = arguments(request);
     if (!args) return args.error();
     std::vector<const char*> words;
@@ -426,6 +427,7 @@ Result<bool> start(const HeaderRequest& request, const std::string& behind, cons
     clang::CompilerInstance compiler;
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
+    if (inputs) compiler.createFileManager(new WatchedFiles(*inputs));
     Action action(request.target, reader, first_for_gcc(request), pragmas, skips_the_same(request.target) ? nullptr : &skipped, messages.all);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
@@ -434,7 +436,7 @@ Result<bool> start(const HeaderRequest& request, const std::string& behind, cons
 }
 } // namespace
 
-Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look) {
+Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look, Inputs* inputs) {
     Headers out;
     Messages messages;
     std::string questions; // behind the headers, the second time
@@ -463,18 +465,25 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
         if (request.macros) out.macros = macros_of(sema, questions);
         read = true;
     };
-    const Result<bool> started = start(request, "", reader, pragmas, skipped, messages);
+    const Result<bool> started = start(request, "", reader, pragmas, skipped, messages, inputs);
     if (!started) return started.error();
     if (!contradicts.empty()) return unsupported("Clang has another idea of " + contradicts + " than the core for this target");
     if (!read) return failed("Clang could not start", messages);
     if (questions.empty()) return out;
     // Many are no expressions, so there are errors, and they would be in the way of what the headers themselves declare.
     Messages of_macros;
-    const Result<bool> again = start(request, questions, [&](clang::Sema& sema) { read_macros(sema, out.macros); }, pragmas, skipped, of_macros);
+    const Result<bool> again = start(request, questions, [&](clang::Sema& sema) { read_macros(sema, out.macros); }, pragmas, skipped, of_macros, inputs);
     if (!again) return again.error();
     return out;
 }
 
-Result<Headers> read_headers(Context& context, const HeaderRequest& request) { return read_headers(context, request, nullptr); }
+Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::string& saved) {
+    if (saved.empty()) return read_headers(context, request, nullptr, nullptr);
+    if (std::optional<Headers> loaded = load(context, request, saved)) return std::move(*loaded);
+    Inputs inputs;
+    Result<Headers> read = read_headers(context, request, nullptr, &inputs);
+    if (read && !read->has_errors() && !inputs.changed && !save(*read, request, inputs, saved)) read->messages.push_back({false, "could not write '" + saved + "'"});
+    return read;
+}
 
 } // namespace linkrule
