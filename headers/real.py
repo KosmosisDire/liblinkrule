@@ -189,7 +189,7 @@ class Gnu(Compiler):
 
     def compile(self, lib, source, out, precompiled=None):
         before = [] if precompiled == "" else ["-include", self.path(source.parent / "headers.hpp")]
-        return self.execute(["g++", "-xc++-header" if source.suffix == ".hpp" else "-xc++", f"-std=c++{max(17, 0 if lib.std == 'c' else lib.std)}", "-w", "-fmax-errors=0", *self.words, *before,
+        return self.execute(["g++", "-xc++-header" if source.suffix == ".hpp" else "-xc++", f"-std=c++{max(17, 0 if lib.std == 'c' else lib.std)}", "-w", "-fmax-errors=0", "-ffunction-sections", *self.words, *before,
                               *(f"-I{self.path(i)}" for i in self.includes(lib)), *(f"-D{d}" for d in lib.defines), "-c", self.path(source), "-o", self.path(out)])
 
     def linked(self, words, objects, files, out):
@@ -210,7 +210,7 @@ class Gnu(Compiler):
                 by = inside[1]
             elif wanted := re.search(r"undefined reference to [`']([^`']+)'", line):
                 # Or the section that it is in, which has the function's name.
-                section = re.search(r"\(\.text\$([^+)]+)\+", line)
+                section = re.search(r"\(\.text[$.]([^+)]+)\+", line)
                 lost.append((wanted[1], section[1] if section else by))
         return code, lost, text
 
@@ -369,7 +369,7 @@ def row(tool, compiler, lib, jobs):
         code, lost, text = compiler.link(objects, [*files, *more], where / "all.dll")
         gone = {}
         for symbol, by in lost:
-            name = by if by in by_wrapper else by_symbol.get(by)  # or the function of the headers that it calls
+            name = by if by in by_wrapper else by_symbol.get(by) or by_symbol.get(symbol)  # or the function of the headers that it calls, or the one that is wrapped
             if name and by_wrapper[name]["how"] == "wrapper":
                 own = symbol.replace("__imp_", "") == by_wrapper[name].get("symbol")
                 by_wrapper[name].update(how="not in the library", why="the library does not have the symbol") if own else by_wrapper[name].update(
