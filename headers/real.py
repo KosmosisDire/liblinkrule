@@ -74,7 +74,7 @@ class Cl:
         listed = out.with_suffix(".rsp")
         listed.write_text("\n".join(f'"{f}"' for f in [*objects, *files]), encoding="utf-8")
         link = str(pathlib.Path(self.cl).with_name("link.exe"))
-        code, text = run.output_of([link, "/NOLOGO", "/DLL", "/NOENTRY", "/IGNORE:4099,4217,4286", f"/OUT:{out}", f"@{listed}", "msvcrt.lib", "msvcprt.lib", "vcruntime.lib", "ucrt.lib", "kernel32.lib",
+        code, text = run.output_of([link, "/NOLOGO", "/DLL", "/IGNORE:4099,4217,4286", f"/OUT:{out}", f"@{listed}", "msvcrt.lib", "msvcprt.lib", "vcruntime.lib", "ucrt.lib", "kernel32.lib",
                                     "user32.lib", "advapi32.lib", "shell32.lib", "ole32.lib", "uuid.lib", "ws2_32.lib", "version.lib", "ntdll.lib", "psapi.lib"], env=self.env, timeout=1500)
         lost = re.findall(r"unresolved external symbol (?:\"[^\"]*\" \()?([^\s)]+)\)?(?: referenced in function (?:\"[^\"]*\" \()?([^\s)]+))?", text)
         return code, lost, text
@@ -83,6 +83,33 @@ class Cl:
 IN_HEADERS = "in the library's headers: "  # the body of what was asked for, as C++ would make it, too
 ERROR = re.compile(r"(?:fatal )?error(?: C\d+)?:")
 START = re.compile(r'^extern "C" LINKRULE_EXPORT .*?(\w+)\(', re.M)
+
+
+def leave_out(lines, first, end):
+    for i in range(first, end):  # the lines stay, so that numbers still fit
+        last = lines[i].startswith("}")
+        lines[i] = ""
+        if last:
+            break
+
+
+def alone(compiler, lib, source, lines, starts, ends):
+    """By halves, the first wrapper that the compiler refuses without the others."""
+    attempt, everyone = source.with_name(source.stem + "-half.cc"), set(starts)
+
+    def refused(some):
+        rest = list(lines)
+        for s in everyone - set(some):
+            leave_out(rest, s[0], ends[s])
+        attempt.write_text("\n".join(rest), encoding="utf-8", newline="\n")
+        return compiler.compile(lib, attempt, attempt.with_suffix(".obj"))[0] != 0
+    while len(starts) > 1:
+        half, other = starts[:len(starts) // 2], starts[len(starts) // 2:]
+        known = half if refused(half) else other if refused(other) else None
+        if not known:
+            return None
+        starts = known
+    return starts[0] if starts else None
 
 
 def compile_part(compiler, lib, source):
@@ -105,22 +132,21 @@ def compile_part(compiler, lib, source):
                 if owner and ERROR.search(block):
                     bad.setdefault(owner, next(line for line in block.splitlines() if ERROR.search(line)))
                     break
-        if not bad:
-            return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
-        ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in bad}
+        ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in starts}
+        if not bad:  # the compiler does not say for which one it was: look for one that fails alone
+            one = alone(compiler, lib, source, lines, starts, ends)
+            if not one:
+                return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
+            bad = {one: next((line for line in text.splitlines() if ERROR.search(line)), "error: " + text[-200:])}
         for (first, name), why in bad.items():
             ours = pathlib.PureWindowsPath(why.split("(")[0].strip()).name == source.name
             refused[name] = ("" if ours else IN_HEADERS) + why[ERROR.search(why).start():]
-            for i in range(first, ends[first, name]):  # the lines stay, so that numbers still fit
-                if lines[i].startswith("}"):
-                    lines[i] = ""
-                    break
-                lines[i] = ""
+            leave_out(lines, first, ends[first, name])
         source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
 # What no C++ program can use either: the library's own doing, or the language's.
-NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|cannot access (?:private|protected)|" + IN_HEADERS + r"(?!.*undefined type)")
+NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|" + IN_HEADERS + r"(?!.*undefined type)")
 
 
 def short(why):
@@ -173,13 +199,32 @@ def row(tool, compiler, lib, jobs):
                             d.update(how="does not compile", why="the file: " + why)
             print(json.dumps({"done": n, "total": len(sources)}), flush=True)
     linked = ""
-    if objects:
-        code, lost, text = compiler.link(objects, files, where / "all.dll")
+    by_symbol = {d["symbol"]: name for name, d in by_wrapper.items() if "symbol" in d}
+    while objects:  # until it links: what lacks something is left out, and the rest has to come through
+        code, lost, text = compiler.link(objects, [*files, *(compiler.libs / n for n in lib.needs)], where / "all.dll")
+        gone = {}
         for symbol, by in lost:
-            if by in by_wrapper and by_wrapper[by]["how"] == "wrapper":
-                own = symbol.replace("__imp_", "") == by_wrapper[by].get("symbol")
-                by_wrapper[by].update(how="not in the library", why="the library does not have the symbol") if own else by_wrapper[by].update(how="does not link", why=f"needs {symbol}")
-        linked = "yes" if code == 0 else f"{len({s for s, _ in lost})} symbols missing" if lost else text[-300:]
+            name = by if by in by_wrapper else by_symbol.get(by)  # or the function of the headers that it calls
+            if name and by_wrapper[name]["how"] == "wrapper":
+                own = symbol.replace("__imp_", "") == by_wrapper[name].get("symbol")
+                by_wrapper[name].update(how="not in the library", why="the library does not have the symbol") if own else by_wrapper[name].update(
+                    how="does not link", why=(IN_HEADERS if by != name else "") + f"needs {symbol}")
+                gone.setdefault(by_wrapper[name]["part"], set()).add(name)
+        if code == 0 or not gone:
+            linked = "yes" if code == 0 else f"no: {len({s for s, _ in lost})} symbols missing, as {lost[0][0]}" if lost else "no: " + text[-300:]
+            break
+        for part, names in gone.items():
+            source = where / f"part-{part}.cpp"
+            lines = source.read_text(encoding="utf-8").split("\n")
+            starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line))]
+            for n, (first, name) in enumerate(starts):
+                if name in names:
+                    leave_out(lines, first, starts[n + 1][0] if n + 1 < len(starts) else len(lines))
+            source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+            code, text = compiler.compile(lib, source, source.with_suffix(".obj"))
+            source.with_suffix(".json").unlink(missing_ok=True)  # the object is no longer all of what was asked for
+            if code:
+                raise RuntimeError(f"{lib.name}: {source.name} without {names}: {text[-600:]}")
     result = {"library": lib.name, "compiler": compiler.name, "linked": linked, "errors": answer["errors"], "absent": len(absent), "all": answer["all"]}
     (where / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     return result
