@@ -79,8 +79,7 @@ struct GccReplaced {
 };
 const GccReplaced kGccReplaced[] = {
     // Builtins that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__. They convert
-    // what they get, and minus infinity is -1 for GCC, also without a letter; Clang has that in another one.
-    {"__builtin_isinf", "(x) __builtin_isinf_sign(x)"},
+    // what they get. __builtin_isinf itself is no macro: parse.cpp gives Clang's name GCC's meaning, -1 for minus infinity.
     {"__builtin_isinff", "(x) __builtin_isinf_sign((float)(x))"},
     {"__builtin_isinfl", "(x) __builtin_isinf_sign((long double)(x))"},
     {"__builtin_isnanf", "(x) __builtin_isnan((float)(x))"},

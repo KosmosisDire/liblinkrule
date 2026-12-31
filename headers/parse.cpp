@@ -340,13 +340,18 @@ typedef std::function<void(clang::Sema&)> Reader;
 
 class Consumer : public clang::SemaConsumer {
 public:
-    explicit Consumer(const Reader& read) : read_(read) {}
-    void InitializeSema(clang::Sema& sema) override { sema_ = &sema; }
+    Consumer(const Reader& read, bool gcc) : read_(read), gcc_(gcc) {}
+    void InitializeSema(clang::Sema& sema) override {
+        sema_ = &sema;
+        // Minus infinity is -1 for GCC and 1 for Clang, which has GCC's under another name. Clang has filled in its own by now.
+        if (gcc_) sema.getPreprocessor().getIdentifierInfo("__builtin_isinf")->setBuiltinID(clang::Builtin::BI__builtin_isinf_sign);
+    }
     void ForgetSema() override { sema_ = nullptr; }
     void HandleTranslationUnit(clang::ASTContext&) override { read_(*sema_); }
 
 private:
     const Reader& read_;
+    const bool gcc_;
     clang::Sema* sema_ = nullptr;
 };
 
@@ -369,7 +374,7 @@ public:
             if (replaced) replaced->see(t);
             if (t.is(clang::tok::annot_pragma_pack) || t.is(clang::tok::annot_pragma_align)) pragmas_.packs.push_back(t.getLocation());
         });
-        return std::make_unique<Consumer>(read_);
+        return std::make_unique<Consumer>(read_, gcc);
     }
 
 private:
