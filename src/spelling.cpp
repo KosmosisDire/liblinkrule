@@ -145,6 +145,7 @@ std::string Speller::qualifiers(const FunctionType& f, bool with_noexcept) {
     std::string s;
     if (f.this_quals & QualConst) s += " const";
     if (f.this_quals & QualVolatile) s += " volatile";
+    if (f.this_quals & QualRestrict) s += " __restrict";
     if (f.ref_qual == RefQual::LValue) s += " &";
     if (f.ref_qual == RefQual::RValue) s += " &&";
     if (f.is_noexcept && with_noexcept) s += " noexcept";

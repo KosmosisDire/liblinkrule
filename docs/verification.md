@@ -327,6 +327,54 @@ their thunks come from `virtual_tables`, those of base descriptors from `type_in
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`; only a failed row keeps its files.
 
+**`__restrict` behind a member function.** `void r() __restrict;` has the word in its name with cl and Clang for Windows (`?r@S@@QEIAAXXZ`, the `I`)
+and never with the Itanium ABI (`_ZN1S1rEv`). It does not matter for overriding: a function without it overrides one with it, and the other way
+round. But with the Itanium ABI Clang gives both a vcall offset in the table of a virtual base (`restrict_splits_vcall_offsets`): four instead of two for `X` in
+`struct A { virtual void f() __restrict; virtual void g(); }; struct B : A { void f(); void g() __restrict; }; struct X : virtual B { void f(); };`, and the thunk
+takes the one of `B::f`. Clang 18 and 20 do it on every system without Microsoft's ABI, GCC 6.3 and 13.1 do not. An override that differs in
+`noexcept`, in its result or in how a parameter is written (`const int`, `int[3]`) shares the offset in all of them. In the type of a member function Clang writes it everywhere. cl and GCC do in some names and not in others, so the library declines
+those types for both, and for cl also templates of such functions (`restrict_in_function_types`). Asked of cl 19.43, GCC 11 and Clang 20:
+
+```cpp
+struct S { void r() __restrict; template <class T> void t(T) __restrict {} };
+typedef void (S::*P)() __restrict;
+typedef void F() __restrict;
+template <class T> struct X {};
+template <class T> void deduced(T) {}
+template <class T> void written(T) {}
+template <class T> void member(T S::*) {}
+```
+
+| | cl | GCC | Clang for Linux |
+|---|---|---|---|
+| `void pointer(P)` | no: `?pointer@@YAXP8S@@EAAXXZ@Z` | no: `_Z7pointerM1SFvvE` | `_Z7pointerM1SrFvvE` |
+| `void argument(X<P>)` | no: `?argument@@YAXU?$X@P8S@@EAAXXZ@@@Z` | no: `_Z8argument1XIM1SFvvEE` | `_Z8argument1XIM1SrFvvEE` |
+| `void bare(X<F>)` | yes: `?bare@@YAXU?$X@$$A8@@EIAAXXZ@@@Z` | yes: `_Z4bare1XIrFvvEE` | `_Z4bare1XIrFvvEE` |
+| `written<P>(&S::r)` | no: `??$written@P8S@@EAAXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z7writtenIM1SFvvEEvT_` | `_Z7writtenIM1SrFvvEEvT_` |
+| `deduced(&S::r)` | yes: `??$deduced@P8S@@EIAAXXZ@@YAXP8S@@EIAAXXZ@Z` | no: `_Z7deducedIM1SFvvEEvT_` | `_Z7deducedIM1SrFvvEEvT_` |
+| `member(&S::r)` | no: `??$member@$$A6AXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z6memberIFvvEEvM1ST_` | `_Z6memberIrFvvEEvM1ST_` |
+
+A template of a member function has the word for cl as well (`??$t@H@S@@QEIAAXH@Z`), but cl also takes an explicit instantiation that forgets
+it, `template void S::t<int>(int);`, and then the name is `??$t@H@S@@QEAAXH@Z`. Clang refuses that one. GCC and Clang for Linux have `_ZN1S1tIiEEvT_`.
+
+**Template parameters that the argument does not show.** Clang from 18 on writes the parameter in front of the argument in names of function
+templates, because two templates can differ in that alone; GCC from 14 on does so for some. Class templates cannot be overloaded, and their
+arguments stay as they were:
+
+| Function template | Clang 18 and later | GCC 14 and later | Before, and Apple's Clang |
+|---|---|---|---|
+| `template <int...>` with none | `ITpTniJEE` | `IJEE` | `IJEE` |
+| `template <template <class> class...>` with none | `ITpTtTyEJEE`, declined | `IJEE` | `IJEE` |
+| `template <class T, T...>` with `int` alone | `IiTpTnT_JEE`, declined | `IiJEE` | `IiJEE` |
+| `template <template <class...> class>` with `template <class T> struct V` | `ITtTpTyE1VE`, declined | the same, declined | `I1VE` |
+| `template <C T>` with `int` | `ITk1CiE`, declined | the same, declined | `IiE` |
+| `template <auto>` with 1 | declined | declined | declined |
+
+What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
+A front end has to set it, as `deduced_type`: the library cannot see that it is missing, and would answer with the older name. The rule is
+from the source of both compilers. The names check makes each kind but `auto` for every compiler, as functions with names inside of them, and the
+first also as members. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
+
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
 (`write` with `before_returns` in `src/names_itanium.cpp`; a name that is the same both ways is answered):
@@ -376,6 +424,33 @@ repeated bases, results that need converting, pure and deleted functions.
   the right `this` and result. It also compares where the tables say each base is, the vtordisps, and which entries of
   the VTT each constructor finds in the object (unoptimized only: an optimizer does without the VTT).
 
+**The order of the slots.** Itanium's is that of the declarations. Microsoft's puts all functions of one name together, the last declared
+one first, where the name is first in the class, whatever has it there: a function that is not virtual, a function template, a
+`using`, a nested class or enumeration, also one that is only declared (`Record::earlier_names`). Friends
+and what is in an anonymous union do not count, nor do templates of conversions, except one to a fixed type. cl 19.43 and 19.50 and Clang 20 for Windows agree but in two cases, each a fact:
+
+```cpp
+struct A { template <class T> void f(T); virtual void g(); virtual void f(int); };  // f, g
+struct B { struct f *p; virtual void g(); virtual void f(int); };                   // cl: g, f. Clang: f, g (mentioned_classes_move_slots)
+struct C { struct t {}; };
+struct D : C { using C::t; virtual void g(); virtual void t(int); };                // Clang: t, g. cl loses t, which cannot even be called:
+                                                                                    // no answer about its tables (used_names_hide_functions)
+struct E { template <class U = int> operator int(); virtual void g(); virtual operator int(); };  // operator int, g
+```
+
+For cl every question about the tables of `D` is declined, also a call of `g`, and so are those of classes below it; its layout and its functions'
+names are answered as ever. The same goes for a `using C::t` of an enumerator or a data member, and for `using enum`.
+
+A virtual `operator<=>(const T&) const = default` brings a virtual `operator==` if the class declares none. cl and Clang, for Itanium as well,
+put it behind all others, GCC 11 in front of all other new functions (`implicit_equality_is_first`). `every_earlier_name()` and
+`every_implicit_equality()` make such classes, the second only for `tables`: nothing in the body of that function could say who it is. The
+mistake `earlier_names_unsaid` leaves out what the caller has to say.
+
+```cpp
+struct W { int a; virtual void y(); virtual std::strong_ordering operator<=>(const W&) const = default; virtual void z(); };
+// cl, Clang: y, <=>, z, ==. GCC 11: ==, y, <=>, z
+```
+
 What only tells how a compiler fills slots that nobody calls, or how it names a thunk, no program can see: those facts are in
 the self-test of `tables` alone.
 
@@ -388,6 +463,24 @@ struct P { int p; }; struct R0 { int a; }; struct R1 : P, R0 {};
 struct A { virtual R0* w(); };
 struct B : A { R1* w(); };                       // two slots in both
 struct C : B { R1* w(); virtual void last(); };  // `last` is the third function with cl, the fourth with Clang
+```
+
+**`#pragma vtordisp(n)`** (`Record::vtordisps`). It says which virtual bases get the four bytes in front of them, for the classes written
+under it. A class that is derived later keeps those that a base has, also under 0, and goes by its own value for the rest. With 2 every
+virtual base with a table for virtual functions gets them, without a constructor and without an override; one whose only table is in a
+virtual base of its own does not, though that one does. cl 19.43, 19.50 and Clang agree on `every_vtordisp_pragma()`, in the layout and in
+every table entry that the library names.
+
+```cpp
+struct A { virtual void f(); int a; };
+struct N : virtual A { int n; };                                  // no vtordisp: no constructor, no override
+#pragma vtordisp(push, 2)
+struct T : virtual A { int t; };                                  // one in front of A
+#pragma vtordisp(pop)
+#pragma vtordisp(push, 0)
+struct U : virtual A { U(); void f(); int u; };                   // none
+struct K : T { K(); void f(); int k; };                           // the one that T has
+#pragma vtordisp(pop)
 ```
 
 **What cl leaves out of a thunk.** While a base with a vtordisp is under construction, only the object knows how far it is from the
@@ -742,6 +835,142 @@ objects are alive after the value was ended, and that nothing beside the parts o
   copied, a neighbouring overload.
 - A constructor that the model describes wrongly is not always noticed: [wrappers.md](wrappers.md) says when.
 - With Microsoft's headers Clang needs C++14.
+## The headers module
+
+Real headers go through `read_headers`, and the core answers for every declaration that came out:
+
+```
+cmake -B build/headers -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH=<LLVM 18 or 20 with its development files>
+cmake --build build/headers --target linkrule-headers-check
+python headers/check.py                # every library that is here; --only std-gnu for some
+python headers/check.py --self-test    # one planted mistake in the reader at a time
+```
+
+LLVM's own archive for Windows (`clang+llvm-20.1.8-x86_64-pc-windows-msvc`) works; it needs `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` and a
+Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
+
+- **Clang** says what is declared: every type level by level, qualifiers, `noexcept`, conventions, access, deleted, virtual, pure, final, inline,
+  special members, bit widths, what a typedef stands for, what is under an enumeration, `thread_local`. And what follows from it: size,
+  alignment, places of fields and bases, traits, symbol names, the name of the type info, the size of a pointer to a member, and the
+  virtual tables entry by entry with their thunks. The walk through Clang's side (`check_clang.cpp`, `check_types.cpp`) is written a second time
+  and shares nothing with the reader. The core is asked as this Clang for that, since it is Clang that is compared with.
+- **cl and GCC themselves** are then asked, with the core answering for that compiler, about what a program can name: classes (with the types of their
+  fields), enumerations, typedefs, functions whose address it can take, and pointers to virtual functions, which hold the place in the
+  table (cl: the name of what they point to). In C as well. The numbers are read from the object file; nothing of a library is run. Where the
+  target is cl, only this part says something about cl.
+- **Row `odd`** (`headers/odd.py`): small headers with everything that once came out wrong. Each has to be right, or be declined for exactly the
+  reason that is written there. For some of its functions the core also has to say how they are called
+  (`called`), as for one with the `std::string` of libc++; every row counts the functions it does not say it for, by reason. Row `surroundings`: with every variable set that Clang's libraries ask the environment for, and a header in the
+  current folder, nothing of that is read. `headers/table_order.hpp` has the classes whose table cl orders differently, with what cl, Clang for
+  Windows and GCC say of each.
+- **Planted mistakes** (`--self-test`): each is made in everything the reader said about a small header with something of everything. The comparison
+  with Clang has to notice it; the real compilers are asked with the mistake, too, and the run says which part noticed.
+- **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
+  reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
+  fails, and so do a difference, a row that compared nothing, a run whose `--only` chose no row, and a real compiler that refuses more than a fifth of the questions.
+- **DLLs:** `Declaration::dll_import` says what is reached through `__imp_`. A program that knows only the symbols and this bool is linked with a
+  DLL made for it (the row `dll`): every address has to be the one the DLL gives, a function also works by its own symbol, and a variable must
+  not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.
+- **On GitHub** (`.github/workflows/headers.yml`): Ubuntu with its GCC, GNU's and LLVM's library, and macOS on arm64 with Apple's SDK, compared with
+  LLVM 20 and with Apple's own Clang. A new version there that the core was never checked with fails the row, as nothing can be asked then.
+- **What a user misses:** of what is declined, the run lists apart what a library can have a symbol for: `dllimport`, `extern template`, or
+  no body in the headers, also not in the template it was made from. Microsoft's headers are read as with `/MD`; otherwise they do not say
+  what their library exports.
+
+### What Clang shows and the model cannot say
+
+With a reason, also for everything that has it by value: variable templates; template parameters declared `auto` or with a type that
+depends on others, in a function's pattern; template arguments that are alias templates, class values, floating-point numbers or wider
+than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
+as a declared parameter; functions in several versions for different processors; things in an inner block of a function; an assignment that is itself
+`const` or `volatile`, unless it is deleted, or that only temporaries have (`operator=(...) &&`); a constructor from `volatile T&&`; a class whose copies or moves `requires` rules out;
+typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
+`_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
+`_Float64x`, which are types of their own for GCC from version 13 on; `regparm`; outside of Windows, a type
+inside of another that is a function with a `noescape` parameter, because Clang's name says so and GCC's does not (for a function itself, neither its name nor its calls do); C functions without a prototype;
+Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
+(`pointers_to_members`, `__virtual_inheritance`), and the classes behind such a pragma; `noexcept` that depends on a parameter, in a function type
+inside of a signature; a `thread_local` with `constinit`, which may be used without its wrapper; a function with `target("...")` that takes or
+returns more than 16 bytes that are or may hold a vector; variables of typedefs with an alignment of their own.
+
+Every attribute that `headers/attributes.hpp` does not list, on a class, enumeration, typedef, function, parameter, field, variable or type,
+is a reason with its name in it: `transparent_union`, `pass_object_size` and `interrupt` are, and so is what a newer Clang adds. The list has two
+parts: what the reader looks at itself or Clang puts into the type, and what changes no name, layout or call. For a new one: find out which it is
+with the compilers, then list it; if Clang 18 does not have it, in `clang_version.hpp`.
+
+Attributes of cl and GCC that Clang does not know are not in its tree. Nor are those that only a Clang newer than the reader's knows, or Apple's: for these targets, too, an unknown attribute is a reason. The reader looks at every one that is written, also in system headers and
+with `-w`. What is known not to matter (`is_harmless_when_skipped`) passes. Every other name is a reason of the declaration that it stands on, which the
+places in the source tell: `scalar_storage_order`, `[[vendor::x]]`, `__declspec(x)`. Where nothing is found, as on a namespace, and for
+`#pragma scalar_storage_order`, there is an error in `Headers::messages`. Inside of a function's body and on an enumerator it does not matter.
+If the library was made with this Clang or an older one, none of this is asked: it skipped them there, too. Not noticed: `#pragma GCC target` and `optimize`, and a header that asks
+`__has_attribute` for what only GCC has, and is told no. Also not noticed: an attribute that Clang knows and ignores where it stands, if GCC honours it there.
+
+**Which macros the headers see.** They choose code by them: `std::variant` of libstdc++ 13 is another class with `__cpp_concepts` 202002 (GCC 13)
+than with 201907 (Clang 18). For GCC the reader sets, by version from 5 on and by standard, every `__cpp_*` that GCC has without further flags, and
+takes away those that only Clang has (`headers/gcc_macros.hpp`, written by `headers/gcc_macros.py` from GCC's own `c-cppbuiltin.cc`), and `__cplusplus`, which is 202100 for C++23 before 14;
+`__GNUC__`, `__GNUC_MINOR__` and `__GXX_ABI_VERSION`; and there is no `__clang__`, `__clang_*__` or `__llvm__`. The values are those of the last release of
+each version: GCC 12.1 and the like can have an older one. A header that then uses what Clang cannot do is an error in `Headers::messages`
+(the library of GCC 16 has `this` parameters before C++23, which Clang 18 and 20 refuse; as C++23 Clang 20 reads it);
+only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) are functions in front of the header, with
+the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is given the meaning of `__builtin_isinf_sign` (minus infinity is -1 for GCC), and
+the attribute `__assume__` (libstdc++ from 13) is one that says nothing. In C `_Float32` and its like are words for `float`, `double`, `long double` and `__float128`.
+None of these is a macro, or `#ifdef`, `#` and `##` would show it. In C the four builtins have no value: the size of an array that needs one is an error. So is, once `_Float32` or
+its like was used, `_Generic` or `__builtin_types_compatible_p` outside of the body of a function: they are types of their own for GCC.
+Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
+"macros of GCC" asks GCC for each. Still Clang's answers: `__has_builtin`, `__has_attribute` and `__has_cpp_attribute`; `__has_feature` and
+`__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `_MSC_VER` and its like are
+set, but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
+`__cpp_nontype_template_args` 201911, Clang 201907, 202211 and 201411.
+
+A class with `internal_linkage` has a reason, and so has what is in it or has it as a template argument: the names of its members and tables are
+others (`_ZNL1A1fEv`).
+
+With a reason unless the target is Clang, because Clang understands it in another way than the compiler of the library: `#pragma pack` between the
+braces of a class; an alignment on a declaration in front of the class (cl forgets it); an alias template with an alignment (GCC keeps
+it); a template that is declared once as `class` and once as `struct`, as a template
+argument for cl.
+Alignments of typedefs: cl takes the largest on the way through typedefs of typedefs, arrays and `const`; Clang and GCC the last one. For cl and Clang
+for Windows, one that is written counts under `#pragma pack` even if the type has it anyway, so the reader passes all of them on as
+`Field::align`; for GCC and Clang elsewhere it is the alignment of the type, which `packed` takes away and `#pragma pack` limits. With a reason
+where cl and Clang part: typedefs of typedefs whose last alignment is not the largest, one behind `decltype` (cl forgets it), an array of a
+typedef that lowers it, and templates with such a typedef as an argument.
+There cl keeps the alignment, `Box<int>` is then what was made first, and the alignment goes on: into the templates that `Box` uses, out of `A*`
+and `A()` into what a specialization makes of them, out of the default of a parameter, out of `Traits<int>::type` and out of what a call deduces
+(cl 19.43; an alias template with an alignment loses it). So with one such argument anywhere, every class of a template that has the type under the
+typedef among its arguments is a reason, `std::vector<int>` as well.
+`typedef const struct {...} X;` and `typedef struct {...} X[2];` name no class for Clang, so nothing with one in its type can be linked with; cl
+does link it, under a name that the model does not have: a reason there.
+`using X = struct {...};` has no name for GCC that others can link with.
+
+`void f() __restrict;`: the reader takes the word over as it is written. In which names it stands, and what the core declines, is said above under
+"`__restrict` behind a member function". Behind a header of Apple's system the word is a macro for nothing in C++
+(`sys/cdefs.h`), for the reader as for the compiler: a member function declared there has none.
+
+Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
+- `__declspec(novtable)`: constructors do not set the table.
+- `mutable`.
+- `__attribute__((visibility("hidden")))`: the function has the symbol, but the library does not export it.
+- Who has a function's symbol: with `gnu_inline` the header's body is never one, with `exclude_from_explicit_instantiation` a library that
+  instantiates the template leaves it out, `weak` and `selectany` allow several or none.
+- An alignment on a variable itself (`alignas(64) extern int x;`): `Variable` has none.
+- Enumerators and their values: `Enum` has what is under it, not what is in it.
+- The initial value of a constant.
+
+### What the model can say and Clang does not show
+
+- Templates in `Record::more_copy_ctors` and `more_assigns`: only those that Clang chooses for a `T&`, `const T&`, `T&&` or `const T&&`.
+- `Record::member_pointers_needed`: Clang decides it by its own rules. Which uses count for cl depends on cl's version, so the reader
+  looks for uses between the braces itself, and the rest is Clang's view.
+- What is trivial, and how a class is passed: the reader says who wrote which special member and never what its own Clang concludes from it. That
+  conclusion depends on the version: Clang up to 14 and Apple's take a copy or an assignment for non-trivial whose parameter is not the one the compiler
+  itself would write (`X(X&) = default;`, `volatile`). The core has that rule; an answer copied from the reading Clang would be wrong for Apple.
+- Words only GCC knows (`_Float32` and so on in C) are given to Clang as defines.
+- What a header asks the compiler is answered by the Clang that reads it, not by the version in `Target`: `__has_builtin`, `__has_feature`,
+  `__clang_major__`, and builtins like `__is_trivially_relocatable`. One answer is set right: Apple's Clang says no to `__has_feature(modules)` in C++20,
+  LLVM's yes, and `__darwin_wchar_t` depends on it. Where Clang itself is the compiler of the library, `check.py`
+  leaves out the private typedefs in `BY_VERSION` when it asks that compiler.
+- For cl Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl. The questions to the real compiler find
+  differences in what both sides declare; what only one side declares is counted as refused.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
@@ -789,10 +1018,147 @@ A question that a compiler is known to answer with broken code is not asked of t
 There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
 the program itself proves that cl is wrong each time, and classes that show it are always made.
 
+**Which function copies a class** (`Record::more_copy_ctors`, `more_assigns`). C++ chooses among all constructors or assignments that take
+the class, and all compilers choose the same one. What they make of it differs. `every_copy_function()` has every pair of them, and
+classes that hold or inherit such a class. In this example each class around another one is trivially copyable for some compilers only:
+
+```cpp
+struct P { int a; P() = default; P(const P&) = default; P& operator=(const volatile P&) = delete;
+           template <class T = int, class = T> P& operator=(const P&) { return *this; } }; // as Microsoft's std::pair
+struct F { P p; };                             // cl 0, Clang 0, GCC 1
+struct V { int a; V(const V&) = default; V& operator=(const volatile V&) = delete; };
+struct FV { V v; };                            // cl 1, Clang 0, GCC 1
+```
+
+- GCC asks whether the class or a part of it has a copy or a move that is written by hand. A template is neither, so it never counts,
+  until something copies the class: from then on GCC 11 calls a class whose part is copied by a template not trivially copyable. That is
+  declined (`template_copies_seen_late`).
+- Clang asks whether what is chosen for each part needs code, also if it is deleted, and takes "there is none" for yes: `V` cannot be moved
+  from a temporary. A deleted copy by value, or a deleted move from `const T&&`, needs code for it, any other deleted one does not
+  (`unusual_copies_need_code`).
+- For Clang before 15 and for Apple's, 21 included, only a copy from `const T&` can do without code (`other_copies_need_code`; CWG 2171,
+  `-fclang-abi-compat=14`): `struct R { R(const R&) = delete; R(R&) = default; int i; };` is passed by address there, and in registers since. Apple's
+  also counts a copy that is deleted because nothing takes a volatile part, `struct { Plain volatile p; }`: by address.
+- cl asks the same as Clang, but leaves out what is deleted.
+- Before C++20 cl also lets `T&` take a temporary, unless `/permissive-` or `/Zc:referenceBinding` is given. The library answers as with
+  the second, which the check uses. Without it a class with `T(T&)` or `operator=(T&)` may be movable though the library says no. Of more than 600 tried, only those
+  with `T&` and a deleted `const volatile T&` also change whether a class around them is trivially copyable. Sizes and calls do not depend on it.
+
+**How cl passes a class with several copy constructors** (`last_copy_decides_calls`; 19.43 and 19.50 agree). For the class itself the one
+declared last decides, and a deleted or hand-written one means by address. For a part of it cl takes the one that is nearest to `const T&`,
+wherever it stands: `const T&`, `const volatile T&`, `T&`, `volatile T&`. A part that is `const` and has none of the first two means by address. Seen in
+every order of one, two or three of them.
+
+```cpp
+struct A { A(const A&) = default; A(A&) {} int x; };  // by address
+struct B { B(B&) {} B(const B&) = default; int x; };  // by value
+struct HA { A a; };                                   // by value
+```
+
+So `Record` has to say the order: `more_copy_ctors` as declared, and `CopyFunction::before_usual` for those before `const T&`.
+
+**A `volatile` field of class type** is copied from a volatile object, so only a function that takes one copies it, which `const T&` does
+not; and nothing assigns to it. All compilers agree on that, and on the traits that follow. cl passes the class around it by address,
+whatever the field's class has: only a copy written by hand can take it. A `volatile` number changes nothing. `every_volatile_field()` makes them.
+
+```cpp
+struct E { int x; };
+struct V { volatile E e; };                               // cannot be copied, moved or assigned; trivially copyable for GCC only
+struct F { int x; F(const F&) = default; F(const volatile F&) {} };
+struct W { volatile F f; };                               // can be copied, and is by address for cl
+```
+
+**Copies that a class around cannot reach** (`Record::copy_ctor_access` and its siblings, `CopyFunction::access`, `Record::friends`). For
+the class around it a private function is as good as a deleted one, in all three compilers; a protected one is reached from a class below
+it, and all are from a friend. The class itself is not changed by it. `every_unreachable()` makes them.
+
+Classes inside the class, or inside a friend of it, reach them as well, at any depth and also when they are local to a member function.
+The library sees that from `Record::scope`. `every_class_inside()` makes them, and the mistake `scope_unsaid` leaves the scope out.
+
+```cpp
+class P {
+    P(const P&) = default;
+    struct Deep;
+};
+struct P::Deep { P p; };                              // can be copied
+struct Out { P p; };                                  // cannot
+```
+
+**Several templates that take the same.** Which one is more specialized or more constrained the library cannot tell, so the caller lists only the
+one that C++ chooses. Two in the list are ambiguous, and nothing is copied by them. `every_beaten_template()` writes both into the program and
+tells the library of one; the mistake `beaten_template_said` tells it of both.
+
+```cpp
+struct S {
+    S() = default; S(const S&) = default;
+    template <class U> S(U&) = delete;                // not in more_copy_ctors, but has_other_ctors
+    template <class U> requires true S(U&) {}         // takes S&
+};
+```
+
+**`T& operator=(T)`** needs a constructor of `T` to make its argument. `T` itself can only be assigned if there is one that everybody can
+use, and for Clang and GCC a destructor as well (`assigned_values_are_destroyed`). A class around `T` does not ask that: for all of them it can
+be assigned as soon as that function is the one chosen, although doing it is an error. cl does not consider the function at all where no
+constructor takes the object, which only happens with nothing but `T(T&)` or `T(volatile T&)` (`assigned_values_ask_ctors`).
+`every_assigned_value()` makes them.
+
+```cpp
+struct A { A(const A&) = delete; A& operator=(A); };  // cannot be assigned
+struct HA { A a; };                                   // can, says every compiler
+struct R { R(R&); R& operator=(R); };
+struct HR { R r; };                                   // Clang and GCC: can be assigned; cl: cannot
+```
+
+An `explicit` constructor does not make that argument (`Record::copy_ctor_explicit`, `CopyFunction::is_explicit`), though it copies a part of a class
+as any other. The mistake `explicit_copies_unsaid` leaves the word out.
+
+```cpp
+struct X { explicit X(const X&) = default; X& operator=(X); };  // cannot be assigned
+```
+
+**Assignments that are `const` or `volatile` themselves** (`Record::has_qualified_assign`) could assign to a field that is. Which one is chosen then the
+model cannot say, so a class with such a field is declined.
+
+**Anonymous unions with a member whose move is written by hand** (`anonymous_members_are_own`). The union cannot move, so C++ copies it. Around a
+named union that is all. In an anonymous one Clang and GCC look at the member itself, so the class around has no move either and is
+copied. Clang does so at some depths of anonymous members in others and not at others; that is declined
+(`nested_anonymous_unknown`). GCC 11 does it at every depth.
+
+```cpp
+struct M { M(const M&) = default; M(M&&); int f; };
+struct S { char a; union { char b; M m; }; };   // trivially movable: Clang 1, GCC 1; trivially copyable: both 0
+union U { char b; M m; };
+struct N { char a; U u; };                      // trivially movable: Clang 1, GCC 0; trivially copyable: Clang 1, GCC 0
+```
+
+**Which constructors end plain data** (`Record::other_ctors`, `has_explicit_ctor`). That decides whether cl returns a class in rax and whether GCC reuses
+its tail padding. A deleted constructor beside the default, copy and move ones does not count for any of them, `S(int*) = delete`, except as a template
+for Clang on Windows and GCC before 10 (`deleted_templates_are_ctors`: `template <class T> S(T*) = delete`, also one that copies)
+and where GCC counts defaulted ones too (C++20 before GCC 16). But one that is
+`explicit` always counts for GCC and cl, even `explicit S() = default` (`explicit_ctors_end_pod`), and never for Clang.
+
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
-type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions
+type or without a destructor that everybody can use. Their sizes, offsets and how they are passed are compared like all others. These versions
 also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((aligned))`, which the model does not have.
+
+**GCC 15** stops with "is private within this context" where `__is_constructible(T, const T&)` or `(T, T&&)` should be `false`, for some
+classes with a private copy or move and not for others that are alike: `struct S { S(); S(const S&) = default; private: S(S&&); };`. GCC 10
+to 14 and 16 answer. It also happens from further out: with `struct A { S s; }; struct B { A a; };` when `B` is asked about. So GCC 15 is asked for
+the traits of no class that has a special member that is not public or holds such a class at any depth, only for its layout and how it is passed,
+and the mistake `scope_unsaid`, which only those classes show, is not planted there.
+
+**Two empty classes in a packed class** (`moved_parts_ignore_packing`). Where a field or base would bring an empty class to the address of
+another of its type, it moves on. GCC goes on by the alignment that the type has without packing, Clang by the one it has in this
+class. Ours was Clang's for both until `records` with seed 3 met it in GCC 15; GCC 11 agrees, and `every_moved_part()` makes them now.
+
+```cpp
+struct E {};
+struct I : E { int i; };
+#pragma pack(push, 1)
+struct N : E { I f; };                                    // E is at 0, so f cannot be: at 4 with GCC, at 1 with Clang
+#pragma pack(pop)
+```
 
 **A bug of GCC with virtual bases.** With `-O2`, GCC 13 to 16 (11 with `-O3`) stores two vtable pointers at once in a constructor, with an instruction for
 memory aligned to 16, because the virtual base it stores them in has that alignment as a class of its own. Inside another class it does not: there
@@ -851,6 +1217,13 @@ S* call(X* x) { return x->w(); }  // runs X::w with a `this` 16 bytes in front o
 although one that overrides both may follow: with `struct B : virtual A`, `struct C : virtual A` and `struct D : virtual B, virtual C` that all
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
 not make such classes for cl.
+
+cl 19.29 also refuses `S(S&) = default` in C++14 and 17 beside any other copy constructor whose parameter is an `S&` with `const`, `volatile` or
+both, whether that one is written, deleted or defaulted, and in either order: `struct S { S(const S&) = delete; S(S&) = default; };` ("multiple
+versions of a defaulted special member functions are not allowed", C2580). Assignments do the same, and there one from `S` by value counts, too. A
+move beside it does not matter, nor an assignment beside a constructor. Nor do templates. 98 such classes were asked of 19.29.30159. In C++20 it takes them all, and so do
+19.43, 19.44 and 19.50 in every standard; 19.30 to 19.42 were not asked. For 19.29 before C++20 the generator does not make those classes, and records
+checks that they are refused.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a

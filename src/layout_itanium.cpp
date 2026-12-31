@@ -174,13 +174,19 @@ private:
     std::function<uint64_t(uint64_t)> stepping(uint64_t align) const {
         return [this, align](uint64_t offset) { return offset == 0 && data_ ? round_up(data_, align) : offset + align; };
     }
+    // The same for what is no empty class: it goes on from the end of the data, by the alignment of its type.
+    std::function<uint64_t(uint64_t)> stepping(uint64_t align, uint64_t type_align) const {
+        if (!facts_.moved_parts_ignore_packing) return stepping(align);
+        uint64_t from = data_;
+        return [from, align, type_align](uint64_t) mutable { return round_up(from += type_align, align); };
+    }
 
     uint64_t place(const Subobject& base) {
         const ClassLayout& l = layout(*base.record);
         const uint64_t base_align = r_.packed && facts_.packs_bases ? 1 : l.nv_align;
         const uint64_t align = capped(base_align);
         if (l.no_data) {
-            const uint64_t step = facts_.empty_fields_stand_aside ? base_align : align;
+            const uint64_t step = facts_.moved_parts_ignore_packing ? base_align : align;
             const uint64_t offset = empties_.find_place(base, 0, stepping(step), true);
             raise(std::min(offset ? step : base_align, l.empty_align));
             size_ = std::max(size_, offset + l.size);
@@ -189,7 +195,7 @@ private:
         raise(align);
         skip_rest_of_unit();
         unit_ = 0;
-        const uint64_t offset = empties_.find_place(base, round_up(data_, align), stepping(align), false);
+        const uint64_t offset = empties_.find_place(base, round_up(data_, align), stepping(align, l.nv_align), false);
         data_ = offset + l.nv_size;
         size_ = std::max(size_, data_);
         return offset;
@@ -274,8 +280,8 @@ private:
 
         uint64_t offset = 0;
         if (!is_union_)
-            offset = empties_.find_place(f.type, overlapping_empty ? 0 : round_up(data_, align), stepping(align),
-                                         all_.overlaps(f));
+            offset = empties_.find_place(f.type, overlapping_empty ? 0 : round_up(data_, align),
+                                         overlapping_empty ? stepping(align) : stepping(align, type.align), all_.overlaps(f));
         place_at(offset * 8, (overlapping_empty ? type.size : occupied) * 8);
         if (!overlapping_empty) {
             data_ = std::max(data_, offset + occupied);

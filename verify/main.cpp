@@ -50,16 +50,16 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(pod_allows_user_move_assign), FLAG(pod_allows_field_initializers), FLAG(pod_allows_overlapping_fields),
         FLAG(copyable_ignores_deleted), FLAG(calls_ignore_moves), FLAG(const_members_move_by_code), FLAG(deleted_copies_by_address),
         FLAG(unwritten_copies_count_as_usable), FLAG(one_initializer_fills_union), FLAG(unnamed_bitfields_need_initializer),
-        FLAG(unusable_copies_count), FLAG(zero_bitfields_are_fields),
+        FLAG(unusable_copies_count), FLAG(template_copies_seen_late), FLAG(unusual_copies_need_code), FLAG(other_copies_need_code), FLAG(anonymous_members_are_own), FLAG(last_copy_decides_calls), FLAG(assigned_values_ask_ctors), FLAG(assigned_values_are_destroyed), FLAG(deleted_templates_are_ctors), FLAG(explicit_ctors_end_pod), FLAG(zero_bitfields_are_fields),
         FLAG(unnamed_bitfields_are_nothing), FLAG(unnamed_bitfields_leave_empty), FLAG(overlapping_fields_end_at_bits),
         FLAG(repeated_bases_are_standard), FLAG(bitfields_align_empty_bases), FLAG(nearly_empty_by_parts),
         FLAG(empty_base_stays_inside), FLAG(declared_empty_bases_hide_edges), FLAG(declared_empty_bases_start_at_zero), FLAG(declared_empty_bases_move_vbptr), FLAG(own_unnamed_bitfields_are_fields),
         FLAG(alignas_ends_empty), FLAG(bitfield_padding_aligns), FLAG(has_int128), FLAG(gnu_vectors),
         FLAG(overlapping_fields_are_unknown),
         FLAG(vtordisp_ignores_defaulted), FLAG(unnamed_bitfields_have_access), FLAG(pod_asks_access_of_unnamed_bitfields),
-        FLAG(packs_wide_bitfields), FLAG(overlapping_fields_keep_padding), FLAG(empty_fields_stand_aside),
+        FLAG(packs_wide_bitfields), FLAG(overlapping_fields_keep_padding), FLAG(empty_fields_stand_aside), FLAG(moved_parts_ignore_packing),
         FLAG(unpackable_field_ends_packed),
-        FLAG(overriders_compare_classes), FLAG(unusable_destructors_are_zero), FLAG(vtordisp_thunks_are_partial), FLAG(covariant_ways_are_mixed_up), FLAG(constructions_keep_own_slots), FLAG(converting_slots_follow_their_class), FLAG(constructions_have_vcall_offsets), FLAG(covariant_slots_repeat), FLAG(tables_have_scalar_destructors),
+        FLAG(overriders_compare_classes), FLAG(unusable_destructors_are_zero), FLAG(vtordisp_thunks_are_partial), FLAG(covariant_ways_are_mixed_up), FLAG(constructions_keep_own_slots), FLAG(converting_slots_follow_their_class), FLAG(constructions_have_vcall_offsets), FLAG(restrict_splits_vcall_offsets), FLAG(covariant_slots_repeat), FLAG(mentioned_classes_move_slots), FLAG(used_names_hide_functions), FLAG(implicit_equality_is_first), FLAG(tables_have_scalar_destructors),
         FLAG(hidden_bases_by_class), FLAG(type_info_hashes_names), FLAG(type_info_has_unmoved_bases), FLAG(type_info_marks_internal), FLAG(type_info_marks_shared), FLAG(type_info_forgets_method_quals),
         FLAG(type_info_sees_shared_once), FLAG(incomplete_like_the_language), FLAG(incomplete_names_are_shared),
         FLAG(incomplete_specializations_unclear),
@@ -150,6 +150,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         f.construction_base = f.construction_base == ConstructionBase::InFull ? ConstructionBase::Substituted : ConstructionBase::InFull;
     else if (fact == "has_vectorcall") f.has_vectorcall = !f.has_vectorcall;
     else if (fact == "intel_vectors_in_names") f.intel_vectors_in_names = !f.intel_vectors_in_names;
+    else if (fact == "restrict_in_function_types") f.restrict_in_function_types = !f.restrict_in_function_types;
     else if (fact == "restrict_tells_params") f.restrict_tells_params = !f.restrict_tells_params;
     else if (fact == "linkage_in_names") f.linkage_in_names = !f.linkage_in_names;
     else if (fact == "volatile_constants_marked") f.volatile_constants_marked = !f.volatile_constants_marked;
@@ -157,6 +158,8 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "tags_by_declaration") f.tags_by_declaration = !f.tags_by_declaration;
     else if (fact == "member_template_args_new") f.member_template_args_new = !f.member_template_args_new;
     else if (fact == "tags_on_template_args") f.tags_on_template_args = !f.tags_on_template_args;
+    else if (fact == "declares_empty_packs") f.declares_empty_packs = !f.declares_empty_packs;
+    else if (fact == "declares_unlike_params") f.declares_unlike_params = !f.declares_unlike_params;
     else if (fact == "tags_on_unscoped_templates") f.tags_on_unscoped_templates = !f.tags_on_unscoped_templates;
     else if (fact == "anonymous_names_marked") f.anonymous_names_marked = !f.anonymous_names_marked;
     else if (fact == "long_double_is_float128") f.long_double_is_float128 = !f.long_double_is_float128;

@@ -7,18 +7,24 @@
   whichever compiler built the generator. The cases that are always made have exact numbers in `verify/counts.txt`
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
-- Gaps in the core that real headers have shown: the order of cl's virtual tables where a function template, a `using` or a nested
-  type has the name of a virtual function before it, which is answered wrongly today; `trivially_copyable`, which is wrong for a class
-  that holds one with several assignments, such as Microsoft's `std::pair`; `#pragma vtordisp`; volatile fields; `__restrict` behind
-  member functions; a packed class with the same empty class twice (GCC); copies other than `const T&` before Clang 15 and with
-  Apple's. Then: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with `/permissive-`, which new Visual Studio
-  projects set; the destructor's name of a class that is only declared; `_Atomic`
+- Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
+  `/permissive-`, which new Visual Studio projects set;
+  the destructor's name of a class that is only declared; `_Atomic`
+- `void v()` overrides `void v() __restrict`: on main it does not, so tables, thunks and calls of such classes are wrong there. Repaired on
+  `t/gaps-shown-by-real-headers-feef-review`, with the vcall offsets that Clang then keeps for both
 - Random classes with seeds 2 and 3 on every system, 4 on Windows: no wrong answer. What failed were mistakes of the checks and a crash of
   libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
+- Wrappers: C++ source that any language can call by a C signature, with exceptions as returned results (PLAN.md, "Wrappers"). First the
+  writer of C++ types moves from `verify/` into the core
 
 ## Next
+- Headers: cl's own `__cpp_*` for each version, as GCC has them in `headers/gcc_macros.hpp`; `cl /Zc:preprocessor /PD /E` prints them. And a
+  reason where a header asks `__has_builtin` or `__has_attribute` for something that Clang and the compiler of the library answer differently
+- Headers: a reason where `aligned`, `packed`, `ms_struct`, `mode`, `vector_size`, `regparm`, a calling convention, `abi_tag` or
+  `trivial_abi` is written and Clang ignores it at that place, because GCC may honour it. Not everything that is ignored: `packed` on a `char`
+  and `stdcall` on x64 are ignored by both. `vector_size`, `regparm` and conventions end in the type, not in an attribute
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
 - Last full run of everything on one commit of main: empty `verify/covered.txt` first and `--record` all of it, so that no answer is
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
@@ -48,7 +54,7 @@ what counts (`linkrule-gen evidence`):
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
-  `auto` parameters), Microsoft anonymous namespaces and 32-bit names, vectorcall and
+  `auto` parameters, and what `TemplateArg::unlike_param` marks), Microsoft anonymous namespaces and 32-bit names, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
@@ -97,7 +103,7 @@ what counts (`linkrule-gen evidence`):
 - Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
   headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
-- Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
+- Record layout, declined today: C's empty structs, bit-fields with their own alignment, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
   `#pragma pack` (both in docs/verification.md; in C++20 also with `int : 0` instead of such a field), or on an
   empty class made of several empty ones, or with MSVC before 19.43 (19.29 agrees with the answers for all always-made classes, random ones were not tried); classes above one with only unnamed
@@ -105,6 +111,7 @@ what counts (`linkrule-gen evidence`):
   classes with a bit-field wider than its type or with an `alignas` field after a bit-field
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
+- Class traits, declined with Clang: anonymous unions and structs in others that hold a class with a move written by hand (docs/verification.md)
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
 - Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
@@ -113,6 +120,11 @@ what counts (`linkrule-gen evidence`):
 - Headers module on Clang, which gives the wrappers their functions and headers
 - The check of the wrappers the other way, C++ functions that call the language (docs/wrappers.md, d), with the audit's mechanism for planted mistakes
 - Wrappers: specializations of constructor templates, which are refused, and constructors that the class does not have where a class or reference converts (docs/wrappers.md, 2)
+- Compiler flags that change the interface (/permissive- before C++20 and /permissive from then on: the rules for
+  unnamed bit-fields follow it and not the standard, also in sizes; and `T&` takes a temporary without it,
+  -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
+- Headers module: the names of variables, operators, constructors, destructors and function templates are only compared with Clang; cl and GCC are asked
+  for those of functions whose address a program can take (`headers/check_compilers.cpp`)
 - C API
 - Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64

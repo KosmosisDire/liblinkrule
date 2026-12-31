@@ -1,0 +1,214 @@
+"""Links real libraries by what liblinkrule says about their headers alone.
+
+    python headers/real.py                 every library of headers/libraries.py that is built here
+    python headers/real.py --only sfml     rows whose name contains this
+
+For each public function and variable of the headers: its symbol is looked up in the library that the compiler built, or, where every
+user makes it for itself (inline, templates) or the library does not have it, a wrapper is written and compiled with that compiler, and
+all wrappers are linked with the library. What is declined, not found, not compiled or not linked is listed by reason, the largest first.
+"""
+import argparse
+import collections
+import concurrent.futures
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "verify"))
+import run  # noqa: E402  how compilers are found
+from libraries import LIBRARIES, headers_of  # noqa: E402  beside this file
+
+OUT = run.OUT / "real"
+VCPKG = pathlib.Path("C:/tools/vcpkg/installed/x64-windows")
+PART = 400  # wrappers in one file
+
+
+def symbols_of(files):
+    """Everything that these files give to a linker. Kept beside the list of files, as LLVM's take minutes."""
+    kept = OUT / f"symbols-{abs(hash_of(files))}.txt"
+    if not kept.exists():
+        found = set()
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            for text in pool.map(lambda f: subprocess.run(["llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols", str(f)], capture_output=True, text=True, errors="replace").stdout, files):
+                found.update(line for line in text.splitlines() if line and not line.endswith(":"))
+        kept.write_text("\n".join(sorted(found)), encoding="utf-8")
+    return set(kept.read_text(encoding="utf-8").splitlines())
+
+
+def hash_of(files):
+    import zlib
+    return zlib.crc32(repr([(str(f), f.stat().st_mtime) for f in files]).encode())
+
+
+class Cl:
+    """cl with the libraries that vcpkg built."""
+    def __init__(self, version, cl, env):
+        self.name, self.cl, self.env, self.version = f"cl {version}", cl, env, version
+        self.include, self.libs = VCPKG / "include", VCPKG / "lib"
+
+    def reading(self, lib):
+        paths = [a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p)]
+        return ["--target", "x86_64-windows-msvc", "--compiler", "msvc", "--version", self.version, *paths, "--define", "_DLL", "--define", "_MT"]
+
+    def compile(self, lib, source, out):
+        return run.output_of([self.cl, "/nologo", "/c", "/w", "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", f"/I{self.include / lib.folder}",
+                              *(f"/D{d}" for d in lib.defines), f"/Fo{out}", str(source)], env=self.env, timeout=1500)
+
+    def link(self, objects, files, out):
+        """What the linker does not find: (symbol, the function that wants it)."""
+        listed = out.with_suffix(".rsp")
+        listed.write_text("\n".join(f'"{f}"' for f in [*objects, *files]), encoding="utf-8")
+        link = str(pathlib.Path(self.cl).with_name("link.exe"))
+        code, text = run.output_of([link, "/NOLOGO", "/DLL", "/NOENTRY", "/IGNORE:4099,4217,4286", f"/OUT:{out}", f"@{listed}", "msvcrt.lib", "msvcprt.lib", "vcruntime.lib", "ucrt.lib", "kernel32.lib",
+                                    "user32.lib", "advapi32.lib", "shell32.lib", "ole32.lib", "uuid.lib", "ws2_32.lib", "version.lib", "ntdll.lib", "psapi.lib"], env=self.env, timeout=1500)
+        lost = re.findall(r"unresolved external symbol (?:\"[^\"]*\" \()?([^\s)]+)\)?(?: referenced in function (?:\"[^\"]*\" \()?([^\s)]+))?", text)
+        return code, lost, text
+
+
+START = re.compile(r'^extern "C" LINKRULE_EXPORT .*?(\w+)\(', re.M)
+
+
+def compile_part(compiler, lib, source):
+    """Leaves out what the compiler refuses until it takes the rest: ({wrapper: the compiler's words}, object file or None)."""
+    refused, out = {}, source.with_suffix(".obj")
+    while True:
+        code, text = compiler.compile(lib, source, out)
+        if code == 0:
+            return refused, out
+        lines = source.read_text(encoding="utf-8").split("\n")
+        starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line))]
+        bad = {}
+        for block in re.split(r"\n(?=\S.*(?:error|fatal))", text):
+            for at in re.findall(re.escape(source.name) + r"[:(](\d+)", block):
+                owner = max((s for s in starts if s[0] < int(at)), default=None)
+                if owner and "error" in block:
+                    bad.setdefault(owner, next(line for line in block.splitlines() if "error" in line))
+                    break
+        if not bad:
+            return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
+        ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in bad}
+        for (first, name), why in bad.items():
+            refused[name] = re.sub(r"^.*?error", "error", why)
+            for i in range(first, ends[first, name]):  # the lines stay, so that numbers still fit
+                if lines[i].startswith("}"):
+                    lines[i] = ""
+                    break
+                lines[i] = ""
+        source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+def short(why):
+    """A reason without the names in it, so that the same ones count together."""
+    return re.sub(r"\d+", "N", re.sub(r"'[^']*'|\"[^\"]*\"", "'...'", why))[:200]
+
+
+def row(tool, compiler, lib, jobs):
+    where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}"
+    where.mkdir(parents=True, exist_ok=True)
+    for old in where.iterdir():
+        old.unlink()
+    folder = compiler.include / lib.folder
+    headers = headers_of(lib, folder)
+    files = sorted({f for pattern in lib.libs for f in compiler.libs.glob(pattern)})
+    if not headers or not files:
+        return None
+    command = [str(tool), *compiler.reading(lib), "--include", str(folder), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
+               *(a for h in headers for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)), *(a for o in lib.own for a in ("--own", o))]
+
+    def ask(*more):
+        done = subprocess.run([*command, *more], capture_output=True, encoding="utf-8", errors="replace", timeout=1500)
+        if done.returncode:
+            raise RuntimeError(f"{lib.name}: exit code {done.returncode & 0xffffffff:#x}: {done.stderr[-600:]}")
+        return json.loads(done.stdout)
+    has = symbols_of(files)
+    first = ask()
+    absent = sorted({d["symbol"] for d in first["all"] if d["how"] == "symbol" and not {d["symbol"], "__imp_" + d["symbol"]} & has})
+    (where / "absent.txt").write_text("\n".join(absent), encoding="utf-8")
+    answer = ask("--absent", str(where / "absent.txt"), "--wrappers", str(where / "part"), "--part", str(PART)) if lib.std != "c" else first
+    if lib.std == "c":  # nothing of it can be written as a C++ wrapper: the header itself is all there is
+        for d in answer["all"]:
+            if d.get("symbol") in absent and d["how"] == "symbol":
+                d.update(how="not in the library", why="the library does not have the symbol")
+    by_wrapper = {d["wrapper"]: d for d in answer["all"] if "wrapper" in d}
+    sources = sorted(where.glob("part-*.cpp"))
+    objects = []
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for n, (refused, out) in enumerate(pool.map(lambda s: compile_part(compiler, lib, s), sources), 1):
+            objects += [out] if out else []
+            for name, why in refused.items():
+                if name:
+                    by_wrapper[name].update(how="does not compile", why=why)
+                else:
+                    answer["errors"].append(why)
+                    for d in by_wrapper.values():
+                        if why.startswith(f"part-{d['part']}.cpp") and d["how"] == "wrapper":
+                            d.update(how="does not compile", why="the file: " + why)
+            print(json.dumps({"done": n, "total": len(sources)}), flush=True)
+    linked = ""
+    if objects:
+        code, lost, text = compiler.link(objects, files, where / "all.dll")
+        for symbol, by in lost:
+            if by in by_wrapper and by_wrapper[by]["how"] == "wrapper":
+                by_wrapper[by].update(how="does not link", why=f"needs {symbol}")
+        linked = "yes" if code == 0 else f"{len({s for s, _ in lost})} symbols missing" if lost else text[-300:]
+    result = {"library": lib.name, "compiler": compiler.name, "linked": linked, "errors": answer["errors"], "absent": len(absent), "all": answer["all"]}
+    (where / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    return result
+
+
+def tell(result):
+    all_of_it = result["all"]
+    c = collections.Counter(d["how"] for d in all_of_it if d["kind"] in ("function", "variable"))
+    public = sum(c.values()) - c["private"]
+    print(f"{result['library']} {result['compiler']}: {public} public functions and variables: {c['symbol']} by a symbol that is in the library, {c['table']} by the table, {c['wrapper']} by a wrapper, "
+          f"{public - c['symbol'] - c['table'] - c['wrapper']} not; {result['absent']} symbols not in the library; wrappers linked: {result['linked'] or '-'}")
+    print(f"       classes: {dict(collections.Counter(d['how'] for d in all_of_it if d['kind'] == 'class'))}, templates not made: {sum(d['kind'] == 'template' for d in all_of_it)}")
+    for e in result["errors"][:5]:
+        print(f"       ! {e[:300]}")
+    why, example = collections.Counter(), {}
+    for d in all_of_it:
+        if "why" in d and d["kind"] != "template" and d["how"] != "private":
+            key = f"{d['kind']} {d['how']}: {short(d['why'])}"
+            why[key] += 1
+            example.setdefault(key, (d["name"][:120], d["why"][:260]))
+    for key, n in why.most_common(25):
+        print(f"       {n:5} {key}\n             e.g. {example[key][0]}   {example[key][1]}")
+    return {"library": result["library"], "compiler": result["compiler"], "public": public, "symbol": c["symbol"], "table": c["table"], "wrapper": c["wrapper"],
+            "not": public - c["symbol"] - c["table"] - c["wrapper"], "wrappers linked": result["linked"] or "-"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", action="append", default=[])
+    parser.add_argument("--without", action="append", default=[])
+    parser.add_argument("--version", default="19.43")
+    parser.add_argument("--jobs", type=int, default=4)
+    options = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    tool = next(f for f in ROOT.glob("build*/linkrule-real*") if f.suffix in ("", ".exe"))
+    compilers = {"microsoft": [Cl(v, cl, env) for cl, v, env in run.msvc_toolchains() if env and v == options.version] if run.WINDOWS else []}
+    table, failed = [], 0
+    for lib in LIBRARIES:
+        if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not lib.libs:
+            continue
+        for compiler in compilers.get(lib.place, []):
+            try:
+                result = row(tool, compiler, lib, options.jobs)
+            except (RuntimeError, subprocess.TimeoutExpired) as why:
+                print(f"FAILED {lib.name}: {why}")
+                failed += 1
+                continue
+            if result:
+                table.append(tell(result))
+            else:
+                print(f"not here: {lib.name}")
+    for r in table:
+        print(json.dumps(r), flush=True)
+    sys.exit(1 if failed or not table else 0)
+
+
+if __name__ == "__main__":
+    main()

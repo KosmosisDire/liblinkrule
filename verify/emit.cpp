@@ -4,6 +4,9 @@
 #include "src/spelling.hpp"
 #include "verify/check.hpp"
 
+#include <algorithm>
+#include <map>
+
 using namespace linkrule;
 
 namespace verify {
@@ -46,6 +49,11 @@ std::string spell(QualType type) {
     return said(s, s.type(type));
 }
 
+std::string called(const Function& f) {
+    Speller s = speller();
+    return said(s, s.function_name(f, f.type->result));
+}
+
 std::string spell_head(const FunctionType& f, const std::string& name) {
     Speller s = speller();
     return said(s, s.result_and_convention(f) + name + s.params(f, [](QualType) { return true; }));
@@ -57,8 +65,11 @@ std::string template_header(const std::vector<TemplateArg>& args) {
         const bool pack = args[i].kind == TemplateArg::Pack;
         const TemplateArg& a = pack && !args[i].pack.empty() ? args[i].pack[0] : args[i];
         s += i ? ", " : "";
-        if (a.kind == TemplateArg::Template) s += "template <class> class";
-        else if (a.kind == TemplateArg::TypeArg || !a.type.type) s += "class";
+        const bool empty = a.kind == TemplateArg::Pack;
+        if (a.kind == TemplateArg::Template) s += a.unlike_param ? "template <class...> class" : "template <class> class";
+        else if (empty && a.unlike_param) s += a.type.type ? "T0" : "template <class> class"; // `class T0, T0... T1`
+        else if (a.kind == TemplateArg::TypeArg) s += a.unlike_param ? "lr_any" : "class";
+        else if (!a.type.type) s += "class";
         else s += spell(a.type);
         s += (pack ? "... T" : " T") + std::to_string(i);
     }
@@ -134,11 +145,41 @@ std::string body_text(const Function& f, const BodyOf& body, const char* usual) 
     return text.empty() ? usual : text;
 }
 
+std::map<std::string, Beside>& all_beside() {
+    static std::map<std::string, Beside> all;
+    return all;
+}
+
+// What Generator::every_earlier_name() calls by its name: the first letter says what stands there.
+std::string earlier_text(const Record& r, const EarlierName& e) {
+    const std::string& n = e.function->name;
+    if (e.function->kind == FunctionKind::Conversion) return "    template <class T = int> operator " + spell(e.function->type->result) + "();\n";
+    if (e.what == EarlierName::Mentioned) return "    struct " + n + "* " + r.fields[0].name + ";\n";
+    if (e.function->op != Operator::None) return "    template <class T> void " + called(*e.function) + "(T);\n";
+    switch (e.what == EarlierName::Used ? 'u' : n[0]) {
+    case 'u': return "    using " + r.bases[0].record->name + "::" + n + ";\n";
+    case 'n': case 'y': return "    struct " + n + " {};\n";
+    case 'i': return "    struct " + n + ";\n";
+    case 'e': return "    enum " + n + " { one_" + n + " };\n";
+    case 'c': return "    enum class " + n + " { one };\n";
+    case 's': return "    template <class T> static void " + n + "(T*);\n";
+    default: return "    template <class T> void " + n + "(T*);\n";
+    }
+}
+
 std::string method_text(const Function& f, const BodyOf& body) {
+    if (f.is_implicit) return "";
+    if (f.op == Operator::Spaceship) return "    " + declare(f, Spelling::InClass) + " = default;\n";
     const std::string s = "    " + declare(f, Spelling::InClass) + (f.is_final ? " final" : "");
     if (f.is_pure || f.is_deleted) return s + (f.is_pure ? " = 0;\n" : " = delete;\n");
     const std::string text = body_text(f, body, f.is_inline ? "{ for (;;) {} }" : "");
     return s + (text.empty() ? ";" : " " + text) + "\n";
+}
+
+// `function` is all that comes before the parameter.
+std::string copy_text(const CopyFunction& f, const std::string& function, const std::string& type, bool constrained) {
+    return special_text(f.written, (f.is_template ? constrained ? "template <class T = int, class = T> requires true " : "template <class T = int, class = T> " : "") +
+                        std::string(f.is_explicit ? "explicit " : "") + function + "(" + spell_taken(f.takes, type) + ")", ";");
 }
 
 std::string field_text(const Field& f) {
@@ -150,12 +191,26 @@ std::string field_text(const Field& f) {
     std::string counts;
     for (; element.type->kind == TypeKind::Array; element = QualType(element.type->element.type, element.type->element.quals | element.quals))
         counts += "[" + (element.type->unsized ? "" : std::to_string(element.type->count)) + "]";
+    if (f.name.empty() && element.type->kind == TypeKind::Record) { // an anonymous member: written here, without its name
+        const Record& r = *element.type->record;
+        s += r.tag == Tag::Union ? "union {\n" : "struct {\n";
+        for (const Field& inner : r.fields) s += "    " + field_text(inner);
+        return s + "    };\n";
+    }
     s += spell(element) + " " + f.name + counts;
     if (f.is_bitfield) s += " : " + std::to_string(f.bit_width);
     if (f.has_initializer) s += "{}";
     return s + ";\n";
 }
 } // namespace
+
+Beside& beside(const Record& record) { return all_beside()[record.name]; }
+
+std::string spell_taken(CopyFunction::Takes takes, const std::string& type) {
+    static const char* const before[] = {"const ", "", "volatile ", "const volatile ", "", "", "const "};
+    static const char* const after[] = {"&", "&", "&", "&", "", "&&", "&&"};
+    return before[takes] + type + after[takes];
+}
 
 std::string define(const Enum& e) {
     return std::string(e.scoped ? "enum class " : "enum ") + attributes(e.abi_tags) + e.name + " : " + spell(e.underlying) + " {};\n";
@@ -169,12 +224,15 @@ std::string define(const Record& r, const BodyOf& body) {
     for (const Field& f : r.fields) // the class can come later
         if (f.type.type->kind == TypeKind::MemberPointer && f.type.type->member_of != &r && !r.scope && !f.type.type->member_of->scope) s += "struct " + f.type.type->member_of->name + ";\n";
     if (r.pack) s += "#pragma pack(push, " + std::to_string(r.pack) + ")\n";
+    if (r.vtordisps != Vtordisps::Default) s += "#pragma vtordisp(push, " + std::to_string(static_cast<int>(r.vtordisps) - 1) + ")\n";
     s += keyword;
     if (r.empty_bases) s += "__declspec(empty_bases) ";
     if (r.trivial_abi) s += "[[clang::trivial_abi]] ";
     if (r.align) s += "alignas(" + std::to_string(r.align) + ") ";
     if (r.packed) s += "LR_PACKED ";
-    s += r.name + (r.is_final ? " final" : "");
+    const Record* const around = r.scope && r.scope->kind == ScopeKind::Record ? r.scope->record : nullptr;
+    const bool outside = around && std::count(beside(*around).inside.begin(), beside(*around).inside.end(), &r); // of the class that it is in
+    s += (outside ? record_text(r).substr(2) : r.name) + (r.is_final ? " final" : "");
     for (size_t i = 0; i < r.bases.size(); ++i)
         s += std::string(i ? ", " : " : ") + (r.bases[i].is_virtual ? "virtual " : "") + access_text(r.bases[i].access) +
              " " + record_text(*r.bases[i].record);
@@ -185,14 +243,39 @@ std::string define(const Record& r, const BodyOf& body) {
     if (in_class) s += "#if defined(_MSC_VER) && !defined(__clang__)\n" + sized + "#endif\n";
 
     const std::string& n = r.name;
-    s += special_text(r.default_ctor, n + "()", " {}");
-    s += special_text(r.copy_ctor, n + "(const " + n + "&)", ";");
-    s += special_text(r.move_ctor, n + "(" + n + "&&)", ";");
-    s += special_text(r.copy_assign, n + "& operator=(const " + n + "&)", ";");
-    s += special_text(r.move_assign, n + "& operator=(" + n + "&&)", ";");
-    if (r.has_other_ctors) s += "    explicit " + n + "(struct LrOther*);\n";
+    for (const Record* inner : beside(r).inside) s += std::string(inner->tag == Tag::Union ? "    union " : "    struct ") + inner->name + ";\n";
+    const bool beats = !beside(r).beaten.empty();
+    for (const CopyFunction& f : beside(r).beaten) s += copy_text(f, r.more_assigns.empty() ? n : n + "& operator=", n, false);
+    const auto with_access = [](Access access, const std::string& text) {
+        return access == Access::Public || text.empty() ? text : std::string(access_text(access)) + ":\n" + text + "public:\n";
+    };
+    for (const Record* f : r.friends) s += std::string("    friend ") + (f->tag == Tag::Union ? "union " : f->tag == Tag::Class ? "class " : "struct ") + f->name + ";\n";
+    // Where there is no other constructor, the default one is it. Whether a copy is explicit is said on its own.
+    s += with_access(r.default_ctor_access, special_text(r.default_ctor, (r.has_explicit_ctor && !r.has_other_ctors ? "explicit " : "") + n + "()", " {}"));
+    for (const CopyFunction& f : r.more_copy_ctors)
+        if (f.before_usual) s += with_access(f.access, copy_text(f, n, n, beats));
+    s += with_access(r.copy_ctor_access, special_text(r.copy_ctor, (r.copy_ctor_explicit ? "explicit " : "") + n + "(const " + n + "&)", ";"));
+    s += with_access(r.move_ctor_access, special_text(r.move_ctor, (r.move_ctor_explicit ? "explicit " : "") + n + "(" + n + "&&)", ";"));
+    s += with_access(r.copy_assign_access, special_text(r.copy_assign, n + "& operator=(const " + n + "&)", ";"));
+    s += with_access(r.move_assign_access, special_text(r.move_assign, n + "& operator=(" + n + "&&)", ";"));
+    for (const CopyFunction& f : r.more_copy_ctors)
+        if (!f.before_usual) s += with_access(f.access, copy_text(f, n, n, beats));
+    for (const CopyFunction& f : r.more_assigns) s += with_access(f.access, copy_text(f, n + "& operator=", n, beats));
+    const std::string other = (r.has_explicit_ctor ? "explicit " : "") + n;
+    if (r.has_other_ctors && r.other_ctors == OtherCtors::DeletedTemplates) s += "    template <class T> " + other + "(T*) = delete;\n";
+    else if (r.has_other_ctors) s += "    " + other + "(struct LrOther*)" + (r.other_ctors == OtherCtors::Deleted ? " = delete;\n" : ";\n");
     bool dtor_listed = false;
-    for (const Function* m : r.methods) {
+    size_t earlier = 0;
+    bool first_is_there = false; // the field that mentions a name
+    const auto names_before = [&](size_t method) {
+        for (; earlier < r.earlier_names.size() && r.earlier_names[earlier].before <= method; ++earlier) {
+            s += earlier_text(r, r.earlier_names[earlier]);
+            first_is_there |= r.earlier_names[earlier].what == EarlierName::Mentioned;
+        }
+    };
+    for (size_t i = 0; i < r.methods.size(); ++i) {
+        names_before(i);
+        const Function* m = r.methods[i];
         if (m->kind == FunctionKind::Destructor) {
             dtor_listed = true;
             s += special_text(r.dtor, std::string(m->is_virtual ? "virtual ~" : "~") + n + "()" + (m->is_pure ? " = 0" : ""),
@@ -201,16 +284,18 @@ std::string define(const Record& r, const BodyOf& body) {
             s += method_text(*m, body);
         }
     }
+    names_before(r.methods.size());
     if (!dtor_listed) {
         Function dtor;
         dtor.kind = FunctionKind::Destructor;
-        s += special_text(r.dtor, "~" + n + "()", " " + body_text(dtor, body, "{}"));
+        s += with_access(r.dtor_access, special_text(r.dtor, "~" + n + "()", " " + body_text(dtor, body, "{}")));
     }
     for (const Field& f : r.fields) // behind the virtual functions, or Clang refuses some
         if (const Record* inner = f.type.type->kind == TypeKind::Record ? f.type.type->record : nullptr)
             if (inner->scope && inner->scope->kind == ScopeKind::Record && inner->scope->record == &r) s += define(*inner, body);
     Access access = Access::Public;
     for (const Field& f : r.fields) {
+        if (first_is_there && &f == &r.fields[0]) continue;
         if (f.access != access) s += std::string(access_text(f.access)) + ":\n";
         access = f.access;
         s += field_text(f);
@@ -220,6 +305,8 @@ std::string define(const Record& r, const BodyOf& body) {
     for (const Function* m : r.methods) // a derived class still calls a pure destructor
         if (m->kind == FunctionKind::Destructor && m->is_pure)
             s += "inline " + n + "::~" + n + "() " + body_text(*m, body, "{}") + "\n";
+    if (outside) s += "typedef " + record_text(r) + " " + n + ";\n"; // the questions call it by its name alone
+    if (r.vtordisps != Vtordisps::Default) s += "#pragma vtordisp(pop)\n";
     if (r.pack) s += "#pragma pack(pop)\n";
     return s;
 }

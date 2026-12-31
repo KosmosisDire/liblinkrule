@@ -440,6 +440,8 @@ private:
         default: return c_.pack_expansion(instance(templates_[pick(2)], {type_arg(t)}));
         }
     }
+    // In types of member functions. GCC and cl do it in some places only.
+    bool compiler_writes_restrict() const { return abi_.target.compiler == Compiler::Clang || abi_.target.compiler == Compiler::AppleClang; }
     FunctionType function_type(int depth, bool member) {
         FunctionType f;
         f.result = chance(35) ? QualType(scalar(TypeKind::Void)) : chance(20) ? reference(depth) : value(depth);
@@ -455,6 +457,7 @@ private:
         f.is_noexcept = std_ >= 17 && chance(15);
         if (member) {
             f.this_quals = pick(4);
+            if (compiler_writes_restrict() && chance(15)) f.this_quals |= QualRestrict;
             f.ref_qual = static_cast<RefQual>(pick(3));
         } else if (abi_.target.arch == Arch::X86_64 && !f.variadic && chance(10)) {
             f.conv = !itanium_ ? CallConv::Vectorcall : pick(2) ? CallConv::SysV64 : CallConv::Win64;
@@ -770,10 +773,12 @@ private:
             const bool is_static = chance(25);
             FunctionType type = function_type(2, !is_static);
             type.conv = CallConv::Default;
+            const bool restricted = !is_static && chance(15);
+            type.this_quals = (type.this_quals & ~unsigned(QualRestrict)) | (restricted ? unsigned(QualRestrict) : 0u);
             Function* f = method(r, is_static ? FunctionKind::StaticMethod : FunctionKind::Method, type);
             f->access = access();
             f->abi_tags = some_tags();
-            if (chance(25)) make_template(f, !is_static);
+            if (!(restricted && msvc_) && chance(25)) make_template(f, !is_static); // the library declines a template of one for cl
             else f->is_virtual = !is_static && can_be_virtual && chance(25);
             methods.push_back(f);
         }
@@ -990,6 +995,62 @@ private:
             }
     }
 
+    // Arguments that do not show their parameter, and beside each one that does. With names inside of the function, too.
+    void params_not_shown() {
+        const Type* i = scalar(TypeKind::Int);
+        const TemplateArg shown = one_type_templates_[0], none = pack({}), type = type_arg(i);
+        const auto unlike = [](TemplateArg a) {
+            a.unlike_param = true;
+            return a;
+        };
+        FunctionType run;
+        run.result = scalar(TypeKind::Void);
+        run.params = {i};
+        std::vector<std::vector<TemplateArg>> all;
+        const QualType values[] = {i, QualType(i, QualConst), scalar(TypeKind::Bool), c_.lvalue_ref(QualType(i)), c_.pointer(types_[0]), c_.pointer(c_.function(run)),
+                                   c_.enumeration(scoped_), c_.member_pointer(simple_, i)};
+        for (QualType t : values) all.push_back({pack({}, t)});
+        all.push_back({pack({number(i, 1)}, i)});
+        all.push_back({type, pack({}, i)});
+        all.push_back({type, unlike(pack({}, i))});
+        all.push_back({none});
+        all.push_back({unlike(none)});
+        for (const TemplateArg& a : {shown, unlike(shown)}) {
+            all.push_back({a});
+            all.push_back({pack({a})});
+        }
+        if (std_ >= 20 && !before(Compiler::Gcc, 10)) {
+            text_ += "template <class> concept lr_any = true;\n";
+            all.push_back({unlike(type)});
+            all.push_back({pack({unlike(type)})});
+        }
+        for (const std::vector<TemplateArg>& args : all) {
+            FunctionType pattern;
+            pattern.result = scalar(TypeKind::Void);
+            // The type of the values again: whether the declaration takes a number for substitutions.
+            pattern.params = {args.back().type.type ? QualType(args.back().type.type) : QualType(i), c_.pointer(types_[0])};
+            for (bool with_locals : {false, true}) {
+                Function* f = new_function(with_locals ? scopes_[2] : nullptr, FunctionKind::Free, fresh("t"), FunctionType{});
+                f->template_args = args;
+                set_pattern(f, pattern);
+                define(*f, with_locals ? local_body(*f, i, i) : kBody);
+            }
+        }
+        // Members, whose class has such arguments without any declaration: it cannot be overloaded.
+        Record* r = open_class(scopes_[2], Tag::Struct);
+        std::vector<Function*> methods;
+        for (FunctionKind kind : {FunctionKind::Constructor, FunctionKind::Method, FunctionKind::StaticMethod}) {
+            FunctionType pattern;
+            pattern.result = scalar(TypeKind::Void);
+            pattern.params = {i, instance(Template{"Values", scopes_[3], Tag::Struct, {}, nullptr}, {pack({}, i)})};
+            Function* f = method(r, kind, pattern);
+            f->template_args = {pack({}, i)};
+            set_pattern(f, pattern);
+            methods.push_back(f);
+        }
+        close_class(r, methods, {});
+    }
+
     void plain_names() {
         for (const Scope* scope : {scopes_[0], scopes_[2], scopes_[3]}) {
             FunctionType type;
@@ -1013,6 +1074,7 @@ private:
         define(*new_function(nullptr, FunctionKind::Free, "main", main_type));
 
         direct_function_types();
+        params_not_shown();
         for (FunctionKind kind : kMembersWithLocals) locals_of_member(kind);
         FunctionType nothing;
         nothing.result = scalar(TypeKind::Void);
@@ -1030,6 +1092,15 @@ private:
     // Pointers to functions written out, as headers do and Id cannot: noexcept is not allowed in an alias before C++17,
     // and MSVC sees const on their parameters only this way.
     void direct_function_types() {
+        if (compiler_writes_restrict())
+            for (unsigned quals = 0; quals < 4; ++quals) {
+                FunctionType member;
+                member.result = scalar(TypeKind::Void);
+                member.this_quals = quals | QualRestrict;
+                const QualType bare = c_.function(member);
+                free_function({c_.member_pointer(simple_, bare)});
+                free_function({c_.pointer(instance(templates_[0], {type_arg(bare)}))});
+            }
         const QualType p = c_.pointer(scalar(TypeKind::Int));
         const auto pointer_to = [&](const std::vector<QualType>& params, bool is_noexcept) {
             FunctionType f;

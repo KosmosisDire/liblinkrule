@@ -6,8 +6,8 @@ and platforms, so a language can link to C++ and be linked from it. Correctness 
 ## Shape
 - **Core** (`include/`, `src/`): description in, answer out. Itanium and Microsoft C++ ABIs.
 - **Verification** (`verify/`): see docs/verification.md.
-- **Headers module** (later, optional, needs Clang): C/C++ headers to the core's model, plus generated C++ for what has no
-  symbol to link to (templates, inline functions).
+- **Headers module** (`headers/`, optional, needs Clang's libraries): C/C++ headers to the core's model. Later also generated C++
+  for what has no symbol to link to (templates, inline functions).
 
 ## Decisions
 - **C++ versions.** The binary interface mostly follows the compiler and its version, not the C++ standard; that is why old
@@ -20,6 +20,15 @@ and platforms, so a language can link to C++ and be linked from it. Correctness 
   unwinding is out of scope for now.
 - **Headers are the only input.** Nothing is read out of library files or debug info (decided with the human, 29 Dec): a
   library comes with its headers, and a bare binary cannot tell sizes, fields or C signatures.
+- **Headers are read through Clang's C++ interface**, not libclang or its JSON:
+  1. libclang does not show the value of `#pragma pack`, nor `trivial_abi`, ABI tags, `empty_bases` and
+     `[[msvc::no_unique_address]]`, nor implicit special members, nor template arguments that are addresses, packs, templates or
+     class values.
+  2. A class made from a template comes without its methods and constructors there.
+  3. `-ast-dump=json` has types only as text, lacks some of the same, and is 442 MB for `<string>`.
+  4. The C++ interface shows all of it, also what Microsoft's pointers to members depend on.
+  5. The price: LLVM's development files, C++17 inside `headers/`, and an interface that changes with each LLVM version. The public
+     header names nothing of Clang.
 - **Standard library types** (`std::string`...) are read from the real headers, never hard-coded: they change with the
   library and its flags.
 - **Fern** is the first user; it needs answers for a VM (registers and stack) and for LLVM (types and attributes).
@@ -65,3 +74,10 @@ Decided on 30 Dec:
   be seen from the class, and a wrong guess would be silent.
 - Conversion through a virtual base is refused for every compiler. It is not C++, and only cl takes it.
 - Where cl converts wrongly, the answer is the value that works in cl's own code, and the check proves both in one program.
+
+## Wrappers (step 5)
+Decided on 30 Dec, the design is docs/wrappers.md on `t/wrappers`:
+- The library writes C++ source that the user compiles with the library's own compiler. Each wrapper has a C signature and fills a result in the
+  caller's memory: a state, and the value or a copy of the exception's text. The layout is reported, and a caller may give their own.
+- The exception itself is not kept for now: the text is enough to report, and a later field breaks nobody, as the layout is reported.
+- First the way towards C++ with its check, then C++ calling the language, on a branch of its own.
