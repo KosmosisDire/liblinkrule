@@ -1,0 +1,63 @@
+# The same as zlib.cpp, for a client that knows no C.
+room in ptr
+set in "what is said twice is said twice, and what is said twice is short"
+call v = zlibVersion
+text v
+call r = crc32 0 in 65
+print r
+call r = adler32 1 in 65
+print r
+call r = compressBound 65
+print r
+
+room small char 200
+room back char 200
+room small_size long
+room back_size long
+set small_size 200
+set back_size 200
+call r = compress2 small &small_size in 65 Z_BEST_COMPRESSION
+print r
+print small_size
+call r = uncompress back &back_size small small_size
+print r
+print back_size
+text back 65
+set small.5 7
+set back_size 200
+call r = uncompress back &back_size small small_size
+print r
+
+room s z_stream
+call r = deflateInit_ &s 6 ZLIB_VERSION sizeof:z_stream
+print r
+set s.next_in in
+set s.avail_in 65
+set s.next_out small
+repeat 3
+set s.avail_out 20
+call r = deflate &s Z_FINISH
+print r
+print s.total_out
+end
+print s.avail_out
+print s.adler
+call r = deflateEnd &s
+print r
+call r = inflateInit_ &s "0.9" sizeof:z_stream
+print r
+call r = inflateInit_ &s ZLIB_VERSION sizeof:z_stream
+print r
+set s.next_in small
+set s.avail_in 3
+set s.next_out back
+set s.avail_out 200
+call r = inflate &s Z_NO_FLUSH
+print r
+set s.next_in back
+set s.avail_in 50
+call r = inflate &s Z_NO_FLUSH
+print r
+text s.msg
+call r = inflateEnd &s
+print r

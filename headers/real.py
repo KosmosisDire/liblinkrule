@@ -65,9 +65,20 @@ class Cl:
             raise RuntimeError(f"{lib.name}: its headers do not compile: {text[-600:]}")
 
     def compile(self, lib, source, out, precompiled=None):
-        first = source.parent / "headers.hpp"
-        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", f"/FI{first}", precompiled or f"/Yu{first}", f"/Fp{source.parent / 'headers.pch'}", "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", f"/I{self.include / lib.folder}",
+        first = source.parent / "headers.hpp"  # `precompiled`: "" for a file that reads its own headers
+        before = [] if precompiled == "" else [f"/FI{first}", precompiled or f"/Yu{first}", f"/Fp{source.parent / 'headers.pch'}"]
+        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", f"/I{self.include / lib.folder}",
                               *(f"/D{d}" for d in lib.defines), f"/Fo{out}", str(source)], env=self.env, timeout=1500)
+
+    def program(self, objects, files, out):
+        """An .exe, or why not. vcpkg's libraries for this are DLLs, which run() finds."""
+        link = str(pathlib.Path(self.cl).with_name("link.exe"))
+        code, text = run.output_of([link, "/NOLOGO", "/SUBSYSTEM:CONSOLE", f"/OUT:{out}", *map(str, [*objects, *files]), "msvcrt.lib", "msvcprt.lib", "vcruntime.lib", "ucrt.lib",
+                                    "legacy_stdio_definitions.lib", "kernel32.lib"], env=self.env, timeout=300)
+        return "" if code == 0 else text[-900:]
+
+    def run(self, exe):
+        return run.output_of([str(exe)], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, timeout=60)
 
     def link(self, objects, files, out):
         """What the linker does not find: (symbol, the function that wants it)."""
@@ -232,6 +243,56 @@ def row(tool, compiler, lib, jobs):
     return result
 
 
+SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
+
+
+def scenario(compiler, lib):
+    """The steps of NAME.steps in LLVM IR and the program NAME.cpp have to print the same: "equal", or what is wrong. None: there is none."""
+    steps, by_hand = SCENARIOS / f"{lib.name}.steps", SCENARIOS / f"{lib.name}.cpp"
+    if not steps.exists():
+        return None
+    where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}" / "scenario"
+    where.mkdir(parents=True, exist_ok=True)
+    folder = compiler.include / lib.folder
+    client = next(f for f in ROOT.glob("build*/linkrule-client*") if f.suffix in ("", ".exe"))
+    files = sorted({f for pattern in lib.libs for f in compiler.libs.glob(pattern)}) + [compiler.libs / n for n in lib.needs]
+    done = subprocess.run([str(client), *compiler.reading(lib), "--include", str(folder), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
+                           *(a for h in headers_of(lib, folder) for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)),
+                           "--steps", str(steps), "--out", str(where / "client")], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+    if done.returncode:
+        return f"client: {done.stderr[-600:]}"
+    count = json.loads(done.stdout)
+    clang = subprocess.run(["clang++", "-c", "-O1", "-Wno-override-module", "--target=x86_64-pc-windows-msvc", str(where / "client.ll"), "-o", str(where / "client.obj")],
+                           capture_output=True, text=True, timeout=300)
+    if clang.returncode:
+        return f"LLVM: {clang.stderr[-600:]}"
+    objects = {"client": [where / "client.obj"], "by-hand": [where / "by-hand.obj"]}
+    texts = [(by_hand, where / "by-hand.obj")]
+    if count["wrappers"]:
+        texts.append((where / "client.cpp", where / "wrappers.obj"))
+        objects["client"].append(where / "wrappers.obj")
+    for source, made in texts:
+        code, text = compiler.compile(lib, source, made, "")
+        if code:
+            return f"{source.name}: {run.why_not(code, text)[:600]}"
+    printed = {}
+    for name in objects:
+        if why := compiler.program(objects[name], files, where / f"{name}.exe"):
+            return f"{name} does not link: {why}"
+        code, text = compiler.run(where / f"{name}.exe")
+        (where / f"{name}.txt").write_text(text, encoding="utf-8")
+        if code:
+            return f"{name}: exit code {code & 0xffffffff:#x} after {text[-300:]}"
+        printed[name] = text.splitlines()
+    ours, theirs = printed["client"], printed["by-hand"]
+    for i, (a, b) in enumerate(zip(ours, theirs), 1):
+        if a != b:
+            return f"line {i}: {a!r}, and by hand {b!r}"
+    if not len(ours) == len(theirs) == count["lines"]:
+        return f"{len(ours)} lines, by hand {len(theirs)}, and {count['lines']} in the steps"
+    return "equal"
+
+
 def tell(result):
     all_of_it = result["all"]
     c = collections.Counter(d["how"] for d in all_of_it if d["kind"] in ("function", "variable"))
@@ -277,7 +338,10 @@ def main():
                 failed += 1
                 continue
             if result:
-                table.append(tell(result))
+                ran = scenario(compiler, lib)
+                failed += ran not in (None, "equal")
+                table.append({**tell(result), "scenario": ran or "-"})
+                print(f"       scenario: {ran or '-'}")
             else:
                 print(f"not here: {lib.name}")
     for r in table:
