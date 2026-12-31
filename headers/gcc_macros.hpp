@@ -6,7 +6,7 @@
 
 namespace linkrule {
 
-// __cpp_<name>, without further flags: the last row whose version and standard are not above those asked for counts; 0: not defined. Written by
+// __cplusplus and __cpp_<name>, without further flags: the last row whose version and standard are not above those asked for counts; 0: not defined. Written by
 // gcc_macros.py from GCC's own source. check.py asks GCC itself.
 // Whoever lets one of these flags in takes its macros out: -fno-exceptions, -fno-rtti, -fno-char8_t, -fno-threadsafe-statics, -fno-aligned-new, -fno-sized-deallocation.
 struct GccFeature {
@@ -15,6 +15,9 @@ struct GccFeature {
     long value;
 };
 const GccFeature kGccFeatures[] = {
+    {"__cplusplus", 5, 11, 201103}, {"__cplusplus", 5, 14, 201402}, {"__cplusplus", 5, 17, 201500}, {"__cplusplus", 5, 20, 0},
+    {"__cplusplus", 7, 17, 201703}, {"__cplusplus", 7, 20, 0}, {"__cplusplus", 8, 20, 201709}, {"__cplusplus", 8, 23, 0},
+    {"__cplusplus", 11, 20, 202002}, {"__cplusplus", 11, 23, 202100}, {"__cplusplus", 11, 26, 0}, {"__cplusplus", 14, 23, 202302}, {"__cplusplus", 14, 26, 202400},
     {"aggregate_bases", 7, 17, 201603}, {"aggregate_nsdmi", 5, 14, 201304}, {"aggregate_paren_init", 10, 20, 201902},
     {"alias_templates", 5, 11, 200704}, {"aligned_new", 7, 17, 201606}, {"attributes", 5, 11, 200809}, {"auto_cast", 12, 23, 202110},
     {"binary_literals", 5, 11, 201304}, {"capture_star_this", 7, 17, 201603}, {"char8_t", 9, 20, 201811}, {"char8_t", 13, 20, 202207},
@@ -51,6 +54,25 @@ const GccFeature kGccFeatures[] = {
     {"variadic_using", 7, 17, 201611},
 };
 
+// The rows of one macro stand together. Moves `row` behind them.
+inline long gcc_value(size_t& row, int gcc, int cxx) {
+    const std::string name = kGccFeatures[row].name;
+    long value = 0;
+    for (; row < sizeof(kGccFeatures) / sizeof(*kGccFeatures) && kGccFeatures[row].name == name; ++row)
+        if (kGccFeatures[row].gcc <= gcc && kGccFeatures[row].cxx <= cxx) value = kGccFeatures[row].value;
+    return value;
+}
+
+// What a header is told by a macro Clang has to do as well: without it libstdc++'s new_allocator.h is an error.
+inline bool gcc_has_sized_deallocation(int gcc, int cxx) {
+    for (size_t i = 0; i < sizeof(kGccFeatures) / sizeof(*kGccFeatures);) {
+        const bool found = kGccFeatures[i].name == std::string("sized_deallocation");
+        const long value = gcc_value(i, gcc, cxx);
+        if (found) return value != 0;
+    }
+    return false;
+}
+
 // The predefined macros of a GCC in place of those of Clang. `clangs`: what Clang has defined, one #define in each line, and behind
 // them what the request defines.
 inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
@@ -67,15 +89,20 @@ inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
     if (!c) {
         for (size_t i = 0; i < sizeof(kGccFeatures) / sizeof(*kGccFeatures);) {
             const std::string name = kGccFeatures[i].name;
-            long value = 0;
-            for (; i < sizeof(kGccFeatures) / sizeof(*kGccFeatures) && kGccFeatures[i].name == name; ++i)
-                if (kGccFeatures[i].gcc <= gcc && kGccFeatures[i].cxx <= cxx) value = kGccFeatures[i].value;
-            if (value) out += "#define __cpp_" + name + " " + std::to_string(value) + "L\n";
+            const long value = gcc_value(i, gcc, cxx);
+            // A standard that this GCC does not know yet keeps Clang's __cplusplus.
+            if (value) out += (name[0] == '_' ? "#undef " + name + "\n#define " + name : "#define __cpp_" + name) + " " + std::to_string(value) + "L\n";
         }
     }
     // GCC's builtins that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__.
-    for (const char* kind : {"isnan", "isinf"})
-        for (const char* type : {"f", "l"}) out += std::string("#define __builtin_") + kind + type + " __builtin_" + kind + "\n";
+    // They convert what they get, and minus infinity is -1 for GCC, also without a letter; Clang has that in another one.
+    for (const char* type : {"", "f", "l"}) {
+        const std::string value = !*type ? "(x)\n" : std::string("((") + (*type == 'f' ? "float" : "long double") + ")(x))\n", name = std::string(type) + "(x) __builtin_";
+        out += "#define __builtin_isinf" + name + "isinf_sign" + value;
+        if (*type) out += "#define __builtin_isnan" + name + "isnan" + value;
+    }
+    // An attribute for the optimizer, with an expression in it: stl_bvector.h. For Clang 18 it is one of OpenMP that wants a text.
+    out += "#define __assume__(...)\n";
     // -fabi-version, the newest that each has.
     const int abi = gcc <= 7 ? gcc + 4 : gcc <= 9 ? 13 : gcc + 5;
     return out + "#define __GXX_ABI_VERSION " + std::to_string(1000 + abi) + "\n" + own;

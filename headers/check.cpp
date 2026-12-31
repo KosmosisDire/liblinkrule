@@ -16,14 +16,14 @@ using namespace linkrule;
 
 namespace {
 
-// Mistakes in what only one ABI asks for: no mistake with the other, and not made there. check.py reads which. Any other mistake has to be
-// possible in the small headers of every place.
+// Mistakes in what only one ABI or system asks for: no mistake with the others, and not made there. check.py reads which. Any other mistake
+// has to be possible in the small headers of every place.
 const std::set<std::string> only_microsoft = {"lost_alignment_that_is_natural", "lost_earlier_names", "lost_vtordisps", "lost_empty_bases",
-                                              "other_member_pointers", "lost_restrict", "lost_dll_import"};
+                                              "other_member_pointers", "lost_restrict"};
 const std::set<std::string> only_itanium = {"lost_record_tags", "lost_asm_label"};
+const std::set<std::string> only_windows = {"lost_dll_import"}; // with either ABI
 
-// `microsoft`: the ABI that is asked.
-bool plant(const std::string& mistake, Context& context, const Parsed& parsed, bool microsoft) {
+bool plant(const std::string& mistake, Context& context, const Parsed& parsed, const Abi& abi) {
     std::set<Record*> records;
     std::set<Function*> functions;
     for (const Declaration& d : parsed.declarations) {
@@ -201,8 +201,8 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
              return const_cast<Variable&>(*d.model->variable).no_thread_wrapper = false, true;
          }},
     };
-    if ((microsoft ? only_itanium : only_microsoft).count(mistake)) {
-        std::cerr << "not for this ABI: " << mistake << "\n";
+    if ((abi.facts.cxx_abi == CxxAbi::Microsoft ? only_itanium : only_microsoft).count(mistake) || (abi.target.os != OS::Windows && only_windows.count(mistake))) {
+        std::cerr << "not for this target: " << mistake << "\n";
         return true;
     }
     unsigned made = 0;
@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
     llvm::json::Object out;
     bool known = true;
     const Result<Headers> read = read_headers(context, request, [&](const Parsed& parsed) {
-        if (!mistake.empty() && !(known = plant(mistake, context, parsed, abi->facts.cxx_abi == CxxAbi::Microsoft))) return;
+        if (!mistake.empty() && !(known = plant(mistake, context, parsed, *abi))) return;
         out = compare_with_clang(*abi, parsed);
         if (!sample.empty()) {
             std::error_code failed;

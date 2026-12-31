@@ -266,35 +266,39 @@ def ask_compiler(row, sample, stem):
     result = {"skipped": sample["skipped"], "differences": []}
 
     def compile_part(name, wanted, text_of, before, behind):
-        """One file of questions, again without what is refused until the compiler takes it: (what it took, object file, refused, why not)."""
+        """One file of questions, again without what is refused until the compiler takes it: (what it took, object file, refused, the compiler's words for that, why not)."""
         source, out, refused = WORK[0] / f"{name}.{'c' if c else 'cpp'}", WORK[0] / f"{name}.obj", []
+        said = []
         lines = [*head, *before]
         while True:  # each round leaves at least one out
             source.write_text("\n".join([*lines, *map(text_of, wanted), *behind]) + "\n", encoding="utf-8")
             code, text = compile_file(source, out)
             if code == 0:
-                return wanted, out, refused, None
+                return wanted, out, refused, said, None
             # Where the errors are; or, if they are all inside of a template, who used it. GCC also mentions lines that are only similar.
             for at_line in (r"[:(](\d+)[:)][\d: ]*(?:fatal )?error", r"[:(](\d+)"):
                 bad = {int(n) - len(lines) - 1 for n in re.findall(re.escape(source.name) + at_line, text)} & set(range(len(wanted)))
                 if bad:
                     break
             if not bad:
-                return [], None, refused, f"{source.name} does not compile: {run.why_not(code, text)[:900]}"
+                return [], None, refused, said, f"{source.name} does not compile: {run.why_not(code, text)[:900]}"
+            told = [line.strip() for line in text.splitlines() if re.search(re.escape(source.name) + at_line, line)]
             refused += [wanted[i]["name"] for i in sorted(bad)]
+            said += told[:1]
             wanted = [w for i, w in enumerate(wanted) if i not in bad]
 
     def compiled(kind, wanted, text_of, before, behind):
         """In parts, side by side: a compiler tells of a broken template only at its first use, so what is refused comes out in many
         rounds, and those should repeat a small file."""
         parts = [COMPILES.submit(compile_part, f"{stem}-{kind}-{at // PART}", wanted[at:at + PART], text_of, before, behind) for at in range(0, len(wanted), PART)]
-        asked, outs, refused = [], [], []
-        for took, out, without, why_not in (part.result() for part in parts):
+        asked, outs, refused, said = [], [], [], []
+        for took, out, without, words, why_not in (part.result() for part in parts):
             asked += took
             outs += [out] if out else []
             refused += without
+            said += words
             result["differences"] += [why_not] if why_not else []
-        result[kind] = {"asked": len(asked), "refused": len(refused), "why": refused[:5]}
+        result[kind] = {"asked": len(asked), "refused": len(refused), "why": refused[:5], "said": said[:3]}
         return asked, outs
 
     marks = "0x6c696e6b72756c65, 0x6865616465727321"
@@ -419,7 +423,7 @@ def wrong_with(row, answer, said):
         for kind in ASKED:  # intrinsics, and members that cannot be instantiated: a tenth at most so far; of a header of ours nothing
             c = answer["sample"][kind]
             if c["refused"] * 5 > c["asked"] or (c["refused"] and not library):
-                problems.append(f"the real compiler does not take {c['refused']} {kind}, and takes only {c['asked']}, as {'; '.join(c['why'])[:200]}")
+                problems.append(f"the real compiler does not take {c['refused']} {kind}, and takes only {c['asked']}, as {'; '.join(c['why'])[:200]}: {' | '.join(c['said'])[:900]}")
         if not answer["sample"]["types"]["numbers"] and row.reasons is None:
             problems.append("the real compiler was asked nothing")
     if not row.reasons and not any(answer[k]["compared"] for k in KINDS):
@@ -467,7 +471,7 @@ extern int here;
 
 def by_macros(tool, gcc, triple):
     """Whether a header read for GCC sees the macros of GCC, and none of Clang: what is wrong, and how many were asked about. gcc: runs it."""
-    known = {f"__cpp_{name}" for name in re.findall(r'\{"(\w+)", \d', (ROOT / "headers" / "gcc_macros.hpp").read_text(encoding="utf-8"))}
+    known = {name if name[0] == "_" else f"__cpp_{name}" for name in re.findall(r'\{"(\w+)", \d', (ROOT / "headers" / "gcc_macros.hpp").read_text(encoding="utf-8"))}
     version = gcc("-dumpversion").split(".")[0]
     problems, asked = [], 0
     for std in (11, 14, 17, 20, 23):
@@ -598,7 +602,7 @@ def self_test(tool, wanted):
             clang, real, here = {}, {}, False
             for row in wanted:
                 answer, said = jobs[mistake, row.name].result()
-                here |= f"not for this ABI: {mistake}" not in (said or "")
+                here |= f"not for this target: {mistake}" not in (said or "")
                 made = re.search(r"(\d+) times", said or "")
                 if not (made and int(made[1]) and answer):
                     continue

@@ -1,5 +1,6 @@
-"""The __cpp_... macros that GCC defines without further flags, worked out from its c-cppbuiltin: python -I headers/gcc_macros.py <dir with g5 ... g16>.
-Prints the rows of headers/gcc_macros.hpp. gN/cppbuiltin.txt is gcc/c-family/c-cppbuiltin.cc (.c before 12) of the branch releases/gcc-N, only read here.
+"""The value of __cplusplus and the __cpp_... macros that GCC defines without further flags, worked out from its c-cppbuiltin: python -I headers/gcc_macros.py <dir with g5 ... g16>.
+Prints the rows of headers/gcc_macros.hpp. gN/cppbuiltin.txt is gcc/c-family/c-cppbuiltin.cc (.c before 12) of the branch releases/gcc-N, only read here, and init.txt
+beside it libcpp/init.cc (.c before 12).
 What the flags are without being asked is in `names` below, from c-opts.cc beside it."""
 import collections, pathlib, re, sys
 STDS = (11, 14, 17, 20, 23, 26)
@@ -56,6 +57,14 @@ for version in range(5, 17):
         b = Block(part, version, std); b.statement(True)
         b.out["__cpp_exceptions"] = "199711"
         for name, value in b.out.items(): table[name][version, std] = value
+    # if (... == CLK_CXX23 || ...) _cpp_define_builtin (pfile, "__cplusplus 202100L");
+    before = 0
+    text = (base / f"g{version}" / "init.txt").read_text(encoding="utf-8", errors="replace")
+    for m in re.finditer(r'"__cplusplus (\d+)L"', text):
+        for name in re.findall(r"CLK_CXX(\w+)", text[max(before, m.start() - 400):m.start()]):
+            std = {"1Z": 17, "2A": 20, "2B": 23, "2C": 26}.get(name) or int(name)
+            if std != 98: table["__cplusplus"][version, std] = m[1]
+        before = m.end()
 rows = []
 for name in sorted(table):  # the last row that fits counts: from this version and this standard on
     grid = table[name]; own = []
@@ -66,6 +75,6 @@ for name in sorted(table):  # the last row that fits counts: from this version a
             if said(version, std) != want: own.append((version, std, want))
     bad = [(v, s) for v in range(5, 17) for s in STDS if said(v, s) != grid.get((v, s))]
     if bad: print("NOT EXACT", name, bad, own, file=sys.stderr)
-    rows += [(name[6:], *o) for o in own]
+    rows += [(re.sub('^__cpp_', '', name), *o) for o in own]
 for r in rows: print(f'    {{"{r[0]}", {r[1]}, {r[2]}, {r[3] or 0}}},')
 print(len(rows), "rows,", len(table), "names", file=sys.stderr)
