@@ -29,7 +29,7 @@ namespace {
 // Whether the target's compiler has this type at all: a pointer to a type that does not exist does not exist either.
 bool exists(const AbiFacts& f, const Type* type) {
     for (; type && type->element.type; type = type->element.type)
-        if (type->kind == TypeKind::Complex && !f.has_complex) return false;
+        if ((type->kind == TypeKind::Complex && !f.has_complex) || (type->kind == TypeKind::Atomic && !f.max_padded_atomic)) return false;
     if (!type) return true;
     if (type->kind == TypeKind::Int128 || type->kind == TypeKind::UInt128) return f.has_int128;
     if (type->kind == TypeKind::Float16) return f.has_float16;
@@ -169,6 +169,19 @@ Result<SizeAlign> Records::size_of(QualType type) {
         Result<SizeAlign> element = size_of(type.type->element);
         if (!element) return element;
         return SizeAlign{element->size * 2, element->align};
+    }
+    case TypeKind::Atomic: {
+        const QualType of = type.type->element;
+        const Result<SizeAlign> value = size_of(of);
+        if (!value) return value;
+        const TypeKind kind = of.type->kind;
+        if (of.quals || is_reference(of) || kind == TypeKind::Array || kind == TypeKind::Atomic) return invalid("no type can be _Atomic that is a reference, an array, const, volatile or _Atomic already");
+        if (kind == TypeKind::Record && !traits(*of.type->record)->trivially_copyable) return invalid("_Atomic of class '" + of.type->record->name + "', which is not trivially copyable");
+        if (!value->size) return unsupported("_Atomic of a class without a size");
+        if (value->size > f.max_padded_atomic) return value;
+        uint64_t size = 1;
+        while (size < value->size) size *= 2;
+        return same(size);
     }
     case TypeKind::Vector: {
         Result<SizeAlign> element = size_of(type.type->element);

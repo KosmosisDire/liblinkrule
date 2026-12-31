@@ -111,7 +111,7 @@ struct Shape {
     uint64_t align = 1;
     Part::Extend extend = Part::None; // to 32 bits
     bool is_nullptr = false, is_float128 = false;
-    bool is_int128 = false;
+    bool is_int128 = false, is_atomic = false;
     bool callee_destroys = false;
     bool address_if_full = false; // without a register for it, its address is passed instead
     bool placed_last = false;     // in any registers left when all other arguments have theirs
@@ -432,6 +432,7 @@ struct Eightbytes {
             for (uint64_t i = 0; i < 2; ++i) merge(i, inner.of[i]);
             return;
         }
+        if (t.kind == TypeKind::Atomic) return records.facts().atomics_are_memory ? merge(0, Memory) : add(records, *t.element.type, at);
         const SizeAlign l = *records.size_of(&t);
         const bool two = l.size > 8;
         const uint64_t first = two ? 0 : std::min<uint64_t>(at / 64, 1);
@@ -606,6 +607,15 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
         return s;
     }
     const Type* t = use == Use::Variadic ? &promoted(f, *type.type) : type.type;
+    const bool atomic = t->kind == TypeKind::Atomic; // travels like its value, but nobody extends it
+    if (atomic) {
+        const Result<SizeAlign> whole = records.size_of(t);
+        if (!whole) return whole.error();
+        if (use == Use::Variadic) return invalid("a value for `...` is no longer _Atomic");
+        t = t->element.type;
+        if (is_aggregate(*t) || t->kind == TypeKind::Vector || whole->size > 8)
+            return unsupported("passing an _Atomic class, complex number, vector, pointer to member or 16-byte number by value");
+    }
     const bool scoped = t->kind == TypeKind::Enum && t->enumeration->scoped;
     if (t->kind == TypeKind::Enum) t = t->enumeration->underlying.type;
     if (t->kind == TypeKind::Array || t->kind == TypeKind::FunctionProto)
@@ -619,6 +629,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     s.is_nullptr = t->kind == TypeKind::NullPtr;
     s.is_float128 = t->kind == TypeKind::Float128;
     s.is_int128 = t->kind == TypeKind::Int128 || t->kind == TypeKind::UInt128;
+    s.is_atomic = atomic;
     std::vector<Leaf> leaves;
     if (s.size <= 64) add_leaves(records, *t, 0, leaves); // larger ones never travel in registers
     // How the class itself travels then. Only its address, as of one with a copy of its own, is the same everywhere.
@@ -691,7 +702,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     const bool extended = rules.document != CallRules::Win64 &&
                           (result ? f.results_extended_to_int : f.args_extended_to_int) &&
                           (!scoped || f.scoped_enums_extended);
-    if (extended && !is_aggregate(*t) && !is_floating(*t) && s.size < 4)
+    if (extended && !atomic && !is_aggregate(*t) && !is_floating(*t) && s.size < 4)
         s.extend = is_signed(f, *t) ? Part::Sign : Part::Zero;
 
     switch (rules.document) {
@@ -884,7 +895,7 @@ private:
             if (uncounted_ints_ + uncounted_floats_ && ints + floats && (s.size > 8 || s.float_pair) &&
                 next_int_ - uncounted_ints_ + ints <= ints_.size() &&
                 next_float_ - uncounted_floats_ + floats <= floats_.size())
-                declined_ = "after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer "
+                declined_ = "after a nullptr_t, an _Atomic, a __float128 or a half empty class this compiler tears or misplaces a value that no longer "
                             "fits the registers";
             if (s.is_int128 && rules_.document == CallRules::SysV64 && !f_.sysv_int128_stays_whole)
                 declined_ = "this compiler splits or misplaces an __int128 for which two registers are not left";
@@ -895,6 +906,7 @@ private:
             return false;
         }
         if (s.is_nullptr && f_.nullptr_is_memory && rules_.document == CallRules::SysV64) ++uncounted_ints_;
+        if (s.is_atomic && f_.atomics_are_memory && rules_.document == CallRules::SysV64) uncounted_ints_ += ints, uncounted_floats_ += floats;
         if (uncounted_half || (s.is_float128 && f_.float128_is_memory && rules_.document == CallRules::SysV64))
             ++uncounted_floats_;
         for (const Piece& p : s.pieces)
