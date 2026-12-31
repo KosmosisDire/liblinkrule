@@ -2,6 +2,7 @@
 #include "evidence.hpp"
 #include "overriders.hpp"
 
+#include <algorithm>
 #include <set>
 
 namespace linkrule {
@@ -38,7 +39,9 @@ bool ctors_end_pod(const Record& r, const AbiFacts& facts) {
     // The C++03 idea of plain data, which some compilers kept: then a deleted one counts as well.
     const bool all = facts.cxx_abi == CxxAbi::Itanium && !facts.pod_allows_defaulted_ctors;
     const bool templates = all || facts.deleted_templates_are_ctors;
-    bool any = r.has_explicit_ctor && facts.explicit_ctors_end_pod;
+    bool is_explicit = r.has_explicit_ctor || r.copy_ctor_explicit || r.move_ctor_explicit;
+    for (const CopyFunction& f : r.more_copy_ctors) is_explicit |= f.is_explicit;
+    bool any = is_explicit && facts.explicit_ctors_end_pod;
     if (r.has_other_ctors)
         any |= all || r.other_ctors == OtherCtors::Written || (templates && r.other_ctors == OtherCtors::DeletedTemplates);
     for (const CopyFunction& f : r.more_copy_ctors) any |= f.is_template && (templates || f.written != Special::Deleted);
@@ -261,10 +264,21 @@ bool was_standard_layout(Records& all, const Record& r) { // without virtual fun
     return with_fields <= 1;
 }
 
-// Whether `user` may call a function of `r`.
+// Whether `user` may call a function of `r`: from inside `r` or a friend it may ([class.access.nest], [class.local], [class.friend]).
 bool within_reach(const Record& r, Access access, const Record& user, bool is_base) {
-    return access == Access::Public || (access == Access::Protected && is_base) ||
-           std::find(r.friends.begin(), r.friends.end(), &user) != r.friends.end();
+    if (access == Access::Public || (access == Access::Protected && is_base)) return true;
+    const auto lets_in = [&r](const Record* c) { return c == &r || std::find(r.friends.begin(), r.friends.end(), c) != r.friends.end(); };
+    if (lets_in(&user)) return true;
+    for (const Scope* s = user.scope; s;) {
+        const Scope* above = nullptr;
+        if (s->kind == ScopeKind::Record && s->record) {
+            if (lets_in(s->record)) return true;
+            above = s->record->scope;
+        }
+        if (s->kind == ScopeKind::Function && s->function) above = s->function->scope;
+        s = above ? above : s->parent;
+    }
+    return false;
 }
 
 // A union without anonymous members.
@@ -293,7 +307,8 @@ bool same_function(const Function& a, const Function& b) {
     if (a.kind == FunctionKind::Destructor || b.kind == FunctionKind::Destructor) return a.kind == b.kind;
     if (a.kind != b.kind || a.op != b.op || a.name != b.name) return false;
     if (a.kind == FunctionKind::Conversion && !same_type(a.type->result, b.type->result)) return false;
-    return same_parameters(*a.type, *b.type) && a.type->this_quals == b.type->this_quals && a.type->ref_qual == b.type->ref_qual;
+    // `__restrict` behind the parameters belongs to the definition alone: one without it overrides one with it.
+    return same_parameters(*a.type, *b.type) && !((a.type->this_quals ^ b.type->this_quals) & (QualConst | QualVolatile)) && a.type->ref_qual == b.type->ref_qual;
 }
 
 bool has_virtual_dtor(const Record& r) {
@@ -328,30 +343,30 @@ const Record* record_of(QualType type) {
     return type.type && type.type->kind == TypeKind::Record ? type.type->record : nullptr;
 }
 
-bool CopyFunctions::accepts(const Candidate& c, CopySource from) const {
-    return takes(c.takes, from) && (c.takes != CopyFunction::Value || arguments[static_cast<int>(from)].taken);
+bool CopyFunctions::accepts(const Candidate& c, CopySource from, bool passes) const {
+    return takes(c.takes, from) && (c.takes != CopyFunction::Value || arguments[static_cast<int>(from)].taken) && !(passes && c.is_explicit);
 }
 
-const CopyFunctions::Candidate* CopyFunctions::chosen(CopySource from) const {
+const CopyFunctions::Candidate* CopyFunctions::chosen(CopySource from, bool passes) const {
     for (const Candidate& c : candidates) {
-        bool best = accepts(c, from);
+        bool best = accepts(c, from, passes);
         for (const Candidate& other : candidates)
-            best &= &other == &c || !accepts(other, from) || is_better(c, other);
+            best &= &other == &c || !accepts(other, from, passes) || is_better(c, other);
         if (best) return &c;
     }
     return nullptr;
 }
 
-Member CopyFunctions::used(CopySource from) const {
-    if (const Candidate* c = chosen(from)) return c->member;
+Member CopyFunctions::used(CopySource from, bool passes) const {
+    if (const Candidate* c = chosen(from, passes)) return c->member;
     Member none = member(Member::Absent, false);
     for (const Candidate& c : candidates)
-        if (accepts(c, from)) none = member(Member::Deleted, none.trivial || c.member.trivial); // seen in Clang 20
+        if (accepts(c, from, passes)) none = member(Member::Deleted, none.trivial || c.member.trivial); // seen in Clang 20
     return none;
 }
 
-Access CopyFunctions::access(CopySource from) const {
-    const Candidate* c = chosen(from);
+Access CopyFunctions::access(CopySource from, bool passes) const {
+    const Candidate* c = chosen(from, passes);
     return c ? c->access : Access::Public;
 }
 
@@ -500,12 +515,14 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
 
     // ---- Copies and moves. One that nobody wrote uses the function that is chosen for each part.
     bool nested_too_deep = false; // for the rule about anonymous members, which was only found for a union directly in a class
+    bool qualified_assign = false; // a field that only an assignment of its own kind could reach
     bool template_constructs = false, template_assigns = false; // one that nobody wrote uses a template for a part
     const auto made = [&](Special written, CopySource from, bool assigns, bool leaves) {
         const bool moves = from == CopySource::Moved;
         bool possible = assigns || parts_destroyed, trivial = plain;
         for (const Piece& p : parts) {
             const unsigned quals = p.field ? quals_of(p.field->type) : 0u;
+            qualified_assign |= assigns && p.traits && quals && p.record->has_qualified_assign;
             if (assigns && ((quals & QualConst) || (p.traits && quals) || (p.field && is_reference(p.field->type)))) possible = false;
             if (p.field && p.field->type.type->kind == TypeKind::RValueRef && !moves) possible = false;
             if (!p.traits) continue;
@@ -534,11 +551,11 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
         const bool copies_leave = !assigns && copy_leaves, moves_leave = !assigns && move_leaves;
         CopyFunctions all;
         const Access copy_access = assigns ? r.copy_assign_access : r.copy_ctor_access, move_access = assigns ? r.move_assign_access : r.move_ctor_access;
-        const auto add = [&](CopyFunction::Takes takes, bool is_template, const Member& m, Access access = Access::Public) {
-            all.candidates.push_back(CopyFunctions::Candidate{takes, is_template, m, access});
+        const auto add = [&](CopyFunction::Takes takes, bool is_template, const Member& m, Access access = Access::Public, bool is_explicit = false) {
+            all.candidates.push_back(CopyFunctions::Candidate{takes, is_template, m, access, is_explicit});
         };
         if (declared(usual_copy)) {
-            add(CopyFunction::ConstRef, false, made(usual_copy, CopySource::Const, assigns, copies_leave), copy_access);
+            add(CopyFunction::ConstRef, false, made(usual_copy, CopySource::Const, assigns, copies_leave), copy_access, !assigns && r.copy_ctor_explicit);
         } else if (!declared(written(usual_copy, more, false))) {
             // It takes `T&` if a part can only be copied from that ([class.copy.ctor] 7, [class.copy.assign] 2).
             bool from_const = true;
@@ -548,13 +565,14 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
             }
             Member m = made(usual_copy, from_const ? CopySource::Const : CopySource::Object, assigns, copies_leave);
             if (user_move) m.state = Member::Deleted;
+            if (!from_const && facts_.other_copies_need_code) m.trivial = false;
             add(from_const ? CopyFunction::ConstRef : CopyFunction::Ref, false, m);
         }
         bool ignored_is_quiet = true;
         if (declared(usual_move) || implicit_move) {
             const Member m = made(usual_move, CopySource::Moved, assigns, moves_leave);
             // A defaulted move that would be deleted is ignored by overload resolution (CWG1402).
-            if (usable(m) || usual_move == Special::Deleted) add(CopyFunction::MovedRef, false, m, move_access);
+            if (usable(m) || usual_move == Special::Deleted) add(CopyFunction::MovedRef, false, m, move_access, !assigns && r.move_ctor_explicit);
             else ignored_is_quiet = m.trivial, all.lost_move = !m.trivial;
         }
         for (const CopyFunction& f : more) {
@@ -563,8 +581,9 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
                                                                             : CopySource::Object;
             Member m = made(f.written, from, assigns, is_move(f.takes) ? moves_leave : copies_leave);
             const bool unusual = f.takes == CopyFunction::Value || f.takes == CopyFunction::ConstMovedRef;
-            if (f.is_template || (unusual && facts_.unusual_copies_need_code)) m.trivial = false;
-            add(f.takes, f.is_template, m, f.access);
+            const bool other = !is_move(f.takes) && quals_of(f.takes) != QualConst;
+            if (f.is_template || (unusual && facts_.unusual_copies_need_code) || (other && facts_.other_copies_need_code)) m.trivial = false;
+            add(f.takes, f.is_template, m, f.access, f.is_explicit);
         }
         // Whether they need code.
         if (facts_.unusable_copies_count) { // a class has code for copies if one is written by hand, in it or in a part
@@ -586,6 +605,7 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
             else if (usable(c.member) || !facts_.copyable_ignores_deleted) quiet &= c.member.trivial;
             (moves ? all.can_move : all.can_copy) |= usable(c.member);
             all.has_quiet_copy |= !moves && usable(c.member) && c.member.trivial;
+            all.others_run_code |= !moves && c.takes != CopyFunction::ConstRef && facts_.other_copies_need_code && (usable(c.member) || facts_.calls_ignore_moves);
         }
         return all;
     };
@@ -594,12 +614,13 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
     copies.assigns = functions(true);
     for (CopySource from : {CopySource::Const, CopySource::Object, CopySource::MovedConst, CopySource::Moved, CopySource::ConstVolatile,
                             CopySource::Volatile, CopySource::MovedConstVolatile, CopySource::MovedVolatile}) {
-        const Member built = copies.ctors.used(from);
+        const Member ctor = copies.ctors.used(from, true); // an argument
         CopyFunctions::Argument& argument = copies.assigns.arguments[static_cast<int>(from)];
-        argument.taken = built.state != Member::Absent || !facts_.assigned_values_ask_ctors;
-        argument.made = usable(built) && copies.ctors.access(from) == Access::Public;
+        argument.taken = ctor.state != Member::Absent || !facts_.assigned_values_ask_ctors;
+        argument.made = usable(ctor) && copies.ctors.access(from, true) == Access::Public;
         if (facts_.assigned_values_are_destroyed) argument.made &= usable(settle(r.dtor, destroy, false)) && r.dtor_access == Access::Public;
     }
+    if (qualified_assign) return unsupported("a const or volatile field of a class with an assignment that is itself const or volatile");
     if (nested_too_deep)
         return unsupported("this compiler's answers about moving a class depend on how deep its anonymous unions and structs are nested");
     const auto quiet_for_cl = [&](Special written) {
@@ -750,10 +771,12 @@ Result<CallTraits> Records::work_out_calls(const Record& r) {
         const bool copy = c->copy && !(forgotten && written_copy_ctor(part) == Special::UserProvided);
         const bool move = c->move && !(forgotten && written_move_ctor(part) == Special::UserProvided);
         // What the class uses for this part. Without code of its own, or only with some that trivial_abi allows, which no template has.
+        // Where nothing takes the part, as when it is volatile, the class's own is deleted, but not one without code: Apple's Clang counts it.
         const auto quiet = [&](CopySource from) {
             const CopyFunctions::Candidate* const used = this->copies(part).ctors.chosen(from);
-            if (used && (used->member.trivial || used->is_template)) return used->member.trivial;
-            return used && is_move(used->takes) ? move : copy;
+            if (!used) return false;
+            if (used->member.trivial || used->is_template) return used->member.trivial;
+            return is_move(used->takes) ? move : copy;
         };
         const unsigned quals = field ? quals_of(field->type) : 0u;
         inside.copy &= quiet(source_with(from_const ? quals | QualConst : quals, false));
@@ -780,7 +803,7 @@ Result<CallTraits> Records::work_out_calls(const Record& r) {
         return parts || (asked && s == Special::Implicit);
     };
     CallTraits c;
-    c.copy = quiet(copies.quiet_copies, written_copy_ctor(r), inside.copy);
+    c.copy = quiet(copies.quiet_copies, written_copy_ctor(r), inside.copy && !copies.others_run_code);
     c.move = quiet(copies.quiet_moves, written_move_ctor(r), inside.move);
     c.dtor = quiet(t.dtor.trivial, r.dtor, inside.dtor);
     if (facts_.cxx_abi == CxxAbi::Microsoft) {

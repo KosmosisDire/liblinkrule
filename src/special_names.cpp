@@ -348,6 +348,8 @@ Result<std::string> name_of(const Abi& abi, const SpecialSymbol& symbol) {
         if ((s.kind == SpecialKind::ThreadWrapper || s.kind == SpecialKind::ThreadInit) &&
             (!s.variable->is_thread_local || (s.variable->scope && s.variable->scope->kind == ScopeKind::Function)))
             return invalid("only a thread_local variable outside of functions has a thread wrapper");
+        if ((s.kind == SpecialKind::ThreadWrapper || s.kind == SpecialKind::ThreadInit) && s.variable->no_thread_wrapper)
+            return invalid("a variable declared with __thread or the like has no thread wrapper");
         if (s.kind == SpecialKind::ReferenceTemporaryGuard && s.variable->scope && s.variable->scope->kind == ScopeKind::Function)
             return invalid("the guard of a variable in a function is also that of its temporaries");
         if ((s.kind == SpecialKind::ReferenceTemporary || s.kind == SpecialKind::ReferenceTemporaryGuard) && !can_hold_temporary(s.variable->type))

@@ -118,7 +118,7 @@ public:
         const Record& r = *t.type->record;
         const Result<RecordTraits> traits = record_traits(real_, r);
         if (!traits || traits->abstract || traits->dtor.state != Member::Usable) return false;
-        return (can_be_copied(r) || (r.has_other_ctors && r.other_ctors == OtherCtors::Written && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r);
+        return (can_be_copied(r) || (r.has_other_ctors && r.other_ctors == OtherCtors::Written && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r) && destroyed_from_bytes(r);
     }
     // Before C++17 a call's result is moved into its variable, at least on paper.
     bool returnable(QualType t) const {
@@ -303,6 +303,18 @@ private:
             if (b.is_virtual) return false;
         for (const Record* part : parts_of(r))
             if (!copied_from_bytes(*part) || (moved && !moved_from_bytes(*part))) return false;
+        return true;
+    }
+
+    // GCC destroys the elements of an array through their vtables; every other part is destroyed by name.
+    bool destroyed_from_bytes(const Record& r) const {
+        if (abi_.target.compiler != Compiler::Gcc) return true;
+        for (const Field& f : r.fields) {
+            const Record* const element = f.type.type->kind == TypeKind::Array ? record_of(f.type) : nullptr;
+            if (element && has_virtual_dtor(*element)) return false;
+        }
+        for (const Record* part : parts_of(r))
+            if (!destroyed_from_bytes(*part)) return false;
         return true;
     }
 
@@ -1036,7 +1048,8 @@ Program check(const Request& request, bool llvm) {
         crowd_results = {none, two, large, large, large};
     }
 
-    for (unsigned n = 0; n < request.count; ++n) {
+    // For a target whose convention the library does not know nothing is worth combining.
+    for (unsigned n = 0; n < (known.empty() ? 0 : request.count); ++n) {
         const auto any = [&] { return random.chance(25) ? random.pick(classes) : random.pick(known); };
         Signature s;
         const QualType result = any();

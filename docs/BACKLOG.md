@@ -8,6 +8,8 @@
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
 - Gaps in the core that real headers have shown: the destructor's name of a class that is only declared; `_Atomic`
+- Random classes with seeds 2 and 3 on every system, 4 on Windows: no wrong answer. What failed were mistakes of the checks and a crash of
+  libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
@@ -17,8 +19,6 @@
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
   refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
   commit: those have to be recorded again
-- Random classes with other seeds on every machine and for every check, not only for class layout: seed 1 alone had missed a wrong
-  thunk name of cl
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is

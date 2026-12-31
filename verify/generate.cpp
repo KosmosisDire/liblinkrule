@@ -202,7 +202,7 @@ void Generator::override_rest(Record& r, const Record& from) {
                 continue;
             }
             Function* own = add_virtual(r, 0);
-            own->name = f->name;
+            own->name = f->name, own->op = f->op;
             own->type = f->type;
             own->is_deleted = f->is_deleted;
         }
@@ -216,6 +216,19 @@ void Generator::finish(Record* r, bool answered) {
 }
 
 bool Generator::finish(Record* r) {
+    // cl 19.29 refuses a second defaulted copy before C++20 (C2580). Seen with constructors, which the check of what is refused asks about
+    // again; assignments are only left out.
+    const Target& target = abi_.target;
+    if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 29 && target.cxx_std < 20) {
+        const auto defaults_two = [](Special usual, const std::vector<CopyFunction>& more) {
+            int defaulted = usual == Special::Defaulted;
+            for (const CopyFunction& f : more) defaulted += f.written == Special::Defaulted && !f.is_template && f.takes != CopyFunction::MovedRef;
+            return defaulted > 1;
+        };
+        const bool ctors = defaults_two(r->copy_ctor, r->more_copy_ctors);
+        if (ctors) forbid(*r);
+        if (ctors || defaults_two(r->copy_assign, r->more_assigns)) return ++unmade_, false;
+    }
     // A destructor that is written overrides a virtual one, and may not be deleted then.
     bool listed = false;
     for (const Function* m : r->methods) listed |= m->kind == FunctionKind::Destructor;
@@ -612,13 +625,72 @@ void Generator::every_unreachable() {
             }
 }
 
+void Generator::every_class_inside() {
+    struct Function { Special Record::*written; Access Record::*access; };
+    const Function all[] = {{&Record::default_ctor, &Record::default_ctor_access}, {&Record::copy_ctor, &Record::copy_ctor_access},
+                            {&Record::move_ctor, &Record::move_ctor_access},       {&Record::copy_assign, &Record::copy_assign_access},
+                            {&Record::move_assign, &Record::move_assign_access},   {&Record::dtor, &Record::dtor_access}};
+    for (const Function& f : all)
+        for (Special written : {Special::Defaulted, Special::UserProvided})
+            for (Access access : {Access::Private, Access::Protected})
+                for (bool of_friend : {false, true}) {
+                    Record* const r = start(Tag::Struct);
+                    r->default_ctor = r->copy_ctor = r->copy_assign = Special::Defaulted; // a move alone would delete the copies
+                    r->*f.written = written;
+                    r->*f.access = access;
+                    add_field(*r, context_.scalar(TypeKind::Int));
+                    Record* const around = of_friend ? start(Tag::Struct) : r;
+                    Record *const one = start(Tag::Struct), *const middle = start(Tag::Struct), *const deep = start(Tag::Struct);
+                    if (of_friend) r->friends = {around};
+                    one->scope = middle->scope = context_.scope_of(around);
+                    deep->scope = context_.scope_of(middle);
+                    beside(*around).inside = {one, middle};
+                    beside(*middle).inside = {deep};
+                    if (!finish(r) || (of_friend && !finish(around))) continue;
+                    add_field(*one, context_.record(r));
+                    if (access == Access::Private && written == Special::Defaulted) add_base(*deep, r, false);
+                    else add_field(*deep, context_.record(r));
+                    for (Record* user : {one, middle, deep}) finish(user);
+                    for (const Record* user : {one, deep}) {
+                        Record* const outer = start(Tag::Struct);
+                        add_field(*outer, context_.record(user));
+                        finish(outer);
+                    }
+                }
+}
+
+void Generator::every_beaten_template() {
+    const Target& t = abi_.target;
+    if (t.cxx_std < 20 || ((t.compiler == Compiler::Clang || t.compiler == Compiler::Gcc) && t.compiler_major < 10)) return;
+    for (bool assigns : {false, true})
+        for (int takes = CopyFunction::ConstRef; takes <= CopyFunction::ConstMovedRef; ++takes)
+            for (Special written : {Special::UserProvided, Special::Deleted}) {
+                CopyFunction f;
+                f.takes = static_cast<CopyFunction::Takes>(takes);
+                f.written = written;
+                f.is_template = true;
+                if (!assigns && f.takes == CopyFunction::Value) continue;
+                Record* const r = start(Tag::Struct);
+                r->default_ctor = r->copy_ctor = r->copy_assign = Special::Defaulted; // or a move that nobody wrote beats every template
+                r->has_other_ctors = !assigns;
+                (assigns ? r->more_assigns : r->more_copy_ctors).push_back(f);
+                f.written = written == Special::Deleted ? Special::UserProvided : Special::Deleted;
+                beside(*r).beaten = {f};
+                add_field(*r, context_.scalar(TypeKind::Int));
+                if (!finish(r)) continue;
+                Record* const holder = start(Tag::Struct);
+                add_field(*holder, context_.record(r));
+                finish(holder);
+            }
+}
+
 void Generator::every_assigned_value() {
     const auto taking = [](CopyFunction::Takes takes, Special written, bool is_template) {
         CopyFunction f;
         f.takes = takes, f.written = written, f.is_template = is_template;
         return f;
     };
-    for (int made = 0; made < 14; ++made)
+    for (int made = 0; made < 20; ++made) // from 14 on something is explicit
         for (int beside = 0; beside < 5; ++beside) {
             Record* r = start(Tag::Struct);
             r->default_ctor = Special::Defaulted;
@@ -633,6 +705,10 @@ void Generator::every_assigned_value() {
             if (made == 10) r->copy_ctor = r->move_ctor = Special::UserProvided, r->move_ctor_access = Access::Private;
             if (made == 11) r->dtor = Special::Deleted;
             if (made == 13) r->more_copy_ctors.push_back(taking(CopyFunction::ConstMovedRef, Special::UserProvided, true));
+            if (made >= 14) r->copy_ctor = Special::Defaulted, r->copy_ctor_explicit = made != 15 && made != 19;
+            if (made == 15 || made == 16) r->move_ctor = Special::UserProvided, r->move_ctor_explicit = made == 15;
+            if (made == 17) r->more_copy_ctors.push_back(taking(CopyFunction::ConstVolatileRef, Special::UserProvided, false));
+            if (made == 18 || made == 19) r->more_copy_ctors.push_back(taking(CopyFunction::Ref, Special::UserProvided, false)), r->more_copy_ctors[0].is_explicit = made == 19;
             if (beside == 1) r->copy_assign = Special::UserProvided;
             if (beside == 2 || beside == 3) r->move_assign = beside == 2 ? Special::UserProvided : Special::Deleted;
             r->more_assigns.push_back(taking(CopyFunction::Value, Special::UserProvided, beside == 4));
@@ -1083,6 +1159,12 @@ void Generator::every_table_choice() {
         made({{one, true}, {both, true}});
         made({{made({{both, false}}), true}});
     }
+    // The same class again, directly or not, in front or behind.
+    const Record *one = made({{b, false}}), *other = made({{b, false}});
+    made({{one, false}, {other, false}});
+    for (const Bases& bases : {Bases{{one, false}, {b, false}}, Bases{{b, false}, {one, false}}, Bases{{one, false}, {other, false}, {b, false}},
+                               Bases{{a, false}, {one, false}, {b, false}}, Bases{{one, false}, {b, false}, {a, true}}})
+        made({{made(bases), false}});
 }
 
 void Generator::every_destroyed() {
@@ -1281,6 +1363,41 @@ void Generator::every_small_hierarchy() {
                 abstract = d;
             }
         }
+}
+
+void Generator::every_moved_part() {
+    const bool msvc = abi_.target.compiler == Compiler::Msvc; // has no packed
+    const auto make = [&](std::initializer_list<const Record*> bases, std::initializer_list<QualType> fields) {
+        Record* r = start(Tag::Struct);
+        for (const Record* b : bases) add_base(*r, b, false);
+        for (QualType type : fields) add_field(*r, type);
+        finish(r);
+        return static_cast<const Record*>(r);
+    };
+    const QualType character = context_.scalar(TypeKind::Char);
+    const Record *empty = make({}, {}), *other = make({empty}, {}), *third = make({empty}, {});
+    const Record *front = make({other}, {character}), *numbers = make({}, {character, character, character});
+    const Record* const parts[] = {make({empty}, {character}), make({empty}, {context_.scalar(TypeKind::Short), character}),
+                                   make({empty}, {context_.scalar(TypeKind::Int)}), make({empty}, {context_.scalar(TypeKind::Double)}),
+                                   third};
+    // What is in front: the empty class at 0, that and a byte, three bytes and the empty class behind them.
+    const std::vector<std::vector<const Record*>> fronts = {{other}, {front}, {numbers, other}};
+    for (const Record* part : parts)
+        for (const std::vector<const Record*>& bases : fronts)
+            for (unsigned pack = 0; pack < 5; ++pack) // #pragma pack(1), (2), (4) and packed
+                for (int shape = 0; shape < 6; ++shape) { // a field, one with alignas, an array, behind a byte, a base, a virtual one
+                    if (msvc && pack == 4) continue;
+                    Record* r = start(Tag::Struct);
+                    r->packed = pack == 4;
+                    r->pack = pack && pack < 4 ? 1u << (pack - 1) : 0;
+                    for (const Record* b : bases) add_base(*r, b, false);
+                    if (shape >= 4) add_base(*r, part, shape == 5);
+                    if (shape == 3) add_field(*r, character);
+                    if (shape < 4) add_field(*r, shape == 2 ? context_.array(context_.record(part), 2) : context_.record(part));
+                    if (shape == 1) r->fields.back().align = 8;
+                    add_field(*r, character);
+                    finish(r);
+                }
 }
 
 void Generator::every_small_packing() {
@@ -2731,7 +2848,7 @@ void Generator::every_earlier_name() {
             const auto earlier = [&](Record& r, const Function* f, size_t before) {
                 EarlierName e;
                 e.function = f, e.before = before;
-                e.what = kind == 'm' ? EarlierName::Mentioned : kind == 'y' ? EarlierName::UsedType : EarlierName::Declared;
+                e.what = kind == 'm' ? EarlierName::Mentioned : kind == 'y' ? EarlierName::Used : EarlierName::Declared;
                 r.earlier_names.push_back(e);
             };
             Record* const base = used ? start(Tag::Struct) : nullptr;
@@ -2789,6 +2906,41 @@ void Generator::every_earlier_name() {
     }
 }
 
+void Generator::every_early_conversion() {
+    with_tables_ = true;
+    const auto conversion = [&](Record& r, TypeKind to) {
+        Function* const f = add_virtual(r, 0);
+        FunctionType type;
+        type.result = context_.scalar(to);
+        f->type = context_.function(type)->function;
+        f->kind = FunctionKind::Conversion;
+        f->name.clear();
+        return f;
+    };
+    // name, v1, f, v2; v1, name, v2, f; v1, f, name, v2, which changes nothing; two names, turned.
+    for (unsigned shape = 0; shape < 4; ++shape) {
+        Record* const r = start(Tag::Struct);
+        add_virtual(*r, 1);
+        if (shape == 1) add_virtual(*r, 2);
+        const Function* const f = conversion(*r, TypeKind::Int);
+        const Function* const second = shape == 3 ? conversion(*r, TypeKind::Double) : nullptr;
+        if (shape != 1) add_virtual(*r, 2);
+        for (const Function* named : {second, f}) {
+            if (!named) continue;
+            EarlierName e;
+            e.function = named, e.before = shape == 1 ? 1 : shape == 2 ? 2 : 0;
+            r->earlier_names.push_back(e);
+        }
+        add_field(*r, context_.scalar(TypeKind::Int));
+        if (!finish(r)) continue;
+        Record* const below = start(Tag::Struct);
+        add_base(*below, r, false);
+        add_virtual(*below, 0);
+        conversion(*below, TypeKind::Int);
+        finish(below);
+    }
+}
+
 void Generator::every_implicit_equality() {
     if (abi_.target.cxx_std < 20) return;
     with_tables_ = true;
@@ -2828,6 +2980,26 @@ void Generator::every_implicit_equality() {
                 add_virtual(*below, 2);
                 finish(below);
             }
+}
+
+// `__restrict` behind a function says nothing about what it overrides: one with it and one without it, both ways round.
+void Generator::every_restricted_override() {
+    with_tables_ = true;
+    const auto restricted = [&](Record& r, unsigned name) {
+        Function* const f = add_virtual(r, name);
+        FunctionType type = *f->type;
+        type.this_quals |= QualRestrict;
+        f->type = context_.function(type)->function;
+    };
+    Record *const r = start(Tag::Struct), *const below = start(Tag::Struct);
+    restricted(*r, 0);
+    add_virtual(*r, 2);
+    add_field(*r, context_.scalar(TypeKind::Int));
+    if (!finish(r)) return;
+    add_base(*below, r, false);
+    restricted(*below, 2);
+    add_virtual(*below, 0);
+    finish(below);
 }
 
 void Generator::every_small_table() {

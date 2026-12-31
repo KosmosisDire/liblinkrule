@@ -72,7 +72,7 @@ struct FunctionType {
     bool variadic = false;
     bool is_noexcept = false;
     CallConv conv = CallConv::Default;
-    unsigned this_quals = QualNone; // of a member function: const, volatile
+    unsigned this_quals = QualNone; // of a member function: const, volatile, restrict (`void f() __restrict`)
     RefQual ref_qual = RefQual::None;
 };
 
@@ -166,6 +166,7 @@ struct Variable {
     bool extern_c = false;
     Access access = Access::Public;
     bool is_thread_local = false;
+    bool no_thread_wrapper = false; // with it: __thread, __declspec(thread) or C's _Thread_local. No code sets it, so C++ makes no wrapper
     std::vector<std::string> abi_tags;
     std::string link_name;
 };
@@ -203,6 +204,7 @@ struct CopyFunction {
     bool is_template = false; // a template gives it, so C++ does not call it a copy or a move, and still it may be chosen
     // Of a constructor: declared in front of `T(const T&)`. For cl the last copy constructor says how the class is passed.
     bool before_usual = false;
+    bool is_explicit = false; // of a constructor, see Record::copy_ctor_explicit
     Access access = Access::Public;
 };
 
@@ -229,12 +231,14 @@ enum class Vtordisps {
 
 // Something in a class that is no function of it, and has the name of a virtual function that is declared later: a function
 // template, a `using`, a nested class or enumeration, also one that is only declared. For Microsoft's ABI the function then stands
-// where that name is. Friends, templates of conversions and what is in an anonymous union do not count.
+// where that name is. Friends and what is in an anonymous union do not count. Of the templates of conversions only one to a type
+// that does not depend on its parameters does, for the conversion to that type: `template <class U = int> operator int()`.
 struct EarlierName {
     enum What {
         Declared,
         Mentioned, // `struct f *p;`, a field that is the first to say that there is a class f, which is then none of this class
-        UsedType,  // `using B::t;` where t is a type
+        // `using B::t;` or `using enum E;`, where t is no function and no function template: a type, an enumerator, a data member.
+        Used,
     };
     const Function* function = nullptr; // the first virtual one of that name
     size_t before = 0;                  // the name stands in front of methods[before]; methods.size() is the end
@@ -257,7 +261,7 @@ struct Record {
     // Microsoft's order also depends on where a name is declared first, so a function that is not virtual belongs here if a
     // later virtual one has its name; and what is no function at all belongs in `earlier_names`.
     // A virtual `operator<=>(const T&) const = default` brings a virtual `operator==`, unless the class declares any operator== of its
-    // own. List that one, too: as the last one for every compiler, and with `is_implicit`.
+    // own, also as a friend. List that one, too: as the last one for every compiler, and with `is_implicit`.
     std::vector<const Function*> methods;
     std::vector<EarlierName> earlier_names; // in the order of the source. Only Microsoft's ABI asks
 
@@ -269,7 +273,8 @@ struct Record {
     Special dtor = Special::Implicit;
     // Who may use them. A front end fills these and `friends` only if one of the six, or a CopyFunction, is not public; for every
     // other class the defaults are right. A class that holds or derives from this one takes a function that it cannot reach for a
-    // deleted one. Derived classes reach a protected one, and friends all.
+    // deleted one. Derived classes reach a protected one, friends all, and so do the classes inside this one or inside a friend, at
+    // any depth and also in a function: their `scope` says so.
     Access default_ctor_access = Access::Public;
     Access copy_ctor_access = Access::Public;
     Access move_ctor_access = Access::Public;
@@ -277,19 +282,30 @@ struct Record {
     Access move_assign_access = Access::Public;
     Access dtor_access = Access::Public;
     std::vector<const Record*> friends; // classes only
-    bool has_other_ctors = false; // templates, too
+    // Constructors that are none of those above and below; templates, too. One that can be called without an argument is the default
+    // one, also if it is a template. Inherited ones are not this class's.
+    bool has_other_ctors = false;
     OtherCtors other_ctors = OtherCtors::Written; // only with has_other_ctors
     // Any constructor at all is `explicit`, also a default, copy or move one, and also one that is defaulted or deleted.
     bool has_explicit_ctor = false;
+    // `explicit T(const T&)`, `explicit T(T&&)`; not `explicit(false)`. Nothing is passed by one: it cannot make the argument of `T& operator=(T)`.
+    bool copy_ctor_explicit = false;
+    bool move_ctor_explicit = false;
     // All that copy_ctor to move_assign cannot say. Those four are about `const T&` and `T&&`; here are the functions that take a
     // T in another way, such as `operator=(const volatile T&) = delete`, and those that templates give. A class that holds this
     // one is copied by whichever C++ chooses among all of them. `template <class U> T& operator=(U&&)` gives three: for Ref,
-    // MovedRef and ConstMovedRef; leave out one that its constraints forbid. They change no other rule: a function here
+    // MovedRef and ConstMovedRef; leave out one that its constraints forbid. Of several templates that take the same
+    // the library cannot tell which is more specialized or more constrained: list the one that is chosen, and for a constructor left
+    // out say has_other_ctors. Two in the list are ambiguous. They change no other rule: a function here
     // that is no template still keeps the compiler from writing a copy or a move of its own.
-    // An assignment that is itself `volatile` has no place here, so a class with a `volatile` field of this one is never assignable.
+    // What has no place here: `volatile T&&`, an assignment only for a temporary (`operator=(...) &&`), and copies of which a `requires`
+    // clause rules out every one. A front end has to refuse such a class.
     // For cl before C++20 the answers are those with /Zc:referenceBinding, or `T&` would take a temporary, too.
     std::vector<CopyFunction> more_copy_ctors;
     std::vector<CopyFunction> more_assigns;
+    // An assignment is itself `const` or `volatile`, as in C++23's std::pair. A class with a field of this one that is const or
+    // volatile is then declined: only here it could be assigned.
+    bool has_qualified_assign = false;
 
     bool is_final = false;
     bool packed = false;    // __attribute__((packed))

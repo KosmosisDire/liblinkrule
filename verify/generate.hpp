@@ -56,6 +56,10 @@ public:
     void every_anonymous();
     // Special members that are private or protected, with and without friends, and classes that hold or derive from those.
     void every_unreachable();
+    // Private functions and a class inside the one that has them, or inside a friend, one or two levels deep.
+    void every_class_inside();
+    // C++20: two templates that take the same, of which the more constrained one is chosen.
+    void every_beaten_template();
     // `T& operator=(T)` alone and beside others, with every kind of constructor that has to make the argument, and classes around it.
     void every_assigned_value();
     // One to five floating-point, complex or vector members of one type, alone, nested, in arrays and unions, and with one
@@ -105,6 +109,8 @@ public:
     // Every pair of fields from a short list under packed and #pragma pack, and every one of them above a base; bit-fields wider
     // than their type, and field initializers, above which a class is plain data only for some compilers.
     void every_small_packing();
+    // Fields and bases, packed or not, that cannot be where they should: an empty class there would meet another of its type.
+    void every_moved_part();
     // Every order of up to four fields of which some are empty and [[no_unique_address]]; shorter ones with a base, too.
     void every_small_overlap();
     // [[no_unique_address]] on every kind of type, most of them no classes: alone, between others, twice, beside empty classes and
@@ -145,6 +151,10 @@ public:
     void every_earlier_name();
     // The operator== that a virtual defaulted <=> brings, among other functions, below a base and beside a virtual destructor.
     void every_implicit_equality();
+    // The same order where a template of a conversion to a type that does not depend on it stands first.
+    void every_early_conversion();
+    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round.
+    void every_restricted_override();
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
     void every_small_inheritance();
@@ -164,6 +174,7 @@ public:
     const std::vector<const linkrule::Record*>& records() const { return records_; }
     // How many are missing there because the library declines their traits or, after every_small_table(), their tables.
     unsigned unsupported() const { return unsupported_; }
+    unsigned unmade() const { return unmade_; } // classes that are C++, but not for this version of the compiler
     // Classes that are not C++ if the library is right. The compiler has to refuse each of them.
     const std::vector<const linkrule::Record*>& forbidden() const { return forbidden_; }
     // Classes that the library has to answer, or to decline. Declining is otherwise only noticed by how much it is.
@@ -202,7 +213,7 @@ private:
     std::vector<const linkrule::Record*> records_;
     std::vector<const linkrule::Record*> results_; // each can be returned where the first one was
     unsigned names_ = 0;
-    unsigned unsupported_ = 0;
+    unsigned unsupported_ = 0, unmade_ = 0;
     std::vector<const linkrule::Record*> forbidden_;
     std::vector<std::pair<const linkrule::Record*, bool>> expected_;
     std::string wrong_;
