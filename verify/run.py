@@ -1385,7 +1385,7 @@ def record(commit, logs, thin=()):
         alike = collections.defaultdict(list)
         for std, checks in stds.items():
             alike[" | ".join(" ".join([seen, *names]) for seen, names in checks.items())].append(str(std))
-        text += [((target, compiler, [int(n) for n in version.split(".")]), f"{target} {compiler} {version} | {' '.join(s)} | {checks} | {at}")
+        text += [((target, compiler, [int(n) for n in version.partition("/")[0].split(".")]), f"{target} {compiler} {version} | {' '.join(s)} | {checks} | {at}")
                  for checks, s in alike.items()]
     COVERED.write_text("# Written by run.py --record; do not edit. What passed: target, compiler and version | standards | checks whose\n"
                        "# programs ran | checks that looked at what the compiler wrote | the commit that was checked\n"

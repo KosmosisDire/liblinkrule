@@ -69,7 +69,18 @@ const std::vector<Confirmed>& confirmed() {
     const std::vector<Question> kLlvm = {Question::LlvmViews}; // in rows of its own: it needs LLVM as well as the compiler
     const std::vector<Question> kMemberConstants = {Question::MemberPointers}; // how one is used takes a program
     const std::vector<Question> kObjects = {Question::Lifetime, Question::MemberPointers, Question::MemberPointerUse};
+    // Of cl with the setting of /permissive that it does not have by itself.
+    std::vector<Question> with_flag = kPrograms;
+    with_flag.insert(with_flag.end(), kObjects.begin(), kObjects.end());
+    with_flag.insert(with_flag.end(), kLlvm.begin(), kLlvm.end());
+    Flags strict, permissive;
+    strict.permissive = Flag::Off;
+    permissive.permissive = Flag::On;
     static const std::vector<Confirmed> table = {
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1943, {14, 17}, with_flag, kSymbols, strict},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17}, with_flag, kSymbols, strict},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1943, {20}, with_flag, kSymbols, permissive},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {20}, with_flag, kSymbols, permissive},
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kPrograms, kSymbols},

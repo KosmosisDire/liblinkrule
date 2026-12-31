@@ -563,10 +563,14 @@ x86_64-windows-msvc msvc 19.43 | 14 17 20 23 | ran casts records scalars vtables
 x86_64-windows-msvc msvc 19.43 | 14 17 20 23 | ran lifetime | compiled | 914b17b
 x86_64-windows-msvc msvc 19.43 | 14 17 20 23 | ran llvm | compiled | 2c4fdb2
 x86_64-windows-msvc msvc 19.43 | 14 17 20 23 | ran member_pointers | compiled | 03088fa
+x86_64-windows-msvc msvc 19.43/permissive | 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 8347de5
+x86_64-windows-msvc msvc 19.43/permissive- | 14 17 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 8347de5
 x86_64-windows-msvc msvc 19.44 | 14 17 20 23 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 5dfa670
 x86_64-windows-msvc msvc 19.50 | 14 17 20 23 | ran calls | compiled | cc6b01f
 x86_64-windows-msvc msvc 19.50 | 14 17 20 23 | ran casts records scalars vtables | compiled names special tables typeinfo | 175bce3
 x86_64-windows-msvc msvc 19.50 | 14 17 20 23 | ran lifetime | compiled | 914b17b
 x86_64-windows-msvc msvc 19.50 | 14 17 20 23 | ran llvm | compiled | 2c4fdb2
 x86_64-windows-msvc msvc 19.50 | 14 17 20 23 | ran member_pointers | compiled | 03088fa
+x86_64-windows-msvc msvc 19.50/permissive | 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 8347de5
+x86_64-windows-msvc msvc 19.50/permissive- | 14 17 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 8347de5
 x86_64-windows-msvc msvc 19.52 | 14 17 20 23 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 5dfa670
