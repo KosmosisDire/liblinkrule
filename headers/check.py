@@ -39,6 +39,7 @@ ASKED = ("types", "slots", "functions")  # what check_compilers.cpp has question
 # Private typedefs of LLVM's library that stand for what a builtin of the reading Clang says; its next version may say another thing.
 BY_VERSION = re.compile(r"::__trivially_relocatable$")
 DECLINED = [
+    "a function template with an argument that does not show its parameter",
     "a variable made from a template",
     "a template parameter declared auto, or whose type depends on another",
     "the model has no type like",
@@ -49,7 +50,6 @@ DECLINED = [
     "a typedef with an alignment of its own",
     "a function with a `requires` of its own",
     "a function with enable_if",
-    "an assignment that is itself const or volatile",
     "an operator declared extern",
     "a consteval function",
     "Clang found a mistake in it",
@@ -195,7 +195,7 @@ def rows(clang):
                 continue
             small = odd in SMALL
             found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, odd.version or version, odd.std, [], odd.code,
-                             [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(wanted, ()), odd.refused, small,
+                             [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(place, odd.reasons.get(wanted, ())), odd.refused, small,
                              not (odd.target or odd.version or odd.more), odd.called))
 
     for name, where in places.items():

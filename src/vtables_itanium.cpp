@@ -7,13 +7,15 @@ namespace {
 
 // What stands in front of the offset to top of a table, nearest first.
 struct Front {
+    explicit Front(bool splits) : restrict_splits(splits) {}
+    bool restrict_splits; // AbiFacts::restrict_splits_vcall_offsets
     std::vector<VtableEntry> entries;
     std::map<const Record*, int64_t> virtual_bases;                 // where the offset of each is, from the address point
     std::vector<std::pair<const Function*, int64_t>> vcall_offsets; // the same for the functions of virtual bases
 
     int64_t of(const Function& f) const {
         for (const auto& v : vcall_offsets)
-            if (same_function(*v.first, f)) return v.second;
+            if (same_function(*v.first, f) && !(restrict_splits && (v.first->type->this_quals ^ f.type->this_quals) & QualRestrict)) return v.second;
         return 0;
     }
 };
@@ -21,7 +23,8 @@ struct Front {
 class FrontBuilder {
 public:
     // `node` is the class that the table is for, as a virtual base or not.
-    FrontBuilder(TableContext& context, const PlacedSubobjects& all, size_t node, bool is_virtual) : c_(context), all_(all), top_(node) {
+    FrontBuilder(TableContext& context, const PlacedSubobjects& all, size_t node, bool is_virtual)
+        : front(context.facts().restrict_splits_vcall_offsets), c_(context), all_(all), top_(node) {
         add_all(node, is_virtual);
     }
     Front front;

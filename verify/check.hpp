@@ -100,6 +100,12 @@ std::string define(const linkrule::Enum& enumeration);
 // second, which needs no headers, so that it compiles for systems whose headers are not here.
 std::string prelude();
 std::string declaration_prelude();
+// What a class has in the source that Record does not say, because its comments ask a front end to leave it out or it is said elsewhere.
+struct Beside {
+    std::vector<linkrule::CopyFunction> beaten; // templates that lose to one of more_copy_ctors or more_assigns, which is more constrained
+    std::vector<const linkrule::Record*> inside; // classes in its scope that are defined behind it
+};
+Beside& beside(const linkrule::Record& record); // by its name, which no two classes of a program share
 // Enough of std::type_info for a typeid in a program that has no headers.
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.

@@ -19,7 +19,7 @@ namespace {
 // Mistakes in what only one ABI or system asks for: no mistake with the others, and not made there. check.py reads which. Any other mistake
 // has to be possible in the small headers of every place.
 const std::set<std::string> only_microsoft = {"lost_earlier_names", "lost_vtordisps", "lost_empty_bases", "other_member_pointers"};
-const std::set<std::string> only_itanium = {"lost_record_tags", "lost_asm_label"};
+const std::set<std::string> only_itanium = {"lost_record_tags", "lost_asm_label", "lost_unlike_param"};
 const std::set<std::string> only_windows = {"lost_dll_import"}; // with either ABI
 
 bool plant(const std::string& mistake, Context& context, const Parsed& parsed, const Abi& abi) {
@@ -118,6 +118,8 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
                  return inner.count != outer.count && (f.type.type = context.array(QualType(context.array(inner.element, outer.count)), inner.count), true);
              });
          }},
+        {"lost_explicit_copy", [](Record& r) { return (r.copy_ctor_explicit || r.move_ctor_explicit) && (r.copy_ctor_explicit = r.move_ctor_explicit = false, true); }},
+        {"lost_qualified_assign", [](Record& r) { return r.has_qualified_assign && (r.has_qualified_assign = false, true); }},
         {"lost_explicit", [](Record& r) { return r.has_explicit_ctor && (r.has_explicit_ctor = false, true); }},
         {"lost_template_argument", [](Record& r) { return r.template_args.size() > 1 && (r.template_args.pop_back(), true); }},
         {"other_order_of_virtual_functions", [](Record& r) {
@@ -156,6 +158,11 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
              if (!(f.type->this_quals & QualRestrict)) return false;
              const_cast<FunctionType*>(f.type)->this_quals &= ~unsigned(QualRestrict);
              return true;
+         }},
+        {"lost_unlike_param", [](Function& f) {
+             bool any = false;
+             for (TemplateArg& a : f.template_args) any |= a.unlike_param, a.unlike_param = false;
+             return any;
          }},
         {"lost_ref_qualifier", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.ref_qual != RefQual::None && (t.ref_qual = RefQual::None, true); }); }},
         {"lost_dots", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.variadic && (t.variadic = false, true); }); }},

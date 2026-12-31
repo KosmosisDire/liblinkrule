@@ -15,6 +15,8 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/Basic/TargetInfo.h>
+#include <clang/Sema/Initialization.h>
+#include <clang/Sema/Overload.h>
 #include <clang/Sema/Sema.h>
 #include <clang/Sema/Template.h>
 
@@ -178,7 +180,7 @@ private:
             if (!is_read(a->getKind()) && !is_harmless(a->getKind())) return unsupported(std::string("the attribute ") + a->getSpelling());
         if (!out_.skipped.empty())
             for (const clang::Decl* one : d.redecls())
-                if (const Skipped* s = skipped_on(*one)) return unsupported("the attribute " + s->name + ", which Clang does not know");
+                if (const Skipped* s = skipped_on(*one)) return unsupported("the attribute " + s->name + ", which the Clang of the reader does not know");
         return std::nullopt;
     }
     const Skipped* skipped_on(const clang::Decl& d) const {
@@ -552,13 +554,22 @@ private:
         return out;
     }
 
-    // An empty pack of values whose type is another argument, as in integer_sequence<int>.
-    Result<TemplateArg> typed_pack(const TemplateArg& pack, const clang::NamedDecl& param, llvm::ArrayRef<clang::TemplateArgument> args) {
+    // What the model is told of an empty pack: whether its parameter is another than `class...` or `int...`, and the type of its values if
+    // that is another argument, as in integer_sequence<int>.
+    Result<TemplateArg> typed_pack(TemplateArg pack, const clang::NamedDecl& param, llvm::ArrayRef<clang::TemplateArgument> args) {
         const auto* value = clang::dyn_cast<clang::NonTypeTemplateParmDecl>(&param);
-        if (!value) return pack; // of types or templates
+        if (!value) { // of types or templates
+            const auto* types = clang::dyn_cast<clang::TemplateTypeParmDecl>(&param);
+            pack.unlike_param = !types || types->hasTypeConstraint();
+            return pack;
+        }
         clang::QualType t = value->getType();
         if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
-        if (t->getContainedDeducedType()) return unsupported("an empty pack of values of any type");
+        if (t->getContainedDeducedType()) {
+            pack.deduced_type = true;
+            return pack;
+        }
+        pack.unlike_param = true;
         clang::MultiLevelTemplateArgumentList all;
         all.addOuterTemplateArguments(args);
         clang::QualType real;
@@ -580,7 +591,9 @@ private:
         const auto* value = clang::dyn_cast_or_null<clang::NonTypeTemplateParmDecl>(param);
         out.deduced_type = value && (value->getType()->isDependentType() || value->getType()->getContainedDeducedType());
         switch (a.getKind()) {
-        case clang::TemplateArgument::Type: return with_type(out, a.getAsType());
+        case clang::TemplateArgument::Type:
+            if (const auto* p = clang::dyn_cast_or_null<clang::TemplateTypeParmDecl>(param)) out.unlike_param = p->hasTypeConstraint();
+            return with_type(out, a.getAsType());
         case clang::TemplateArgument::Integral: {
             const llvm::APSInt n = a.getAsIntegral();
             if (n.isUnsigned() ? n.getActiveBits() > 64 : n.getSignificantBits() > 64) return unsupported("a template argument of more than 64 bits");
@@ -615,6 +628,8 @@ private:
             const Result<const Scope*> scope = scope_of(*made->getDeclContext(), *made);
             if (!scope) return scope.error();
             if (microsoft() && !by_clang() && of_both_tags(*made)) return unsupported("a template argument that is a template, once declared as class and once as struct");
+            if (const auto* p = clang::dyn_cast_or_null<clang::TemplateTemplateParmDecl>(param))
+                out.unlike_param = !ast_.isSameTemplateParameterList(p->getTemplateParameters(), made->getTemplateParameters());
             out.kind = TemplateArg::Template;
             out.name = made->getName().str();
             out.scope = *scope;
@@ -943,6 +958,7 @@ private:
         return first != out_.pragmas.packs.end() && before(*first, braces.getEnd());
     }
 
+    static constexpr const char* kFriendFunction = "a class inside a function that is a friend of a class in it";
     Result<bool> add_field(Record& r, const clang::FieldDecl& f) {
         const auto cannot = [&](const Error& e) { return Error{e.code, "field '" + f.getNameAsString() + "': " + e.message}; };
         if (f.isInvalidDecl()) return cannot(invalid("Clang found a mistake in it"));
@@ -951,6 +967,7 @@ private:
         const Result<QualType> t = type(f.getType());
         if (!t) return cannot(t.error());
         if (const Error* why = by_value(f.getType())) return cannot(because(f.getType(), *why));
+        if (let_in_by_function(ast_.getBaseElementType(f.getType())->getAsCXXRecordDecl(), *f.getDeclContext())) return cannot(unsupported(kFriendFunction));
         Field out;
         out.name = f.getName().str();
         out.type = *t;
@@ -990,36 +1007,75 @@ private:
     }
     // One that is written as a copy or a move of the class.
     Result<bool> add_copy(Record& r, const clang::CXXRecordDecl& of, const clang::CXXMethodDecl& m) {
-        const bool made = clang::isa<clang::CXXConstructorDecl>(m);
-        if ((m.isVolatile() || m.isConst()) && !m.isDeleted()) return unsupported("an assignment that is itself const or volatile");
+        const auto* const made = clang::dyn_cast<clang::CXXConstructorDecl>(&m);
         if (m.getRefQualifier() == clang::RQ_RValue) return unsupported("an assignment that only temporaries have, `operator=(...) &&`");
         CopyFunction f;
         if (!takes(of, m.getParamDecl(0)->getType(), f.takes)) return unsupported("a copy or a move that takes a volatile T&&");
         f.written = written(m);
         f.access = access_of(m.getAccess());
+        f.is_explicit = made && is_explicit(*made);
         const bool moves = f.takes == CopyFunction::MovedRef;
         std::vector<CopyFunction>& more = made ? r.more_copy_ctors : r.more_assigns;
         Special& usual = made ? (moves ? r.move_ctor : r.copy_ctor) : moves ? r.move_assign : r.copy_assign;
         Access& access = made ? (moves ? r.move_ctor_access : r.copy_ctor_access) : moves ? r.move_assign_access : r.copy_assign_access;
+        bool* const explicitly = !made ? nullptr : moves ? &r.move_ctor_explicit : &r.copy_ctor_explicit;
         bool fits = true;
         if (moves || f.takes == CopyFunction::ConstRef) {
-            fits = usual == Special::Implicit || (usual == f.written && access == f.access); // `&` and `&&` behind the parameters
+            fits = usual == Special::Implicit || (usual == f.written && access == f.access && (!explicitly || *explicitly == f.is_explicit)); // `&` and `&&` behind the parameters
             if (made && !moves)
                 for (CopyFunction& earlier : more) earlier.before_usual |= earlier.takes != CopyFunction::ConstMovedRef;
             usual = f.written;
             access = f.access;
+            if (explicitly) *explicitly = f.is_explicit;
         } else {
             for (const CopyFunction& other : more)
-                if (other.takes == f.takes) fits &= other.written == f.written && other.access == f.access;
+                if (other.takes == f.takes) fits &= other.written == f.written && other.access == f.access && other.is_explicit == f.is_explicit;
             more.push_back(f);
         }
         if (!fits) return unsupported("two constructors or assignments that take the class in the same way, and are not written the same way");
         return true;
     }
+    // Assignments that are themselves const or volatile. An object that is neither takes the one beside it that is neither, too, as in
+    // C++23's std::pair; without any such, also none that the compiler writes, they are the class's own.
+    Result<bool> add_qualified(Record& r, const clang::CXXRecordDecl& of, const std::vector<const clang::CXXMethodDecl*>& qualified, const std::vector<const clang::CXXMethodDecl*>& plain) {
+        r.has_qualified_assign = !qualified.empty();
+        const auto taken = [&](const clang::CXXMethodDecl& m) { return ast_.getCanonicalType(m.getParamDecl(0)->getType()); };
+        bool copies = false, code = false, code_of_plain = false;
+        for (const clang::CXXMethodDecl* m : qualified) copies |= m->isCopyAssignmentOperator(), code |= m->isUserProvided();
+        for (const clang::CXXMethodDecl* m : plain) code_of_plain |= m->isUserProvided();
+        // It decides whether the class is trivially copyable, and the model has no place for it.
+        if (code && !plain.empty() && !code_of_plain) return unsupported("an assignment that is itself const or volatile and has code, beside others without");
+        for (const clang::CXXMethodDecl* m : qualified) {
+            if (std::any_of(plain.begin(), plain.end(), [&](const clang::CXXMethodDecl* p) { return taken(*p) == taken(*m); })) continue;
+            if (!plain.empty() || !copies) return unsupported("an assignment that is itself const or volatile beside others that are not");
+            const Result<bool> fits = add_copy(r, of, *m);
+            if (!fits) return fits;
+        }
+        return true;
+    }
+    // Whether a template makes an argument from an object of the class, or several could.
+    bool passed_by_template(const clang::CXXRecordDecl& of, unsigned quals, bool moved) const {
+        const clang::QualType type = ast_.getRecordType(&of), from = type.withFastQualifiers(quals);
+        clang::OpaqueValueExpr object(of.getLocation(), from, moved ? clang::VK_XValue : clang::VK_LValue);
+        clang::Expr* args[] = {&object};
+        const clang::InitializedEntity entity = clang::InitializedEntity::InitializeParameter(ast_, type, false);
+        const clang::InitializationSequence way(sema_, entity, clang::InitializationKind::CreateCopy(of.getLocation(), of.getLocation()), args);
+        if (way.Failed()) return way.getFailureKind() == clang::InitializationSequence::FK_ConstructorOverloadFailed && way.getFailedOverloadResult() == clang::OR_Ambiguous;
+        for (auto step = way.step_begin(); step != way.step_end(); ++step)
+            if (step->Kind == clang::InitializationSequence::SK_ConstructorInitialization && step->Function.Function->getPrimaryTemplate()) return true;
+        return false;
+    }
     // Templates that give a constructor or assignment which is chosen for an object of the class. Clang is asked what it would choose.
     Result<bool> add_copies_of_templates(Record& r, const clang::CXXRecordDecl& def, bool constructors) {
         auto& of = const_cast<clang::CXXRecordDecl&>(def); // Sema may add its implicit members
         std::vector<CopyFunction>& more = constructors ? r.more_copy_ctors : r.more_assigns;
+        bool words = false, no_words = false; // templates of constructors for one argument, with `explicit` and without
+        if (constructors)
+            for (const clang::Decl* d : def.decls()) {
+                const auto* t = clang::dyn_cast<clang::FunctionTemplateDecl>(d);
+                const auto* made = t ? clang::dyn_cast<clang::CXXConstructorDecl>(t->getTemplatedDecl()) : nullptr;
+                if (made && made->getNumParams() && made->getMinRequiredArguments() <= 1) (is_explicit(*made) ? words : no_words) = true;
+            }
         for (unsigned quals : {0u, static_cast<unsigned>(clang::Qualifiers::Const)})
             for (bool moved : {false, true}) {
                 const clang::CXXMethodDecl* chosen = nullptr;
@@ -1029,15 +1085,43 @@ private:
                 });
                 if (!fine) return fine;
                 const clang::FunctionTemplateDecl* const made = chosen ? chosen->getPrimaryTemplate() : nullptr;
+                // An argument is made by the best one that is not explicit, which may be another template than Clang chose here.
+                if (words && no_words && (!chosen || (made && is_explicit(*clang::cast<clang::CXXConstructorDecl>(chosen))))) {
+                    bool by_template = false;
+                    const Result<bool> passed = asked("how it is passed", [&] { by_template = passed_by_template(def, quals, moved); });
+                    if (!passed) return passed;
+                    if (by_template) return unsupported("templates of constructors that take the class, of which only some are explicit");
+                }
                 CopyFunction f;
                 if (!made || !takes(def, chosen->getParamDecl(0)->getType(), f.takes)) continue;
                 f.written = chosen->isDeleted() ? Special::Deleted : Special::UserProvided;
                 f.is_template = true;
                 f.access = access_of(made->getAccess());
+                if (const auto* ctor = clang::dyn_cast<clang::CXXConstructorDecl>(chosen)) f.is_explicit = is_explicit(*ctor);
                 bool known = false;
                 for (const CopyFunction& other : more) known |= other.is_template && other.takes == f.takes;
                 if (!known) more.push_back(f);
             }
+        // Whether a template assigns to an object that is const or volatile.
+        for (unsigned object : {static_cast<unsigned>(clang::Qualifiers::Const), static_cast<unsigned>(clang::Qualifiers::Volatile)})
+            for (bool moved : {false, true}) {
+                if (constructors) break;
+                const Result<bool> fine = asked("how it is assigned", [&] {
+                    const clang::CXXMethodDecl* const chosen = moved ? sema_.LookupMovingAssignment(&of, 0, false, object) : sema_.LookupCopyingAssignment(&of, clang::Qualifiers::Const, false, object);
+                    r.has_qualified_assign |= chosen && !chosen->isDeleted();
+                });
+                if (!fine) return fine;
+            }
+        return true;
+    }
+    // A template that can be called without an argument is the default constructor, if no other one is.
+    Result<bool> add_default_of_templates(Record& r, const clang::CXXRecordDecl& def) {
+        const clang::CXXConstructorDecl* chosen = nullptr;
+        const Result<bool> fine = asked("its default constructor", [&] { chosen = sema_.LookupDefaultConstructor(const_cast<clang::CXXRecordDecl*>(&def)); });
+        const clang::FunctionTemplateDecl* const made = chosen ? chosen->getPrimaryTemplate() : nullptr;
+        if (!fine || !made) return fine;
+        r.default_ctor = chosen->isDeleted() ? Special::Deleted : Special::UserProvided;
+        r.default_ctor_access = access_of(made->getAccess());
         return true;
     }
     // Who else may use what is not public. All that a template will ever make are only known at the end.
@@ -1056,6 +1140,26 @@ private:
                 const auto* made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(c.first);
                 if (made && made->getSpecializedTemplate()->getCanonicalDecl() == one.second) one.first->friends.push_back(c.second.record);
             }
+    }
+
+    // A function that is a friend of `part` and has `user` inside, which may then use what is not public. The model has classes as friends only.
+    static bool let_in_by_function(const clang::CXXRecordDecl* part, const clang::DeclContext& user) {
+        part = part ? part->getDefinition() : nullptr;
+        if (!part || !part->hasFriends()) return false;
+        bool hidden = false;
+        for (const clang::CXXMethodDecl* m : part->methods())
+            hidden |= m->getAccess() != clang::AS_public && (clang::isa<clang::CXXConstructorDecl>(m) || clang::isa<clang::CXXDestructorDecl>(m) || m->getOverloadedOperator() == clang::OO_Equal);
+        if (!hidden) return false;
+        for (const clang::DeclContext* at = &user; at; at = at->getLexicalParent()) {
+            const auto* f = clang::dyn_cast<clang::FunctionDecl>(at);
+            if (!f) continue;
+            const clang::FunctionTemplateDecl* const of = f->getPrimaryTemplate();
+            for (const clang::FriendDecl* one : part->friends()) {
+                const clang::NamedDecl* const d = one->getFriendDecl();
+                if (d && (d->getCanonicalDecl() == f->getCanonicalDecl() || (of && d->getCanonicalDecl() == of->getCanonicalDecl()))) return true;
+            }
+        }
+        return false;
     }
 
     // Copies or moves of one kind that `requires` rules out, all of them: nobody can use one, and there is no implicit one either.
@@ -1088,6 +1192,7 @@ private:
             const clang::CXXRecordDecl* const of = b.getType()->getAsCXXRecordDecl();
             if (!of) return unsupported("a base that is no class");
             if (const Error* why = by_value(b.getType())) return because(b.getType(), *why);
+            if (let_in_by_function(of, def)) return unsupported(kFriendFunction);
             const Class& c = class_of(*of);
             if (c.unnamed) return *c.unnamed;
             Base out;
@@ -1110,6 +1215,7 @@ private:
             claimed.push_back({name, out});
         };
         const Function* brought = nullptr;
+        std::vector<const clang::CXXMethodDecl*> assigns, qualified_assigns;
         const clang::UsingDecl* last_using = nullptr;
         bool templates_of_ctors = false, templates_of_assigns = false, others_usable = false, deleted_templates = false;
         for (const clang::Decl* one : def.decls()) {
@@ -1130,7 +1236,7 @@ private:
                     const auto* from = clang::dyn_cast<clang::UsingDecl>(used->getIntroducer());
                     if (from && from == last_using) continue; // each overload has one
                     last_using = from;
-                    claim(used->getDeclName(), clang::isa<clang::TypeDecl>(used->getTargetDecl()) ? EarlierName::UsedType : EarlierName::Declared);
+                    claim(used->getDeclName(), clang::isa<clang::FunctionDecl>(used->getTargetDecl()) || clang::isa<clang::FunctionTemplateDecl>(used->getTargetDecl()) ? EarlierName::Declared : EarlierName::Used);
                 } else if (const auto* f = clang::dyn_cast<clang::FieldDecl>(one)) {
                     if (const clang::TagDecl* first = first_mentioned(*f)) claim(first->getDeclName(), EarlierName::Mentioned);
                 } else if ((clang::isa<clang::TagDecl>(one) || clang::isa<clang::ClassTemplateDecl>(one)) &&
@@ -1164,7 +1270,9 @@ private:
                 fits = add(r.dtor, *m);
                 r.dtor_access = access_of(m->getAccess());
             } else if (m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) {
-                fits = add_copy(r, def, *m);
+                const bool qualified = m->isConst() || m->isVolatile();
+                (qualified ? qualified_assigns : assigns).push_back(m);
+                if (!qualified) fits = add_copy(r, def, *m);
             }
             if (!fits) return fits;
             if (!*fits) return unsupported("two default constructors or destructors that are not written the same way");
@@ -1184,6 +1292,12 @@ private:
         for (const auto& c : claimed) r.earlier_names.push_back(c.second);
         if (r.has_other_ctors && !others_usable)
             r.other_ctors = deleted_templates ? OtherCtors::DeletedTemplates : OtherCtors::Deleted;
+        const Result<bool> assigned = add_qualified(r, def, qualified_assigns, assigns);
+        if (!assigned) return assigned;
+        if (templates_of_ctors && r.default_ctor == Special::Implicit) {
+            const Result<bool> done = add_default_of_templates(r, def);
+            if (!done) return done;
+        }
         for (bool constructors : {true, false}) {
             if (!(constructors ? templates_of_ctors : templates_of_assigns)) continue;
             const Result<bool> done = add_copies_of_templates(r, def, constructors);

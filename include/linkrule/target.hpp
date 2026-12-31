@@ -230,6 +230,9 @@ struct AbiFacts {
     bool template_copies_seen_late;
     // Clang: a deleted copy that takes the class by value, or a deleted move from `const T&&`, counts as one that needs code.
     bool unusual_copies_need_code;
+    // Clang: only a defaulted copy that takes `const T&` can do without code, not one that takes `T&` or `const volatile T&`.
+    // Before 15 (CWG 2171, -fclang-abi-compat=14), and Apple's still.
+    bool other_copies_need_code;
     // A class with an anonymous union whose move cannot exist has none itself, and is not trivially copyable for that. Else, and
     // with a named union always, it copies the union.
     bool anonymous_members_are_own;
@@ -270,6 +273,8 @@ struct AbiFacts {
     // Virtual tables. GCC writes 0 for the destructors of an abstract class and of a class under construction.
     bool unusable_destructors_are_zero = false;
     bool constructions_have_vcall_offsets = false; // Clang, for a virtual base, although nothing uses them there
+    // Clang: `void f()` and `void f() __restrict` have a vcall offset each, though one overrides the other.
+    bool restrict_splits_vcall_offsets = false;
     // GCC: which slots nobody calls through is seen in the class by itself, also while it is under construction in another.
     bool constructions_keep_own_slots = false;
     bool converting_slots_follow_their_class = false; // GCC: and in a slot whose result is converted, by the class it is from
@@ -284,7 +289,7 @@ struct AbiFacts {
     bool covariant_slots_repeat = false;
     // The order of a virtual table, see Record::earlier_names.
     bool mentioned_classes_move_slots = false; // `struct f *p;` counts like a declaration of f in the class
-    bool used_types_hide_functions = false;    // after `using B::t;` of a type a virtual function t cannot be called and has no slot
+    bool used_names_hide_functions = false;    // after `using B::t;` of what is no function a virtual function t cannot be called and has no slot
     bool implicit_equality_is_first = false;   // of the new functions of a class, not the last one
     // Clang for Windows: the types of vectors have their alignment from an attribute, as __m128 does, and #pragma pack does not
     // lower that. An array of them loses it before 11. Before 8 a single one can, too, depending on how the type is written.
@@ -413,6 +418,9 @@ struct AbiFacts {
     bool member_template_args_new; // a member template as an argument is not the component it is in front of its own
                                    // arguments, so neither replaces the other
     bool tags_on_template_args;    // a template as an argument is written with its ABI tags
+    // In front of an argument of a function template: its parameter, if the argument does not show it (TemplateArg::unlike_param).
+    bool declares_empty_packs;     // of an empty pack, unless it is one of plain types: TpTni for `int...`
+    bool declares_unlike_params;   // of others
     bool tags_on_unscoped_templates; // so is a function template directly in the global namespace or std
     ConstructionBase construction_base;
     bool temporaries_guarded;      // the temporary of a reference has a guard variable of its own

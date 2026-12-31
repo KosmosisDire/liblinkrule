@@ -72,7 +72,7 @@ MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversio
             "lost_slot",  # only where cl calls a wrong slot itself
             "own_empty_arrays_declined",  # those of which only the address is passed
             "moved_table_answered",  # tables that Clang for Windows can crash at
-            "part_copies_unsaid", "volatile_unsaid", "vtordisp_pragma_unsaid", "earlier_names_unsaid"]
+            "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "earlier_names_unsaid"]
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -101,7 +101,7 @@ CHECKS = {
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
-        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid"], ""), "vtordisp_pragma_unsaid": MICROSOFT, **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
+        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid", "explicit_copies_unsaid"], ""), "scope_unsaid": "^(?!.* gcc 15[.])", "beaten_template_said": "^(?!.*(gcc|clang) [5-9][.])", "vtordisp_pragma_unsaid": MICROSOFT, **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "other_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
         "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
@@ -157,7 +157,8 @@ CHECKS = {
         **dict.fromkeys(["nullptr_arg_has_zero", "unified_structor_locals",
                          "long_double_is_float128", "linkage_in_names", "tags_by_declaration",
                          "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",
-                         "anonymous_names_marked"], ITANIUM),
+                         "anonymous_names_marked", "declares_empty_packs"], ITANIUM),
+        "declares_unlike_params": "^(?!.*-msvc).* (clang (1[89]|2[0-9])|gcc 1[4-9])[.]",  # breaking it for the others only makes the library refuse more
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "windows_entry_points": "",
         "restrict_in_function_types": " (apple)?clang ",
@@ -187,9 +188,10 @@ CHECKS = {
         **dict.fromkeys(["member_pointers_ask_offsets", "member_pointers_fixed_in_class", "converted_pointers_have_vbptr", "overriders_compare_classes"], "msvc msvc ")}},
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
-                         "constructions_have_vcall_offsets"], ITANIUM),
+                         "constructions_have_vcall_offsets", "restrict_splits_vcall_offsets"], ITANIUM),
         **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors",
                          "earlier_names_unsaid", "mentioned_classes_move_slots"], MICROSOFT),
+        "used_names_hide_functions": MSVC,
         "implicit_equality_is_first": ITANIUM,
         "covariant_ways_are_mixed_up": "^x86_64-windows-msvc clang",  # for cl no class is made that is declined because of it
         # Asked where the versions that differ are: elsewhere records tells.
@@ -249,10 +251,12 @@ DECLINED = {
     "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", GCC, 0.002), ("", "", 0.0005)],
     # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
     # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
-    # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
+    # These two, deduced results with tags and a default convention written out, are all that GCC 7 to 13 declines (82 and 9 of
     # 11890 with GCC 13 for Windows); the limit was 0.0075 until _Float16 joined the random types, which drew more of the first.
-    "names": [("", " gcc [56][.]", 0.25), ("", GCC, 0.0082),
-              ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
+    # Clang from 18 and GCC from 14 on also write template parameters into names that the model does not have (TemplateArg::unlike_param).
+    # The check always makes those: 16 to 24 more of 11200 with Clang, 8 to 16 of 12100 with GCC.
+    "names": [("", " gcc [56][.]", 0.25), ("", " gcc 1[4-9][.]", 0.009), ("", GCC, 0.0082),
+              ("", ITANIUM + ".* clang (1[89]|2[0-9])[.]", 0.0083), ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
     "calls": [
         ("a base with only unnamed bit-fields, by Apple's Clang", "-macos appleclang ", 8),
         # More where a deleted copy leaves a class to travel itself, or a destructor does.
@@ -333,7 +337,7 @@ SILENT = {
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
 # The self-test runs in C++17. What only later standards have shows there.
-SELF_TEST_STANDARD = {"implicit_equality_is_first": 20}
+SELF_TEST_STANDARD = {"beaten_template_said": 20, "implicit_equality_is_first": 20}
 UNOPTIMIZED = {"lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
 # work out, or which leaves no answer, is never taken for one that holds. --self-test puts one of each into the program.
@@ -1086,7 +1090,8 @@ def why_not(code, text):
     reasons = [line for line in lines if re.search(r"\berror\b|\bKilled\b|\bterminated\b|out of memory|undefined reference", line)]
     if len(reasons) == 1 and re.search(r"\bld returned \d+ exit status|linker command failed with exit code", reasons[0]):
         reasons = [line for line in lines if re.match(r"(.*[/\\])?ld(\.\w+)*: ", line)][:3] + reasons  # the linker's own words
-    return "\n".join(line[:300] for line in reasons[:4] or lines[-4:]) or f"exit code {code}"
+    more = f"\n(4 of {len(reasons)} errors shown)" if len(reasons) > 4 else ""
+    return "\n".join(line[:300] for line in reasons[:4] or lines[-4:]) + more or f"exit code {code}"
 
 
 def first_of_each(text):

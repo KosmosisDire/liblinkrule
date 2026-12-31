@@ -124,7 +124,26 @@ void define_all(const Record& r, std::set<const Record*>& done, std::string& out
     for (const Base& b : r.bases) define_all(*b.record, done, out);
     for (const Field& f : r.fields)
         if (const Record* record = record_of(f.type)) define_all(*record, done, out);
-    if (!around) out += define(r);
+    if (!around || std::count(beside(*around).inside.begin(), beside(*around).inside.end(), &r)) out += define(r);
+}
+
+// An assignment that is itself const or volatile has no place in Record, so the library declines where one could be chosen.
+std::string refusals(const Abi& abi) {
+    Context context;
+    Record part, holder;
+    part.name = "Assigned", holder.name = "Holder";
+    part.complete = holder.complete = part.has_qualified_assign = true;
+    Field f;
+    f.name = "f";
+    std::string wrong;
+    for (unsigned quals : {unsigned(QualNone), unsigned(QualConst), unsigned(QualVolatile)}) {
+        f.type = QualType(context.record(&part), quals);
+        holder.fields.assign(1, f);
+        const Result<RecordTraits> t = record_traits(abi, holder);
+        if (quals ? !t && t.error().code == Errc::Unsupported : bool(t)) continue;
+        wrong += std::string("a field with a qualified assignment") + (t ? " is answered\n" : ": " + t.error().message + "\n");
+    }
+    return wrong;
 }
 
 // What an abstract class's own default constructor is only shows in a class below that builds the virtual base itself, with
@@ -309,16 +328,26 @@ bool writes_nothing(const Request& request, const RecordLayout& layout, uint64_t
 }
 
 // GCC 5 and 6 make some special members only to find that they cannot exist, and call that an error instead of answering:
-// where something is packed, const or cannot be destroyed.
+// where something is packed, const or cannot be destroyed, or not by everybody. GCC 15 does the same for some classes with a private copy
+// or move and answers for others that are just like them, also from two classes further out: struct A { S s; }; struct B { A a; }; with B. So
+// none that has a special member that is not public, or holds such a class at any depth, is asked about there.
 bool asking_is_an_error(const Request& request, const Record& r) {
     const Target& target = request.real.target;
-    if (target.compiler != Compiler::Gcc || target.compiler_major >= 7) return false;
-    if (r.packed || r.dtor == Special::Deleted) return true;
+    if (target.compiler != Compiler::Gcc || (target.compiler_major >= 7 && target.compiler_major != 15)) return false;
+    const bool old = target.compiler_major < 7;
+    if (old && (r.packed || r.dtor == Special::Deleted || r.dtor_access != Access::Public)) return true;
+    if (!old) {
+        for (Access a : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.copy_assign_access, r.move_assign_access, r.dtor_access})
+            if (a != Access::Public) return true;
+        for (const std::vector<CopyFunction>* more : {&r.more_copy_ctors, &r.more_assigns})
+            for (const CopyFunction& f : *more)
+                if (f.access != Access::Public) return true;
+    }
     for (const Base& b : r.bases)
         if (asking_is_an_error(request, *b.record)) return true;
     for (const Field& f : r.fields) {
         const Record* record = record_of(f.type);
-        if (record && ((f.type.quals & QualConst) || asking_is_an_error(request, *record))) return true;
+        if (record && ((old && f.type.quals & QualConst) || asking_is_an_error(request, *record))) return true;
     }
     return false;
 }
@@ -407,6 +436,8 @@ Program check_records(const Request& request) {
     generator.every_volatile_field();
     generator.every_anonymous();
     generator.every_unreachable();
+    generator.every_class_inside();
+    generator.every_beaten_template();
     generator.every_assigned_value();
     generator.every_small_bitfield();
     generator.every_small_packing();
@@ -467,7 +498,7 @@ Program check_records(const Request& request) {
             below += text;
         }
     }
-    program.wrong = generator.wrong();
+    program.wrong = generator.wrong() + refusals(abi);
     std::set<const Record*> declined; // on purpose, so not part of what is declined too much
     for (const auto& e : generator.expected()) { // from the real facts, also while one is wrong on purpose
         if (static_cast<bool>(record_layout(request.real, *e.first)) != e.second)
@@ -505,14 +536,17 @@ Program check_records(const Request& request) {
         }
         // Changed in place for the question: a copy would be another class, of which nobody is a friend.
         Record& asked = const_cast<Record&>(*r);
-        const std::vector<Field> fields = r->fields;
-        const Vtordisps vtordisps = r->vtordisps;
+        const Record as_written = *r;
         if (request.mistake == "volatile_unsaid")
             for (Field& f : asked.fields) f.type.quals &= ~unsigned(QualVolatile);
+        if (request.mistake == "scope_unsaid") asked.scope = nullptr;
+        if (request.mistake == "explicit_copies_unsaid") asked.copy_ctor_explicit = asked.move_ctor_explicit = false;
+        if (request.mistake == "beaten_template_said")
+            for (const CopyFunction& f : beside(*r).beaten) (r->more_assigns.empty() ? asked.more_copy_ctors : asked.more_assigns).push_back(f);
         if (request.mistake == "vtordisp_pragma_unsaid") asked.vtordisps = Vtordisps::Default;
         const Result<RecordLayout> layout = record_layout(abi, *r);
         const Result<RecordTraits> traits = record_traits(abi, *r);
-        asked.fields = fields, asked.vtordisps = vtordisps;
+        asked = as_written;
         definitions += define(*r);
         if (!request.asks(question++)) continue;
         const auto wrong = [](const Error& error) { return error.code != Errc::Unsupported; };

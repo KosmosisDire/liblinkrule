@@ -56,6 +56,10 @@ public:
     void every_anonymous();
     // Special members that are private or protected, with and without friends, and classes that hold or derive from those.
     void every_unreachable();
+    // Private functions and a class inside the one that has them, or inside a friend, one or two levels deep.
+    void every_class_inside();
+    // C++20: two templates that take the same, of which the more constrained one is chosen.
+    void every_beaten_template();
     // `T& operator=(T)` alone and beside others, with every kind of constructor that has to make the argument, and classes around it.
     void every_assigned_value();
     // One to five floating-point, complex or vector members of one type, alone, nested, in arrays and unions, and with one
@@ -147,7 +151,10 @@ public:
     void every_earlier_name();
     // The operator== that a virtual defaulted <=> brings, among other functions, below a base and beside a virtual destructor.
     void every_implicit_equality();
-    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round.
+    // The same order where a template of a conversion to a type that does not depend on it stands first.
+    void every_early_conversion();
+    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round; and overrides that differ in
+    // noexcept, in const on a parameter or in the result.
     void every_restricted_override();
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
