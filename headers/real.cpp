@@ -15,14 +15,6 @@ using namespace linkrule;
 
 namespace {
 
-// Whether every file that uses it makes it for itself, so that no library has to have it. The model does not say it: a guess.
-bool made_where_used(const Function& f) {
-    if (f.is_inline || f.is_template) return true;
-    for (const Scope* s = f.scope; s; s = s->parent)
-        if (s->kind == ScopeKind::Record && s->record && s->record->is_template) return true;
-    return false;
-}
-
 std::string with_slashes(std::string s) {
     for (char& c : s)
         if (c == '\\') c = '/';
@@ -69,6 +61,7 @@ int main(int argc, char** argv) {
         };
         if (!d.is_public) say("private");
         else if (d.kind == Declaration::Template) say("template");
+        else if (d.kind == Declaration::Variable && d.symbol == Declaration::InUsers && d.value.kind != Value::Unknown) say("value"); // needs no address
         else if (!d.model) say("declined", d.model.error().message);
         else if (d.kind == Declaration::Class) {
             const Record& r = *d.model->record;
@@ -84,7 +77,7 @@ int main(int argc, char** argv) {
             else if (!symbol) say("declined", "name: " + symbol.error().message);
             else if (!plan) say("declined", "call: " + plan.error().message);
             else if (f && f->is_pure && f->kind != FunctionKind::Destructor) say("table");
-            else if ((f && made_where_used(*f)) || absent.count(*symbol)) f ? wrap(f) : wrap(v);
+            else if (d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody || absent.count(*symbol)) f ? wrap(f) : wrap(v);
             else say("symbol");
             if (symbol) one["symbol"] = *symbol;
         } else {

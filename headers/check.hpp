@@ -18,7 +18,8 @@ std::string general(const std::string& reason);
 
 // Everything that was read against Clang, for `abi`: how many of each kind are there, equal, declined and why.
 llvm::json::Object compare_with_clang(const Abi& abi, const Parsed& parsed);
-// Questions for the compiler that the headers were read for, and the core's answers.
-llvm::json::Object ask_the_compiler(const Abi& abi, const Parsed& parsed);
+// Questions for the compiler that the headers were read for, and the core's answers. `ours`: a few lines of ours, whose functions with a body can
+// be asked for, too; those of a library are too many, and not all of them compile.
+llvm::json::Object ask_the_compiler(const Abi& abi, const Parsed& parsed, bool ours);
 
 } // namespace linkrule

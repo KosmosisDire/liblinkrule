@@ -9,7 +9,9 @@
 #include "linkrule/headers.hpp"
 
 namespace clang {
+class ASTContext;
 class Decl;
+class Expr;
 class Sema;
 } // namespace clang
 
@@ -46,6 +48,12 @@ struct Parsed {
 
 // Turns everything that was parsed into declarations. `said` is what Clang says, and grows if working something out for us fails.
 void read_declarations(Context& context, const std::vector<Message>& said, Parsed& parsed);
+
+// What an expression comes to, if it is a constant.
+Value value_of(const clang::ASTContext& ast, const clang::Expr* e);
+// The macros without their values, and the lines that ask Clang for those behind the same headers. read_macros() finds the answers there.
+std::vector<Macro> macros_of(clang::Sema& sema, std::string& questions);
+void read_macros(clang::Sema& sema, std::vector<Macro>& macros);
 
 // read_headers(), and `look` sees Clang's side before it is gone. For the check.
 Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look);

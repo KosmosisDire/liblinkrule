@@ -235,8 +235,8 @@ def tell(result):
     c = collections.Counter(d["how"] for d in all_of_it if d["kind"] in ("function", "variable"))
     public = sum(c.values()) - c["private"]
     nobody = sum(d["how"] != "private" and d["kind"] in ("function", "variable") and bool(NOBODY.search(d.get("why", ""))) for d in all_of_it)
-    ours = public - c["symbol"] - c["table"] - c["wrapper"] - nobody
-    print(f"{result['library']} {result['compiler']}: {public} public functions and variables: {c['symbol']} by a symbol that is in the library, {c['table']} by the table, {c['wrapper']} by a wrapper, "
+    ours = public - c["symbol"] - c["table"] - c["wrapper"] - c["value"] - nobody
+    print(f"{result['library']} {result['compiler']}: {public} public functions and variables: {c['symbol']} by a symbol that is in the library, {c['table']} by the table, {c['wrapper']} by a wrapper, {c['value']} constants by their value, "
           f"{nobody} that C++ cannot use either, {ours} not; {result['absent']} symbols not in the library; wrappers linked: {result['linked'] or '-'}")
     print(f"       classes: {dict(collections.Counter(d['how'] for d in all_of_it if d['kind'] == 'class'))}, templates not made: {sum(d['kind'] == 'template' for d in all_of_it)}")
     for e in result["errors"][:5]:
@@ -249,7 +249,7 @@ def tell(result):
             example.setdefault(key, (d["name"][:120], d["why"][:260]))
     for key, n in why.most_common(25):
         print(f"       {n:5} {key}\n             e.g. {example[key][0]}   {example[key][1]}")
-    return {"library": result["library"], "compiler": result["compiler"], "public": public, "symbol": c["symbol"], "table": c["table"], "wrapper": c["wrapper"],
+    return {"library": result["library"], "compiler": result["compiler"], "public": public, "symbol": c["symbol"], "table": c["table"], "wrapper": c["wrapper"], "value": c["value"],
             "nor C++": nobody, "not": ours, "wrappers linked": result["linked"] or "-"}
 
 

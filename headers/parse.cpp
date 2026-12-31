@@ -402,31 +402,42 @@ private:
     std::vector<Skipped>* skipped_; // null if the compiler of the library skips the same
     std::vector<Message>& said_;
 };
-} // namespace
 
-Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look) {
+Error failed(const std::string& what, const Messages& messages) { return invalid(what + (messages.all.empty() ? "" : ": " + messages.all.front().text)); }
+
+// Clang on the headers and `behind` them, up to `reader`. What is given to it is filled by then.
+Result<bool> start(const HeaderRequest& request, const std::string& behind, const Reader& reader, Pragmas& pragmas, std::vector<Skipped>& skipped, Messages& messages) {
     const Result<std::vector<std::string>> args = arguments(request);
     if (!args) return args.error();
     std::vector<const char*> words;
     for (const std::string& a : *args) words.push_back(a.c_str());
-
-    Headers out;
-    Messages messages;
-    const auto failed = [&](const std::string& what) {
-        return invalid(what + (messages.all.empty() ? "" : ": " + messages.all.front().text));
-    };
     clang::CreateInvocationOptions how;
     how.Diags = diagnostics_for(messages);
     std::shared_ptr<clang::CompilerInvocation> invocation = clang::createInvocation(words, how);
-    if (!invocation || messages.getNumErrors()) return failed("Clang does not take these flags");
-    const std::string source = source_of(request);
-    invocation->getPreprocessorOpts().addRemappedFile(kFile, llvm::MemoryBuffer::getMemBufferCopy(source, kFile).release());
+    if (!invocation || messages.getNumErrors()) return failed("Clang does not take these flags", messages);
+    invocation->getPreprocessorOpts().addRemappedFile(kFile, llvm::MemoryBuffer::getMemBufferCopy(source_of(request) + behind, kFile).release());
 
     forget_the_environment(*invocation, request);
     // In C++20 LLVM's Clang says yes to __has_feature(modules) and Apple's does not: its <arm/_types.h> asks, and __darwin_wchar_t is then
     // wchar_t in place of int.
     if (request.target.compiler == Compiler::AppleClang) invocation->getLangOpts().Modules = false;
 
+    invocation->getDiagnosticOpts().ShowCarets = false; // or Clang writes to stderr how many errors there were
+    clang::CompilerInstance compiler;
+    compiler.setInvocation(invocation);
+    create_diagnostics(compiler, messages);
+    Action action(request.target, reader, first_for_gcc(request), pragmas, skips_the_same(request.target) ? nullptr : &skipped, messages.all);
+    // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
+    llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
+    with_room.join();
+    return true;
+}
+} // namespace
+
+Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look) {
+    Headers out;
+    Messages messages;
+    std::string questions; // behind the headers, the second time
     bool read = false;
     std::string contradicts;
     Pragmas pragmas;
@@ -449,17 +460,18 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
             if (!s.placed) out.messages.push_back({true, source.getPresumedLoc(s.first).getFilename() + (":" + std::to_string(source.getPresumedLoc(s.first).getLine())) + ": the Clang of the reader does not know the attribute " + s.name + ", and what it stands on was not found"});
         if (look) look(parsed);
         out.declarations = std::move(parsed.declarations);
+        if (request.macros) out.macros = macros_of(sema, questions);
         read = true;
     };
-    clang::CompilerInstance compiler;
-    compiler.setInvocation(invocation);
-    create_diagnostics(compiler, messages);
-    Action action(request.target, reader, first_for_gcc(request), pragmas, skips_the_same(request.target) ? nullptr : &skipped, messages.all);
-    // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
-    llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
-    with_room.join();
+    const Result<bool> started = start(request, "", reader, pragmas, skipped, messages);
+    if (!started) return started.error();
     if (!contradicts.empty()) return unsupported("Clang has another idea of " + contradicts + " than the core for this target");
-    if (!read) return failed("Clang could not start");
+    if (!read) return failed("Clang could not start", messages);
+    if (questions.empty()) return out;
+    // Many are no expressions, so there are errors, and they would be in the way of what the headers themselves declare.
+    Messages of_macros;
+    const Result<bool> again = start(request, questions, [&](clang::Sema& sema) { read_macros(sema, out.macros); }, pragmas, skipped, of_macros);
+    if (!again) return again.error();
     return out;
 }
 

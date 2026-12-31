@@ -15,6 +15,7 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/Basic/TargetInfo.h>
+#include <clang/Lex/Lexer.h>
 #include <clang/Sema/Initialization.h>
 #include <clang/Sema/Overload.h>
 #include <clang/Sema/Sema.h>
@@ -1163,13 +1164,16 @@ private:
     }
 
     // Copies or moves of one kind that `requires` rules out, all of them: nobody can use one, and there is no implicit one either.
-    static bool copies_ruled_out(const clang::CXXRecordDecl& def) {
+    // GCC before 13 still counts one that is ruled out when it asks whether the class can be copied as bytes, so there any is enough.
+    bool copies_ruled_out(const clang::CXXRecordDecl& def) const {
+        const bool any = out_.target.compiler == Compiler::Gcc && out_.target.compiler_major < 13;
         bool there[4] = {}, left[4] = {}, written[4] = {};
         for (const clang::CXXMethodDecl* m : def.methods()) {
             const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
             const int kind = made ? (made->isCopyConstructor() ? 0 : made->isMoveConstructor() ? 1 : -1)
                                   : m->isCopyAssignmentOperator() ? 2 : m->isMoveAssignmentOperator() ? 3 : -1;
             if (kind < 0) continue;
+            if (any && m->isIneligibleOrNotSelected()) return true;
             there[kind] = true;
             left[kind] |= !m->isIneligibleOrNotSelected();
             written[kind] |= !m->isImplicit() && !m->isIneligibleOrNotSelected();
@@ -1531,9 +1535,70 @@ private:
         return unsupported("a __declspec(property), which is a pair of functions");
     }
 
+    // Clang's linkage of a definition, which knows the inline of C and gnu_inline. A definition that is only here to be looked into has its
+    // symbol in the library.
+    static Declaration::Symbol symbol_of(clang::GVALinkage linkage) {
+        switch (linkage) {
+        case clang::GVA_AvailableExternally: return Declaration::InLibrary;
+        case clang::GVA_StrongExternal:
+        case clang::GVA_StrongODR: return Declaration::InEverybody;
+        case clang::GVA_Internal:
+        case clang::GVA_DiscardableODR: break;
+        }
+        return Declaration::InUsers;
+    }
+    Declaration::Symbol symbol_of(const clang::NamedDecl& d) const {
+        if (d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>()) return Declaration::InLibrary;
+        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
+            const clang::VarDecl* const written = v->getTemplateInstantiationPattern();
+            const clang::VarDecl* const def = v->getDefinition() ? v->getDefinition() : v->getActingDefinition();
+            if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return Declaration::InLibrary;
+            if (def) return symbol_of(ast_.GetGVALinkageForVariable(def));
+            if (v->getAnyInitializer() || (written && (written->getDefinition() || written->getAnyInitializer()))) return Declaration::InUsers;
+            return written ? Declaration::InNobody : Declaration::InLibrary;
+        }
+        const auto& f = *clang::cast<clang::FunctionDecl>(&d);
+        if (f.isDeleted() || f.isConsteval()) return Declaration::InNobody;
+        // What the compiler writes itself, no instantiation puts into a library: libstdc++ has no operator= of std::allocator<char>.
+        if (f.isDefaulted() && !f.isUserProvided()) return Declaration::InUsers;
+        if (f.getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration)
+            return f.hasAttr<clang::ExcludeFromExplicitInstantiationAttr>() ? Declaration::InUsers : Declaration::InLibrary;
+        const clang::FunctionDecl* def = nullptr;
+        // A specialization is a function of its own: the body of the template is not its body.
+        const clang::FunctionDecl* const written = f.getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization ? nullptr : f.getTemplateInstantiationPattern(false);
+        if (f.isDefined(def)) return symbol_of(ast_.GetGVALinkageForFunction(def));
+        if (f.isDefaulted() || (written && written->isDefined())) return Declaration::InUsers;
+        if (f.isPureVirtual() || written || f.getMostRecentDecl()->isInlined()) return Declaration::InNobody;
+        return Declaration::InLibrary;
+    }
+
+    // A template's are only filled in where a call needs them, and that could be a mistake: then only what is written is said.
+    std::vector<Declaration::Default> defaults_of(const clang::FunctionDecl& f) const {
+        std::vector<Declaration::Default> all;
+        for (unsigned i = 0; i < f.getNumParams(); ++i) {
+            const clang::ParmVarDecl& p = *f.getParamDecl(i);
+            if (!p.hasDefaultArg() || p.hasUnparsedDefaultArg()) continue;
+            Declaration::Default one{i, "", {}};
+            const clang::Expr* const e = p.hasUninstantiatedDefaultArg() ? p.getUninstantiatedDefaultArg() : p.getDefaultArg();
+            if (!e) continue;
+            const clang::CharSourceRange at = clang::Lexer::makeFileCharRange(clang::CharSourceRange::getTokenRange(e->getSourceRange()), ast_.getSourceManager(), ast_.getLangOpts());
+            if (at.isValid()) one.written = clang::Lexer::getSourceText(at, ast_.getSourceManager(), ast_.getLangOpts()).str();
+            if (!p.hasUninstantiatedDefaultArg()) one.value = value_of(ast_, e);
+            all.push_back(one);
+        }
+        return all;
+    }
+
     void add(Declaration::Kind kind, const clang::NamedDecl& d) {
         const bool linked = kind == Declaration::Function || kind == Declaration::Variable;
-        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), model_of(kind, d)};
+        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
+        if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d))
+            if (const clang::EnumDecl* const def = e->getDefinition())
+                for (const clang::EnumConstantDecl* c : def->enumerators())
+                    out.constants.push_back({c->getNameAsString(), uint64_t(c->getInitVal().extOrTrunc(64).getZExtValue())});
+        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d))
+            if (v->getType().isConstQualified() && !v->getType().isVolatileQualified()) out.value = value_of(ast_, v->getAnyInitializer());
+        if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) out.defaults = defaults_of(*f->getMostRecentDecl());
         llvm::raw_string_ostream name(out.name);
         d.getNameForDiagnostic(name, ast_.getPrintingPolicy(), true);
         name.flush();

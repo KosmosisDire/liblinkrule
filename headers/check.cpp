@@ -6,6 +6,7 @@
 #include <set>
 
 #include <clang/Basic/Version.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/Signals.h>
 #include <llvm/Support/raw_ostream.h>
@@ -138,6 +139,14 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
         {"float_for_int_fields", [&](Record& r) {
              return each_field(r, [&](Field& f) { return !f.is_bitfield && f.type.type->kind == TypeKind::Int && (f.type.type = context.scalar(TypeKind::Float), true); });
          }},
+        {"other_size_of_float_fields", [&](Record& r) {
+             return each_field(r, [&](Field& f) {
+                 const TypeKind kind = f.type.type->kind;
+                 if (kind != TypeKind::Float && kind != TypeKind::Double) return false;
+                 f.type.type = context.scalar(kind == TypeKind::Float ? TypeKind::Double : TypeKind::Float);
+                 return true;
+             });
+         }},
         {"lost_field_access", [&](Record& r) { return each_field(r, [](Field& f) { return f.access != Access::Public && (f.access = Access::Public, true); }); }},
         {"lost_record_tags", [](Record& r) { return !r.abi_tags.empty() && (r.abi_tags.clear(), true); }},
     };
@@ -192,6 +201,12 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
     typedef std::function<bool(Declaration&)> InDeclaration;
     const std::map<std::string, InDeclaration> in_declarations = {
         {"lost_dll_import", [](Declaration& d) { return d.dll_import && (d.dll_import = false, true); }},
+        {"other_symbol", [](Declaration& d) { // a wrapper where there is a symbol, and the other way round
+             if (!d.model || (!d.model->function && !d.model->variable) || (d.symbol != Declaration::InLibrary && d.symbol != Declaration::InUsers)) return false;
+             d.symbol = d.symbol == Declaration::InLibrary ? Declaration::InUsers : Declaration::InLibrary;
+             return true;
+         }},
+        {"other_value_of_an_enumerator", [](Declaration& d) { return !d.constants.empty() && (++d.constants.back().value, true); }},
         {"other_sign_of_enumerations", [&](Declaration& d) { return change_enumeration(d, false); }},
         {"other_size_of_enumerations", [&](Declaration& d) { return change_enumeration(d, true); }},
         {"char_for_typedefs", [&](Declaration& d) {
@@ -224,6 +239,29 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
     return true;
 }
 
+// Every value that was read, as a text: a row can say what they have to be.
+std::string text_of(const Value& v) {
+    const std::string size = std::to_string(v.size * 8);
+    switch (v.kind) {
+    case Value::Integer: return (v.is_signed ? "int" + size + " " + std::to_string(int64_t(v.integer)) : "uint" + size + " " + std::to_string(v.integer));
+    case Value::Floating: return "float" + size + " " + llvm::formatv("{0:e}", v.floating).str();
+    case Value::String: return "string" + size + " " + (llvm::all_of(v.text, llvm::isPrint) ? v.text : llvm::toHex(v.text, true));
+    case Value::Address: return "address " + llvm::utohexstr(v.integer, true);
+    case Value::Unknown: break;
+    }
+    return "unknown";
+}
+
+llvm::json::Object values_of(const Headers& read) {
+    llvm::json::Object all;
+    for (const Declaration& d : read.declarations) {
+        if (d.value.kind != Value::Unknown) all[d.name] = text_of(d.value);
+        for (const Declaration::Default& one : d.defaults) all[d.name + " " + std::to_string(one.parameter)] = text_of(one.value) + " from " + one.written;
+    }
+    for (const Macro& m : read.macros) all["#" + m.name] = text_of(m.value) + " from " + m.written;
+    return all;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -253,7 +291,7 @@ int main(int argc, char** argv) {
         if (!sample.empty()) {
             std::error_code failed;
             llvm::raw_fd_ostream file(sample, failed);
-            file << llvm::json::Value(ask_the_compiler(*theirs, parsed));
+            file << llvm::json::Value(ask_the_compiler(*theirs, parsed, request.headers.empty()));
         }
     });
     if (!read) return std::cerr << read.error().message << "\n", 1;
@@ -266,6 +304,7 @@ int main(int argc, char** argv) {
     for (const Declaration& d : read->declarations) ++kinds[std::string(names[d.kind]) + (d.model ? "" : ", with a reason")];
     llvm::json::Object read_kinds;
     for (const auto& k : kinds) read_kinds[k.first] = k.second;
+    if (request.headers.empty() || request.macros) out["values"] = values_of(*read);
     out["errors"] = std::move(errors);
     out["core"] = "Clang " + std::to_string(CLANG_VERSION_MAJOR) + "." + std::to_string(CLANG_VERSION_MINOR) + " for " + target_name(ourselves);
     out["read"] = std::move(read_kinds);

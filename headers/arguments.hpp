@@ -30,6 +30,10 @@ struct Arguments {
         for (int i = 1; i < argc; ++i) {
             const std::string name = argv[i];
             if (name == "--clang-version") return std::cout << CLANG_VERSION_MAJOR << "." << CLANG_VERSION_MINOR << "\n", -1;
+            if (name == "--macros") {
+                request.macros = true;
+                continue;
+            }
             if (name == "--c") {
                 request.c = true;
                 continue;

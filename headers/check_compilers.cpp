@@ -14,7 +14,7 @@ namespace {
 // How C spells a type: verify::spell() does it for C++, with an alias template. Empty where C has no way that all compilers take.
 class InC {
 public:
-    explicit InC(const Parsed& parsed) {
+    InC(const Abi& abi, const Parsed& parsed) : abi_(abi) {
         for (size_t i = 0; i < parsed.declarations.size(); ++i) {
             const auto* tag = clang::dyn_cast<clang::TagDecl>(parsed.from[i]);
             const Declaration& d = parsed.declarations[i];
@@ -23,6 +23,21 @@ public:
             const std::string word = !r ? "enum " : r->tag == Tag::Union ? "union " : "struct ";
             names_[r ? static_cast<const void*>(r) : d.model->enumeration] = (tag->getIdentifier() ? word : "") + (r ? r->name : d.model->enumeration->name);
         }
+    }
+    // The associations of a _Generic that is `value` for this type, or empty. For GCC _Float32 is another type than float, and only the check could
+    // see that: the reader has one for both, as a linker does. So each of them may be any that has the same format, and none of another.
+    std::string associations(QualType t, const std::string& value) const {
+        std::string all;
+        unsigned ways = 1;
+        for (unsigned i = 0; i < ways; ++i) {
+            choice_ = i;
+            ways_ = 1;
+            const std::string one = spell(t);
+            if (one.empty()) return "";
+            ways = ways_ > 300 ? 1 : ways_; // more than five in one type: only as the reader has it, and then a _Float32 there is a difference
+            all += (i ? ", " : "") + one + ": " + value;
+        }
+        return all;
     }
     // `inner` is what stands where a declaration has the name.
     std::string spell(QualType t, const std::string& inner = "") const {
@@ -50,12 +65,25 @@ public:
         case TypeKind::Bool: return quals + "_Bool " + inner;
         case TypeKind::Complex:
         case TypeKind::Vector: return "";
+        case TypeKind::Float: return quals + one_of({"float", "_Float32"}) + " " + inner;
+        case TypeKind::Double: return quals + one_of({"double", "_Float64", "_Float32x"}) + " " + inner;
+        case TypeKind::LongDouble:
+            return quals + (abi_.target.arch == Arch::X86_64 || abi_.target.arch == Arch::X86 ? one_of({"long double", "_Float64x"}) : one_of({"long double", "_Float64x", "_Float128"})) + " " + inner;
         default: return type.kind <= TypeKind::LastScalar ? quals + verify::spell(QualType(t.type)) + " " + inner : "";
         }
     }
 
 private:
+    const Abi& abi_;
     std::map<const void*, std::string> names_;
+    mutable unsigned choice_ = 0, ways_ = 1; // which of the ways to write a type is wanted, and how many there are
+
+    std::string one_of(const std::vector<std::string>& words) const {
+        if (abi_.target.compiler != Compiler::Gcc || abi_.target.compiler_major < 7) return words[0];
+        const std::string& word = words[choice_ / ways_ % words.size()];
+        ways_ *= unsigned(words.size());
+        return word;
+    }
 
     std::string named(const std::string& quals, const void* what, const std::string& inner) const {
         const auto found = names_.find(what);
@@ -76,7 +104,7 @@ private:
 // check.py makes a program of them. `answers` are the core's for that compiler.
 class Sample {
 public:
-    Sample(const Abi& abi, const Parsed& parsed) : abi_(abi), parsed_(parsed), c_(!parsed.sema.getLangOpts().CPlusPlus), in_c_(parsed) {}
+    Sample(const Abi& abi, const Parsed& parsed, bool ours) : abi_(abi), parsed_(parsed), ours_(ours), c_(!parsed.sema.getLangOpts().CPlusPlus), in_c_(abi, parsed) {}
 
     llvm::json::Object all() {
         for (size_t i = 0; i < parsed_.declarations.size(); ++i) {
@@ -97,6 +125,7 @@ public:
 private:
     const Abi& abi_;
     const Parsed& parsed_;
+    const bool ours_; // the headers are a few lines of ours
     const bool c_;
     const InC in_c_;
     Context context_;
@@ -181,9 +210,10 @@ private:
     std::string spell(QualType t) const { return c_ ? in_c_.spell(t) : verify::spell(t); }
     // Whether `value` points to exactly this type: with a pointer around it nothing decays.
     std::string is_type(const std::string& pointer, QualType t) {
-        const std::string wanted = spell(QualType(context_.pointer(t)));
+        const QualType to(context_.pointer(t));
+        const std::string wanted = c_ ? in_c_.associations(to, "1") : spell(to);
         if (wanted.empty()) return "";
-        return c_ ? "_Generic(" + pointer + ", " + wanted + ": 1, default: 0)" : "std::is_same<decltype(" + pointer + "), " + wanted + ">::value";
+        return c_ ? "_Generic(" + pointer + ", " + wanted + ", default: 0)" : "std::is_same<decltype(" + pointer + "), " + wanted + ">::value";
     }
 
     void add(const Declaration& d, const clang::TypedefNameDecl& t) {
@@ -209,6 +239,8 @@ private:
         if (c_) a.ask("(LrT)-1 < (LrT)0", negative);
         else a.ask("std::is_same<std::underlying_type<LrT>::type, " + spell(d.model->enumeration->underlying) + ">::value", 1);
         if (!c_) a.ask("std::is_convertible<LrT, int>::value", !d.model->enumeration->scoped);
+        for (const Declaration::Constant& one : d.constants)
+            if (ours_) a.ask("(unsigned long long)" + (c_ ? "" : std::string("LrT::")) + one.name, one.value);
         add(d, spell(d.model->type), a);
     }
 
@@ -257,7 +289,7 @@ private:
         if (ours.kind == FunctionKind::Method && (!ours.scope || !ours.scope->record)) return void(can("a member without its class"));
         if (ours.is_virtual && ours.kind == FunctionKind::Method && !ours.is_deleted) return add_slot(d, *method);
         const bool ordinary = ours.kind == FunctionKind::Free || ours.kind == FunctionKind::Method || ours.kind == FunctionKind::StaticMethod;
-        if (!ordinary || ours.op != Operator::None || ours.is_template || f.isDefined() || f.getMostRecentDecl()->isInlined() || f.isDeleted() ||
+        if (!ordinary || ours.op != Operator::None || ours.is_template || (!ours_ && (f.isDefined() || f.getMostRecentDecl()->isInlined())) || d.symbol == Declaration::InNobody ||
             f.getBuiltinID() || (method && (method->isVirtual() || clang::isa<clang::ClassTemplateSpecializationDecl>(method->getParent()))))
             return;
         std::string why = unnameable(f);
@@ -267,11 +299,12 @@ private:
         if (!symbol) return void(can("declined: " + general(symbol.error().message)));
         FunctionType type = *ours.type;
         const QualType function(context_.function(type));
-        const std::string spelled = spell(QualType(ours.kind == FunctionKind::Method ? context_.member_pointer(ours.scope->record, function) : context_.pointer(function)));
+        const QualType to(ours.kind == FunctionKind::Method ? context_.member_pointer(ours.scope->record, function) : context_.pointer(function));
+        const std::string spelled = c_ ? in_c_.associations(to, "1") : spell(to);
         if (!can(spelled.empty() ? "a type that C spells differently with each compiler" : "")) return;
         // In C an array of size -1 is refused, as the cast is in C++.
-        const std::string text = c_ ? "(sizeof(char[_Generic(&" + ours.name + ", " + spelled + ": 1, default: -1)]), (void*)&" + ours.name + ")" : "static_cast<" + spelled + ">(&::" + d.name + ")";
-        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", text}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}});
+        const std::string text = c_ ? "(sizeof(char[_Generic(&" + ours.name + ", " + spelled + ", default: -1)]), (void*)&" + ours.name + ")" : "static_cast<" + spelled + ">(&::" + d.name + ")";
+        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", text}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}, {"here", d.symbol != Declaration::InLibrary}});
     }
 
     // Where the virtual table has a function is in a pointer to it: as a number, or for Microsoft in the name of what it points to.
@@ -303,6 +336,6 @@ private:
 
 } // namespace
 
-llvm::json::Object ask_the_compiler(const Abi& abi, const Parsed& parsed) { return Sample(abi, parsed).all(); }
+llvm::json::Object ask_the_compiler(const Abi& abi, const Parsed& parsed, bool ours) { return Sample(abi, parsed, ours).all(); }
 
 } // namespace linkrule

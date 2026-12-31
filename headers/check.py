@@ -87,7 +87,7 @@ C_LIBRARY = ["assert.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h"
 
 # reasons: in place of DECLINED, exactly these. refused: the reader has to refuse everything, and say this. small: for the self-test alone.
 # real: the compiler itself is asked too.
-Row = collections.namedtuple("Row", "name target compiler version std headers code paths reasons refused small real called", defaults=(None, None, False, True, ()))
+Row = collections.namedtuple("Row", "name target compiler version std headers code paths reasons refused small real called values", defaults=(None, None, False, True, (), None))
 
 
 def linux_headers():
@@ -197,7 +197,7 @@ def rows(clang):
             small = odd in SMALL
             found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, odd.version or version, odd.std, [], odd.code,
                              [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(place, odd.reasons.get(wanted, ())), odd.refused, small,
-                             not (odd.target or odd.version or odd.more), odd.called))
+                             not (odd.target or odd.version or odd.more), odd.called, odd.values))
 
     for name, where in places.items():
         for std, headers, code in ((14, STL, USES), (17, STL17, USES17), (20, STL20, USES17)):
@@ -361,10 +361,13 @@ def ask_compiler(row, sample, stem):
     result["slots"].update(equal=equal, numbers=len(asked))
 
     asked, outs = compiled("functions", sample["functions"], lambda f: f"lr_use({f['text']});", ["void lr_all() {"], ["}"])
-    symbols = {name for out in outs for name in re.findall(r"\S+$", run.output_of([shutil.which("llvm-nm") or "nm", str(out)])[1], re.M)}
+    # U, and w or v for a weak one: only asked for. Any other letter: this file has it.
+    symbols = {name: letter for out in outs for letter, name in re.findall(r"(\w) (\S+)$", run.output_of([shutil.which("llvm-nm") or "nm", str(out)])[1], re.M)}
     missing = [f for f in asked if f["symbol"] not in symbols]  # cl asks for __imp_... exactly where the headers say dllimport
     result["differences"] += [f"{f['name']}: the library says {f['symbol']}, which the compiler does not use" for f in missing]
-    result["functions"].update(equal=len(asked) - len(missing), numbers=len(asked))
+    others = [f for f in asked if f["symbol"] in symbols and (symbols[f["symbol"]] not in "Uwv") != f["here"]]
+    result["differences"] += [f"{f['name']}: the library says that {'this file' if f['here'] else 'a library'} has its symbol, the compiler not" for f in others]
+    result["functions"].update(equal=len(asked) - len(missing) - len(others), numbers=2 * len(asked))
     return result
 
 
@@ -372,6 +375,7 @@ def read(tool, row, mistake=None):
     stem = re.sub(r"[^a-zA-Z0-9.=+]+", "-", f"{row.name} {mistake or ''}").strip("-")
     sample = None if row.compiler == "clang" or row.refused or not row.real else WORK[0] / f"{stem}.json"
     command = [str(tool), "--target", row.target, "--compiler", row.compiler, "--version", row.version, *row.paths, "--code", row.code]
+    command += ["--macros"] if row.values else []
     command += ["--c"] if row.std == "c" else ["--std", str(row.std)]
     command += [a for h in row.headers for a in ("--header", h)] + (["--mistake", mistake] if mistake else [])
     command += ["--sample", str(sample)] if sample else []
@@ -411,6 +415,13 @@ def wrong_with(row, answer, said):
     for name in row.called:
         if name not in answer["calls"]["in_code"]:
             problems.append(f"the core does not say how {name} is called: {'; '.join(answer['calls']['refused_in_code'])[:300]}")
+    if row.values:
+        # Whether an enumeration that says nothing of its type is signed is up to the compiler.
+        read_values = answer["values"]
+        for name, value in row.values.items():
+            if read_values.get(name) not in (value, value.replace("INT32", "int32"), value.replace("INT32", "uint32")):
+                problems.append(f"the value of {name} is {read_values.get(name)}, and it has to be {value}")
+        problems += [f"the value of {name} is {value}, and nothing says what it has to be" for name, value in read_values.items() if name not in row.values and not name.startswith("V<")]
     if "sample" in answer:
         problems += ["the real compiler: " + d for d in answer["sample"]["differences"]]
         for kind in ASKED:  # intrinsics, and members that cannot be instantiated: a tenth at most so far; of a header of ours nothing
