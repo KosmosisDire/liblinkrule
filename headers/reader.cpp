@@ -1522,7 +1522,7 @@ private:
         }
         if (clang::isa<clang::NamespaceDecl>(d) || clang::isa<clang::LinkageSpecDecl>(d) || clang::isa<clang::ExportDecl>(d))
             return visit(clang::dyn_cast<clang::DeclContext>(&d));
-        if (d.isImplicit()) return; // Clang's own
+        if (d.isImplicit() || ast_.getSourceManager().isWrittenInBuiltinFile(d.getLocation())) return; // Clang's own, and what parse.cpp puts in front
         const auto* named = clang::dyn_cast<clang::NamedDecl>(&d);
         if (const auto* t = clang::dyn_cast<clang::TemplateDecl>(&d)) {
             if (d.getDeclContext()->isDependentContext()) return;
@@ -1541,7 +1541,7 @@ private:
             return;
         }
         if (const auto* r = clang::dyn_cast<clang::RecordDecl>(&d)) {
-            if (r->isDependentContext() || stands_for_gcc_type(d)) return;
+            if (r->isDependentContext()) return;
             find(Declaration::Class, *r);
             if (r->isThisDeclarationADefinition() && walked_.insert(r).second) visit(static_cast<const clang::DeclContext*>(r));
             return;

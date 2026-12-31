@@ -841,11 +841,12 @@ than with 201907 (Clang 18). For GCC the reader sets, by version from 5 on and b
 takes away those that only Clang has (`headers/gcc_macros.hpp`, written by `headers/gcc_macros.py` from GCC's own `c-cppbuiltin.cc`), and `__cplusplus`, which is 202100 for C++23 before 14;
 `__GNUC__`, `__GNUC_MINOR__` and `__GXX_ABI_VERSION`; and there is no `__clang__`, `__clang_*__` or `__llvm__`. The values are those of the last release of
 each version: GCC 12.1 and the like can have an older one. A header that then uses what Clang cannot do is an error in `Headers::messages`;
-only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) become Clang's `__builtin_isnan` and `__builtin_isinf_sign` with
-the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is given the meaning of the latter (minus infinity is -1 for GCC), and
-`__attribute__((__assume__(...)))` (libstdc++ from 13) is nothing. All but `__builtin_isinf` are macros for the reader, as `_Float32` and its like are in C, and not for GCC:
-`#ifdef`, `defined` and `#undef` of one, a builtin of them without a call, as in `(__builtin_isinff)(x)`, and `__assume__` outside of an attribute are errors.
-Not noticed: `_Generic` in C, which tells `_Float32` from `float` for GCC. Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
+only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) are functions in front of the header, with
+the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is given the meaning of `__builtin_isinf_sign` (minus infinity is -1 for GCC), and
+the attribute `__assume__` (libstdc++ from 13) is one that says nothing. In C `_Float32` and its like are words for `float`, `double`, `long double` and `__float128`.
+None of these is a macro, or `#ifdef`, `#` and `##` would show it. In C the four builtins have no value: the size of an array that needs one is an error. So is, once `_Float32` or
+its like was used, `_Generic` or `__builtin_types_compatible_p` outside of the body of a function: they are types of their own for GCC.
+Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
 "macros of GCC" asks GCC for each. Still Clang's answers: `__has_builtin`, `__has_attribute` and `__has_cpp_attribute`; `__has_feature` and
 `__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `_MSC_VER` and its like are
 set, but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
