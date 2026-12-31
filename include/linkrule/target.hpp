@@ -283,6 +283,8 @@ struct AbiFacts {
     // Virtual tables. GCC writes 0 for the destructors of an abstract class and of a class under construction.
     bool unusable_destructors_are_zero = false;
     bool constructions_have_vcall_offsets = false; // Clang, for a virtual base, although nothing uses them there
+    // Clang: `void f()` and `void f() __restrict` have a vcall offset each, though one overrides the other.
+    bool restrict_splits_vcall_offsets = false;
     // GCC: which slots nobody calls through is seen in the class by itself, also while it is under construction in another.
     bool constructions_keep_own_slots = false;
     bool converting_slots_follow_their_class = false; // GCC: and in a slot whose result is converted, by the class it is from

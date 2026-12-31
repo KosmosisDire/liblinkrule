@@ -302,7 +302,10 @@ Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`; o
 
 **`__restrict` behind a member function.** `void r() __restrict;` has the word in its name with cl and Clang for Windows (`?r@S@@QEIAAXXZ`, the `I`)
 and never with the Itanium ABI (`_ZN1S1rEv`). It does not matter for overriding: a function without it overrides one with it, and the other way
-round. In the type of a member function Clang writes it everywhere. cl and GCC do in some names and not in others, so the library declines
+round. But with the Itanium ABI Clang gives both a vcall offset in the table of a virtual base (`restrict_splits_vcall_offsets`): four instead of two for `X` in
+`struct A { virtual void f() __restrict; virtual void g(); }; struct B : A { void f(); void g() __restrict; }; struct X : virtual B { void f(); };`, and the thunk
+takes the one of `B::f`. Clang 18 and 20 do it on every system without Microsoft's ABI, GCC 6.3 and 13.1 do not. An override that differs in
+`noexcept`, in its result or in how a parameter is written (`const int`, `int[3]`) shares the offset in all of them. In the type of a member function Clang writes it everywhere. cl and GCC do in some names and not in others, so the library declines
 those types for both, and for cl also templates of such functions (`restrict_in_function_types`). Asked of cl 19.43, GCC 11 and Clang 20:
 
 ```cpp
@@ -952,7 +955,9 @@ also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((a
 
 **GCC 15** stops with "is private within this context" where `__is_constructible(T, const T&)` or `(T, T&&)` should be `false`, for some
 classes with a private copy or move and not for others that are alike: `struct S { S(); S(const S&) = default; private: S(S&&); };`. GCC 10
-to 14 and 16 answer. So with GCC 15 no class with a special member that is not public is asked for its traits, only those around it.
+to 14 and 16 answer. It also happens from further out: with `struct A { S s; }; struct B { A a; };` when `B` is asked about. So GCC 15 is asked for
+the traits of no class that has a special member that is not public or holds such a class at any depth, only for its layout and how it is passed,
+and the mistake `scope_unsaid`, which only those classes show, is not planted there.
 
 **Two empty classes in a packed class** (`moved_parts_ignore_packing`). Where a field or base would bring an empty class to the address of
 another of its type, it moves on. GCC goes on by the alignment that the type has without packing, Clang by the one it has in this
@@ -1022,10 +1027,12 @@ although one that overrides both may follow: with `struct B : virtual A`, `struc
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
 not make such classes for cl.
 
-cl 19.29 also refuses a class with two defaulted copies in C++14 and 17, `struct S { S(const S&) = default; S(S&) = default; };` ("multiple versions of
-a defaulted special member functions are not allowed", C2580). In C++20 it takes them, and so do 19.43 and 19.50 in every standard; 19.30 to 19.42
-were not asked. For 19.29 before C++20 the generator makes none, counts them as `unasked`, and records checks that those with two such constructors are
-refused. Two such assignments are left out as well, though nobody has seen what it says about them.
+cl 19.29 also refuses `S(S&) = default` in C++14 and 17 beside any other copy constructor whose parameter is an `S&` with `const`, `volatile` or
+both, whether that one is written, deleted or defaulted, and in either order: `struct S { S(const S&) = delete; S(S&) = default; };` ("multiple
+versions of a defaulted special member functions are not allowed", C2580). Assignments do the same, and there one from `S` by value counts, too. A
+move beside it does not matter, nor an assignment beside a constructor. Nor do templates. 98 such classes were asked of 19.29.30159. In C++20 it takes them all, and so do
+19.43, 19.44 and 19.50 in every standard; 19.30 to 19.42 were not asked. For 19.29 before C++20 the generator does not make those classes, and records
+checks that they are refused.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a

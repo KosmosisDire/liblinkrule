@@ -329,24 +329,25 @@ bool writes_nothing(const Request& request, const RecordLayout& layout, uint64_t
 
 // GCC 5 and 6 make some special members only to find that they cannot exist, and call that an error instead of answering:
 // where something is packed, const or cannot be destroyed, or not by everybody. GCC 15 does the same for some classes with a private copy
-// or move and answers for others that are just like them, so none with a special member that is not public is asked about there.
+// or move and answers for others that are just like them, also from two classes further out: struct A { S s; }; struct B { A a; }; with B. So
+// none that has a special member that is not public, or holds such a class at any depth, is asked about there.
 bool asking_is_an_error(const Request& request, const Record& r) {
     const Target& target = request.real.target;
-    if (target.compiler == Compiler::Gcc && target.compiler_major == 15) {
+    if (target.compiler != Compiler::Gcc || (target.compiler_major >= 7 && target.compiler_major != 15)) return false;
+    const bool old = target.compiler_major < 7;
+    if (old && (r.packed || r.dtor == Special::Deleted || r.dtor_access != Access::Public)) return true;
+    if (!old) {
         for (Access a : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.copy_assign_access, r.move_assign_access, r.dtor_access})
             if (a != Access::Public) return true;
         for (const std::vector<CopyFunction>* more : {&r.more_copy_ctors, &r.more_assigns})
             for (const CopyFunction& f : *more)
                 if (f.access != Access::Public) return true;
-        return false;
     }
-    if (target.compiler != Compiler::Gcc || target.compiler_major >= 7) return false;
-    if (r.packed || r.dtor == Special::Deleted || r.dtor_access != Access::Public) return true;
     for (const Base& b : r.bases)
         if (asking_is_an_error(request, *b.record)) return true;
     for (const Field& f : r.fields) {
         const Record* record = record_of(f.type);
-        if (record && ((f.type.quals & QualConst) || asking_is_an_error(request, *record))) return true;
+        if (record && ((old && f.type.quals & QualConst) || asking_is_an_error(request, *record))) return true;
     }
     return false;
 }
@@ -470,7 +471,7 @@ Program check_records(const Request& request) {
     generator.random_records(request.count * 2, features);
 
     Program program;
-    if (request.part == 0) program.unsupported = generator.unsupported(), program.unasked = generator.unmade();
+    if (request.part == 0) program.unsupported = generator.unsupported();
     size_t question = 0;
     for (const Record* r : generator.forbidden()) {
         if (request.part != 0) break;
