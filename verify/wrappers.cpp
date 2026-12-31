@@ -17,11 +17,11 @@ namespace {
 // In place of the headers, where there are none.
 const char* const kHeaders = R"LR(#ifndef LR_STATIC
 INCLUDES#else
-extern "C" { void* malloc(size_t); void free(void*); void* memcpy(void*, const void*, size_t); size_t strlen(const char*); }
+extern "C" { [[noreturn]] void abort(); void* malloc(size_t); void free(void*); void* memcpy(void*, const void*, size_t); size_t strlen(const char*); }
 inline void* operator new(size_t, void* p) noexcept { return p; }
 namespace std {
 struct exception { virtual ~exception(); virtual const char* what() const noexcept; };
-using ::size_t; using ::free; using ::malloc; using ::memcpy; using ::strlen;
+using ::size_t; using ::abort; using ::free; using ::malloc; using ::memcpy; using ::strlen;
 template <class T> T* addressof(T& t) { return __builtin_addressof(t); }
 template <class A, class B> struct is_same { static constexpr bool value = false; };
 template <class A> struct is_same<A, A> { static constexpr bool value = true; };
