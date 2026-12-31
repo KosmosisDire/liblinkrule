@@ -31,9 +31,12 @@ static void lr_note(int who, const volatile void* self) {
     ++lr_log.count;
 }
 static bool lr_same(const LrLog& a, const LrLog& b) {
-    if (a.count != b.count || a.count > 1000) return false;
+    if (a.count + LR_OFF(note_count) != b.count || a.count > 1000) return false;
+    const int wrong = lr_pick(LR_ALONE == LR_note_kind || LR_ALONE == LR_note_place, a.count);
     for (int i = 0; i < a.count; ++i)
-        if (a.events[i].who != b.events[i].who || a.events[i].self != b.events[i].self) return false;
+        if (a.events[i].who != b.events[i].who + (i == wrong && LR_ALONE == LR_note_kind) ||
+            a.events[i].self != static_cast<const char*>(b.events[i].self) + (i == wrong && LR_ALONE == LR_note_place)) return false;
+    lr_unseen(wrong);
     return true;
 }
 // The objects that functions return pointers to.
@@ -54,7 +57,7 @@ inline void* lr_right(int asked, int ran) {
 struct LrFinal { int asked, who; void* (*to)(void*); };
 // Whether the log has that one, with the `this` it has to get, and nothing else.
 inline bool lr_is_final(const LrFinal& f, const LrLog& log, void* object) {
-    return log.count == 1 && log.events[0].who == f.who && f.to && log.events[0].self == f.to(object);
+    return log.count == 1 && log.events[0].who == f.who && f.to && static_cast<const char*>(log.events[0].self) + LR_SHIFT == f.to(object);
 }
 // Whether cl's own call ran anything else: the wrong slot of cl (docs/verification.md). Behind the end of the table can also be a thunk to
 // the right function out of another table, which takes `this` elsewhere.

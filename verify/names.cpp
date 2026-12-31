@@ -15,7 +15,7 @@ class Names : private Declarations {
 public:
     explicit Names(const Request& request)
         : abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
-          msvc_(abi_.target.compiler == Compiler::Msvc), random_(request.seed), count_(request.count) {}
+          msvc_(abi_.target.compiler == Compiler::Msvc), random_(1), seed_(request.seed), count_(request.count), drop_templates_(request.mistake == "templates_dropped"), drops_group_(request.drops_group()) {}
 
     Program run() {
         build_world();
@@ -27,6 +27,8 @@ public:
         easily_confused();
         long_names();
         if (!itanium_) virtual_base_destructor();
+        random_ = Random(seed_); // up to here every seed draws the same, so that what is always asked is, too
+        program_.of_seed = true;
         for (unsigned i = 0; i < count_; ++i) {
             const Scope* scope = random_scope();
             free_function(scope, function_type(3, false));
@@ -48,7 +50,11 @@ private:
     const int std_;
     const bool msvc_;
     Random random_;
+    const uint64_t seed_;
     const unsigned count_;
+    const bool drop_templates_; // mistakes: only every second template, and only every second operator
+    const bool drops_group_;
+    unsigned asked_templates_ = 0;
     Program program_;
     std::string text_;
     unsigned next_ = 0;
@@ -150,7 +156,11 @@ private:
     void build_world() {
         for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k) {
             const TypeKind kind = static_cast<TypeKind>(k);
-            if (!has_scalar(abi_.target, kind) || (kind == TypeKind::Float16 && !itanium_)) continue; // Microsoft's name is declined
+            if (!has_scalar(abi_.target, kind)) continue;
+            if (kind == TypeKind::Float16 && !itanium_) {
+                Asking(program_, "_Float16").skipped("the name of _Float16 is declined in the Microsoft ABI");
+                continue;
+            }
             scalars_.push_back(scalar(kind));
         }
         FunctionType takes_int;
@@ -548,14 +558,14 @@ private:
 
     // False when the library has no answer: the thing must then not be defined.
     bool expect(const std::vector<Result<std::string>>& names) {
+        Asking asking(program_, "a name");
         for (const Result<std::string>& n : names) {
             if (n) continue;
-            ++program_.unsupported;
-            // The generator only makes things that exist, so anything but "unsupported" is a mistake to report.
-            if (n.error().code != Errc::Unsupported) program_.symbols.push_back("<" + n.error().message + ">");
+            asking.declined(n.error());
             return false;
         }
         for (const Result<std::string>& n : names) program_.symbols.push_back(*n);
+        asking.compare("", static_cast<unsigned>(names.size()));
         ++program_.cases;
         return true;
     }
@@ -577,11 +587,17 @@ private:
         return all;
     }
 
-    // Clang ignores an instantiation that no other file could use.
+    // Clang ignores an instantiation that no other file could use. Counts what is not.
     bool is_made(const Function& f) {
-        if (!f.is_template || !itanium_ || abi_.target.compiler == Compiler::Gcc) return true;
+        if (!f.is_template) return true;
+        if (drop_templates_ && asked_templates_++ % 2) return lost();
+        if (!itanium_ || abi_.target.compiler == Compiler::Gcc) return true;
         const Result<std::string> name = symbol_name(abi_, f, StructorVariant::Complete);
-        return !name || !is_internal(*name);
+        return !name || !is_internal(*name) || lost();
+    }
+    bool lost() {
+        Asking(program_, "an instantiation").skipped("Clang ignores an instantiation that no other file could use");
+        return false;
     }
 
     std::vector<std::string> some_tags() {
@@ -678,7 +694,7 @@ private:
         if (type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef) {
             // It refers to something undefined, which cannot be of a type that only this file knows.
             const Result<std::string> spelled = symbol_of(abi_, {NamePiece(NamePiece::Type, type)});
-            if (spelled && is_internal(*spelled)) return;
+            if (spelled && is_internal(*spelled)) return Asking(program_, v->name).skipped("a reference to something of a type that only this file knows needs a definition");
         }
         if (!expect({symbol_name(abi_, *v)})) return;
         text_ += in_namespaces(scope, variable_text(*v, false));
@@ -725,8 +741,8 @@ private:
             else for (const TypeInfoObject& o : info->objects) tables.push_back(symbol_name(abi_, o.symbol));
             expect(tables);
             for (const Function* f : methods) // Clang from 22 on defines it, cl only gives another function this name
-                if (!itanium_ && f->is_virtual && f->kind == FunctionKind::Destructor)
-                    program_.allowed.push_back(*symbol_name(abi_, *f, StructorVariant::VectorDeleting));
+                if (!itanium_ && abi_.target.compiler == Compiler::Clang && abi_.target.compiler_major >= 22 && f->is_virtual && f->kind == FunctionKind::Destructor)
+                    program_.allowed["a destructor for delete[]"].push_back(*symbol_name(abi_, *f, StructorVariant::VectorDeleting));
         }
         const std::string head = keyword(r->tag) + attributes(r->abi_tags) + r->name;
         text_ += in_namespaces(r->scope, r->is_template ? "template <class> " + head + "; template <> " + keyword(r->tag) + r->name + "<int> { " + inside + "};"
@@ -762,7 +778,6 @@ private:
             f->abi_tags = some_tags();
             if (chance(25)) make_template(f, !is_static);
             else f->is_virtual = !is_static && can_be_virtual && chance(25);
-            if (f->type->conv != CallConv::Default) continue;
             methods.push_back(f);
         }
         if (chance(50)) {
@@ -923,8 +938,12 @@ private:
     void every_operator() {
         for (int o = static_cast<int>(Operator::Plus); o <= static_cast<int>(Operator::Coawait); ++o) {
             const Operator op = static_cast<Operator>(o);
+            if (drops_group_ && o % 2) continue;
             if (std_ < 20 && (op == Operator::Spaceship || op == Operator::Coawait)) continue;
-            if (op == Operator::Coawait && before(Compiler::Gcc, 11)) continue; // needs a flag there
+            if (op == Operator::Coawait && before(Compiler::Gcc, 11)) {
+                Asking(program_, "operator co_await").skipped("GCC before 11 has coroutines only with a flag");
+                continue;
+            }
             switch (op) {
             case Operator::Equal:
             case Operator::Subscript: an_operator(op, 2, true, false); break;
@@ -1383,9 +1402,11 @@ private:
             for (size_t m : {0, 1, 2}) {
                 // cl 19.29 alone has an internal error (C1001) in C++20 when a function template gets the address of a
                 // noexcept member of a class that adds a base or a virtual function to another.
-                if (m >= 1 && msvc_ && std_ >= 20 && abi_.target.compiler_minor == 29 && !r->bases.empty()) continue;
+                if (m >= 1 && msvc_ && std_ >= 20 && abi_.target.compiler_minor == 29 && !r->bases.empty()) {
+                    Asking(program_, "a noexcept member").skipped("cl 19.29 has an internal error for the address of a noexcept member in C++20");
+                    continue;
+                }
                 argument_everywhere(address_of(to_function, nullptr, r->methods[m]), in_pack);
-                if (!itanium_ && r->methods[m]->is_virtual) allow_thunk(*r, *r->methods[m]);
             }
             if (itanium_ || r->fields.empty() || r->fields[0].name != "value") continue; // there it is the same for every class: see below
             Variable* value = c_.new_variable();
@@ -1405,10 +1426,7 @@ private:
                 text += declare(*f, Spelling::InClass) + "; ";
             }
             world_ += "struct " + r->name + " { " + text + "};\n";
-            for (const Function* f : r->methods) {
-                argument_everywhere(address_of(c_.member_pointer(r, c_.function(nested(*f->type))), nullptr, f));
-                allow_thunk(*r, *f);
-            }
+            for (const Function* f : r->methods) argument_everywhere(address_of(c_.member_pointer(r, c_.function(nested(*f->type))), nullptr, f));
         }
         Variable* value = c_.new_variable();
         value->name = "value";
@@ -1418,16 +1436,6 @@ private:
         // Clang does not find a function template by such a conversion in a pack before C++17 either.
         argument_everywhere(address_of(c_.member_pointer(simple_, QualType(i.type, QualConst)), value),
                             std_ >= 17 && !before(Compiler::Clang, 10));
-    }
-    // Microsoft: a file that takes the address of a virtual function may write the thunk behind it, and then under this name.
-    void allow_thunk(const Record& r, const Function& f) {
-        const Result<VirtualCall> call = virtual_call(abi_, r, &f);
-        SpecialSymbol thunk;
-        thunk.kind = SpecialKind::VirtualCallThunk;
-        thunk.function = &f;
-        thunk.offset = call ? call->slot : 0;
-        const Result<std::string> name = symbol_name(abi_, thunk);
-        if (name) program_.allowed.push_back(*name);
     }
     void complex_results() {
         for (TypeKind of : {TypeKind::Float, TypeKind::Double})
@@ -1627,7 +1635,7 @@ private:
         info.type = info_name.type = c_.record(registered);
         if (expect({symbol_name(abi_, *id), symbol_name(abi_, info), symbol_name(abi_, info_name)})) {
             const Result<std::string> guarded = symbol_name(abi_, of_id); // a guard has the name of the variable in spite of a label
-            program_.symbols.push_back(guarded ? *guarded : "<" + guarded.error().message + ">");
+            if (expect({guarded})) --program_.cases; // a part of the case of its function
             body += "if (::" + registers + "<Registered>::id) lr_touch(&::" + registers + "<Registered>::id); ";
         }
         return body + "return ::Marked(); }";
@@ -1884,7 +1892,7 @@ private:
         SpecialSymbol table; // Clang makes it together with the destructor
         table.kind = SpecialKind::VirtualBaseTable;
         table.record = r;
-        program_.allowed.push_back(*symbol_name(abi_, table));
+        if (itanium_ || abi_.target.compiler == Compiler::Clang) program_.allowed["a virtual table"].push_back(*symbol_name(abi_, table));
         text_ += in_namespaces(r->scope, "struct " + r->name + " : virtual ::" + base->name + " { ~" + r->name + "(); };");
         text_ += definition(*f, kBody);
         type.params = {c_.pointer(c_.record(r))};
@@ -1926,7 +1934,7 @@ private:
         f->extern_c = extern_c;
         if (!extern_c) f->abi_tags = some_tags();
         f->is_inline = itanium_ && !extern_c && chance(50); // MSVC would leave it out as unused, and no rule there asks
-        if (extern_c && type.conv == CallConv::Vectorcall) return;
+        if (extern_c && type.conv == CallConv::Vectorcall) return Asking(program_, f->name).skipped("the name of an extern \"C\" function with __vectorcall has the size of its parameters");
         define(*f, local_body(*f));
     }
     void locals() {
