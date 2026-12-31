@@ -15,6 +15,8 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/Basic/TargetInfo.h>
+#include <clang/Sema/Initialization.h>
+#include <clang/Sema/Overload.h>
 #include <clang/Sema/Sema.h>
 #include <clang/Sema/Template.h>
 
@@ -1035,6 +1037,18 @@ private:
         }
         return true;
     }
+    // Whether a template makes an argument from an object of the class, or several could.
+    bool passed_by_template(const clang::CXXRecordDecl& of, unsigned quals, bool moved) const {
+        const clang::QualType type = ast_.getRecordType(&of), from = type.withFastQualifiers(quals);
+        clang::OpaqueValueExpr object(of.getLocation(), from, moved ? clang::VK_XValue : clang::VK_LValue);
+        clang::Expr* args[] = {&object};
+        const clang::InitializedEntity entity = clang::InitializedEntity::InitializeParameter(ast_, type, false);
+        const clang::InitializationSequence way(sema_, entity, clang::InitializationKind::CreateCopy(of.getLocation(), of.getLocation()), args);
+        if (way.Failed()) return way.getFailureKind() == clang::InitializationSequence::FK_ConstructorOverloadFailed && way.getFailedOverloadResult() == clang::OR_Ambiguous;
+        for (auto step = way.step_begin(); step != way.step_end(); ++step)
+            if (step->Kind == clang::InitializationSequence::SK_ConstructorInitialization && step->Function.Function->getPrimaryTemplate()) return true;
+        return false;
+    }
     // Templates that give a constructor or assignment which is chosen for an object of the class. Clang is asked what it would choose.
     Result<bool> add_copies_of_templates(Record& r, const clang::CXXRecordDecl& def, bool constructors) {
         auto& of = const_cast<clang::CXXRecordDecl&>(def); // Sema may add its implicit members
@@ -1055,9 +1069,13 @@ private:
                 });
                 if (!fine) return fine;
                 const clang::FunctionTemplateDecl* const made = chosen ? chosen->getPrimaryTemplate() : nullptr;
-                // An argument is made by the best one that is not explicit, which may be another one than Clang chose here.
-                if (words && no_words && (!chosen || (made && is_explicit(*clang::cast<clang::CXXConstructorDecl>(chosen)))))
-                    return unsupported("templates of constructors that take the class, of which only some are explicit");
+                // An argument is made by the best one that is not explicit, which may be another template than Clang chose here.
+                if (words && no_words && (!chosen || (made && is_explicit(*clang::cast<clang::CXXConstructorDecl>(chosen))))) {
+                    bool by_template = false;
+                    const Result<bool> passed = asked("how it is passed", [&] { by_template = passed_by_template(def, quals, moved); });
+                    if (!passed) return passed;
+                    if (by_template) return unsupported("templates of constructors that take the class, of which only some are explicit");
+                }
                 CopyFunction f;
                 if (!made || !takes(def, chosen->getParamDecl(0)->getType(), f.takes)) continue;
                 f.written = chosen->isDeleted() ? Special::Deleted : Special::UserProvided;
