@@ -216,18 +216,22 @@ void Generator::finish(Record* r, bool answered) {
 }
 
 bool Generator::finish(Record* r) {
-    // cl 19.29 refuses a second defaulted copy before C++20 (C2580). Seen with constructors, which the check of what is refused asks about
-    // again; assignments are only left out.
+    // Before C++20 cl 19.29 refuses `R(R&) = default` beside any other copy of an R that is not a temporary (C2580), however that is written,
+    // and the same for assignments, where one from `R` by value counts, too. Asked of it about all 38 pairs, and
+    // about 60 with a template or a `const R&&`, which do not count.
     const Target& target = abi_.target;
     if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 29 && target.cxx_std < 20) {
-        const auto defaults_two = [](Special usual, const std::vector<CopyFunction>& more) {
-            int defaulted = usual == Special::Defaulted;
-            for (const CopyFunction& f : more) defaulted += f.written == Special::Defaulted && !f.is_template && f.takes != CopyFunction::MovedRef;
-            return defaulted > 1;
+        const auto refused = [](Special usual, const std::vector<CopyFunction>& more) {
+            bool defaulted = false;
+            unsigned copies = usual != Special::Implicit;
+            for (const CopyFunction& f : more) {
+                if (f.is_template || f.takes == CopyFunction::MovedRef || f.takes == CopyFunction::ConstMovedRef) continue;
+                defaulted |= f.takes == CopyFunction::Ref && f.written == Special::Defaulted;
+                ++copies;
+            }
+            return defaulted && copies > 1;
         };
-        const bool ctors = defaults_two(r->copy_ctor, r->more_copy_ctors);
-        if (ctors) forbid(*r);
-        if (ctors || defaults_two(r->copy_assign, r->more_assigns)) return ++unmade_, false;
+        if (refused(r->copy_ctor, r->more_copy_ctors) || refused(r->copy_assign, r->more_assigns)) return forbid(*r), false;
     }
     // A destructor that is written overrides a virtual one, and may not be deleted then.
     bool listed = false;
@@ -2999,7 +3003,46 @@ void Generator::every_restricted_override() {
     add_base(*below, r, false);
     restricted(*below, 2);
     add_virtual(*below, 0);
-    finish(below);
+    if (!finish(below)) return;
+    // As virtual bases, whose tables hold an offset for each function.
+    Record* const other = start(Tag::Struct);
+    add_virtual(*other, 0);
+    add_field(*other, context_.scalar(TypeKind::Int));
+    if (!finish(other)) return;
+    for (unsigned way = 0; way < 6; ++way) {
+        Record* const top = start(Tag::Struct);
+        add_base(*top, way % 3 ? below : r, true);
+        if (way % 3 == 2) add_base(*top, other, true);
+        if (way < 3) add_virtual(*top, 0);
+        else restricted(*top, 0);
+        finish(top);
+    }
+    // An override can differ in more than that: in noexcept, in const on a parameter and in its result. None of them counts there.
+    Record *const near = start(Tag::Struct), *const far = start(Tag::Struct);
+    add_field(*near, context_.scalar(TypeKind::Int));
+    if (!finish(near)) return;
+    add_base(*far, near, false);
+    if (!finish(far)) return;
+    for (unsigned what = 0; what < 3; ++what) {
+        const auto add = [&](Record& r, bool overrides) {
+            Function* const f = what == 2 ? add_converting(r, overrides ? far : near) : add_virtual(r, what ? 4 : 0);
+            FunctionType type = *f->type;
+            if (what == 0) type.is_noexcept = overrides;
+            if (what == 1 && !overrides) type.params[0].quals = QualConst;
+            f->type = context_.function(type)->function;
+        };
+        Record *const first = start(Tag::Struct), *const second = start(Tag::Struct), *const third = start(Tag::Struct);
+        add(*first, false);
+        add_virtual(*first, 2);
+        add_field(*first, context_.scalar(TypeKind::Int));
+        if (!finish(first)) continue;
+        add_base(*second, first, false);
+        add(*second, true);
+        if (!finish(second)) continue;
+        add_base(*third, second, true);
+        add(*third, true);
+        finish(third);
+    }
 }
 
 // `__unaligned` does: one with it and one without it are two functions, in one class and below it.
@@ -3022,6 +3065,7 @@ void Generator::every_unaligned_override() {
     unaligned(*below, 2);
     add_virtual(*below, 0);
     unaligned(*below, 4);
+    for (unsigned name : {1, 3}) add_virtual(*below, name); // or a slot too few would lead behind the table, which only crashes
     finish(below);
 }
 

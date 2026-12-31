@@ -77,10 +77,12 @@ const std::vector<Confirmed>& confirmed() {
     strict.permissive = Flag::Off;
     permissive.permissive = Flag::On;
     static const std::vector<Confirmed> table = {
-        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1943, {14, 17}, with_flag, kSymbols, strict},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17}, with_flag, kSymbols, strict},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17}, with_flag, kSymbols, strict},
-        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1943, {20}, with_flag, kSymbols, permissive},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17}, with_flag, kSymbols, strict},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {20}, with_flag, kSymbols, permissive},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {20}, with_flag, kSymbols, permissive},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {20}, with_flag, kSymbols, permissive},
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kPrograms, kSymbols},

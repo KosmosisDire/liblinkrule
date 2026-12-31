@@ -153,7 +153,8 @@ public:
     void every_implicit_equality();
     // The same order where a template of a conversion to a type that does not depend on it stands first.
     void every_early_conversion();
-    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round.
+    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round; and overrides that differ in
+    // noexcept, in const on a parameter or in the result.
     void every_restricted_override();
     void every_unaligned_override(); // Microsoft's
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
@@ -175,7 +176,6 @@ public:
     const std::vector<const linkrule::Record*>& records() const { return records_; }
     // How many are missing there because the library declines their traits or, after every_small_table(), their tables.
     unsigned unsupported() const { return unsupported_; }
-    unsigned unmade() const { return unmade_; } // classes that are C++, but not for this version of the compiler
     // Classes that are not C++ if the library is right. The compiler has to refuse each of them.
     const std::vector<const linkrule::Record*>& forbidden() const { return forbidden_; }
     // Classes that the library has to answer, or to decline. Declining is otherwise only noticed by how much it is.
@@ -214,7 +214,7 @@ private:
     std::vector<const linkrule::Record*> records_;
     std::vector<const linkrule::Record*> results_; // each can be returned where the first one was
     unsigned names_ = 0;
-    unsigned unsupported_ = 0, unmade_ = 0;
+    unsigned unsupported_ = 0;
     std::vector<const linkrule::Record*> forbidden_;
     std::vector<std::pair<const linkrule::Record*, bool>> expected_;
     std::string wrong_;
