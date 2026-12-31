@@ -179,7 +179,7 @@ private:
         if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) {
             if (f->isDeleted() || f->isDefaulted() || f->isConsteval()) return nullptr;
             if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return "extern template";
-            const clang::FunctionDecl* written = f->getTemplateInstantiationPattern(false);
+            const clang::FunctionDecl* written = f->isTemplateInstantiation() ? f->getTemplateInstantiationPattern(false) : nullptr;
             if (f->isDefined() || (written && written->isDefined())) return nullptr;
             // Mostly like std::declval, only to be asked about. A library would have to instantiate it without the headers saying so.
             return f->isTemplateInstantiation() ? "a template without a body" : "no body";
@@ -215,7 +215,8 @@ private:
                 outside |= f->hasAttr<clang::GNUInlineAttr>() ? f->getStorageClass() == clang::SC_Extern : !made && !f->isInlineSpecified();
                 outside |= !made && f->getStorageClass() == clang::SC_Extern && !f->hasAttr<clang::GNUInlineAttr>();
                 if (f->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation) in_line = true;
-                if (f->hasAttr<clang::GNUInlineAttr>()) return f->getStorageClass() == clang::SC_Extern ? Declaration::InLibrary : Declaration::InEverybody;
+                if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && !f->isDefaulted()) return Declaration::InEverybody;
+                if (f->hasAttr<clang::GNUInlineAttr>()) return made || f->getStorageClass() == clang::SC_Extern ? Declaration::InLibrary : Declaration::InEverybody;
             } else if (const auto* v = clang::dyn_cast<clang::VarDecl>(one)) {
                 in_line |= v->isInline() || v->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation;
                 if (v->isStaticDataMember() && !v->getDefinition()) in_line = true;

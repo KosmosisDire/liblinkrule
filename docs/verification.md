@@ -821,6 +821,9 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 - **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
   reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
   fails, and so do a difference, a row that compared nothing, a run whose `--only` chose no row, and a real compiler that refuses more than a fifth of the questions.
+- **Who has a symbol:** `Declaration::symbol` says whether a caller can link with the library (`InLibrary`), needs a wrapper (`InUsers`: inline, a
+  template with its body in the header), or neither. The reader takes it from Clang's linkage, the check from the words of the source, and for headers of
+  ours the object file of cl and GCC has to agree. `Declaration::constants` are the enumerators; the compilers are asked for their values.
 - **DLLs:** `Declaration::dll_import` says what is reached through `__imp_`. A program that knows only the symbols and this bool is linked with a
   DLL made for it (the row `dll`): every address has to be the one the DLL gives, a function also works by its own symbol, and a variable must
   not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.

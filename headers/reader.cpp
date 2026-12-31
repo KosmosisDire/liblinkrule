@@ -1555,10 +1555,13 @@ private:
         }
         const auto& f = *clang::cast<clang::FunctionDecl>(&d);
         if (f.isDeleted() || f.isConsteval()) return Declaration::InNobody;
+        // What the compiler writes itself, no instantiation puts into a library: libstdc++ has no operator= of std::allocator<char>.
+        if (f.isDefaulted() && !f.isUserProvided()) return Declaration::InUsers;
         if (f.getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration)
             return f.hasAttr<clang::ExcludeFromExplicitInstantiationAttr>() ? Declaration::InUsers : Declaration::InLibrary;
         const clang::FunctionDecl* def = nullptr;
-        const clang::FunctionDecl* const written = f.getTemplateInstantiationPattern(false);
+        // A specialization is a function of its own: the body of the template is not its body.
+        const clang::FunctionDecl* const written = f.getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization ? nullptr : f.getTemplateInstantiationPattern(false);
         if (f.isDefined(def)) return symbol_of(ast_.GetGVALinkageForFunction(def));
         if (f.isDefaulted() || (written && written->isDefined())) return Declaration::InUsers;
         if (f.isPureVirtual() || written || f.getMostRecentDecl()->isInlined()) return Declaration::InNobody;
