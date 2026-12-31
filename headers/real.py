@@ -13,6 +13,7 @@ import concurrent.futures
 import ctypes
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -21,6 +22,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
+import build  # noqa: E402  beside this file
 from libraries import LIBRARIES, headers_of  # noqa: E402  beside this file
 
 OUT = run.OUT / "real"
@@ -49,10 +51,31 @@ class Cl:
     """cl with the libraries that vcpkg built."""
     def __init__(self, version, cl, env):
         self.name, self.cl, self.env, self.version = f"cl {version}", cl, env, version
-        self.include, self.libs = VCPKG / "include", VCPKG / "lib"
+
+    def at(self, lib):
+        """The folder with its include, lib and bin."""
+        if lib.place != "source":
+            return VCPKG
+        env = {**os.environ, **self.env}
+        return build.built(lib.name, self.name.replace(" ", "-"), [f"-DCMAKE_CXX_COMPILER={pathlib.Path(self.cl).as_posix()}", f"-DCMAKE_C_COMPILER={pathlib.Path(self.cl).as_posix()}"], env, run.OUT)
+
+    def folder(self, lib):
+        return self.at(lib) / "include" / lib.folder
+
+    def files(self, lib):
+        """What it was built to, and what else it needs."""
+        if lib.place != "source":
+            return sorted({f for pattern in lib.libs for f in (VCPKG / "lib").glob(pattern)}), [VCPKG / "lib" / n for n in lib.needs]
+        others = [build.built(n, self.name.replace(" ", "-"), [], None, run.OUT) for n in build.SOURCES[lib.name].after] if self.at(lib) else []
+        return (sorted({f for pattern in lib.libs for f in (self.at(lib) / "lib").glob(pattern + self.suffix)}),
+                sorted({f for o in others for pattern in lib.needs for f in (o / "lib").glob(pattern + self.suffix)}))
+    suffix = ".lib"
+
+    def includes(self, lib):
+        return [self.folder(lib), *([build.built(n, self.name.replace(" ", "-"), [], None, run.OUT) / "include" for n in build.SOURCES[lib.name].after] if lib.place == "source" and self.at(lib) else [])]
 
     def reading(self, lib):
-        paths = [a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p)]
+        paths = [*(a for i in self.includes(lib) for a in ("--include", str(i))), *(a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p))]
         return ["--target", "x86_64-windows-msvc", "--compiler", "msvc", "--version", self.version, *paths, "--define", "_DLL", "--define", "_MT"]
 
     def read_before(self, lib, headers, where):
@@ -68,7 +91,7 @@ class Cl:
     def compile(self, lib, source, out, precompiled=None):
         first = source.parent / "headers.hpp"  # `precompiled`: "" for a file that reads its own headers
         before = [] if precompiled == "" else [f"/FI{first}", precompiled or f"/Yu{first}", f"/Fp{source.parent / 'headers.pch'}"]
-        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", f"/I{self.include / lib.folder}",
+        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *(f"/I{i}" for i in self.includes(lib)),
                               *(f"/D{d}" for d in lib.defines), f"/Fo{out}", str(source)], env=self.env, timeout=1500)
 
     def program(self, objects, files, out):
@@ -174,12 +197,11 @@ def row(tool, compiler, lib, jobs):
     where.mkdir(parents=True, exist_ok=True)
     for old in where.glob("*.cpp"):
         old.unlink()
-    folder = compiler.include / lib.folder
-    headers = headers_of(lib, folder)
-    files = sorted({f for pattern in lib.libs for f in compiler.libs.glob(pattern)})
+    headers = headers_of(lib, compiler.folder(lib))
+    files, more = compiler.files(lib)
     if not headers or not files:
         return None
-    command = [str(tool), *compiler.reading(lib), "--include", str(folder), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
+    command = [str(tool), *compiler.reading(lib), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
                *(a for h in headers for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)), *(a for o in lib.own for a in ("--own", o))]
 
     def ask(*more):
@@ -221,7 +243,7 @@ def row(tool, compiler, lib, jobs):
     linked = ""
     by_symbol = {d["symbol"]: name for name, d in by_wrapper.items() if "symbol" in d}
     while objects:  # until it links: what lacks something is left out, and the rest has to come through
-        code, lost, text = compiler.link(objects, [*files, *(compiler.libs / n for n in lib.needs)], where / "all.dll")
+        code, lost, text = compiler.link(objects, [*files, *more], where / "all.dll")
         gone = {}
         for symbol, by in lost:
             name = by if by in by_wrapper else by_symbol.get(by)  # or the function of the headers that it calls
@@ -261,11 +283,10 @@ def scenario(compiler, lib, mistake=""):
         return None
     where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}" / ("scenario" + mistake)
     where.mkdir(parents=True, exist_ok=True)
-    folder = compiler.include / lib.folder
     client = next(f for f in ROOT.glob("build*/linkrule-client*") if f.suffix in ("", ".exe"))
-    files = sorted({f for pattern in lib.libs for f in compiler.libs.glob(pattern)}) + [compiler.libs / n for n in lib.needs]
-    done = subprocess.run([str(client), *compiler.reading(lib), "--include", str(folder), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
-                           *(a for h in headers_of(lib, folder) for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)),
+    files = sum(compiler.files(lib), [])
+    done = subprocess.run([str(client), *compiler.reading(lib), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
+                           *(a for h in headers_of(lib, compiler.folder(lib)) for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)),
                            "--steps", str(steps), "--out", str(where / "client"), "--mistake", mistake], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
     if done.returncode:
         return f"client: {done.stderr[-600:]}"
@@ -353,7 +374,7 @@ def main():
     for lib in LIBRARIES:
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not lib.libs:
             continue
-        for compiler in compilers.get(lib.place, []):
+        for compiler in compilers.get("microsoft" if lib.place == "source" else lib.place, []):
             try:
                 result = row(tool, compiler, lib, options.jobs)
             except (RuntimeError, subprocess.TimeoutExpired) as why:

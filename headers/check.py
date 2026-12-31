@@ -207,6 +207,8 @@ def rows(clang):
     vcpkg = pathlib.Path("C:/tools/vcpkg/installed/x64-windows/include")
     microsoft = max((p for p in places if p.startswith("microsoft")), default=None)
     for lib in LIBRARIES:
+        if lib.place == "source":  # built and read by headers/real.py
+            continue
         place, root = ("gnu", linux) if lib.place == "gnu" else (microsoft, vcpkg)
         if place not in places:
             continue
