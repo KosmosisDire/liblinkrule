@@ -287,7 +287,9 @@ LIMITS = {
         ("skipped", "nothing can point to a deleted function", ITANIUM, 0.0012),
     ],
     "scalars": [],
-    "wrappers": [],
+    "wrappers": [
+        ("skipped", "C++ before 17 has no function that returns such a class", "", 0.00067),
+    ],
     "records": [
         ("declined", "[[msvc::no_unique_address]] before MSVC 19.43", " msvc 19[.]29", 0.032),
         ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.0020),
