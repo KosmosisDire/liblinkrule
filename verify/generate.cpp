@@ -3555,6 +3555,33 @@ void Generator::every_vector() {
             }
 }
 
+void Generator::every_unaligned_field() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    const QualType byte = context_.scalar(TypeKind::Char), integer = context_.scalar(TypeKind::Int);
+    Record* const small = start(Tag::Struct);
+    add_field(*small, context_.scalar(TypeKind::Short));
+    add_field(*small, integer);
+    finish(small);
+    const std::vector<QualType> types = {integer, context_.scalar(TypeKind::Double), context_.record(small), integer}; // the last a bit-field
+    for (unsigned pack : {0u, 2u})
+        for (size_t only = 0; only <= types.size(); ++only) { // each alone, then all of them
+            Record* const r = start(Tag::Struct);
+            r->pack = pack;
+            add_field(*r, byte);
+            for (size_t i = 0; i < types.size(); ++i) {
+                if (only != i && only != types.size()) continue;
+                add_field(*r, QualType(types[i].type, QualUnaligned));
+                r->fields.back().is_bitfield = i == 3;
+                r->fields.back().bit_width = i == 3 ? 3 : 0;
+            }
+            if (!finish(r)) continue;
+            Record* const below = start(Tag::Struct);
+            add_base(*below, r, false);
+            add_field(*below, byte);
+            finish(below);
+        }
+}
+
 void Generator::every_atomic(bool for_calls) {
     if (!abi_.facts.max_padded_atomic) return;
     const QualType byte = context_.scalar(TypeKind::Char), real = context_.scalar(TypeKind::Float), wide = context_.scalar(TypeKind::LongLong);

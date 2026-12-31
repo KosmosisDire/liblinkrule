@@ -447,6 +447,7 @@ Program check_records(const Request& request) {
     generator.every_small_overlap();
     generator.every_overlapping_type(false);
     generator.every_atomic(false);
+    generator.every_unaligned_field();
     generator.every_vector();
     generator.every_own_pointer(true);
     generator.every_pair_of_empties();

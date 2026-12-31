@@ -118,6 +118,8 @@ public:
         const Record& r = *t.type->record;
         const Result<RecordTraits> traits = record_traits(real_, r);
         if (!traits || traits->abstract || traits->dtor.state != Member::Usable) return false;
+        for (Access access : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.dtor_access})
+            if (access != Access::Public) return false; // a class around it may do what this program may not
         return (can_be_copied(r) || (r.has_other_ctors && r.other_ctors == OtherCtors::Written && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r) && destroyed_from_bytes(r);
     }
     // Before C++17 a call's result is moved into its variable, at least on paper.
@@ -618,6 +620,7 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     g.every_trivial_abi();
     g.every_overlapping_type(true);
     g.every_copy_function(false);
+    g.every_class_inside(); // whose copies only some may use
     take(0, 9);
     g.every_special_member();
     take(request.count / 2, 0);

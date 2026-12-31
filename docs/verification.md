@@ -330,8 +330,8 @@ template <class T> void member(T S::*) {}
 **`__unaligned`** (`QualUnaligned`, Microsoft's names only). Behind `*`, `&`, `&&` and `S::*`, and behind a member function, cl 19.43 and
 19.50 and Clang 20 for Windows all write an `F` in front of the letter for `const` and `volatile`: `void p(__unaligned int*)` is
 `?p@@YAXPEFAH@Z`, `void S::f() const __unaligned` is `?f@S@@QEFBAXXZ`. Unlike `__restrict` it makes another function: one with it does not
-override one without it (cl: C3668), and both may stand in one class. Class layout and traits do not change, only `alignof` of the type itself
-does with Clang (1). Where nothing points to the type, only cl writes the `F` (`unaligned_ends_names`):
+override one without it (cl: C3668), and both may stand in one class. Class layout and traits do not change with fields
+that have it (also bit-fields and with `#pragma pack`; the records check has such classes), only `alignof` of the type itself does with Clang (1). Where nothing points to the type, only cl writes the `F` (`unaligned_ends_names`):
 
 | | cl | Clang for Windows |
 |---|---|---|

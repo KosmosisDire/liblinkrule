@@ -173,6 +173,7 @@ public:
     // Fields of _Atomic(T), which only Clang has. For calls without #pragma pack, and without classes in them: Clang 20 says that a class
     // with such a field can be copied, and then does not compile the copy.
     void every_atomic(bool for_calls);
+    void every_unaligned_field(); // __unaligned on a field, for Microsoft's ABI: it changes nothing
     void every_vector(); // with an alignment of its own, for Microsoft's ABI
     void random_records(unsigned count, const Features& features);
 
