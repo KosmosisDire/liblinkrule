@@ -72,7 +72,7 @@ private:
     void itanium(const SpecialSymbol& self, const std::string& symbol) {
         const Type& t = *self.type.type;
         TypeInfoObject info = object(self, Linking::Shared);
-        const char* of = "__fundamental_type_info"; // also of _Complex and vectors
+        const char* of = "__fundamental_type_info"; // also of _Complex, _Atomic and vectors
         SpecialSymbol name = self;
         name.kind = SpecialKind::TypeInfoName;
         address(info, TypeInfoField::Vtable, SpecialSymbol(), 2 * c_.pointer()); // of which class comes out below
