@@ -115,8 +115,23 @@ def linux_headers():
 
 def on_linux(*command, **kw):
     """What a command says where the GNU compiler and its headers are; nothing if it fails."""
-    code, said = (run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()).execute(list(command), **kw)
+    code, said = wsl().execute(list(command), **kw)
     return said.strip() if code == 0 else ""
+
+
+def wsl():
+    return run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()
+
+
+def gnu_place():
+    """What the reader is told about that compiler: target, compiler, version, paths. None if it is not here."""
+    linux = linux_headers()
+    triple = "x86_64-linux-gnu" if run.WINDOWS else f"{platform.machine()}-linux-gnu"
+    gnu = on_linux("g++", "-dumpversion").split(".")[0] if linux else ""  # others can be installed: these are the headers that it reads
+    if not gnu or not (linux / "c++" / gnu).exists():
+        return None
+    cxx = [linux / "c++" / gnu, linux / triple / "c++" / gnu]
+    return triple, "gcc", f"{gnu}.0", [*(a for p in cxx for a in ("--cxx-library", str(p))), "--system", str(linux / triple), "--system", str(linux)]
 
 
 def libcxx_headers():
@@ -158,16 +173,12 @@ def rows(clang):
             places[f"microsoft-{version}"] = ("x86_64-windows-msvc", "msvc", version, paths)
         elif env:
             missing.append(f"microsoft-{version} (its library needs a newer Clang than the one this is built with)")
-    linux = linux_headers()
-    triple = "x86_64-linux-gnu" if run.WINDOWS else f"{platform.machine()}-linux-gnu"
-    gnu = on_linux("g++", "-dumpversion").split(".")[0] if linux else ""  # others can be installed: these are the headers that it reads
-    if gnu and (linux / "c++" / gnu).exists():
-        cxx = [linux / "c++" / gnu, linux / triple / "c++" / gnu]
-        system = ["--system", str(linux / triple), "--system", str(linux)]
-        places["gnu"] = (triple, "gcc", f"{gnu}.0", [a for p in cxx for a in ("--cxx-library", str(p))] + system)
+    gnu = gnu_place()
+    if gnu:
+        places["gnu"] = gnu
         libcxx = libcxx_headers()
         if libcxx:
-            places["llvm"] = (triple, "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + system)
+            places["llvm"] = (gnu[0], "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + gnu[3][-4:])
         else:
             missing.append("LLVM's standard library")
     elif sys.platform == "darwin":
@@ -209,7 +220,7 @@ def rows(clang):
     for lib in LIBRARIES:
         if lib.place == "source":  # built and read by headers/real.py
             continue
-        place, root = ("gnu", linux) if lib.place == "gnu" else (microsoft, vcpkg)
+        place, root = ("gnu", linux_headers()) if lib.place == "gnu" else (microsoft, vcpkg)
         if place not in places:
             continue
         folder = root / lib.folder
