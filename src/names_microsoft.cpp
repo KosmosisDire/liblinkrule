@@ -147,7 +147,7 @@ public:
         if (unaligned && (base.kind == TypeKind::Auto || base.kind == TypeKind::DecltypeAuto)) return fail(unsupported("a deduced result with __unaligned"));
         if (unaligned && (pointer || reference || where == Drop || where == Result))
             return fail(unsupported("__unaligned on a pointer itself, a parameter or a result: cl and Clang write it at different places or not at all"));
-        if (where == Mangle) out_ += pointed_quals(t.quals);
+        if (where == Mangle) out_ += pointee_quals(t.quals);
         if (where == Escape && !pointer && (cv(t.quals) || unaligned)) out_ += "$$C" + last_quals(t.quals);
         if (where == Result && ((!pointer && cv(t.quals) && base.kind != TypeKind::Void) || tagged))
             out_ += std::string("?") + "ABCD"[cv(t.quals)];
@@ -255,7 +255,7 @@ public:
         if (!v.type.type) return fail(invalid("a variable has no type"));
         const Type& t = *v.type.type;
         if (t.kind == TypeKind::Array) {
-            const unsigned lost = abi_.facts.unaligned_ends_names ? QualNone : QualUnaligned; // before it is a pointer
+            const unsigned lost = abi_.facts.unaligned_follows_spelling ? QualUnaligned : QualNone; // before it is a pointer
             const QualType element(t.element.type, (t.element.quals | v.type.quals) & ~lost);
             if (!element.type) return fail(invalid("an array has no element type"));
             out_ += "PQRS"[cv(all_quals(element))]; // as a pointer to the first element, but without the E of a pointer
@@ -293,9 +293,15 @@ private:
     static std::string pointed_quals(unsigned quals, const char* letters = "ABCD") {
         return (quals & QualUnaligned ? "F" : "") + std::string(1, letters[cv(quals)]);
     }
-    // The same where nothing points to it: at the end of a variable, of array elements and of template arguments.
+    // The same for what a pointer or reference points to. Clang loses the F when a typedef brings the __unaligned, and from 21 on in more places.
+    std::string pointee_quals(unsigned quals, const char* letters = "ABCD") {
+        if (quals & QualUnaligned && abi_.facts.unaligned_follows_spelling)
+            fail(unsupported("a pointer or reference to __unaligned, which Clang names by how the type is written; give the link_name"));
+        return pointed_quals(quals, letters);
+    }
+    // The same where nothing points to it: at the end of a variable, of array elements and of template arguments. There Clang never writes the F.
     std::string last_quals(unsigned quals, const char* letters = "ABCD") const {
-        return pointed_quals(abi_.facts.unaligned_ends_names ? quals : quals & ~unsigned(QualUnaligned), letters);
+        return pointed_quals(abi_.facts.unaligned_follows_spelling ? quals & ~unsigned(QualUnaligned) : quals, letters);
     }
     // Without the __unaligned that stands elsewhere in the name. On a pointer itself it stays, and is declined.
     static QualType aligned(QualType t) {
@@ -419,7 +425,7 @@ private:
                 restricted(*t.element.type->function, false);
                 return signature(*t.element.type->function, true);
             }
-            out_ += marks + pointed_quals(t.element.quals, "QRST");
+            out_ += marks + pointee_quals(t.element.quals, "QRST");
             name(*t.member_of);
             return type(aligned(t.element), Drop);
         }

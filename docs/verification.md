@@ -328,17 +328,32 @@ template <class T> void member(T S::*) {}
 | `member(&S::r)` | no: `??$member@$$A6AXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z6memberIFvvEEvM1ST_` | `_Z6memberIrFvvEEvM1ST_` |
 
 **`__unaligned`** (`QualUnaligned`, Microsoft's names only). Behind `*`, `&`, `&&` and `S::*`, and behind a member function, cl 19.43 and
-19.50 and Clang 20 for Windows all write an `F` in front of the letter for `const` and `volatile`: `void p(__unaligned int*)` is
+19.50 write an `F` in front of the letter for `const` and `volatile`: `void p(__unaligned int*)` is
 `?p@@YAXPEFAH@Z`, `void S::f() const __unaligned` is `?f@S@@QEFBAXXZ`. Unlike `__restrict` it makes another function: one with it does not
 override one without it (cl: C3668), and both may stand in one class. Class layout and traits do not change with fields
-that have it (also bit-fields and with `#pragma pack`; the records check has such classes), only `alignof` of the type itself does with Clang (1). Where nothing points to the type, only cl writes the `F` (`unaligned_ends_names`):
+that have it (also bit-fields and with `#pragma pack`; the records check has such classes), only `alignof` of the type itself does with Clang (1). Where nothing points to the type, only cl writes the `F`:
 
 | | cl | Clang for Windows |
 |---|---|---|
 | `__unaligned int v;` | `?v@@3HFA` | `?v@@3HA` |
-| `__unaligned int* p;` | `?p@@3PEFAHEFA` | `?p@@3PEFAHEA` |
+| `__unaligned int* p;` | `?p@@3PEFAHEFA` | declined |
 | `typedef __unaligned int U; U a[2];` | `?a@@3PFAHFA` | `?a@@3PAHA` |
 | `void q(U (*)[2])` | `?q@@YAXPEAY01$$CFAH@Z` | `?q@@YAXPEAY01$$CAH@Z` |
+
+Declined with Clang (`unaligned_follows_spelling`): everything that points or refers to such a type, because Clang's name depends on how the
+type is written. With `typedef __unaligned int U;`
+
+| | cl 19.43 and 19.50 | Clang 20 |
+|---|---|---|
+| `void g(__unaligned int*, int)` | `?g@@YAXPEFAHH@Z` | `?g@@YAXPEFAHH@Z` |
+| `void g(U*, int)` | `?g@@YAXPEFAHH@Z` | `?g@@YAXPEAHH@Z` |
+| `int __unaligned S::* v;` | `?v@@3PEFQS@@HEFQ1@` | `?v@@3PEFQS@@HEQ1@` |
+| `U S::* v;` | `?v@@3PEFQS@@HEFQ1@` | `?v@@3PEQS@@HEQ1@` |
+
+An alias template does the same, and there Clang's versions differ from each other: with `MemberPtr<__unaligned int, S>` 11 to 19, 21 and 22
+lose the `F`, 7 and 20 keep it. The library sees the type, not how it was written; a front end that has the symbol gives it as `link_name`.
+The types above to which nothing points have one name with Clang 20 however they are written, and so have member functions with `__unaligned`,
+also when a typedef of the function type declares or overrides them.
 
 Declined: `int* __unaligned`, whose `F` Clang gives to what the pointer points to and cl leaves out; a member function with `__unaligned` and
 `&` or `&&` (cl `GF`, Clang `FG`); a parameter or result that is itself `__unaligned`, and deduced results with it, which nobody asked about; and the

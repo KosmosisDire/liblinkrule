@@ -414,7 +414,7 @@ private:
         if (t.type->kind == TypeKind::Pointer && t.type->element.type->kind != TypeKind::FunctionProto && chance(20))
             t.quals |= QualRestrict;
         // On a pointer itself, on arrays and on types that only stand for others the library declines it or the two compilers differ.
-        if (!itanium_ && (t.type->kind <= TypeKind::LastScalar || t.type->kind == TypeKind::Record || t.type->kind == TypeKind::Enum) && chance(12))
+        if (!itanium_ && !abi_.facts.unaligned_follows_spelling && (t.type->kind <= TypeKind::LastScalar || t.type->kind == TypeKind::Record || t.type->kind == TypeKind::Enum) && chance(12))
             t.quals |= QualUnaligned;
         return t;
     }
@@ -1059,16 +1059,52 @@ private:
         }
     }
 
+    // A variable and a parameter of a type that the compiler names by how it is written.
+    void must_be_refused(const QualType& t) {
+        Variable* v = c_.new_variable();
+        v->name = fresh("v");
+        v->type = t;
+        FunctionType type;
+        type.result = scalar(TypeKind::Void);
+        type.params = {t};
+        for (const Result<std::string>& name : {symbol_name(abi_, *v), symbols(*new_function(nullptr, FunctionKind::Free, fresh("f"), type)).front()}) {
+            ++program_.cases;
+            if (name || name.error().code != Errc::Unsupported)
+                program_.symbols.push_back("<" + (name ? *name + ", which depends on how the type is written" : name.error().message) + ">");
+        }
+    }
+
+    // Pointers to __unaligned by a typedef: cl names them as without one, Clang does not.
+    void aliased_unaligned(const QualType& t) {
+        FunctionType type;
+        type.result = scalar(TypeKind::Void);
+        type.params = {c_.pointer(t), c_.member_pointer(simple_, t)};
+        Function* f = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
+        const std::string alias = fresh("U");
+        if (expect(symbols(*f)))
+            text_ += "typedef " + spell(t) + " " + alias + "; void " + f->name + "(" + alias + "*, " + alias + " (" + spell(c_.record(simple_)) + "::*))" + kBody + "\n";
+    }
+
     // __unaligned where nothing points to it: at the end of variables, in arrays and as a template argument.
     void unaligned_types() {
         const QualType integer(scalar(TypeKind::Int), QualUnaligned), constant(integer.type, QualUnaligned | QualVolatile);
         for (const QualType& t : {integer, constant, QualType(c_.record(simple_), QualUnaligned)}) {
             const QualType row = c_.array(t, 3), pointer = c_.pointer(t);
-            for (const QualType& v : {t, row, QualType(c_.array(row, 2)), pointer, QualType(c_.array(pointer, 2)), QualType(c_.pointer(pointer)),
-                                      QualType(c_.pointer(row)), QualType(c_.member_pointer(simple_, t))})
+            for (const QualType& v : {t, row, QualType(c_.array(row, 2)), QualType(c_.pointer(row))}) variable(nullptr, v);
+            free_function({c_.pointer(row), c_.lvalue_ref(row)});
+            for (const QualType& a : {t, row}) free_function({c_.pointer(instance(templates_[0], {type_arg(a)}))});
+            aliased_unaligned(t);
+            if (abi_.target.compiler != Compiler::Msvc) {
+                for (const QualType& v : {pointer, QualType(c_.array(pointer, 2)), QualType(c_.pointer(pointer)), QualType(c_.member_pointer(simple_, t)),
+                                          QualType(c_.lvalue_ref(t)), QualType(c_.pointer(instance(templates_[0], {type_arg(pointer)})))})
+                    must_be_refused(v);
+                continue;
+            }
+            for (const QualType& v : {pointer, QualType(c_.array(pointer, 2)), QualType(c_.pointer(pointer)),
+                                      QualType(c_.member_pointer(simple_, t))})
                 variable(nullptr, v);
             free_function({c_.pointer(row), pointer, c_.lvalue_ref(row), pointer});
-            for (const QualType& a : {t, pointer, row}) free_function({c_.pointer(instance(templates_[0], {type_arg(a)}))});
+            free_function({c_.pointer(instance(templates_[0], {type_arg(pointer)}))});
         }
         FunctionType member;
         member.result = scalar(TypeKind::Void);

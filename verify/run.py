@@ -152,7 +152,7 @@ CHECKS = {
     }},
     "names": {"object": True, "facts": {
         **dict.fromkeys(["underscore_prefix", "noexcept_in_names"], ""),
-        **dict.fromkeys(["restrict_tells_params", "unaligned_ends_names", "array_quals_in_variables", "c_scopes_are_plain",
+        **dict.fromkeys(["restrict_tells_params", "array_quals_in_variables", "c_scopes_are_plain",
                          "static_members_start_over", "deduced_results", "null_data_member_by_class",
                          "null_data_member_by_template",
                          "reference_args_differ", "longest_name", "intel_vectors_in_names"], MICROSOFT),
@@ -161,6 +161,7 @@ CHECKS = {
                          "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",
                          "anonymous_names_marked"], ITANIUM),
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
+        "unaligned_follows_spelling": MICROSOFT,
         "windows_entry_points": "",
         "restrict_in_function_types": " (apple)?clang ",
         "operators_name_their_thunks": MICROSOFT,

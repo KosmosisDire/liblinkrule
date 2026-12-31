@@ -353,7 +353,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.thread_locals_emulated = t.os == OS::Android || (windows && gcc); // Android before API 29, GCC as it is often built
     f.intel_vectors_in_names = x86;
     f.restrict_tells_params = t.compiler == Compiler::Msvc;
-    f.unaligned_ends_names = t.compiler == Compiler::Msvc; // not in Clang 20
+    f.unaligned_follows_spelling = t.compiler != Compiler::Msvc;
     // Clang differs from the compiler it imitates in these.
     f.array_quals_in_variables = t.compiler != Compiler::Msvc;
     f.c_scopes_are_plain = t.compiler != Compiler::Msvc;

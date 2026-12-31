@@ -381,7 +381,7 @@ struct AbiFacts {
     // Microsoft names
     bool intel_vectors_in_names;  // __m128 and the like have names of their own
     bool restrict_tells_params;   // void(int* __restrict) and void(int*) are different types to a back-reference
-    bool unaligned_ends_names;    // `__unaligned int` as a variable, an array's element or a template argument has its F, too
+    bool unaligned_follows_spelling; // `__unaligned int*` has an F, but with `typedef __unaligned int U` a `U*` has not: declined. `U` itself never has it
     bool array_quals_in_variables; // `const int (*v)[2]` ends with the const of the elements
     bool c_scopes_are_plain;       // a name in an extern "C" function: Clang writes that function the same way for all
     unsigned longest_name;         // a longer symbol is replaced by its hash
