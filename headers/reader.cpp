@@ -1164,13 +1164,16 @@ private:
     }
 
     // Copies or moves of one kind that `requires` rules out, all of them: nobody can use one, and there is no implicit one either.
-    static bool copies_ruled_out(const clang::CXXRecordDecl& def) {
+    // GCC before 13 still counts one that is ruled out when it asks whether the class can be copied as bytes, so there any is enough.
+    bool copies_ruled_out(const clang::CXXRecordDecl& def) const {
+        const bool any = out_.target.compiler == Compiler::Gcc && out_.target.compiler_major < 13;
         bool there[4] = {}, left[4] = {}, written[4] = {};
         for (const clang::CXXMethodDecl* m : def.methods()) {
             const auto* made = clang::dyn_cast<clang::CXXConstructorDecl>(m);
             const int kind = made ? (made->isCopyConstructor() ? 0 : made->isMoveConstructor() ? 1 : -1)
                                   : m->isCopyAssignmentOperator() ? 2 : m->isMoveAssignmentOperator() ? 3 : -1;
             if (kind < 0) continue;
+            if (any && m->isIneligibleOrNotSelected()) return true;
             there[kind] = true;
             left[kind] |= !m->isIneligibleOrNotSelected();
             written[kind] |= !m->isImplicit() && !m->isIneligibleOrNotSelected();
