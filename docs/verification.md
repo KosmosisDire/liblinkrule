@@ -865,8 +865,10 @@ takes away those that only Clang has (`headers/gcc_macros.hpp`, written by `head
 each version: GCC 12.1 and the like can have an older one. A header that then uses what Clang cannot do is an error in `Headers::messages`
 (the library of GCC 16 has `this` parameters before C++23, which Clang 18 and 20 refuse; as C++23 Clang 20 reads it);
 only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) become Clang's `__builtin_isnan` and `__builtin_isinf_sign` with
-the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is the latter, too (minus infinity is -1 for GCC), and
-`__attribute__((__assume__(...)))` (libstdc++ from 13) is nothing. Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
+the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is given the meaning of the latter (minus infinity is -1 for GCC), and
+`__attribute__((__assume__(...)))` (libstdc++ from 13) is nothing. All but `__builtin_isinf` are macros for the reader, as `_Float32` and its like are in C, and not for GCC:
+`#ifdef`, `defined` and `#undef` of one, a builtin of them without a call, as in `(__builtin_isinff)(x)`, and `__assume__` outside of an attribute are errors.
+Not noticed: `_Generic` in C, which tells `_Float32` from `float` for GCC. Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
 "macros of GCC" asks GCC for each. Still Clang's answers: `__has_builtin`, `__has_attribute` and `__has_cpp_attribute`; `__has_feature` and
 `__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `_MSC_VER` and its like are
 set, but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
@@ -893,7 +895,8 @@ does link it, under a name that the model does not have: a reason there.
 `using X = struct {...};` has no name for GCC that others can link with.
 
 `void f() __restrict;`: the reader takes the word over as it is written. In which names it stands, and what the core declines, is said above under
-"`__restrict` behind a member function".
+"`__restrict` behind a member function". Behind a header of Apple's system the word is a macro for nothing in C++
+(`sys/cdefs.h`), for the reader as for the compiler: a member function declared there has none.
 
 Without one, because sizes, places and names do not depend on it, but whoever links needs to know:
 - `__declspec(novtable)`: constructors do not set the table.

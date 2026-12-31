@@ -262,7 +262,8 @@ def ask_compiler(row, sample, stem):
     # In front of the headers is nothing of ours: they are to be read as the library's users read them.
     c = row.std == "c"
     ours = ["#include <stddef.h>", "void lr_use(void*);"] if c else ["#include <cstddef>", "#include <type_traits>", "template <class T> void lr_use(T);"]
-    head = [*(f"#include <{h}>" for h in row.headers), *row.code.splitlines(), *ours, *sample["prelude"].splitlines()]
+    # Apple's <sys/cdefs.h> has `#define __restrict` with nothing behind it for C++: the questions need the word itself.
+    head = [*(f"#include <{h}>" for h in row.headers), *row.code.splitlines(), *ours, "#undef __restrict", *sample["prelude"].splitlines()]
     result = {"skipped": sample["skipped"], "differences": []}
 
     def compile_part(name, wanted, text_of, before, behind):

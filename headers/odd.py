@@ -141,6 +141,19 @@ ODD = [
     Odd("builtins that Clang has under another name", GNU, "inline int f(float v) { return __builtin_isnanf(v) + __builtin_isinff(v); } inline int g(long double v) { return __builtin_isnanl(v) + __builtin_isinfl(v); }", needs="gcc"),
     # GCC is asked the sizes, and Clang the same by the assertions, where there is no GCC.
     Odd("builtins that convert what they get", GNU, 'static_assert(__builtin_isinff(1e100) == 1 && __builtin_isinff(-1e100) == -1 && !__builtin_isinf(1e100) && __builtin_isinf(-__builtin_inf()) == -1 && !__builtin_isinfl(1e100) && __builtin_isnanf(__builtin_nan("")) && !__builtin_isnanl(1), ""); extern char a[3 + __builtin_isinff(1e100)], b[3 + __builtin_isinff(-1e100)], c[3 + __builtin_isinf(-__builtin_inf())], d[3 + __builtin_isinfl(1e100)], e[3 + !!__builtin_isnanf(__builtin_nan(""))], f[3 + __builtin_isnanl(1)];', needs="gcc"),
+    *(Odd(f"a builtin that is a macro here, {how}", GNU, code, std, refused=why, needs="gcc") for std in (14, "c") for how, code, why in (
+        ("in parentheses", "void f(char (*)[3 + (__builtin_isinff)(1.0f)]);", "__builtin_isinff is used without a call"), ("ifdef", "#ifdef __builtin_isinff\nvoid f(char (*)[4]);\n#else\nvoid f(char (*)[2]);\n#endif", "__builtin_isinff is a macro for the reader alone"),
+        ("ifndef", "#ifndef __builtin_isnanl\nvoid f();\n#endif", "__builtin_isnanl is a macro for the reader alone"), ("defined", "#if 1 && !defined(__builtin_isinfl)\nvoid f();\n#endif", "__builtin_isinfl is a macro for the reader alone"),
+        ("undef", "#undef __builtin_isnanf\nvoid f();", "__builtin_isnanf is a macro for the reader alone"), ("an attribute as a function", "void __assume__(int); void f();", "__assume__ is no attribute here"))),
+    # -1 for GCC. By the assertions, for Clang would agree with itself.
+    *(Odd("minus infinity", GNU, "#ifdef __builtin_isinf\n#error\n#endif\n" + " ".join(f"void f{i}(char (*)[3 + {call}]); {word}(sizeof(char[3 + {call}]) == {size}, \"\");" for i, (call, size) in enumerate((
+        ("__builtin_isinf(-__builtin_inf())", 2), ("(__builtin_isinf)(-__builtin_inf())", 2), ("(__builtin_isinf)(__builtin_inff())", 4), ("__builtin_isinf(1.0)", 3), ("__builtin_isinff(-__builtin_inff())", 2)))), std, needs="gcc")
+      for std, word in ((14, "static_assert"), ("c", "_Static_assert"))),
+    Odd("a type of GCC that is a macro here, ifdef", GNU, "#ifdef _Float32\nvoid f(char (*)[4]);\n#endif\nvoid g(_Float32);", "c", refused="_Float32 is a macro for the reader alone", needs="gcc"),
+    Odd("builtins that GCC says it has", GNU, "#if !__has_builtin(__builtin_isinff) || !__has_builtin(__builtin_isnanl) || !__has_builtin(__builtin_isinf)\n#error\n#endif\nstruct S { int i; };", version="13.0", needs="gcc"),
+    Odd("macros of GCC where every warning is an error", GNU, "extern int x;", 23, flags=("-Werror", "-Wall", "-Wextra", "-Wpedantic"), needs="gcc"),
+    Odd("nothing of the reader has a warning, not even with all of Clang's", EVERY, "extern int x;", 17, flags=("-Werror", "-Weverything")),
+    Odd("nothing of the reader has a warning, not even with all of Clang's", EVERY, "extern int x;", "c", flags=("-Werror", "-Weverything")),
     Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); }", needs="gcc"),
     Odd("a delete that is told the size", GNU, "#ifndef __cpp_sized_deallocation\n#error\n#endif\ninline void f(int* p) { __builtin_operator_delete(p, sizeof(int)); }", 14, needs="gcc"),
     Odd("a builtin that only GCC has", GNU, "inline void* f() { return __builtin_apply_args(); }", refused="use of undeclared identifier '__builtin_apply_args'"),
@@ -155,6 +168,7 @@ ODD = [
     Odd("arguments with a concept", (GNU, CLANG), "template <class T> concept C = sizeof(T) > 0; template <C T> void a(T); extern template void a(int); template <C... T> void b(T...); extern template void b(); extern template void b(int); template <class T> void c(T); extern template void c(int);", 20,
         reasons=dict.fromkeys((GNU, CLANG), (UNLIKE,))),
     Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),
+    Odd("__restrict as a macro behind the header, as in Apple's sys/cdefs.h", EVERY, "struct S { void r() __restrict; void c() const __restrict; virtual void w() __restrict; };\n#define __restrict"),
     Odd("__restrict in a type", EVERY, "struct S; void f(void (S::*)() __restrict); void g(void (S::*)() const __restrict);", reasons={p: ("a type of a member function, or a template of one, with __restrict",) if p == MICROSOFT else ("a type of a member function with __restrict",) for p in BOTH}),
     Odd("a class that only using names", EVERY, "using X = struct { int a; }; void f(X*); using E = enum { e }; void g(E); typedef struct { int a; } Y; void h(Y*); struct O { using I = struct { int b; }; void m(I*); };", reasons={GNU: ("a class or enumeration that only `using` names",)}),
 
@@ -258,7 +272,7 @@ struct Em {}; struct N { NO_ADDRESS Em e; int i; };
 class Pr { Pr(const Pr&) = default; Pr& operator=(const Pr&) = default; int i; friend struct Fr; public: Pr(); explicit Pr(int); }; struct Fr { Pr p; }; struct Np { Pr p; };
 struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; };
 struct Or { template <class T> void f(T); virtual void g(); virtual void f(int); };
-struct Rq { void l() &; void r() &&; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
+struct Rq { void l() &; void r() &&; }; struct Re { void r() __restrict; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
 struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };
 template <int N> struct Tv { int a; }; void tv(Tv<-3>);
 """
@@ -270,8 +284,8 @@ union u { int i; double d; }; enum e { one, two }; typedef int (*cb)(const char*
 int f(struct s*, t, enum e); void g(cb, int[4]); extern int v; extern s w;
 """
 SMALL = [
-    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct Re { void r() __restrict; };\nstruct E2 {}; struct __declspec(empty_bases) Eb : Em, E2 { int i; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;", reasons={MICROSOFT: ("a typedef with an alignment of its own",)}),
-    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other"); template <class T> struct Vu {}; template <template <class...> class T> void ua(); extern template void ua<Vu>();', reasons=dict.fromkeys((GNU, CLANG), (UNLIKE,))),
-    Odd("small for Windows", GNU, "struct S { int i; }; __declspec(dllimport) int im(S);", target="x86_64-windows-gnu"),
+    Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct E2 {}; struct __declspec(empty_bases) Eb : Em, E2 { int i; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;", reasons={MICROSOFT: ("a typedef with an alignment of its own",)}),
+    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other"); struct __attribute__((packed)) Pa { char c; int x __attribute__((aligned(4))); }; template <class T> struct Vu {}; template <template <class...> class T> void ua(); extern template void ua<Vu>();', reasons=dict.fromkeys((GNU, CLANG), (UNLIKE,))),
+    Odd("small for Windows", GNU, "struct S { int i; }; __declspec(dllimport) int im(S);", target="x86_64-windows-gnu", needs="gcc"),
     Odd("small", BOTH, _C, "c"),
 ]
