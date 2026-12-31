@@ -59,8 +59,9 @@ struct Wrappers {
 // function; define it when the text goes into a DLL. What the answers point to is made in `context`.
 //
 // The text does not compile if the library or compiler is another one than was asked about: it takes every function and variable by its
-// exact type and compares the sizes of classes. Only a constructor cannot be taken like that. If the class has none with exactly
-// these parameters, or it is a specialization of a template, the compiler takes the one that fits them best.
+// exact type and compares the sizes of classes. Only a constructor cannot be taken like that. One that needs
+// other numbers, enumerations or pointers does not compile, but one that takes what a described class or reference converts to does.
+// A specialization of a constructor template is refused.
 // The model does not know everything: private classes in a signature, or a friend declared only in its class, do not compile either.
 //
 // It answers for every target, confirmed or not (evidence.hpp): what it takes for granted is compared by the compiler that gets the text.

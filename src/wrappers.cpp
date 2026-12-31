@@ -75,7 +75,8 @@ public:
         body += "    " + state + " state = " + literal(r.value_state) + ";\n    LINKRULE_TRY {\n";
         const std::string room = "::new (static_cast<void*>(at + " + text_of(r.value_offset) + ")) ";
         if (!result_.type) body += "        " + call + ";\n";
-        else if (is_reference(result_)) body += "        Value value = " + call + ";\n        " + room + "Address(::std::addressof(value));\n";
+        else if (is_reference(result_))
+            body += "        Value value = " + call + ";\n        " + room + "Address(::std::addressof(value));\n";
         else body += "        " + room + "Value(" + call + ");\n";
         body += "    }\n    LINKRULE_CATCH(" + unit_ + "_failed, state, " + literal(r.exception_state) + ", " + literal(r.other_state) +
                 ", at + " + text_of(r.text_offset) + ", at + " + text_of(r.length_offset) + ")\n";
@@ -90,7 +91,8 @@ public:
         std::string params;
         for (size_t i = 0; i < signature_.params.size(); ++i)
             params += (i ? ", " : "") + spell(signature_.params[i]) + " " + names_[i];
-        const Result<std::string> all = speller_.finish("\nextern \"C\" LINKRULE_EXPORT void " + f.name + "(" + params + ") noexcept {\n" + body + "}\n");
+        const Result<std::string> all = speller_.finish("\nextern \"C\" LINKRULE_EXPORT void " + f.name + "(" + params + ") noexcept {\n" +
+                                                        body + "}\n");
         if (!all) return all.error();
         if (!error_.message.empty()) return error_;
         source = *all;
@@ -115,8 +117,9 @@ private:
         Records all(abi_);
         const Result<SizeAlign> size = all.size_of(type);
         if (size || used) asserts_ += "    typedef " + spell(type) + " " + name + ";\n";
-        if (size) asserts_ += "    static_assert(sizeof(" + name + ") == " + text_of(size->size) + " && sizeof(linkrule_text::Beside<" + name + ">) == " +
-                              text_of(size->size + size->align) + ", \"liblinkrule was asked about another library or compiler\");\n";
+        if (size)
+            asserts_ += "    static_assert(sizeof(" + name + ") == " + text_of(size->size) + " && sizeof(linkrule_text::Beside<" + name +
+                        ">) == " + text_of(size->size + size->align) + ", \"liblinkrule was asked about another library or compiler\");\n";
         return size;
     }
 
@@ -126,15 +129,20 @@ private:
         if (!type.type) return fail(invalid("a type is missing")), "";
         type.quals = QualNone;
         const Type& t = *type.type;
+        const std::string comma = exactly_.empty() ? "" : ", ";
+        if (!is_reference(type) && t.kind != TypeKind::Record) exactly_ += comma + "linkrule_text::Exactly<" + spell(type) + ">";
         if (is_simple(t.kind) || t.kind == TypeKind::Pointer) return "static_cast<" + spell(type) + ">(" + add(name, type) + ")";
         if (t.kind == TypeKind::Enum && t.enumeration->underlying.type && is_simple(t.enumeration->underlying.type->kind))
             return "static_cast<" + spell(type) + ">(" + add(name, t.enumeration->underlying) + ")";
+        if (is_reference(type)) exactly_ += comma + spell(type);
         if (is_reference(type)) return "static_cast<" + spell(type) + ">(*" + add(name, c_.pointer(t.element)) + ")";
         const Result<Taking> take = taking(abi_, type, false);
         if (!take) return fail(take.error()), "";
         if (!take->possible) return fail(unsupported("a parameter that can be neither moved nor copied")), "";
         name_type("A" + std::to_string(index), type, false);
-        return "static_cast<" + spell(take->by_copy ? QualType(c_.lvalue_ref(QualType(&t, QualConst))) : QualType(c_.rvalue_ref(type))) + ">(*" + add(name, c_.pointer(type)) + ")";
+        const std::string from = spell(take->by_copy ? QualType(c_.lvalue_ref(QualType(&t, QualConst))) : QualType(c_.rvalue_ref(type)));
+        if (t.kind == TypeKind::Record) exactly_ += comma + from; // cl wants to move it once more from anything else
+        return "static_cast<" + from + ">(*" + add(name, c_.pointer(type)) + ")";
     }
 
     std::string function(const Function& f) {
@@ -163,10 +171,13 @@ private:
 
         result(type.result);
         const std::string name = speller_.scope(f.scope) + speller_.function_name(f, type.result);
-        const std::string address = "(&" + (f.is_template && f.kind != FunctionKind::Conversion ? speller_.with_args(name, f.template_args) : name) + ")";
+        const bool has_args = f.is_template && f.kind != FunctionKind::Conversion;
+        const std::string address = "(&" + (has_args ? speller_.with_args(name, f.template_args) : name) + ")";
         const Type* const proto = c_.function(type);
         if (!on_object) return "static_cast<" + spell(c_.pointer(proto)) + ">" + address + "(" + args + ")";
-        const std::string object = type.ref_qual == RefQual::RValue ? "static_cast<" + spell(c_.rvalue_ref(QualType(c_.record(self), type.this_quals))) + ">(*self)" : "*self";
+        std::string object = "*self";
+        if (type.ref_qual == RefQual::RValue)
+            object = "static_cast<" + spell(c_.rvalue_ref(QualType(c_.record(self), type.this_quals))) + ">(*self)";
         return "((" + object + ").*static_cast<" + spell(c_.member_pointer(self, proto)) + ">" + address + ")(" + args + ")";
     }
 
@@ -175,10 +186,15 @@ private:
         const Result<RecordTraits> traits = traits_of(abi_, self);
         if (!traits) return fail(traits.error()), "";
         if (f.kind == FunctionKind::Destructor) {
-            if (traits->dtor.state != RecordTraits::Member::Usable) return fail(invalid("the destructor of '" + self.name + "' is deleted")), "";
+            if (traits->dtor.state != RecordTraits::Member::Usable)
+                return fail(invalid("the destructor of '" + self.name + "' is deleted")), "";
             return "static_cast<void>(self), self->~Self()"; // cl calls `self` unused if there is nothing to do
         }
         if (traits->abstract) return fail(invalid("'" + self.name + "' is abstract: it is only a base")), "";
+        if (f.is_template)
+            return fail(unsupported("a constructor that is a specialization of a template: C++ has no way to say which")), "";
+        asserts_ += "    static_assert(linkrule_text::Makes<Self>::from<" + exactly_ +
+                    ">(0), \"the class has no constructor with exactly these parameters\");\n";
         return "::new (static_cast<void*>(self)) Self(" + args + ")";
     }
 
@@ -188,7 +204,8 @@ private:
         name_ = is_identifier(v.name) ? v.name : "variable";
         const std::string name = speller_.scope(v.scope) + v.name;
         if (v.name.empty()) return fail(invalid("the variable has no name")), "";
-        asserts_ += "    static_assert(::std::is_same<decltype(" + name + "), " + spell(v.type) + ">::value, \"liblinkrule was told another type\");\n";
+        asserts_ += "    static_assert(::std::is_same<decltype(" + name + "), " + spell(v.type) +
+                    ">::value, \"liblinkrule was told another type\");\n";
         result(is_reference(v.type) ? v.type : QualType(c_.lvalue_ref(v.type)));
         return is_reference(v.type) ? "static_cast<Value>(" + name + ")" : name;
     }
@@ -229,14 +246,16 @@ private:
         if (n != 1 && n != 2 && n != 4 && n != 8) return fail(invalid("the state of a result has 1, 2, 4 or 8 bytes"));
         const auto fits = [&](int64_t v) { return n == 8 || (v >= -(int64_t(1) << (8 * n - 1)) && v < int64_t(1) << 8 * n); };
         const auto same = [&](int64_t a, int64_t b) { return n == 8 ? a == b : ((a ^ b) & ((int64_t(1) << 8 * n) - 1)) == 0; };
-        if (!fits(r.value_state) || !fits(r.exception_state) || !fits(r.other_state)) return fail(invalid("a state does not fit its bytes"));
+        if (!fits(r.value_state) || !fits(r.exception_state) || !fits(r.other_state))
+            return fail(invalid("a state does not fit its bytes"));
         if (same(r.value_state, r.exception_state) || same(r.value_state, r.other_state))
             return fail(invalid("a value and an exception have the same state"));
         if (!r.align || r.align & (r.align - 1) || r.align < align || (value_.size && r.value_offset % align) || r.state_offset % n)
             return fail(invalid("the value or the state of a result is not aligned"));
         const auto inside = [&](uint64_t at, uint64_t size) { return at <= r.size && size <= r.size - at; };
         const auto apart = [](uint64_t a, uint64_t size_a, uint64_t b, uint64_t size_b) { return a + size_a <= b || b + size_b <= a; };
-        if (!inside(r.state_offset, n) || !inside(r.value_offset, value_.size) || !inside(r.text_offset, pointer) || !inside(r.length_offset, pointer))
+        if (!inside(r.state_offset, n) || !inside(r.value_offset, value_.size) || !inside(r.text_offset, pointer) ||
+            !inside(r.length_offset, pointer))
             return fail(invalid("a result is larger than its memory"));
         if (!apart(r.state_offset, n, r.value_offset, value_.size) || !apart(r.state_offset, n, r.text_offset, pointer) ||
             !apart(r.state_offset, n, r.length_offset, pointer) || !apart(r.text_offset, pointer, r.length_offset, pointer))
@@ -251,6 +270,7 @@ private:
     FunctionType signature_;
     std::vector<std::string> names_; // of its parameters
     std::string name_, asserts_;
+    std::string exactly_;            // the types of its arguments, for a constructor
     std::string identity_;           // what the text of the call leaves out
     QualType result_;                // none for void
     SizeAlign value_ = SizeAlign{0, 1};
@@ -289,7 +309,17 @@ Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::str
 #pragma warning(disable : 4324) // cl says of a class with alignas that it has room at the end
 #endif
 namespace linkrule_text {
-template <class T> struct Beside { char before; T value; }; // its size has the alignment that a field gets: cl's alignof(decltype(nullptr)) is 1
+template <class T, class U> struct Same {};
+template <class T> struct Same<T, T> { typedef T type; };
+// Converts to T and to nothing else that a T would convert to: long is not int.
+template <class T> struct Exactly { template <class U, class = typename Same<T, U>::type> operator U() const; };
+template <class T> T some();
+template <class C> struct Makes {
+    template <class... A> static constexpr decltype(::new (static_cast<void*>(nullptr)) C(some<A>()...), true) from(int) { return true; }
+    template <class... A> static constexpr bool from(...) { return false; }
+};
+// Its size has the alignment that a field gets: cl's alignof(decltype(nullptr)) is 1.
+template <class T> struct Beside { char before; T value; };
 }
 #ifdef _MSC_VER
 #pragma warning(pop)

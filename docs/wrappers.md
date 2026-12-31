@@ -22,9 +22,12 @@ variable (also of a thread-local one), and one specialization of a template, all
   functions, too: `static_cast<X (C::*)() const>(&C::operator X)`. A class has only one destructor.
 - **A constructor has no address.** It gets arguments of exactly the types and value categories of its parameters. If the class has the constructor
   that the model describes, nothing fits better: a template that fits as well loses, and any other that fits as well (`C(X)` beside
-  `C(const X&)`, or one with a default argument) is an ambiguity, which does not compile. **Open:** if the class has no such constructor, or it is
-  a specialization of a template, whose arguments nobody can write, the compiler takes what fits best, without a word. That call is
-  sound, as the compiler makes it for the arguments it got, but may be of another constructor. The public header says so.
+  `C(const X&)`, or one with a default argument) is an ambiguity, which does not compile. If the class has no such constructor, a `static_assert`
+  says so wherever numbers, enumerations and pointers differ: it asks with arguments (`Exactly<int>`) that convert to that type alone, so
+  `C(long)` is none for `int`. A specialization of a constructor template is refused, as nobody can write which one is meant.
+  **Open:** for a reference or a class by value the assertion uses the arguments of the call itself, as cl refuses right constructors
+  otherwise (one for `T&` beside one for `T&&`, and a class whose move is deleted). So one that takes something which these convert to, or a
+  reference in place of a value, or has more parameters with defaults, passes for the one described.
 - Taking the address of a member of the standard library is not promised by the standard, though it works everywhere we look. The check wraps some
   members of `std::string` and `std::vector`.
 - Refused, with the reason: what is private, protected or deleted; making an abstract class; `...`; names in functions or unnamed namespaces;

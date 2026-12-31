@@ -52,6 +52,8 @@ inline void lr_point() { // a place that can throw
     throw LrError();
 }
 #endif
+static void* lr_allocated; // the last text: nothing else may be read, whatever a result says
+inline void* lr_malloc(size_t n) { return lr_allocated = ::malloc(n); }
 struct LrSeed { int n; };
 static void lr_mix(unsigned long long& sum, unsigned long long value) { sum = (sum ^ value) * 1099511628211ull + 11; }
 
@@ -150,7 +152,7 @@ static void lr_crashed(int signal_number) {
 static const int kTries = 9; // nothing thrown, and at each of four places both kinds
 static void lr_arm(int attempt) {
     memset(lr_room, 0xcc, sizeof lr_room);
-    lr_thrown = lr_ran = 0, lr_this = nullptr, lr_got = 0;
+    lr_thrown = lr_ran = 0, lr_this = nullptr, lr_got = 0, lr_allocated = nullptr;
     lr_kind = attempt % 2 ? 1 : 2;
     snprintf(lr_message, sizeof lr_message, "thrown %d", attempt);
     lr_countdown = attempt ? (attempt - 1) / 2 : -1;
@@ -161,7 +163,7 @@ static unsigned long long lr_number(size_t at, size_t size) { // little endian, 
     return n;
 }
 // Seven comparisons. `value` says what is at the value, and ends it.
-template <class F> static void lr_judge(const LrResult& r, int function, const void* self, unsigned long long sum, int live, size_t value_size, unsigned long long value, F see_and_end) {
+static void lr_judge(const LrResult& r, int function, const void* self, unsigned long long sum, int live, size_t value_size, unsigned long long value, unsigned long long (*see_and_end)(void*)) {
     lr_countdown = -1;
     const long long state = lr_thrown == 1 ? r.exception : lr_thrown ? r.other : r.returned;
     const unsigned long long mask = r.state_size == 8 ? ~0ull : (1ull << 8 * r.state_size) - 1, got = lr_number(r.state, r.state_size);
@@ -178,7 +180,7 @@ template <class F> static void lr_judge(const LrResult& r, int function, const v
     } else {
         char* const text = reinterpret_cast<char*>(static_cast<size_t>(lr_number(r.text, sizeof(char*))));
         const size_t length = static_cast<size_t>(lr_number(r.length, sizeof(size_t)));
-        const bool right = lr_thrown == 2 ? !text && !length : length == strlen(lr_message) && text && !memcmp(text, lr_message, length + 1);
+        const bool right = lr_thrown == 2 ? !text && !length : length == strlen(lr_message) && text && text == lr_allocated && !memcmp(text, lr_message, length + 1);
         lr_same("value or text", 1, right);
         if (right) one_free(text);
     }
@@ -228,6 +230,7 @@ public:
         every_type();
         every_kind();
         whole_objects();
+        constructors();
         variables();
         standard_library();
         // What the seed draws: anything as anything.
@@ -487,6 +490,44 @@ private:
         }
     }
 
+    // Classes with constructors. For each type one with a constructor that takes it and its neighbour, every second of them explicit; and one
+    // with many that take nearly the same, of which each has to be found.
+    void constructors() {
+        const QualType integer = c_.scalar(TypeKind::Int), wide = c_.scalar(TypeKind::LongLong), owner = c_.record(classes_[kOwner]);
+        const std::vector<QualType> types = types_;
+        for (size_t k = 0; k < types.size(); ++k)
+            if (can_take(types[k])) made_class(k % 2 == 1, {{integer, types[k]}, {wide, types[k]}}, true);
+        made_class(false, {{c_.lvalue_ref(owner)}, {c_.lvalue_ref(QualType(owner.type, QualConst))}, {c_.rvalue_ref(owner)}, {integer}, {wide}, {c_.scalar(TypeKind::Bool)},
+                           {c_.scalar(TypeKind::Char)}, {c_.scalar(TypeKind::Double)}, {types_[pointer_to_function()]}, {c_.pointer(owner)},
+                           {c_.pointer(QualType(c_.scalar(TypeKind::Void), QualConst))}, {owner, integer}, {integer, owner}}, false);
+    }
+    void made_class(bool is_explicit, const std::vector<std::vector<QualType>>& all, bool neighbours) {
+        Record& r = *c_.new_record();
+        r.name = "Made" + std::to_string(made_count_++);
+        r.complete = r.has_other_ctors = true;
+        r.dtor = Special::UserProvided;
+        Field field;
+        field.name = "id";
+        field.type = c_.scalar(TypeKind::Int);
+        r.fields.push_back(field);
+        std::vector<const Function*> made;
+        made_ += "struct " + r.name + " {\n    int id;\n";
+        for (const std::vector<QualType>& params : all) {
+            Function& f = function("", c_.scope_of(&r), FunctionKind::Constructor, c_.scalar(TypeKind::Void), params);
+            made.push_back(&f);
+            std::string head, body;
+            for (size_t i = 0; i < params.size(); ++i) {
+                const std::string name = "p" + std::to_string(i);
+                head += (i ? ", " : "") + spell(params[i]) + " " + name;
+                body += " LrSee<" + spell(params[i]) + ">::in(lr_got, " + name + ");";
+            }
+            made_ += "    " + std::string(is_explicit ? "explicit " : "") + r.name + "(" + head + ") : id(1) { lr_enter(" + std::to_string(ids_[&f]) + ", this);" + body + " lr_point(); ++lr_live; }\n";
+        }
+        made_ += "    ~" + r.name + "() { --lr_live; }\n};\n";
+        if (neighbours) item(*made[0], made[1]);
+        for (const Function* f : neighbours ? std::vector<const Function*>() : made) item(*f);
+    }
+
     void variables() {
         const QualType integer = c_.scalar(TypeKind::Int);
         const struct { const char* name; const Scope* scope; QualType type; bool is_thread_local; const char* text; } kVariables[] = {
@@ -546,7 +587,7 @@ private:
         };
         const std::string is_value = "lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size)";
         const std::string number = "lr_number(r.value, sizeof(size_t))";
-        const std::string failed = "lr_number(r.state, r.state_size) == lr_number_of(r.exception, r.state_size) && lr_number(r.length, sizeof(size_t)) == strlen(reinterpret_cast<const char*>(static_cast<size_t>(lr_number(r.text, sizeof(char*))))) && lr_number(r.length, sizeof(size_t))";
+        const std::string failed = "lr_number(r.state, r.state_size) == lr_number_of(r.exception, r.state_size) && lr_number(r.text, sizeof(char*)) == reinterpret_cast<size_t>(lr_allocated) && lr_allocated && lr_number(r.length, sizeof(size_t)) == strlen(static_cast<const char*>(lr_allocated))";
         const std::string free_text = "        if (!lr_failures) one_free(reinterpret_cast<void*>(static_cast<size_t>(lr_number(r.text, sizeof(char*)))));\n";
         const auto test = [&](const std::string& start, const std::string& call, const std::string& right) {
             return start + "\n        lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, " + right + ");\n";
@@ -603,6 +644,13 @@ private:
         stuck->complete = true;
         stuck->dtor = Special::Deleted;
         ask("a deleted destructor", function("", c_.scope_of(stuck), FunctionKind::Destructor, none, {}));
+        Function& any = function("", c_.scope_of(classes_[kPlain]), FunctionKind::Constructor, none, {integer});
+        any.is_template = true;
+        TemplateArg argument;
+        argument.type = integer;
+        any.template_args.push_back(argument);
+        any.pattern = any.type;
+        ask("a constructor that is a specialization of a template", any);
         wrong.emplace_back("nothing", WrapperItem(static_cast<const Function*>(nullptr)));
         // The caller's own places, each of them wrong alone. An int as value.
         const Function& f = free_function("x");
@@ -746,8 +794,10 @@ private:
         }
         const Function& f = *i.function;
         std::string held, args = "room", sum = "unsigned long long sum = 0;";
-        const bool member = f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
-        if (member) args += ", &lr_host";
+        const bool constructor = f.kind == FunctionKind::Constructor;
+        const bool member = constructor || f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
+        const std::string made = constructor ? "reinterpret_cast<" + f.scope->record->name + "*>(lr_memory)" : "&lr_host";
+        if (member) args += ", " + made;
         for (size_t p = 0; p < f.type->params.size(); ++p) {
             const QualType type = f.type->params[p];
             const std::string n = std::to_string(p), spelled = spell(type);
@@ -763,7 +813,8 @@ private:
         if (reference) s += "lr_kept<LrBare<" + spell(QualType(i.value.type)) + ">::type>(); "; // made now and not in the call
         else if (i.value.type) s += "const unsigned long long value = LrHeld<" + spell(QualType(i.value.type)) + ">(" + std::to_string(i.id % 90) + ").see(); ";
         s += held + "\n        const int before = lr_live; (void)live;\n        " + sum + "\n        lr_arm(attempt);\n        " + symbol + "(" + args + ");\n";
-        s += "        lr_judge(r, " + std::to_string(i.id) + ", " + (member ? "&lr_host" : "nullptr") + ", sum, before, ";
+        if (constructor) s += "        if (!lr_thrown) " + made + "->~" + f.scope->record->name + "();\n";
+        s += "        lr_judge(r, " + std::to_string(i.id) + ", " + (member ? made : "nullptr") + ", sum, before, ";
         if (!i.value.type) return s + "0, 0, [](void*) { return 0ull; });\n    }\n}\n";
         const std::string value = spell(QualType(i.value.type)); // without qualifiers of its own
         if (reference) {
@@ -828,16 +879,17 @@ private:
                 mistake(layout);
                 tests += test(items_[n], *w, layout);
                 const Item& i = items_[n];
-                const bool constructor = i.function && i.function->kind == FunctionKind::Constructor;
+                const bool constructor = !i.by_hand.empty() && i.function && i.function->kind == FunctionKind::Constructor;
                 runs.push_back(asking.compare("    run_" + symbol + "();\n", !i.judged ? 9 : constructor ? kComparisons + 9 : kComparisons));
             }
         }
-        const std::string world = headers() + kWorld + world_ + functions + host + variables_;
+        const std::string world = headers() + kWorld + world_ + made_ + functions + host + variables_;
         strict(world, text);
         wrong_models();
 
         replace(text, "no_catch_all", "catch (...) {", "catch (LrSeed) {");
         replace(text, "text_not_copied", "char* const text = what ? static_cast<char*>(::std::malloc(length + 1)) : nullptr;\n    if (text) ::std::memcpy(text, what, length + 1);", "char* const text = const_cast<char*>(what);\n    if (text) {}");
+        for (size_t at; (at = text.find("::std::malloc")) != std::string::npos;) text.replace(at, 13, "::lr_malloc");
         program_.source = prelude() + world + text + "#ifndef LR_STATIC\n"
             "template <class T> struct LrEnd { static void end(void* at) { static_cast<T*>(at)->~T(); } };\n"
             "static unsigned long long lr_number_of(long long n, size_t size) { return static_cast<unsigned long long>(n) & (size == 8 ? ~0ull : (1ull << 8 * size) - 1); }\n#endif\n" + kDriver +
@@ -863,9 +915,9 @@ private:
 
     // Texts for a wrong idea of the library, which the compiler has to refuse, each beside the right one.
     void wrong_models() {
-        const std::string world = "struct Pair { int a, b; int f(int) const { return a; } };\ninline int f(int n) { return n; }\nextern int v;\n";
+        const std::string world = "struct Pair { int a, b; explicit Pair(int n) : a(n), b(n) {} Pair(long n, int m) : a(m), b(static_cast<int>(n)) {} int f(int) const { return a; } };\ninline int f(int n) { return n; }\nextern int v;\n";
         const QualType integer = c_.scalar(TypeKind::Int);
-        const auto wrap = [&](unsigned fields, QualType param, QualType result, unsigned quals, QualType variable) {
+        const auto wrap = [&](unsigned fields, QualType param, QualType result, unsigned quals, QualType variable, const std::vector<QualType>& made) {
             Record& pair = *c_.new_record();
             pair.name = "Pair";
             pair.complete = true;
@@ -880,17 +932,21 @@ private:
             v.type = variable;
             const Function& method = function("f", c_.scope_of(&pair), FunctionKind::Method, integer, {integer}, quals);
             const Function& free_function = function("f", nullptr, FunctionKind::Free, result, {param});
-            const Result<Wrappers> all = write_wrappers(request_.abi, c_, "model", {}, {&method, &free_function, &v});
-            if (!all || !all->items[0] || !all->items[1] || !all->items[2]) {
+            const Function& constructor = function("", c_.scope_of(&pair), FunctionKind::Constructor, c_.scalar(TypeKind::Void), made);
+            const Result<Wrappers> all = write_wrappers(request_.abi, c_, "model", {}, {&method, &free_function, &v, &constructor});
+            if (!all || !all->items[0] || !all->items[1] || !all->items[2] || !all->items[3]) {
                 program_.is_wrong("simple functions, which it does not wrap");
                 return std::string();
             }
             return prelude() + headers() + world + with_headers(all->source);
         };
         const QualType wide = c_.scalar(TypeKind::LongLong), is_const(integer.type, QualConst);
-        const std::string right = wrap(2, integer, integer, QualConst, integer);
-        for (const std::string& wrong : {wrap(3, integer, integer, QualConst, integer), wrap(2, wide, integer, QualConst, integer), wrap(2, integer, wide, QualConst, integer),
-                                         wrap(2, integer, integer, 0, integer), wrap(2, integer, integer, QualConst, is_const), wrap(2, integer, integer, QualConst, wide)})
+        const std::vector<QualType> made(1, integer);
+        const std::string right = wrap(2, integer, integer, QualConst, integer, made);
+        for (const std::string& wrong : {wrap(3, integer, integer, QualConst, integer, made), wrap(2, wide, integer, QualConst, integer, made), wrap(2, integer, wide, QualConst, integer, made),
+                                         wrap(2, integer, integer, 0, integer, made), wrap(2, integer, integer, QualConst, is_const, made), wrap(2, integer, integer, QualConst, wide, made),
+                                         wrap(2, integer, integer, QualConst, integer, {wide}), wrap(2, integer, integer, QualConst, integer, {QualType(c_.scalar(TypeKind::Double))}),
+                                         wrap(2, integer, integer, QualConst, integer, {integer, integer})})
             program_.refused.emplace_back(wrong, right);
     }
 
@@ -910,11 +966,11 @@ private:
     std::vector<const Record*> classes_;
     Record* const host_ = host();
     const Scope* const space_ = space();
-    std::string world_, variables_;
+    std::string world_, made_, variables_;
     std::vector<const Function*> free_functions_, host_functions_, unmovable_;
     std::map<const Function*, int> ids_;
     std::vector<Item> items_;
-    unsigned names_ = 0;
+    unsigned names_ = 0, made_count_ = 0;
 
     Record* host() {
         Record* r = c_.new_record();

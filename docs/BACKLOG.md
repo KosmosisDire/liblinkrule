@@ -112,7 +112,7 @@ what counts (`linkrule-gen evidence`):
 - Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, which gives the wrappers their functions and headers
 - Wrappers the other way: C++ functions that call the language and throw what it reports (docs/wrappers.md, 5)
-- Wrappers: a constructor that the class does not have, or a template's, may silently be another one (docs/wrappers.md, 2)
+- Wrappers: specializations of constructor templates, which are refused, and constructors that the class does not have where a class or reference converts (docs/wrappers.md, 2)
 - C API
 - Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64
