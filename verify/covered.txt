@@ -558,6 +558,15 @@ x86_64-windows-msvc clang 22.1 | 11 14 17 20 | ran casts records scalars vtables
 x86_64-windows-msvc clang 22.1 | 23 | ran calls | compiled special tables | 23aec6a
 x86_64-windows-msvc clang 22.1 | 23 | ran casts records scalars vtables | compiled | 175bce3
 x86_64-windows-msvc msvc 19.29 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 5dfa670
+x86_64-windows-msvc msvc 19.30 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
+x86_64-windows-msvc msvc 19.31 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
+x86_64-windows-msvc msvc 19.32 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
+x86_64-windows-msvc msvc 19.33 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
+x86_64-windows-msvc msvc 19.34 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
+x86_64-windows-msvc msvc 19.36 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
+x86_64-windows-msvc msvc 19.38 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
+x86_64-windows-msvc msvc 19.40 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
+x86_64-windows-msvc msvc 19.42 | 14 17 20 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled names special tables typeinfo | 20e808e
 x86_64-windows-msvc msvc 19.43 | 14 17 20 23 | ran calls | compiled | cc6b01f
 x86_64-windows-msvc msvc 19.43 | 14 17 20 23 | ran casts records scalars vtables | compiled names special tables typeinfo | 175bce3
 x86_64-windows-msvc msvc 19.43 | 14 17 20 23 | ran lifetime | compiled | 914b17b

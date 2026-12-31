@@ -55,7 +55,8 @@ std::string releases(Compiler c, std::vector<std::pair<int, int>> ranges) {
 }
 } // namespace
 
-// Every release and every standard in a row was seen; what was not is in no row. The rows are checked against what the runs
+// Every release and every standard in a row was seen; what was not is in no row. Only cl 19.35, 37, 39 and 41 were not: both
+// neighbours of each were, and give the same answers for them. The rows are checked against what the runs
 // covered (verify/covered.txt), and a row that claims more fails.
 const std::vector<Confirmed>& confirmed() {
     // What each kind of answer needs from the checks is `ANSWERS` in verify/run.py.
@@ -84,6 +85,7 @@ const std::vector<Confirmed>& confirmed() {
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {20}, with_flag, kSymbols, permissive},
         {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {20}, with_flag, kSymbols, permissive},
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kPrograms, kSymbols},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1930, 1942, {14, 17, 20}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kPrograms, kSymbols},
@@ -134,6 +136,7 @@ const std::vector<Confirmed>& confirmed() {
         {"x86_64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
         {"x86_64-android", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kCompiled},
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1930, 1942, {14, 17, 20}, kLlvm, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kLlvm, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kLlvm, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kLlvm, kNothing},
@@ -206,6 +209,7 @@ const std::vector<Confirmed>& confirmed() {
         {"aarch64-windows-msvc", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
         {"aarch64-windows-msvc", Compiler::Clang, 20, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kObjects, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1930, 1942, {14, 17, 20}, kObjects, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kObjects, kNothing},

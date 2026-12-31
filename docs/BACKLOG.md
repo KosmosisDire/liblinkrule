@@ -1,32 +1,21 @@
 # Backlog
 
 ## Working now
-- Every check says what it looked at. A program counts
-  what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
-  every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
-  whichever compiler built the generator. The cases that are always made have exact numbers in `verify/counts.txt`
-- Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
-  Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
-- `void v()` overrides `void v() __restrict`: on main it does not, so tables, thunks and calls of such classes are wrong there. Repaired on
-  `t/gaps-shown-by-real-headers-feef-review`, with the vcall offsets that Clang then keeps for both
-- Random classes with seeds 2 and 3 on every system, 4 on Windows: no wrong answer. What failed were mistakes of the checks and a crash of
-  libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
-- Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
-  windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
-- Wrappers: C++ source that any language can call by a C signature, with exceptions as returned results (PLAN.md, "Wrappers"). First the
-  writer of C++ types moves from `verify/` into the core
+- **Real libraries** (`t/real-libraries`): the names of every public function looked up in libraries that Visual Studio and GCC built, then
+  programs that use them. The result is a table, and a list of what is declined, ordered by how many real functions it stops
+- **Many questions, one model** (`t/many-questions-one-model-3b4c`): layouts and traits are worked out once for a model, not for each question
+- **One branch with everything that is finished**, for one full run: Clang 18's names, all of Visual Studio 2022 (cl 19.30 to 19.42), and the
+  class rules that real headers needed: order of cl's virtual tables, what is trivial, `#pragma vtordisp`, `volatile` and `__restrict`,
+  `/permissive-`, `_Atomic`, `__unaligned`, GCC 5's `explicit`
+- **Headers module** (`t/headers-module-9d5e`): done, goes to main behind that branch. Next in it: which functions have a symbol, values of enumerators, then
+  default arguments and macros
+- **Wrappers** (`t/wrappers`, the other direction `t/wrappers-back`): pass on every system, go to main behind the headers module
 
 ## Next
-- The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
-- Last full run of everything on one commit of main: empty `verify/covered.txt` first and `--record` all of it, so that no answer is
-  older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
-  refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
-  commit: those have to be recorded again
-  It also replaces what is too old: all 354 rows of `verify/covered.txt` with `scalars`, `records`, `vtables`, `tables`, `typeinfo`,
-  `casts`, `names` or `special` are of commits before these checks counted what they compare. Until then they stay, unless
-  counting shows that a check passed over something a row claims; so far it has not.
-- The self-test of GCC 5 to 8 on GitHub or with Docker. It plans rows for 5 and 6 now, in C++14; which facts they cannot show is from the
-  generator alone, and no program has shown the others there yet
+- What the table of real libraries shows, the reason that stops most functions first
+- C API, from what the programs with real libraries called
+- "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`
+- Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
@@ -38,9 +27,9 @@ what counts (`linkrule-gen evidence`):
 - Pointers to members with GCC 13 for MinGW and with Clang 22 for macOS, iOS, Android and Windows on arm64. How one is used, also wherever
   programs did not run, as for function calls below, and with Clang 22 for Windows and MinGW
 - LLVM views: Windows on arm64
-- C++23 with cl 19.29, C++11 with cl, C++26
+- C++23 with cl 19.29 to 19.42, C++11 with cl, C++26
 - Whole targets: riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's systems, Clang with musl
-- Versions: MinGW GCC other than 13 and 15, cl other than 19.29, 19.43, 19.44, 19.50 and 19.52, GCC before 5 (7 on arm64), Clang
+- Versions: MinGW GCC other than 13 and 15, cl before 19.29, 19.45 to 19.49 and 19.51, GCC before 5 (7 on arm64), Clang
   before 7 (11 on arm64), GCC for musl other than 14, Clang other than 18 and 20 to 22 for macOS, iOS, Android and Windows on arm64,
   Apple's Clang other than 17 and 21, everything newer
 
