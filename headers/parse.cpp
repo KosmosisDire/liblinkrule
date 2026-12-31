@@ -422,6 +422,7 @@ Result<bool> start(const HeaderRequest& request, const std::string& behind, cons
     // wchar_t in place of int.
     if (request.target.compiler == Compiler::AppleClang) invocation->getLangOpts().Modules = false;
 
+    invocation->getDiagnosticOpts().ShowCarets = false; // or Clang writes to stderr how many errors there were
     clang::CompilerInstance compiler;
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
