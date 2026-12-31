@@ -235,9 +235,19 @@ private:
         Records all(abi_);
         const Result<SizeAlign> size = all.size_of(type);
         if (size || used) asserts_ += "    typedef " + spell(type) + " " + name + ";\n";
-        if (size)
-            asserts_ += "    static_assert(sizeof(" + name + ") == " + text_of(size->size) + " && sizeof(linkrule_text::Beside<" + name +
-                        ">) == " + text_of(size->size + size->align) + ", \"liblinkrule was asked about another library or compiler\");\n";
+        if (size) {
+            // What stands beside a char shows the alignment, which alignof of a scalar does not on every target. Nothing can hold an
+            // abstract class, and of a class alignof is right.
+            bool abstract = false;
+            if (type.type->kind == TypeKind::Record) {
+                const Result<RecordTraits> traits = traits_of(abi_, *type.type->record);
+                abstract = traits && traits->abstract;
+            }
+            asserts_ += "    static_assert(sizeof(" + name + ") == " + text_of(size->size) + " && " +
+                        (abstract ? "alignof(" + name + ") == " + text_of(size->align)
+                                  : "sizeof(linkrule_text::Beside<" + name + ">) == " + text_of(size->size + size->align)) +
+                        ", \"liblinkrule was asked about another library or compiler\");\n";
+        }
         return size;
     }
 

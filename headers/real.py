@@ -68,6 +68,7 @@ class Cl:
         return code, lost, text
 
 
+ERROR = re.compile(r"(?:fatal )?error(?: C\d+)?:")
 START = re.compile(r'^extern "C" LINKRULE_EXPORT .*?(\w+)\(', re.M)
 
 
@@ -81,23 +82,27 @@ def compile_part(compiler, lib, source):
         lines = source.read_text(encoding="utf-8").split("\n")
         starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line))]
         bad = {}
-        for block in re.split(r"\n(?=\S.*(?:error|fatal))", text):
+        for block in re.split(r"\n(?=\S.*(?:error|fatal error)(?: C\d+)?:)", text):
             for at in re.findall(re.escape(source.name) + r"[:(](\d+)", block):
                 owner = max((s for s in starts if s[0] < int(at)), default=None)
-                if owner and "error" in block:
-                    bad.setdefault(owner, next(line for line in block.splitlines() if "error" in line))
+                if owner and ERROR.search(block):
+                    bad.setdefault(owner, next(line for line in block.splitlines() if ERROR.search(line)))
                     break
         if not bad:
             return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
         ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in bad}
         for (first, name), why in bad.items():
-            refused[name] = re.sub(r"^.*?error", "error", why)
+            refused[name] = why[ERROR.search(why).start():]
             for i in range(first, ends[first, name]):  # the lines stay, so that numbers still fit
                 if lines[i].startswith("}"):
                     lines[i] = ""
                     break
                 lines[i] = ""
         source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+# What no C++ program can use either: the library's own doing, or the language's.
+NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|cannot access (?:private|protected)")
 
 
 def short(why):
@@ -152,7 +157,8 @@ def row(tool, compiler, lib, jobs):
         code, lost, text = compiler.link(objects, files, where / "all.dll")
         for symbol, by in lost:
             if by in by_wrapper and by_wrapper[by]["how"] == "wrapper":
-                by_wrapper[by].update(how="does not link", why=f"needs {symbol}")
+                own = symbol.replace("__imp_", "") == by_wrapper[by].get("symbol")
+                by_wrapper[by].update(how="not in the library", why="the library does not have the symbol") if own else by_wrapper[by].update(how="does not link", why=f"needs {symbol}")
         linked = "yes" if code == 0 else f"{len({s for s, _ in lost})} symbols missing" if lost else text[-300:]
     result = {"library": lib.name, "compiler": compiler.name, "linked": linked, "errors": answer["errors"], "absent": len(absent), "all": answer["all"]}
     (where / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
@@ -163,8 +169,10 @@ def tell(result):
     all_of_it = result["all"]
     c = collections.Counter(d["how"] for d in all_of_it if d["kind"] in ("function", "variable"))
     public = sum(c.values()) - c["private"]
+    nobody = sum(d["how"] != "private" and d["kind"] in ("function", "variable") and bool(NOBODY.search(d.get("why", ""))) for d in all_of_it)
+    ours = public - c["symbol"] - c["table"] - c["wrapper"] - nobody
     print(f"{result['library']} {result['compiler']}: {public} public functions and variables: {c['symbol']} by a symbol that is in the library, {c['table']} by the table, {c['wrapper']} by a wrapper, "
-          f"{public - c['symbol'] - c['table'] - c['wrapper']} not; {result['absent']} symbols not in the library; wrappers linked: {result['linked'] or '-'}")
+          f"{nobody} that C++ cannot use either, {ours} not; {result['absent']} symbols not in the library; wrappers linked: {result['linked'] or '-'}")
     print(f"       classes: {dict(collections.Counter(d['how'] for d in all_of_it if d['kind'] == 'class'))}, templates not made: {sum(d['kind'] == 'template' for d in all_of_it)}")
     for e in result["errors"][:5]:
         print(f"       ! {e[:300]}")
@@ -177,7 +185,7 @@ def tell(result):
     for key, n in why.most_common(25):
         print(f"       {n:5} {key}\n             e.g. {example[key][0]}   {example[key][1]}")
     return {"library": result["library"], "compiler": result["compiler"], "public": public, "symbol": c["symbol"], "table": c["table"], "wrapper": c["wrapper"],
-            "not": public - c["symbol"] - c["table"] - c["wrapper"], "wrappers linked": result["linked"] or "-"}
+            "nor C++": nobody, "not": ours, "wrappers linked": result["linked"] or "-"}
 
 
 def main():

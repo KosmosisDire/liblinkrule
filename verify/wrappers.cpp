@@ -231,6 +231,7 @@ public:
         every_kind();
         whole_objects();
         constructors();
+        abstract_class();
         variables();
         standard_library();
         // What the seed draws: anything as anything.
@@ -503,6 +504,22 @@ private:
         made_class(false, {{c_.lvalue_ref(owner)}, {c_.lvalue_ref(QualType(owner.type, QualConst))}, {c_.rvalue_ref(owner)}, {integer}, {wide}, {c_.scalar(TypeKind::Bool)},
                            {c_.scalar(TypeKind::Char)}, {c_.scalar(TypeKind::Double)}, {types_[pointer_to_function()]}, {c_.pointer(owner)},
                            {c_.pointer(QualType(c_.scalar(TypeKind::Void), QualConst))}, {owner, integer}, {integer, owner}}, false);
+    }
+    // A class that no object can be of, only a part of one: SFML and FLAC++ have functions in such classes that no library has.
+    void abstract_class() {
+        const QualType integer = c_.scalar(TypeKind::Int);
+        Record& r = *c_.new_record();
+        r.name = "Unmade";
+        r.complete = true;
+        Function& pure = function("later", c_.scope_of(&r), FunctionKind::Method, integer, {});
+        pure.is_virtual = pure.is_pure = true;
+        r.methods.push_back(&pure);
+        made_ += "struct Unmade { virtual int later() = 0; int now(int n) { return later() + n; } };\n"
+                 "struct LrDone : Unmade { int later() override { return 40; } };\n";
+        Item& i = item(function("now", c_.scope_of(&r), FunctionKind::Method, integer, {integer}));
+        i.by_hand = "LrDone done;\n        lr_arm(0);\n        SYMBOL(room, &done, attempt);\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == "
+                    "lr_number_of(r.returned, r.state_size) && lr_number(r.value, 4) == 40ull + attempt);\n";
+        i.judged = false;
     }
     void made_class(bool is_explicit, const std::vector<std::vector<QualType>>& all, bool neighbours) {
         Record& r = *c_.new_record();
