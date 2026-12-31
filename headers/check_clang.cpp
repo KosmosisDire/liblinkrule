@@ -218,6 +218,7 @@ private:
                 if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && !f->isDefaulted()) return Declaration::InEverybody;
                 if (f->hasAttr<clang::GNUInlineAttr>()) return made || f->getStorageClass() == clang::SC_Extern ? Declaration::InLibrary : Declaration::InEverybody;
             } else if (const auto* v = clang::dyn_cast<clang::VarDecl>(one)) {
+                if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && v->getDefinition()) return Declaration::InEverybody;
                 in_line |= v->isInline() || v->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation;
                 if (v->isStaticDataMember() && !v->getDefinition()) in_line = true;
             }
