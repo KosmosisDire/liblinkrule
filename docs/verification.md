@@ -26,6 +26,8 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    One comparison can look at an answer that has several parts: the bytes of a value, the notes of who was called, the fields of a pointer to
    member. Each part is wrong alone once, with all others right (`ANSWER_PARTS`), or a part that nobody looks at would never show. Of bytes, notes and
    fields it is another one in every comparison, and each of them has to notice: also behind padding, and what is behind the object.
+   Each toolchain is tested with C++17, or with its newest standard where it has none (`self_test_standard()`): GCC 5 and 6 with C++14.
+   What a compiler or a standard cannot show is in `SILENT` in `run.py` with its reason, and its row says `unused` and why.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here. These general mistakes are no wrong answers, so
    each check also has to notice a mistake of its own for every toolchain it runs on, or the self-test fails and names both.
    That all of them are unused is no excuse. A share that holds only unused ones runs those of the other shares, until one is noticed.

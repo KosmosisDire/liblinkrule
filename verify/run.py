@@ -459,7 +459,7 @@ TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu"
            "aarch64-windows-msvc": "aarch64-pc-windows-msvc", "x86_64-android": "x86_64-linux-android24",
            "aarch64-android": "aarch64-linux-android24", "aarch64-ios": "arm64-apple-ios15"}
 OLDEST_LLVM = 15  # pointers without a type
-# Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
+# Facts that these compilers cannot show to be wrong, or not in this standard, and why. Another one has to. The pattern sees " C++14" at the end.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),
     **dict.fromkeys(["win64_named_floats_twice", "win64_unnamed_floats_once"],
@@ -470,6 +470,13 @@ SILENT = {
                      "half_empty_floats_uncounted", "va_arg_misreads_half_empty"],
                     (" (gcc|clang|appleclang) ", "breaking it only makes the library decline; older Clangs show it")),
     "empty_results_ignored": (GCC, "nobody writes to the slot of a class without data; Clang shows it"),
+    **dict.fromkeys(["empty_bases_with_fields", "empty_fields_stand_aside", "nearly_empty_by_parts", "overlapping_fields_end_at_bits",
+                     "overlapping_fields_keep_padding", "overlapping_fields_span_virtual_bases", "pod_allows_overlapping_fields"],
+                    (" gcc [5-8][.]", "it only matters with [[no_unique_address]], which GCC has from version 9 on")),
+    "unwritten_copies_count_as_usable": (" gcc [5-7][.]", "it only matters where a class with only deleted copies goes by address, in GCC from version 8 on"),
+    **dict.fromkeys(["const_class", "const_members_move_by_code", "unnamed_bitfields_need_initializer"],
+                    (" gcc [56][.]", "GCC before 7 fails to compile the question for the classes that would show it")),
+    "cookies_ignore_aligned_delete": (r" gcc .* C\+\+1[14]$", "a delete that takes the alignment came with C++17"),
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
 UNOPTIMIZED = {"vtt_not_compared": "", "lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
@@ -1674,8 +1681,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             noticed = "UNDECIDED 1 like lr_equal(\"open\"" in text and "lr_equal(\"lost\"" in text and "MISMATCH" not in text
         if broken == "allowed_misnamed" and not noticed and not any(row["allowed"].values()):
             return {**row, "result": "unused", "detail": "this compiler writes none of these names"}
-        who, why = SILENT.get(broken, ("", "")) if CHECKS[check].get("some_unused") else ("", "")
-        if why and not noticed and re.search(who, str(tool)):
+        who, why = SILENT.get(broken, ("", ""))
+        if why and not noticed and re.search(who, f"{tool} C++{std}"):
             return {**row, "result": "unused", "detail": why}
         return {**row, "result": "passed" if noticed else "failed", "detail": (named or text.strip().split("\n"))[0].strip()
                 if noticed else "not noticed: " + (text.strip()[:600] or ("the check passes" if code == 0 else f"it ended without a word, exit code {code}"))}
@@ -1917,6 +1924,11 @@ def chosen_standards(args, tool):
     return tool.stds
 
 
+def self_test_standard(stds):
+    """Which of these --self-test takes: C++17, or the newest where that is not among them."""
+    return 17 if 17 in stds else max(stds)
+
+
 def share(text):
     i, n = map(int, text.split("/"))
     if not 1 <= i <= n:
@@ -1960,10 +1972,9 @@ def check_all(args, found, missing):
             for o in optimizations(c, t.object_only)]
     untested = set()
     if args.self_test:
-        untested = {(c, t.name) for c, t, s, *_ in jobs if s == 17}
-        for name in sorted({t.name for _, t, *_ in jobs} - {name for _, name in untested}):
-            print(f"not tested here: {name}, which has no C++17", file=sys.stderr)
-        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in (CHECKS[c]["facts"] | ANSWER_PARTS.get(c, {}) | dict.fromkeys(LOSSES[:5], "")).items()
+        jobs = [job for job in jobs if job[2] == self_test_standard(chosen_standards(args, job[1]))]
+        untested = {(c, t.name) for c, t, *_ in jobs}
+        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs for fact, who in (CHECKS[c]["facts"] | ANSWER_PARTS.get(c, {}) | dict.fromkeys(LOSSES[:5], "")).items()
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     own = {}  # the mistakes of a check itself: those of every check say nothing about its answers
