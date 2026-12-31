@@ -1,10 +1,10 @@
 # Backlog
 
 ## Working now
-- Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
+- Every check says what it looked at. A program counts
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
-  whichever compiler built the generator
+  whichever compiler built the generator. The cases that are always made have exact numbers in `verify/counts.txt`
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
 - `void v()` overrides `void v() __restrict`: on main it does not, so tables, thunks and calls of such classes are wrong there. Repaired on
@@ -13,6 +13,8 @@
   libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
+- Wrappers: C++ source that any language can call by a C signature, with exceptions as returned results (PLAN.md, "Wrappers"). First the
+  writer of C++ types moves from `verify/` into the core
 
 ## Next
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
@@ -20,6 +22,11 @@
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
   refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
   commit: those have to be recorded again
+  It also replaces what is too old: all 354 rows of `verify/covered.txt` with `scalars`, `records`, `vtables`, `tables`, `typeinfo`,
+  `casts`, `names` or `special` are of commits before these checks counted what they compare. Until then they stay, unless
+  counting shows that a check passed over something a row claims; so far it has not.
+- The self-test of GCC 5 to 8 on GitHub or with Docker. It plans rows for 5 and 6 now, in C++14; which facts they cannot show is from the
+  generator alone, and no program has shown the others there yet
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
@@ -39,7 +46,7 @@ what counts (`linkrule-gen evidence`):
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
-  `auto` parameters), Microsoft anonymous namespaces and 32-bit names, vectorcall and
+  `auto` parameters, and what `TemplateArg::unlike_param` marks), Microsoft anonymous namespaces and 32-bit names, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
@@ -47,6 +54,8 @@ what counts (`linkrule-gen evidence`):
   parameter or result itself, in deduced results, behind pointers and references with Clang (whose name depends on typedefs), and with the Itanium ABI (docs/verification.md)
 - `_Atomic(T)`, declined: passed or returned by value itself where T is a class, a complex number, a vector, a pointer to member or has 16 bytes; around a class
   without a size (docs/verification.md)
+- LLVM views, the `llvm` check: a small value that is widened is only looked at past its own size where it is one part without padding
+  (`lr_check_wide`). For the others the value is compared, the widened bits are not, and the row does not say so.
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
   by its address
 - Compiler-made symbols, what is refused: `thread_local` variables, their guards and the temporaries of `thread_local`
@@ -106,8 +115,6 @@ what counts (`linkrule-gen evidence`):
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - More compiler flags that change the interface, beside /permissive in `Target::flags` (/Zc:referenceBinding, without which `T&` takes a temporary; /vd,
   -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
-- Headers module on Clang, with generated wrappers for templates and inline functions
-- Exceptions as returned results
 - C API
 - Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64

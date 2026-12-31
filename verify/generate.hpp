@@ -1,10 +1,12 @@
 // Makes classes to test with: every small one, and random larger ones. Shared by every check that needs classes.
 #pragma once
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
-#include "linkrule/abi.hpp"
+#include "verify/check.hpp"
 
 namespace verify {
 
@@ -179,14 +181,15 @@ public:
 
     const std::vector<const linkrule::Enum*>& enums() const { return enums_; }
     const std::vector<const linkrule::Record*>& records() const { return records_; }
-    // How many are missing there because the library declines their traits or, after every_small_table(), their tables.
-    unsigned unsupported() const { return unsupported_; }
+    // Whether a random_...() made it: one that only the seed's count adds. See Program::of_seed.
+    bool of_seed(const linkrule::Record& r) const { return seeds_.count(&r) != 0; }
+    // Tells the program what is missing there: what the library declines, the traits of a class or, after every_small_table(), its
+    // tables, once for all parts; and what it called invalid. All of them are meant to be valid, so one of the two is wrong.
+    void tell(const Request& request, Program& program) const;
     // Classes that are not C++ if the library is right. The compiler has to refuse each of them.
     const std::vector<const linkrule::Record*>& forbidden() const { return forbidden_; }
     // Classes that the library has to answer, or to decline. Declining is otherwise only noticed by how much it is.
     const std::vector<std::pair<const linkrule::Record*, bool>>& expected() const { return expected_; }
-    // Not empty when the library called a class invalid: all of them are meant to be valid, so one of the two is wrong.
-    const std::string& wrong() const { return wrong_; }
     // The scalar types that this compiler accepts as fields.
     const std::vector<linkrule::QualType>& scalars() const { return scalars_; }
 
@@ -219,7 +222,9 @@ private:
     std::vector<const linkrule::Record*> records_;
     std::vector<const linkrule::Record*> results_; // each can be returned where the first one was
     unsigned names_ = 0;
-    unsigned unsupported_ = 0;
+    bool random_now_ = false;                  // in a random_...()
+    std::set<const linkrule::Record*> seeds_;  // see of_seed()
+    std::map<std::string, unsigned> declined_[2]; // how many for which reason; those of the seed apart
     std::vector<const linkrule::Record*> forbidden_;
     std::vector<std::pair<const linkrule::Record*, bool>> expected_;
     std::string wrong_;

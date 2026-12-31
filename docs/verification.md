@@ -18,12 +18,24 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    garbage, and the programs also run optimized, as only then does a compiler rely on what the ABI promises.
 4. **The checks are checked.** `run.py --self-test` makes one fact wrong at a time. A check that does not notice fails. It must
    notice by the cases that are always made: `--count 0` leaves out what the seed draws, and has to find the same facts.
-   A fact that no compiler on this machine can show to be wrong is listed as not tested here.
+   It also plants mistakes of the checks themselves (`LOSSES`). In every check: nothing compared, every second comparison dropped, a
+   whole group of questions never asked (which the row's own numbers have to show, too, and not only `counts.txt`), and every answer of the compiler shifted by one, where every single comparison has to fail
+   (`always_wrong`: a comparison that always says yes does not). A program with one more comment is no mistake, and a check that
+   takes it for one fails (`only_a_comment`). Where they apply: no object ever made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
+   looks at, and names that a compiler may write but none does.
+   One comparison can look at an answer that has several parts: the bytes of a value, the notes of who was called, the fields of a pointer to
+   member. Each part is wrong alone once, with all others right (`ANSWER_PARTS`), or a part that nobody looks at would never show. Of bytes, notes and
+   fields it is another one in every comparison, and each of them has to notice: also behind padding, and what is behind the object.
+   Each toolchain is tested with C++17, or with its newest standard where it has none (`self_test_standard()`): GCC 5 and 6 with C++14.
+   What a compiler or a standard cannot show is in `SILENT` in `run.py` with its reason, and its row says `unused` and why.
+   A fact that no compiler on this machine can show to be wrong is listed as not tested here. These general mistakes are no wrong answers, so
+   each check also has to notice a mistake of its own for every toolchain it runs on, or the self-test fails and names both.
+   That all of them are unused is no excuse. A share that holds only unused ones runs those of the other shares, until one is noticed.
    The programs write what they find at once and catch every crash in one place (`lr_catch_crashes`), as a wrong answer can end them in any way.
    Only a line that names the difference counts as noticing, not a crash.
    The programs of the calls and vtables checks are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
-   Declining is held to account as well: `DECLINED` in `run.py` lists what each check may decline, for which compiler
-   and versions, and how often. One reason more, or one too often, and the check fails.
+   Leaving out is held to account as well: exactly in the cases that are always made (`verify/counts.txt`), within `LIMITS` in what
+   the seed draws. A limit alone never counts as noticing a mistake.
 5. **Real libraries.** Used end to end from the library's answers alone.
 6. **Nothing unverified is answered by default.** A question that no passing check has asked for a target returns
    `Errc::Unverified`, unless the caller sets `Target::accept_unverified`. See below.
@@ -37,11 +49,38 @@ asks with `how_seen()`. The rows are checked, not trusted:
   those of GitHub as they are, or folders of them.
 - A row counts only if it compared something. `--record` leaves out one that compared nothing, and refuses one with less than half of
   what is usual for the check unless `--thin ROW` names it. Usual is the median of the same logs, apart for each ABI, for programs that
-  ran and compiled rows, and for C++ before and from 17 on, where there is more to ask. Compiled rows with tables (`tables`, `typeinfo`) say it themselves: `planned` entries are `compared` plus
-  `uncompared`, or the row fails. `uncompared` are only those in tables that the generator lists by name as ones a compiler may leave
-  out (`unused_tables`), if it did, and those the library gives as `?`. Any other table that is missing fails the row. The list
-  holds the tables of classes that no object can be made of (abstract, or without a usable constructor or destructor): 21 % of the
-  planned entries of `tables` with the Itanium ABI and 7 to 10 % with Microsoft's, whose `typeinfo` has 7 %.
+  ran and compiled rows, and for C++ before and from 17 on, where there is more to ask. Every row says
+  it itself: `planned` comparisons are `compared`, `uncompared` or `miscompiled`, or the row fails with LOST.
+  A program counts while it runs and prints the numbers last, so one that ends early fails, too.
+- What is left out has a reason and a limit. `declined` is what the library does not answer, `skipped` what the check cannot ask,
+  `uncompared` what was planned and cannot be seen, `miscompiled` what the compiler is known to get wrong. An answer `InvalidInput`
+  to a question that is right fails the row.
+- The cases that are always made have exact numbers in `verify/counts.txt`, for every compiler release and standard in
+  `covered.txt`: how much each check plans, declines, skips, and may find uncompared or miscompiled. So a group of questions that
+  is gone shows, though it is gone from what was planned and from what was compared. Every run begins by asking the
+  generator for them, for all targets and without a compiler (the row `counts`, some 20 s), and each row compares its own again. When a
+  change is meant, `python verify/run.py --write-counts` writes them anew and says for each check how much more or
+  less is asked and left out than before (`FEWER` is what to look at); the difference is part of the commit; for a new
+  compiler, `--write-counts "x86_64-linux-gnu gcc 17"`.
+- Every row has to ask exactly that, over all the parts it is built in, whatever its seed and count are. What the seed adds is counted apart where it
+  is asked (`Program::of_seed`; `Generator::of_seed` says which classes are the seed's), and the generator prints the rest as `always`. So nothing
+  that the seed adds can hide that some of it is lost. The row `seeds` (in the first share of a run) asks the generator for this in every check and standard, without a compiler: a row of
+  a program shows it only for its own standard, and cl 19.52 once built a generator that split `typeinfo` in another way than any other. In `calls` and `llvm` the seed also draws how a class that is always asked for is passed, so there
+  another seed than 1 is held against its own numbers with `--count 0` (`DRAWN` in `run.py`): what that seed alone would lose at every count is not seen.
+  What a check chooses must depend neither on the seed's classes nor on the part: `casts` once took another class to compare with in each part, and asked 132 comparisons fewer than its numbers say.
+- The numbers say how much is asked, not what: a question that is asked twice in place of another one is not noticed. Nor is one of the seed's own that is missing in the
+  program and in `planned` alike, as only the generator knows what a seed draws.
+- `LIMITS` in `run.py` is only for what the seed adds to that: a share of all that it adds, so that it holds for any `--count`, twice
+  the largest seen with seeds 1 to 20, and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
+  than the generator says of that program (`may_leave`).
+- A name that a compiler only may write (`allowed` in `names`, `special` and `typeinfo`) has to be written at least once for each kind, or the
+  row fails with ALLOWED: nobody would know whether the names are right.
+- The largest is in `tables` and `typeinfo`: tables that the generator lists by name as ones a compiler may leave out
+  (`unused_tables`), if it did. They belong to classes that nothing here makes an object of (abstract, or that can neither be built
+  nor copied; cl cannot copy a class with a base that is in it twice): 18 % of the planned entries of `tables` with the Itanium ABI and
+  7 to 9 % with Microsoft's, whose `typeinfo` has 6 to 7 % (seed 1; the seeds up to 20 reach 22, 12 and 8 %).
+  Any other table that is missing fails the row.
+- `cases` counts questions and is what `--record` compares with other rows; it is not the number of comparisons.
 - A run says how many rows it planned before the first and how many have a result after the last; a difference fails, and `--record`
   refuses a log that has not all of them. An exception in `run.py` itself fails only its row.
 - Every run of `run.py` begins by comparing the two. A row that claims a version, a standard or a kind of answer that is not in
@@ -179,6 +218,11 @@ int main() {
 GCC 8 and 9 with `-O2` stop with an internal error while merging functions that differ only in their convention; the check
 forbids that merging for its functions (`no_icf`).
 
+cl 19.30 with `/O2` loses the result of some `__vectorcall` functions: those that return a class of 4 or 8 bytes of floating-point
+numbers with a copy constructor and a destructor. The listing says `mov xmm0, DWORD PTR [rcx]`, which no processor has, and xmm0 keeps
+what was in it. The caller reads xmm0, as the library says, and cl from 19.31 on fills it. `calls` and `llvm` compare these results
+all the same, and count a wrong one as `miscompiled`, for 19.30 and this shape only. A program built with 19.30 has the bug with or without the library.
+
 **A bug of GCC, not a rule.** From version 12 on (11.5 in larger programs) GCC with AVX, by `-mavx` or by how the
 distribution built it, can make a frame that is addressed through `rsp`. After a call to an `ms_abi` function it then uses
 its own variables 32 bytes too low, the size of the shadow space: it destroys arguments that are not there and stores the
@@ -262,6 +306,7 @@ and not only at whether values arrive. For each signature of the calls check, an
   returned `this`, have no C++ here: the two calls with C++ are left out. `lifetime` has C++ on both sides of the same plans, and the stubs compare
   LLVM with the plan. Two of the planted mistakes are about them: every hidden argument taken for `this`, and no result where `this` comes back.
 - What `llvm_call` declines is counted here, what `call_plan` declines only by the calls check.
+- Of a small value that is widened and has several parts or padding, the value is compared, but not the widened bits (`lr_check_wide`).
 - What comes for `...` in a function written in LLVM IR is not checked, as the library gives no answer about it.
 
 **LLVM and a float for `...` on Apple's arm64.** LLVM makes a double of every `float` it passes there (`CC_AArch64_DarwinPCS_VarArg`).
@@ -379,6 +424,24 @@ arm64 agree about all of this:
 
 Declined: a class, complex number, vector or pointer to member that is itself `_Atomic` and passed by value, which goes in a way of its own on each
 target (cl's ABI: one argument for each field); a 16-byte number so passed, which no program confirmed (reading one takes libatomic); and T without a size (`int x[0]`), which gets one byte on Linux. T has to be trivially copyable.
+
+**Template parameters that the argument does not show.** Clang from 18 on writes the parameter in front of the argument in names of function
+templates, because two templates can differ in that alone; GCC from 14 on does so for some. Class templates cannot be overloaded, and their
+arguments stay as they were:
+
+| Function template | Clang 18 and later | GCC 14 and later | Before, and Apple's Clang |
+|---|---|---|---|
+| `template <int...>` with none | `ITpTniJEE` | `IJEE` | `IJEE` |
+| `template <template <class> class...>` with none | `ITpTtTyEJEE`, declined | `IJEE` | `IJEE` |
+| `template <class T, T...>` with `int` alone | `IiTpTnT_JEE`, declined | `IiJEE` | `IiJEE` |
+| `template <template <class...> class>` with `template <class T> struct V` | `ITtTpTyE1VE`, declined | the same, declined | `I1VE` |
+| `template <C T>` with `int` | `ITk1CiE`, declined | the same, declined | `IiE` |
+| `template <auto>` with 1 | declined | declined | declined |
+
+What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
+A front end has to set it, as `deduced_type`: the library cannot see that it is missing, and would answer with the older name. The rule is
+from the source of both compilers. The names check makes each kind but `auto` for every compiler, as functions with names inside of them, and the
+first also as members. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
 
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
@@ -575,15 +638,15 @@ braces for others, among them at least two of five of those where that matters.
   program starts and stops with an internal error at others. `uncompared` are numbers that mean nothing (all but the address in a null
   pointer to a function of Microsoft's ABI) and what Clang converts wrongly, see below.
   GCC 6 and 7 for x64 and GCC 7 for arm64 make no constant of some function pointers that are converted to a derived class and back (GCC 5
-  and 8 do; GCC 6 for arm64 was not tried): the file has 0, and its start function stores the numbers. Those words count as `uncompared`, too, each only if that store is in the assembly, and the
-  row says how many (`at_start`); `member_pointers` compares such conversions when the program runs.
+  and 8 do; GCC 6 for arm64 was not tried): the file has 0, and its start function stores the numbers. Those words count as `uncompared`, too, each only if that store is in the assembly, and only
+  as many as have been converted back; `member_pointers` compares such conversions when the program runs.
 - **`member_pointers`** is a program, run unoptimized and optimized, that takes every member of every class that can be made, in its own class
   and in each base: C++ makes the pointer, converts it and uses it; so does the program with nothing but the library's
   numbers, on bytes. Both must have the same numbers and reach the same field, or the same function with the same `this` and result,
   C++ also with ours and we with C++'s. Bytes that no field has are garbage in ours. Where C++ has a thunk
   (`??_9`), ours points to machine code of the program itself. Null pointers go both ways through every conversion, and `==`
-  of C++ is compared with ours on pairs that differ in one number. `compared` is how many members the program looked at, which must be
-  what the generator `planned`.
+  of C++ is compared with ours on pairs that differ in one number. Every comparison counts: 6 for each member, and up to 9 more for a field, a thunk
+  and the conversions. The pairs of `==` are one of them, and whether each of these pointers is null another.
 
 **Null differs between cl and Clang.** For a class with virtual functions and one field in the pointer, a null pointer to a data member
 is 0 for Clang and for cl up to 19.42, as the vtable pointer is there, and -1 for cl from 19.43 on (`null_data_member_by_class`). A null
@@ -762,7 +825,7 @@ does the library. Clang writes it as internal if such a class comes first in the
 with ours next to them, so `typeinfo` does not compare this one bit for Clang.
 
 **A bug of libstdc++.** Some casts between classes with several ways to a virtual base crash in any C++ program (GCC 5 to 16, and Clang with the
-same library). A cast that crashes with the compiler's own type info is not asked with ours, and counted as `miscompiled`,
+same library, on Linux and with MinGW). A cast that crashes with the compiler's own type info is not asked with ours, only the `typeid` of its object, and counted as `miscompiled`,
 of which there may only be a few (0 to 3 of 23000 seen, with 13 seeds):
 
 ```cpp
@@ -828,8 +891,9 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   standard unless `--std` names others. It never downloads: an image that is not here is listed as missing.
 - `run.py --all-versions` uses every standard of every image of `verify/images.json`: GCC from 5 and Clang from 7, for x64 and arm64, and
   downloads what is not here, about 45 GB in all. Narrow it with `--only docker-linux-x64-gcc`, `--check` and `--std`.
-- Clang with MinGW's headers and libraries is a toolchain of its own (`windows-x64-mingw-clang`), if there is a `g++` in the
-  path that Clang finds them through. It is only listed when a small program of it builds and runs.
+- Clang with MinGW's headers and libraries is a toolchain of its own (`windows-x64-mingw-clang`), if there is a `g++` that
+  Clang finds them through. It is only listed when a small program of it builds and runs. `run.py` takes the first `g++` in the path
+  that makes programs for x64, else the one CLion brings, and says which when it is not the first.
 - Each Clang image for x64 is asked about Windows, too, in every check that needs no running program: for MinGW
   (`docker-linux-x64-clang-N-for-mingw`) and for Microsoft's ABI (`...-for-windows`). For MinGW, bit-fields follow
   System V up to version 10, and Microsoft's rule from 11 on. What differs for Microsoft's ABI, by version:
@@ -844,7 +908,8 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
 - cl with the setting of `/permissive` that it does not have by itself is a toolchain of its own: `windows-x64-msvc-19.50-strict` with
   `/permissive-` in C++14 and 17, and `...-permissive` with `/permissive` in C++20 (`Target::flags`). Only its last standard is asked, unless
   `--std` or `--all-versions` names more. `verify/covered.txt` has the flag behind the version, and `src/evidence.cpp` rows of their own, so a
-  setting that no run covered is refused. Four facts follow the flag and not the standard: `unnamed_bitfields_are_nothing`,
+  setting that no run covered is refused. `verify/counts.txt` has its numbers apart, too, and the self-test asks such a toolchain only for the
+  mistake that forgets the flag (`flags_unsaid`). Four facts follow the flag and not the standard: `unnamed_bitfields_are_nothing`,
   `own_unnamed_bitfields_are_fields`, `unnamed_bitfields_have_access` and `overlapping_fields_see_inside`. The cookies of arrays, the aligned
   `operator new` and `noexcept` in names follow the standard. On the command line the later one counts: `/permissive /std:c++20` is strict.
 
@@ -854,6 +919,9 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   struct S { [[msvc::no_unique_address]] E e; int : 0; int i; };       // 4 bytes, or 8
   struct L { int a; private: int : 3; };                               // standard layout, or not
   ```
+- cl 19.30, 19.34, 19.36, 19.38 and 19.40 in C++20, but not 19.42, do not compile `template <class T0> C::operator ::alpha::Box<T0>() {}`
+  outside its class: 19.30 only where another `alpha` is around `C`, the others already in `std::__cxx11`. `names` has no conversion
+  templates there for 19.30 to 19.41 (19.31 to 19.33 and 19.41 were not asked); in C++14 and 17 it has them.
 - musl is GCC 14 in an image made from Alpine (`...-musl`): Alpine's own has no compiler, and our containers have no network.
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that
@@ -869,15 +937,29 @@ To find where a compiler changed a rule, run the check over all versions, then c
 the last version before it and the first one after it, and name the version in `facts_for`.
 
 A toolchain that is missing is listed as missing, never counted as passed. A case the library declines is counted as
-`unsupported` in the output, and a row fails when there are more than `DECLINED` in `run.py` allows, which is
-just above what the library declines today. Most is allowed for names with GCC 5 and 6, whose ABI tags have no known rule.
+`unsupported` in the output and under `declined` with its reason, and a row fails when that is not what `verify/counts.txt` says or
+more than `LIMITS` in `run.py` allows a seed to add. Most is allowed for names with GCC 5 and 6, whose ABI tags have no known rule.
 So a check makes no case of what the compiler itself lacks, such as `__int128` with cl, and tells that from the
 target, not from the library's facts. What the library must decline because any answer would be wrong is asked with `Program::refuse`, in the
 `names` and `special` checks.
 
-A question that a compiler is known to answer with broken code is not asked of that version and counted as `miscompiled`.
-There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
-the program itself proves that cl is wrong each time, and classes that show it are always made.
+A comparison that a compiler is known to get wrong counts as `miscompiled`, with its reason. An excuse takes out only what the bug itself spoils, never
+the rest of the case, and counts exactly that. These are all of them; `tables`, `llvm` and `lifetime` have none:
+
+| Check | What is wrong | Taken out each time | Asked all the same |
+|---|---|---|---|
+| `vtables` | cl calls the slot of another result, and runs another function or crashes | 1: cl's call through the library's tables | the library's call has to run the last overrider, in cl's tables and in the library's |
+| `vtables` | the same, but the right function runs and only the result is wrong | 1: that the library's call gives what cl's gives | the function, its `this`, and all calls through the library's tables, where cl may enter another slot than the library |
+| `member_pointers` | the same | 1: the number of the slot in cl's thunk, if it is another | cl's own call with the library's pointer, sizes and every conversion |
+| `member_pointers` | cl stops with an internal error at a conversion | 3: the converted pointer, its use, and C++'s null (not asked, it would not compile) | the library's conversion of the same pointer, and its use by cl |
+| `member_pointers` | cl or Clang converts a pointer so that it does not lead to the member | 2 to the derived class: the pointer and its use; 1 back to the base: the pointer | the library's conversion, both ways |
+| `casts` | libstdc++ crashes in a cast with the compiler's own type info | up to 2: `dynamic_cast` and `__dynamic_cast` with the library's (not asked) | `typeid` of the same object |
+| `records` | Clang before 19 stores nothing in a bit-field over a virtual base | 1: that bit-field (not asked) | the rest of the class |
+| `records` | Clang for Windows can crash when it makes the object | the places of the vtable and vbtable pointers and of the virtual bases (not asked) | size, alignment, fields, other bases, traits |
+| `records` | GCC 5 and 6 fail to compile the question for the traits | 1: the traits (not asked) | the rest of the class |
+
+What is asked all the same is what makes the excuse good: a wrong slot or a lost pointer only counts where the program itself proves that the compiler is
+wrong and the library is right, and classes that show it are always made.
 
 **Which function copies a class** (`Record::more_copy_ctors`, `more_assigns`). C++ chooses among all constructors or assignments that take
 the class, and all compilers choose the same one. What they make of it differs. `every_copy_function()` has every pair of them, and
@@ -1053,6 +1135,9 @@ Clang calls that one, too. The wrong slot can also be behind the end of the tabl
 a destructor, too, which then runs. The checks only believe this if the library's call gives what C++ itself makes of the result of the function
 that ran, as a pointer to the class that was asked for, and cl's call does not. If cl ran something else or crashed, the library's call also has to run
 the last function that overrides, with its own class's place in the object as C++ converts to it.
+Only what needs cl's wrong call or number counts as `miscompiled`, one comparison each time: in `vtables` cl's result, or its call through the library's
+tables where it ran something else or crashed; in `member_pointers` the number of the slot. Everything else is compared as ever, and the mistakes
+`lost_slot`, `size_beside_slip` and `tables_beside_slip` show it.
 
 ```cpp
 struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};
@@ -1128,7 +1213,7 @@ struct B { float n; int x[0]; };  // on x86-64 Linux GCC passes it in edi, Clang
 
 The records check makes such unions and structs always and at random, written with `[0]` where the compiler refuses `[]`. C++ lets no
 field follow a class with `T x[]` (GCC 15 insists on it), and cl none after one with `T x[0]` either, so there its data size is not
-asked; `unasked` in a row counts them.
+asked; `skipped` in a row counts them.
 
 **`[[no_unique_address]]` on a field that is no class** (a number, an enumeration, a pointer, a reference, a vector, an array, also
 one of classes) moves nothing in the class itself: such a field takes all its room. For GCC the class around it is no plain data
@@ -1145,7 +1230,7 @@ struct A { [[no_unique_address]] E a; [[no_unique_address]] W b[2]; [[no_unique_
 ```
 
 The records check puts it on each of these types, always and at random, and the calls check passes some by value. cl's `offsetof`
-says 0 for every reference, so there only the field behind it and the size are asked (`unasked`).
+says 0 for every reference, so there only the field behind it and the size are asked (`skipped`).
 
 **A bug of cl, declined.** Some fields after an empty `[[msvc::no_unique_address]]` one are put on top of others, so
 writing one destroys the other. The library declines these classes. With every version: an ordinary field after such an empty

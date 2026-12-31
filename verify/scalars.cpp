@@ -9,25 +9,22 @@ Program check_scalars(const Request& request) {
     const Abi& abi = request.abi;
     Program program;
     Context context;
-    std::string body;
+    std::vector<std::string> runs;
 
     const auto check = [&](QualType type) {
-        Result<SizeAlign> layout = layout_of(abi, type);
-        if (!layout) {
-            ++program.unsupported;
-            return;
-        }
-        ++program.cases;
-        program.planned += 2;
         const std::string text = spell(type);
-        body += "    lr_equal(\"sizeof " + text + "\", " + std::to_string(layout->size) + ", sizeof(" + text + "));\n";
-        body += "    lr_equal(\"alignof " + text + "\", " + std::to_string(layout->align) + ", offsetof(Member<" + text +
-                ">, value));\n";
+        Asking asking(program, text);
+        const Result<SizeAlign> layout = layout_of(abi, type);
+        if (!layout) return asking.declined(layout.error());
+        ++program.cases;
+        runs.push_back(asking.equal("sizeof " + text, layout->size, "sizeof(" + text + ")"));
+        runs.push_back(asking.equal("alignof " + text, layout->align, "offsetof(Member<" + text + ">, value)"));
     };
 
     for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k) {
         const TypeKind kind = static_cast<TypeKind>(k);
         if (!has_scalar(abi.target, kind)) continue;
+        if (request.drops_group() && kind == TypeKind::LongDouble) continue;
         const Type* scalar = context.scalar(kind);
         check(scalar);
         check(context.pointer(scalar));
@@ -40,10 +37,9 @@ Program check_scalars(const Request& request) {
     callback.params.push_back(context.pointer(QualType(context.scalar(TypeKind::Char), QualConst)));
     check(context.pointer(context.function(callback)));
 
-    const auto sign = [&](const char* text, bool is_signed) {
-        ++program.cases, ++program.planned;
-        body += std::string("    lr_equal(\"signed ") + text + "\", " + (is_signed ? "1" : "0") + ", (" + text +
-                ")-1 < (" + text + ")1);\n";
+    const auto sign = [&](const std::string& text, bool is_signed) {
+        ++program.cases;
+        runs.push_back(Asking(program, text).equal("signed " + text, is_signed, "(" + text + ")-1 < (" + text + ")1"));
     };
     sign("char", abi.facts.char_signed);
     sign("wchar_t", abi.facts.wchar_signed);
@@ -60,9 +56,9 @@ Program check_scalars(const Request& request) {
     // What Clang does not let be _Atomic, and _Atomic itself where the compiler has it only in C.
     const QualType integer = context.scalar(TypeKind::Int), atomic = context.atomic(integer);
     for (const QualType& no : {QualType(integer.type, QualConst), QualType(context.lvalue_ref(integer)), QualType(context.array(integer, 2)), atomic})
-        if (layout_of(abi, context.atomic(no))) program.wrong = "_Atomic(" + spell(no) + ")";
-    if (static_cast<bool>(layout_of(abi, atomic)) != (abi.target.compiler == Compiler::Clang || abi.target.compiler == Compiler::AppleClang)) program.wrong = "_Atomic(int)";
-    program.source = prelude() + "\nint main() {\n" + body + "    return lr_failures != 0;\n}\n";
+        if (layout_of(abi, context.atomic(no))) program.is_wrong("_Atomic(" + spell(no) + ")");
+    if (static_cast<bool>(layout_of(abi, atomic)) != (abi.target.compiler == Compiler::Clang || abi.target.compiler == Compiler::AppleClang)) program.is_wrong("_Atomic(int)");
+    program.source = prelude() + "\n" + run_all(request, runs);
     return program;
 }
 

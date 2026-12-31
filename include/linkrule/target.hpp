@@ -433,6 +433,9 @@ struct AbiFacts {
     bool member_template_args_new; // a member template as an argument is not the component it is in front of its own
                                    // arguments, so neither replaces the other
     bool tags_on_template_args;    // a template as an argument is written with its ABI tags
+    // In front of an argument of a function template: its parameter, if the argument does not show it (TemplateArg::unlike_param).
+    bool declares_empty_packs;     // of an empty pack, unless it is one of plain types: TpTni for `int...`
+    bool declares_unlike_params;   // of others
     bool tags_on_unscoped_templates; // so is a function template directly in the global namespace or std
     ConstructionBase construction_base;
     bool temporaries_guarded;      // the temporary of a reference has a guard variable of its own

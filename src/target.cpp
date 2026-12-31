@@ -255,9 +255,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.inherited_pure = gcc ? InheritedPure::UnknownToDefaulted : InheritedPure::UnknownToCopies; // GCC 7 to 16, Clang 7 to 22
     // GCC 12 stopped dropping them early.
     f.zero_bitfields_are_fields = t.compiler != Compiler::Msvc && (!gcc || t.compiler_major >= 12);
-    f.unnamed_bitfields_are_nothing = msvc > 1929 && !strict_msvc;
+    f.unnamed_bitfields_are_nothing = msvc > 1930 && !strict_msvc;
     f.own_unnamed_bitfields_are_fields = !msvc || strict_msvc;
-    f.alignas_ends_empty = msvc && msvc <= 1929; // not observed from 19.30 to 19.42
+    f.alignas_ends_empty = msvc && msvc <= 1930; // like the bit-fields: seen in 19.29 and 30, not in 31 to 34, 36, 38, 40 or from 42 on
     f.unnamed_bitfields_leave_empty = apple_clang || f.unnamed_bitfields_are_nothing;
     f.empty_bases_with_fields = gcc                              ? EmptyBases::CountDirectly
                                 : t.compiler == Compiler::Msvc ? EmptyBases::OnlyEmptinessCounts
@@ -401,6 +401,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.tags_by_declaration = gcc;
     f.member_template_args_new = gcc;
     f.tags_on_template_args = gcc;
+    // From the source of both; GCC keeps the old names of empty packs on purpose. Seen with Clang 20.
+    f.declares_empty_packs = t.compiler == Compiler::Clang && t.compiler_major >= 18;
+    f.declares_unlike_params = f.declares_empty_packs || (gcc && t.compiler_major >= 14);
     f.tags_on_unscoped_templates = !gcc || t.compiler_major < 7 || t.compiler_major >= 14;
     f.anonymous_names_marked = gcc && t.compiler_major >= 15;
     f.long_double_is_float128 = t.os == OS::Android && t.arch == Arch::X86_64;
