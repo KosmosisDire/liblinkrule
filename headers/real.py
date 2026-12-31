@@ -186,17 +186,22 @@ def row(tool, compiler, lib, jobs):
     by_wrapper = {d["wrapper"]: d for d in answer["all"] if "wrapper" in d}
     sources = sorted(where.glob("part-*.cpp"))
     objects = [where / "headers.obj"] if sources else []
+
+    def take(refused, out, source):
+        for name, why in refused.items():
+            if name:
+                by_wrapper[name].update(how="does not compile", why=why)
+            else:
+                answer["errors"].append(why)
+                for d in by_wrapper.values():
+                    if source.name == f"part-{d['part']}.cpp" and d["how"] == "wrapper":
+                        d.update(how="does not compile", why="the file: " + why)
+        if not out and source.with_suffix(".obj") in objects:
+            objects.remove(source.with_suffix(".obj"))
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for n, (refused, out) in enumerate(pool.map(lambda s: compile_part(compiler, lib, s), sources), 1):
             objects += [out] if out else []
-            for name, why in refused.items():
-                if name:
-                    by_wrapper[name].update(how="does not compile", why=why)
-                else:
-                    answer["errors"].append(why)
-                    for d in by_wrapper.values():
-                        if why.startswith(f"part-{d['part']}.cpp") and d["how"] == "wrapper":
-                            d.update(how="does not compile", why="the file: " + why)
+            take(refused, out, sources[n - 1])
             print(json.dumps({"done": n, "total": len(sources)}), flush=True)
     linked = ""
     by_symbol = {d["symbol"]: name for name, d in by_wrapper.items() if "symbol" in d}
@@ -221,10 +226,7 @@ def row(tool, compiler, lib, jobs):
                 if name in names:
                     leave_out(lines, first, starts[n + 1][0] if n + 1 < len(starts) else len(lines))
             source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-            code, text = compiler.compile(lib, source, source.with_suffix(".obj"))
-            source.with_suffix(".json").unlink(missing_ok=True)  # the object is no longer all of what was asked for
-            if code:
-                raise RuntimeError(f"{lib.name}: {source.name} without {names}: {text[-600:]}")
+            take(*compile_part(compiler, lib, source), source)  # one can have compiled only thanks to another that is gone
     result = {"library": lib.name, "compiler": compiler.name, "linked": linked, "errors": answer["errors"], "absent": len(absent), "all": answer["all"]}
     (where / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     return result
