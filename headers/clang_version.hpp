@@ -9,7 +9,12 @@
 #include <clang/Frontend/CompilerInstance.h>
 #include <llvm/Support/VirtualFileSystem.h>
 
+#include "linkrule/target.hpp"
+
 namespace linkrule {
+
+// Whether what this Clang skips is skipped by the Clang of the target as well. A newer one may know it, and so may Apple's, which has its own.
+inline bool skips_the_same(const Target& t) { return t.compiler == Compiler::Clang && t.compiler_major <= CLANG_VERSION_MAJOR; }
 
 inline unsigned bit_width_of(const clang::FieldDecl& f) {
 #if CLANG_VERSION_MAJOR >= 20

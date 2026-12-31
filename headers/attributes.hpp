@@ -277,7 +277,7 @@ inline bool is_harmless(clang::attr::Kind kind) {
     }
 }
 
-// Attributes of cl and GCC that Clang does not know and skips, without `__` around them, and that do not matter for linking. Any other name is
+// Attributes of cl, GCC and other Clangs that this Clang does not know and skips, without `__` around them, and that do not matter for linking. Any other name is
 // a reason of the declaration that it stands on.
 inline bool is_harmless_when_skipped(llvm::StringRef name) {
     static const llvm::StringSet<> names = {

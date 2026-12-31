@@ -833,7 +833,7 @@ is a reason with its name in it: `transparent_union`, `pass_object_size` and `in
 parts: what the reader looks at itself or Clang puts into the type, and what changes no name, layout or call. For a new one: find out which it is
 with the compilers, then list it; if Clang 18 does not have it, in `clang_version.hpp`.
 
-Attributes of cl and GCC that Clang does not know are not in its tree. The reader looks at every one that is written, also in system headers and
+Attributes of cl and GCC that Clang does not know are not in its tree. Nor are those that only a Clang newer than the reader's knows, or Apple's: for these targets, too, an unknown attribute is a reason. The reader looks at every one that is written, also in system headers and
 with `-w`. What is known not to matter (`is_harmless_when_skipped`) passes. Every other name is a reason of the declaration that it stands on, which the
 places in the source tell: `scalar_storage_order`, `[[vendor::x]]`, `__declspec(x)`. Where nothing is found, as on a namespace, and for
 `#pragma scalar_storage_order`, there is an error in `Headers::messages`. Inside of a function's body and on an enumerator it does not matter.

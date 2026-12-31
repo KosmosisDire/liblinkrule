@@ -315,7 +315,7 @@ public:
         const clang::LangOptions& lang = compiler.getLangOpts();
         const bool gcc = target_.compiler == Compiler::Gcc;
         preprocessor.setPredefines(first_ + (gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : clangs));
-        if (skipped_) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
+        if (gcc || target_.compiler == Compiler::Msvc) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
         const std::shared_ptr<SkippedAttributes> attributes(skipped_ ? new SkippedAttributes(preprocessor, *skipped_) : nullptr);
         preprocessor.setTokenWatcher([this, attributes](const clang::Token& t) {
             if (attributes) attributes->see(t);
@@ -329,7 +329,7 @@ private:
     const Reader& read_;
     const std::string first_; // in front of everything
     Pragmas& pragmas_;
-    std::vector<Skipped>* skipped_; // null if the library was made with Clang
+    std::vector<Skipped>* skipped_; // null if the compiler of the library skips the same
     std::vector<Message>& said_;
 };
 } // namespace
@@ -376,7 +376,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
         read_declarations(context, messages.all, parsed);
         const clang::SourceManager& source = sema.getSourceManager();
         for (const Skipped& s : parsed.skipped)
-            if (!s.placed) out.messages.push_back({true, source.getPresumedLoc(s.first).getFilename() + (":" + std::to_string(source.getPresumedLoc(s.first).getLine())) + ": Clang does not know the attribute " + s.name + ", and what it stands on was not found"});
+            if (!s.placed) out.messages.push_back({true, source.getPresumedLoc(s.first).getFilename() + (":" + std::to_string(source.getPresumedLoc(s.first).getLine())) + ": the reader's Clang does not know the attribute " + s.name + ", and what it stands on was not found"});
         if (look) look(parsed);
         out.declarations = std::move(parsed.declarations);
         read = true;
@@ -384,8 +384,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     clang::CompilerInstance compiler;
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
-    const bool by_clang = request.target.compiler == Compiler::Clang || request.target.compiler == Compiler::AppleClang;
-    Action action(request.target, reader, types_of_gcc(request), pragmas, by_clang ? nullptr : &skipped, messages.all);
+    Action action(request.target, reader, types_of_gcc(request), pragmas, skips_the_same(request.target) ? nullptr : &skipped, messages.all);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
     with_room.join();

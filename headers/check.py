@@ -194,7 +194,7 @@ def rows(clang):
                 continue
             small = odd in SMALL
             found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, odd.version or version, odd.std, [], odd.code,
-                             [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(wanted, ()), odd.refused, small,
+                             [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(place, odd.reasons.get(wanted, ())), odd.refused, small,
                              not (odd.target or odd.version or odd.more), odd.called))
 
     for name, where in places.items():

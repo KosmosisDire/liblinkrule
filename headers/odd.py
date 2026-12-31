@@ -7,7 +7,7 @@ MICROSOFT, GNU, CLANG = "microsoft", "gnu", "llvm"  # places of check.py
 BOTH = (MICROSOFT, GNU)
 EVERY = (MICROSOFT, GNU, CLANG)
 
-# places: where it is read, each by the compiler of that place. reasons: what has to be declined at a place; anything else has to be right.
+# places: where it is read, each by the compiler of that place. reasons: what has to be declined at a place, or on a Mac if "apple" is there; anything else has to be right.
 # With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason, or it is among its errors.
 # target, version: others than those of the place, more: words for linkrule-headers-check; with any of them only Clang is asked.
 # called: functions in the code of which the core has to say how they are called. needs: a processor or a compiler; only read where the place has it.
@@ -127,14 +127,15 @@ ODD = [
                         ("by a member", "template <class T> struct M { typedef __declspec(align(16)) T type; }; template <class T> struct W { X<typename M<T>::type> x; }; struct R { W<int> w; };"),
                         ("behind a pointer", "template <class T> struct P; template <class T> struct P<T*> { char c; T x; }; struct R { P<A*> p; };"), ("behind a function", "template <class T> struct P; template <class T> struct P<T()> { char c; T x; }; struct R { P<A()> p; };"),
                         ("by a call", "template <class T> X<T> make(T); extern A v; struct R { decltype(make(v)) m; };"))),
-    Odd("an attribute that only GCC knows", GNU, 'struct __attribute__((scalar_storage_order("big-endian"))) S { unsigned int x; }; struct H { struct S s; }; struct T { int i; } __attribute__((__packed__, __scalar_storage_order__("big-endian"))); struct F { int i; }; typedef struct { int i; } __attribute__((scalar_storage_order("big-endian"))) U;', "c", reasons={GNU: ("the attribute scalar_storage_order, which Clang does not know",)}, flags=("-w",)),
+    Odd("an attribute that only GCC knows", GNU, 'struct __attribute__((scalar_storage_order("big-endian"))) S { unsigned int x; }; struct H { struct S s; }; struct T { int i; } __attribute__((__packed__, __scalar_storage_order__("big-endian"))); struct F { int i; }; typedef struct { int i; } __attribute__((scalar_storage_order("big-endian"))) U;', "c", reasons={GNU: ("the attribute scalar_storage_order, which the reader's Clang does not know",)}, flags=("-w",)),
     *(Odd(f"an attribute that nobody has looked at, {how}", places, NEW.replace("NEW", text), flags=("-w",), version="19.43" if places == MICROSOFT else None,
-          reasons={**dict.fromkeys((GNU, MICROSOFT), (f"the attribute {name}, which Clang does not know",)), CLANG: ("packed on a field alone",) if "packed" in text else ()})
+          reasons={**dict.fromkeys((GNU, MICROSOFT), (f"the attribute {name}, which the reader's Clang does not know",)), "apple": (f"the attribute {name}, which the reader's Clang does not know",), CLANG: ("packed on a field alone",) if "packed" in text else ()})
       for how, places, text, name in (("GNU's way", (GNU, CLANG), "__attribute__((packed, __brand_new__(1, 2)))", "brand_new"), ("in brackets", (GNU, CLANG), "[[deprecated, vendor::brand_new(1, 2)]]", "vendor::brand_new"),
                                       ("in brackets with using", (GNU, CLANG), "[[using gnu: packed, brand_new]]", "gnu::brand_new"), ("Microsoft's way", MICROSOFT, "__declspec(deprecated brand_new(1))", "brand_new"))),
-    Odd("an attribute on what is no declaration", GNU, "namespace N __attribute__((brand_new)) { struct S { int i; }; }", refused="Clang does not know the attribute brand_new", flags=("-w",), needs="gcc"),
-    # Clang skips it, and so does the reader for Clang. The size asks the compiler itself whether it knows the two.
-    Odd("what only GCC could know, for Clang", CLANG, "namespace N __attribute__((brand_new)) { struct S { int i; char known[1 + __has_attribute(brand_new) + 2 * __has_attribute(scalar_storage_order)]; }; }\n#pragma scalar_storage_order big-endian\nstruct B { unsigned int x; };", flags=("-w",)),
+    Odd("an attribute on what is no declaration", GNU, "namespace N __attribute__((brand_new)) { struct S { int i; }; }", refused="the reader's Clang does not know the attribute brand_new", flags=("-w",), needs="gcc"),
+    Odd("an attribute that a newer Clang may know", CLANG, NEW.replace("NEW", "[[clang::brand_new]]"), reasons={CLANG: ("the attribute clang::brand_new, which the reader's Clang does not know",)}, flags=("-w",), version="99.1"),
+    # The size asks the compiler itself whether it knows the two.
+    Odd("what only GCC could know, for Clang", CLANG, "struct S { char known[1 + __has_attribute(brand_new) + 2 * __has_attribute(scalar_storage_order)]; };\n#pragma scalar_storage_order big-endian\nstruct B { unsigned int x; };", flags=("-w",)),
     Odd("harmless attributes, each alone", (GNU, CLANG), HARMLESS, 20),
     Odd("builtins that Clang has under another name", GNU, "inline int f(float v) { return __builtin_isnanf(v) + __builtin_isinff(v); } inline int g(long double v) { return __builtin_isnanl(v) + __builtin_isinfl(v); }", needs="gcc"),
     # GCC is asked the sizes, and Clang the same by the assertions, where there is no GCC.
