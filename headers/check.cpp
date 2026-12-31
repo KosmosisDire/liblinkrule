@@ -135,6 +135,14 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
         {"float_for_int_fields", [&](Record& r) {
              return each_field(r, [&](Field& f) { return !f.is_bitfield && f.type.type->kind == TypeKind::Int && (f.type.type = context.scalar(TypeKind::Float), true); });
          }},
+        {"other_size_of_float_fields", [&](Record& r) {
+             return each_field(r, [&](Field& f) {
+                 const TypeKind kind = f.type.type->kind;
+                 if (kind != TypeKind::Float && kind != TypeKind::Double) return false;
+                 f.type.type = context.scalar(kind == TypeKind::Float ? TypeKind::Double : TypeKind::Float);
+                 return true;
+             });
+         }},
         {"lost_field_access", [&](Record& r) { return each_field(r, [](Field& f) { return f.access != Access::Public && (f.access = Access::Public, true); }); }},
         {"lost_record_tags", [](Record& r) { return !r.abi_tags.empty() && (r.abi_tags.clear(), true); }},
     };

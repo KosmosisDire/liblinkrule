@@ -787,7 +787,9 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   and shares nothing with the reader. The core is asked as this Clang for that, since it is Clang that is compared with.
 - **cl and GCC themselves** are then asked, with the core answering for that compiler, about what a program can name: classes (with the types of their
   fields), enumerations, typedefs, functions whose address it can take, and pointers to virtual functions, which hold the place in the
-  table (cl: the name of what they point to). In C as well. The numbers are read from the object file; nothing of a library is run. Where the
+  table (cl: the name of what they point to). In C as well. There GCC takes `_Float32` and `float` for two types, and the reader has one for both, as
+  they have the same format and are passed the same way. The question is then whether the type is any of those of that format (`associations()`), so no
+  question is left out, and `_Float32` read as `double` is an error. The numbers are read from the object file; nothing of a library is run. Where the
   target is cl, only this part says something about cl.
 - **Row `odd`** (`headers/odd.py`): small headers with everything that once came out wrong. Each has to be right, or be declined for exactly the
   reason that is written there. For some of its functions the core also has to say how they are called
@@ -894,7 +896,6 @@ Without one, because sizes, places and names do not depend on it, but whoever li
 - What is trivial, and how a class is passed: the reader says who wrote which special member and never what its own Clang concludes from it. That
   conclusion depends on the version: Clang up to 14 and Apple's take a copy or an assignment for non-trivial whose parameter is not the one the compiler
   itself would write (`X(X&) = default;`, `volatile`). The core has that rule; an answer copied from the reading Clang would be wrong for Apple.
-- Words only GCC knows (`_Float32` and so on in C) are given to Clang as defines.
 - What a header asks the compiler is answered by the Clang that reads it, not by the version in `Target`: `__has_builtin`, `__has_feature`,
   `__clang_major__`, and builtins like `__is_trivially_relocatable`. One answer is set right: Apple's Clang says no to `__has_feature(modules)` in C++20,
   LLVM's yes, and `__darwin_wchar_t` depends on it. Where Clang itself is the compiler of the library, `check.py`
