@@ -239,6 +239,8 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.assigned_values_ask_ctors = t.compiler == Compiler::Msvc; // the same
     f.assigned_values_are_destroyed = t.compiler != Compiler::Msvc; // seen in Clang 20 and GCC 11
     f.unusual_copies_need_code = f.nested_anonymous_unknown = any_clang; // seen in Clang 20
+    // Clang 7: wrong for some classes, right for others like them. Apple's 11 is the first from LLVM 8.
+    f.anonymous_assigns_unknown = any_clang && t.compiler_major < (t.compiler == Compiler::AppleClang ? 11 : 8);
     f.other_copies_need_code = apple_clang || (t.compiler == Compiler::Clang && t.compiler_major < 15); // seen in Apple's 21, Clang 11 and 20
     f.anonymous_members_are_own = any_clang || gcc;                      // GCC 11, at every depth
     f.explicit_ctors_end_pod = (gcc && t.compiler_major >= 6) || msvc; // seen in GCC 6.3, 11 and 13, cl 19.43 and 19.50, not in GCC 5.4 and 5.5, Clang 20
@@ -296,6 +298,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.overlapping_fields_are_unknown = t.compiler == Compiler::Msvc && f.has_overlapping_fields && msvc < 1943;
     f.empty_base_stays_inside = msvc > 1950;
     f.overlapping_class_fields_have_size = f.cxx_abi == CxxAbi::Microsoft && t.compiler != Compiler::Msvc;
+    f.aligned_empty_fields_unknown = gcc && t.compiler_major == 9; // seen in 9.5, not in 10
     f.overlapping_arrays_are_nothing = gcc && t.compiler_major < 10;
     f.empty_fields_stand_aside = f.moved_parts_ignore_packing = gcc;
     f.overlapping_fields_span_virtual_bases = !gcc                    ? SpannedBases::NotEmpty
