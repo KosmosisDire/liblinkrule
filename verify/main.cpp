@@ -180,6 +180,12 @@ template <class T> std::string json(const std::map<std::string, T>& by_name) {
     for (const auto& one : by_name) s += (s.empty() ? "" : ", ") + json(one.first) + ":" + json(one.second);
     return "{" + s + "}";
 }
+// What stays of the numbers without a part of them.
+std::map<std::string, unsigned> without(std::map<std::string, unsigned> all, const std::map<std::string, unsigned>& part) {
+    for (const auto& one : part)
+        if (!(all[one.first] -= one.second)) all.erase(one.first);
+    return all;
+}
 // A mistake of the judge: it loses these, though they are planned.
 void lose(std::vector<std::string>& items, const std::string& mistake) {
     if (mistake == "nothing_compared") items.clear();
@@ -308,11 +314,14 @@ int main(int argc, char** argv) {
                 program.cases, program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled,
                 json(program.declined).c_str(), json(program.skipped).c_str(), json(program.known_broken).c_str(),
                 same ? ",\"same\":true" : "");
-    std::printf(",\"seeded\":%s", request.count.asked ? "true" : "false");
+    // Without what the seed adds.
+    std::printf(",\"always\":{\"planned\":%llu,\"declined\":%s,\"skipped\":%s}", static_cast<unsigned long long>(program.planned - program.seeds.planned),
+                json(without(program.declined, program.seeds.declined)).c_str(), json(without(program.skipped, program.seeds.skipped)).c_str());
     if (program.planned)
         std::printf(",\"planned\":%llu,\"may_leave\":%s", static_cast<unsigned long long>(program.planned), json(program.may_leave).c_str());
     if (program.compiled_planned)
-        std::printf(",\"compiled\":{\"planned\":%llu,\"may_leave\":%s}", static_cast<unsigned long long>(program.compiled_planned), json(program.compiled_left).c_str());
+        std::printf(",\"compiled\":{\"planned\":%llu,\"always\":%llu,\"may_leave\":%s}", static_cast<unsigned long long>(program.compiled_planned),
+                    static_cast<unsigned long long>(program.compiled_planned - program.seeds.compiled_planned), json(program.compiled_left).c_str());
     std::map<std::string, unsigned> allowed; // how many names of each kind
     for (const auto& names : program.allowed) allowed[names.first] = static_cast<unsigned>(names.second.size());
     std::printf(",\"may_write\":%s", json(allowed).c_str());

@@ -80,7 +80,8 @@ LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "
 # The parts of an answer that one comparison looks at together, by check: each is wrong alone once, with all others right (LR_ALONE in the
 # programs). Of bytes, notes and fields it is another one in every comparison, and each has to notice. Those `beside_slip` are wrong only
 # where cl calls a wrong slot itself, which excuses no more than that call.
-PARTS_OF_CALLS = dict.fromkeys(["value_byte", "destroyed", "aligned", "stack_aligned", "bytes_popped", "calls_made", "arguments_seen", "widened_argument"], RUN)
+PARTS_OF_CALLS = dict.fromkeys(["value_byte", "destroyed", "aligned", "stack_aligned", "bytes_popped", "calls_made", "arguments_seen", "widened_argument",
+                                "area_size", "got_size", "got_aligned"], RUN)
 PARTS_OF_CALLS.update(extension="^(?!aarch64-(linux|android)|.*( msvc |windows-gnu gcc|compiled))",  # who extends a small argument or result
                       vectors_in_al="^x86_64-(?!.*( msvc |windows-gnu gcc|compiled))")  # who has a System V function for `...`
 ANSWER_PARTS = {
@@ -480,6 +481,8 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 COUNTS = ["cases", "unsupported", "refused", "miscompiled", "undecided", "planned", "compared", "uncompared", "tolerated", "failed", "program_asks"]
 LEFT_OUT = ["declined", "skipped", "may_leave", "uncompared", "miscompiled"]  # each by reason, in the checks that count
 # What counts.txt has of the cases that are always made. `compiled`: what a row that is only compiled has to compare, where that is something else.
+ALWAYS = ["planned", "declined", "skipped"]  # what asks_for_others() holds against the cases that are always made
+DRAWN = ["calls", "llvm"]  # here the seed also draws how a case that is always made passes its values, so each seed has its own numbers
 FIXED = ["planned", "declined", "skipped", "may_leave", "miscompiled", "may_write", "compiled"]
 # Which checks an answer needs before the library may say it was confirmed, by the name question_name() has for it: those that
 # look at what the compiler wrote, and those of which at least one has to run a program as well.
@@ -1265,14 +1268,13 @@ def plus(count, before):
     return count + (before or 0)
 
 
-def asks_for_others(row, fixed, count):
-    """What a row asked, over all its parts, other than the always made cases with its seed do, or nothing: a seed's own cases can only add
-    to them, and only where the check reads their count (`seeded`)."""
-    exact = count == 0 or not fixed["seeded"]
+def asks_for_others(row, fixed):
+    """How what a row always asks, over all its parts, differs from the cases that are always made, or nothing. The generator counts what
+    the seed adds apart (Program::of_seed), so this is exact whatever the seed and the count are."""
     if fixed["compiled"] and row["seen"] == "compiled":
         fixed = {**fixed, **fixed["compiled"]}
-    return next((f"{field} is {row[field]} in this row, and {fixed[field]} in the check as a whole" for field in ("planned", "declined", "skipped")
-                 if (row[field] != fixed[field] if exact else field == "planned" and row[field] < fixed[field] or field != "planned" and any(row[field].get(why, 0) < n for why, n in fixed[field].items()))), "")
+    return next((f"{field} is {row['always_' + field]} without what the seed adds, and {fixed[field]} in the cases that are always made"
+                 for field in ALWAYS if row["always_" + field] != fixed[field]), "")
 
 
 def left_out_too_much(check, tool, row, fixed):
@@ -1305,7 +1307,7 @@ def fixed_cases(gen, check, tool, std, broken=None, seed=1):
     code, text = output_of(generator(gen, check, tool, std, seed, 0, broken))
     answer = json.loads(text) if code == 0 else {}
     return {"planned": answer.get("planned", 0), "declined": answer["declined"], "skipped": answer["skipped"], "may_leave": answer.get("may_leave", {}),
-            "miscompiled": answer["known_broken"], "may_write": answer.get("may_write", {}), "compiled": answer.get("compiled", {}), "seeded": answer["seeded"]} if answer else {}
+            "miscompiled": answer["known_broken"], "may_write": answer.get("may_write", {}), "compiled": answer.get("compiled", {})} if answer else {}
 
 
 def totals(fixed):
@@ -1457,7 +1459,7 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
     parts = PARTS if check in IN_PARTS else 1
     for part in range(parts):
         row = run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts)
-        for key in {*COUNTS, *LEFT_OUT}:
+        for key in {*COUNTS, *LEFT_OUT, *("always_" + field for field in ALWAYS)}:
             if key in row:
                 row[key] = plus(row[key], total.get(key))
         total = row
@@ -1476,11 +1478,15 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
     if broken == "only_a_comment":
         total.update(result="passed" if unnoticed and not other else "failed", detail=f"taken for a mistake: {other or total['detail']}" if other or not unnoticed else "")
     elif broken and broken != "always_wrong" and unnoticed and other:
-        total.update(result="passed", detail=other)
+        # What the seed adds must not hide it either: the row's own numbers have to show the loss.
+        hidden = broken == "group_dropped" and not asks_for_others(total, fixed_cases(gen, check, tool, std, seed=seed if check in DRAWN else 1))
+        total.update(result="failed" if hidden else "passed", detail="only the cases without a seed show that a group is gone" if hidden else other)
     elif not broken and total["result"] == "passed":  # a limit never says that a mistake was noticed
-        other = other or asks_for_others(total, fixed if seed == 1 else fixed_cases(gen, check, tool, std, seed=seed), count) or left_out_too_much(check, tool, total, fixed)
+        other = other or asks_for_others(total, fixed_cases(gen, check, tool, std, seed=seed) if seed != 1 and check in DRAWN else fixed) or left_out_too_much(check, tool, total, fixed)
         if other:
             total.update(result="failed", detail=other)
+    for field in ALWAYS:  # said its part
+        total.pop("always_" + field, None)
     if broken and total["result"] != "failed":  # the parts that did not notice by themselves
         stem = stem_of(check, tool, std, optimize, seed, broken)
         for part in range(parts):
@@ -1521,8 +1527,12 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     answer = json.loads(text)
     symbols, others, row["allowed"] = answer.pop("symbols", []), answer.pop("other_symbols", []), answer.pop("allowed", {})
     tables, unused = (answer.pop(key, []) for key in ("tables", "unused_tables"))
-    same, known_broken, _ = answer.pop("same", False), answer.pop("known_broken"), answer.pop("seeded")
+    same, known_broken, always = answer.pop("same", False), answer.pop("known_broken"), answer.pop("always")
     compiled = answer.pop("compiled", {})
+    always_compiled = compiled.pop("always", None)
+    if kind == "static" and compiled:
+        always["planned"] = always_compiled
+    row.update({"always_" + field: always[field] for field in ALWAYS})
     if kind == "static":  # which can look at something else than the program: see Program::compiled_planned
         answer.update(compiled, program_asks=answer["planned"])
     row.update(answer, compared=0, uncompared={}, miscompiled=known_broken)

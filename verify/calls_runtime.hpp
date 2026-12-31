@@ -359,7 +359,7 @@ static void lr_send(void* function, LrRoom& room) {
     lr_saw(LR_CALL);
     if (LR_WRONG(bytes_popped, f.sp != c.callee_pops)) lr_fail(LR_CALL, "bytes popped by the callee", c.callee_pops, f.sp);
     for (size_t i = c.stack_used; i < area_size; ++i)
-        if (area[i] != 0xc5) {
+        if (LR_WRONG(area_size, area[i] != 0xc5)) {
             lr_fail(LR_CALL, "size of the argument area", c.stack_used, i);
             break;
         }
@@ -431,7 +431,7 @@ static void lr_forget() {
     memset(lr_given_room, 0xa5, sizeof lr_given_room);
     memset(lr_taken_at, 0, sizeof lr_taken_at);
     memset(lr_given_at, 0, sizeof lr_given_at);
-    memset(lr_wides, 0, sizeof lr_wides);
+    memset(lr_wides, 0xa5, sizeof lr_wides);
     lr_calls = 0;
 }
 static void lr_check_wide(int arg, int at) {
@@ -619,7 +619,7 @@ static bool lr_on_stack(int arg) { // MSVC copies other parameters to places tha
 template <class T> LR_NOINLINE void lr_got(int arg, const T& v, long long wide) {
     ++lr_seen;
     lr_saw(arg);
-    if (lr_value(arg).mode == LR_POINTER && lr_value(arg).size != sizeof(T)) lr_fail(arg, "size", lr_value(arg).size, sizeof(T));
+    if (lr_value(arg).mode == LR_POINTER && LR_WRONG(got_size, lr_value(arg).size != sizeof(T))) lr_fail(arg, "size", lr_value(arg).size, sizeof(T));
     lr_compare(arg, "value", reinterpret_cast<const LrByte*>(&v), 0, lr_value(arg).size);
     const long long expected = LrIo<T>::widened(lr_value(arg).bytes);
     if (LR_WRONG(widened_argument, wide != expected)) lr_fail(arg, "widened value", expected, wide);
@@ -629,7 +629,7 @@ template <class T> LR_NOINLINE void lr_got(int arg, const T& v, long long wide) 
 #else
     const size_t align = alignof(T);
 #endif
-    if (lr_on_stack(arg) && LR_WRONG(aligned, reinterpret_cast<LrWord>(address) % align))
+    if (lr_on_stack(arg) && LR_WRONG(got_aligned, reinterpret_cast<LrWord>(address) % align))
         lr_fail(arg, "alignment", align, reinterpret_cast<LrWord>(address));
 }
 // The value of a variadic argument is the promoted one. The compiler that is being checked does the promotion.

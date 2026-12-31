@@ -19,13 +19,13 @@ What can be done is to compare with the compilers themselves, widely, and to ref
 4. **The checks are checked.** `run.py --self-test` makes one fact wrong at a time. A check that does not notice fails. It must
    notice by the cases that are always made: `--count 0` leaves out what the seed draws, and has to find the same facts.
    It also plants mistakes of the checks themselves (`LOSSES`). In every check: nothing compared, every second comparison dropped, a
-   whole group of questions never asked, and every answer of the compiler shifted by one, where every single comparison has to fail
+   whole group of questions never asked (which the row's own numbers have to show, too, and not only `counts.txt`), and every answer of the compiler shifted by one, where every single comparison has to fail
    (`always_wrong`: a comparison that always says yes does not). A program with one more comment is no mistake, and a check that
    takes it for one fails (`only_a_comment`). Where they apply: no object ever made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
    looks at, and names that a compiler may write but none does.
    One comparison can look at an answer that has several parts: the bytes of a value, the notes of who was called, the fields of a pointer to
    member. Each part is wrong alone once, with all others right (`ANSWER_PARTS`), or a part that nobody looks at would never show. Of bytes, notes and
-   fields it is another one in every comparison, and each of them has to notice.
+   fields it is another one in every comparison, and each of them has to notice: also behind padding, and what is behind the object.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here. These general mistakes are no wrong answers, so
    each check also has to notice a mistake of its own for every toolchain it runs on, or the self-test fails and names both.
    That all of them are unused is no excuse. A share that holds only unused ones runs those of the other shares, until one is noticed.
@@ -60,9 +60,11 @@ asks with `how_seen()`. The rows are checked, not trusted:
   change is meant, `python verify/run.py --write-counts` writes them anew and says for each check how much more or
   less is asked and left out than before (`FEWER` is what to look at); the difference is part of the commit; for a new
   compiler, `--write-counts "x86_64-linux-gnu gcc 17"`.
-- With `--count 0` a row has to ask exactly that, over all the parts it is built in, and with any other count at least that: what a seed adds is
-  drawn behind the cases that are always made. A check that never reads the count (`seeded` in what the generator prints: `scalars`) asks the same for any. So what a check chooses must not depend on the
-  part: `casts` once took another class to compare with in each part, and asked 132 comparisons fewer than its numbers say.
+- Every row has to ask exactly that, over all the parts it is built in, whatever its seed and count are. What the seed adds is counted apart where it
+  is asked (`Program::of_seed`; `Generator::of_seed` says which classes are the seed's), and the generator prints the rest as `always`. So nothing
+  that the seed adds can hide that some of it is lost. In `calls` and `llvm` the seed also draws how a class that is always asked for is passed, so there
+  another seed than 1 is held against its own numbers with `--count 0` (`DRAWN` in `run.py`): what that seed alone would lose at every count is not seen.
+  What a check chooses must depend neither on the seed's classes nor on the part: `casts` once took another class to compare with in each part, and asked 132 comparisons fewer than its numbers say.
 - `LIMITS` in `run.py` is only for what the seed adds to that: a share of all that it adds, so that it holds for any `--count`, twice
   the largest seen with seeds 1 to 20, and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
   than the generator says of that program (`may_leave`).

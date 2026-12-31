@@ -259,6 +259,7 @@ Program check_tables(const Request& request) {
     size_t question = 0;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
+        program.of_seed = generator.of_seed(*r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (!traits) Asking(program, r->name).declined(traits.error());
         if (!traits || !traits->dynamic) continue;
@@ -963,6 +964,7 @@ Program check_vtables(const Request& request) {
     size_t question = 0;
     for (const Record* r : generator.records()) {
         classes += calls.define(*r);
+        program.of_seed = generator.of_seed(*r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (traits && !traits->dynamic) continue; // has no tables
         const char* const why = has_broken_tables(request.real, *r)

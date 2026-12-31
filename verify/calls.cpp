@@ -138,6 +138,8 @@ public:
                traits->default_ctor.trivial && traits->trivial_for_calls;
     }
 
+    // Whether what is asked now is only there for the seed's count.
+    void of_seed(bool is) { program_.of_seed = is; }
     // Once, whatever the part: see Request::asks.
     void skip(const std::string& why) {
         if (request_.asks(question_++)) Asking(program_, "a type").skipped(why);
@@ -610,11 +612,13 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
         const size_t to = g.records().size();
         for (size_t i = from; i < to; ++i) {
             const QualType t = calls.context().record(g.records()[i]);
-            const bool always = g.records()[i]->fields.size() <= max_fields;
-            if (!always && calls.random().below(static_cast<unsigned>(to - from)) >= samples) continue;
-            if (calls.passable(t)) (always && !random ? chosen : sampled).push_back(t);
+            const bool always = !random && g.records()[i]->fields.size() <= max_fields;
+            if (!always && !random && calls.random().below(static_cast<unsigned>(to - from)) >= samples) continue;
+            calls.of_seed(!always);
+            if (calls.passable(t)) (always ? chosen : sampled).push_back(t);
             else calls.skip("no program can make, pass and destroy a value of this class");
         }
+        calls.of_seed(false);
         from = to;
     };
     g.every_small_record();
@@ -1092,6 +1096,7 @@ Program check(const Request& request, bool llvm) {
     if (llvm) structors(calls, request, known, classes);
 
     // From here on only what the seed's count adds.
+    calls.of_seed(true);
     if (llvm && !sampled.empty()) structors(calls, request, {}, sampled, true);
     discarded(sampled);
     aligned(sampled);
@@ -1124,6 +1129,7 @@ Program check(const Request& request, bool llvm) {
         }
         calls.add(s);
     }
+    calls.of_seed(false);
     Program program = calls.finish();
     const std::string wrong = refusals(request, calls, program);
     if (!wrong.empty()) program.is_wrong(wrong);

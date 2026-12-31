@@ -129,10 +129,13 @@ static bool lr_as_said(const LrForm& form, const unsigned char* cpp, const unsig
 }
 // The same but for a number that nothing reads: where the vbtable pointer is, if no entry of the vbtable is needed.
 static bool lr_alike(const LrForm& form, const unsigned char* a, const unsigned char* cpp) {
-    for (int i = 0; i < form.fields; ++i) {
-        const bool unread = lr_fields[form.first + i].kind == 2 && lr_get(form, form.skip_unless, a) == 0;
-        if (!unread && lr_get(form, i, a) != lr_get(form, i, cpp) + LR_SHIFT) return false;
-    }
+    const auto unread = [&](int i) { return lr_fields[form.first + i].kind == 2 && lr_get(form, form.skip_unless, a) == 0; };
+    int read = 0;
+    for (int i = 0; i < form.fields; ++i) read += !unread(i);
+    const int wrong = lr_pick(LR_ALONE == LR_pointer_field, read);
+    for (int i = 0, n = 0; i < form.fields; ++i)
+        if (!unread(i) && lr_get(form, i, a) != lr_get(form, i, cpp) + (LR_SHIFT || n++ == wrong)) return false;
+    lr_unseen(wrong);
     return true;
 }
 static bool lr_is_null(const LrForm& form, const unsigned char* p) {
@@ -486,13 +489,13 @@ public:
         generator_.every_moved_base();
         generator_.tell(request, program);
         const bool microsoft = request.real.facts.cxx_abi == CxxAbi::Microsoft;
-        unsigned n = 0;
+        unsigned made[2] = {}; // the classes of the seed do not change the turn of the others
         for (const Record* r : generator_.records()) {
             // Nothing was asked about it yet but whether it is C++, which does not change.
             if (microsoft && r->complete && r->member_pointers_needed == MemberPointersNeeded::AfterClass) {
                 Record& mine = *const_cast<Record*>(r);
                 depends_ = size_where(mine, MemberPointersNeeded::InsideClass) != size_where(mine, MemberPointersNeeded::AfterClass);
-                const unsigned turn = n++ % 5;
+                const unsigned turn = made[generator_.of_seed(*r)]++ % 5;
                 if (turn == 2) mine.member_pointers_needed = MemberPointersNeeded::BeforeClass;
                 if (turn == 4 || (turn == 0 && depends_)) mine.member_pointers_needed = MemberPointersNeeded::InsideClass;
             }
@@ -816,6 +819,7 @@ Program check_member_pointers(const Request& request) {
         classes += members.define(*r, "{ lr_note(" + std::to_string(rows.id(members.plain(*r))) + ", this); }",
                                   [&](const Function& f) { return f.scope ? noting_body(rows.id(f), f) : std::string(); });
         if (!r->complete) continue;
+        program.of_seed = members.generator().of_seed(*r);
         const char* const why = has_broken_tables(request.real, *r) ? kBrokenTables : !is_plain_object(request.real, *r) ? "no object can be made of this class" : nullptr;
         if (why && request.part == 0) Asking(program, r->name).skipped(why); // once for all parts
         if (why || !request.asks(question++)) continue;
@@ -872,6 +876,7 @@ Program check_member_constants(const Request& request) {
     for (const Record* r : members.generator().records()) {
         program.source += members.define(*r, "{}", BodyOf());
         if (!r->complete) continue;
+        program.of_seed = members.generator().of_seed(*r);
         const Result<RecordLayout> layout = record_layout(request.real, *r);
         const bool broken = has_broken_tables(request.real, *r);
         if (request.part == 0 && !layout) Asking(program, r->name).declined(layout.error());

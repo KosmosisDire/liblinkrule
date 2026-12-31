@@ -212,10 +212,10 @@ uint64_t planned(const std::vector<Part>& parts, bool with_copies) {
 }
 
 void count_places(const CallPlan& plan, size_t fixed_args, const LlvmCall& call, Program& program) {
-    for (const CallPlan::HiddenArg& h : plan.hidden) program.compiled_planned += 2 * h.part.size;
+    for (const CallPlan::HiddenArg& h : plan.hidden) program.plan_compiled(2 * h.part.size);
     for (size_t i = 0; i < plan.args.size(); ++i)
-        program.compiled_planned += planned(plan.args[i].parts, true) + (i < fixed_args ? planned(plan.args[i].parts, false) : 0);
-    program.compiled_planned += planned(plan.result.parts, true) * (plan.result.mode == ArgPlan::Direct ? 2 : 1); // an address: only given
+        program.plan_compiled(planned(plan.args[i].parts, true) + (i < fixed_args ? planned(plan.args[i].parts, false) : 0));
+    program.plan_compiled(planned(plan.result.parts, true) * (plan.result.mode == ArgPlan::Direct ? 2 : 1)); // an address: only given
     for (const LlvmValue& v : call.params)
         if (v.byval && v.size) program.compiled_left["the copy that LLVM makes of a class for a call has many shapes"] += static_cast<unsigned>(v.size);
 }

@@ -367,7 +367,7 @@ const std::vector<std::string>& answer_parts() {
     static const std::vector<std::string> parts = {
         "note_count", "note_kind", "note_class", "note_place", "note_first", "note_second", "object_byte",
         "value_byte", "extension", "destroyed", "aligned", "stack_aligned", "vectors_in_al", "bytes_popped",
-        "calls_made", "arguments_seen", "widened_argument", "widened_result", "call_result", "entered_slot",
+        "calls_made", "arguments_seen", "widened_argument", "area_size", "got_size", "got_aligned", "widened_result", "call_result", "entered_slot",
         "pointer_field", "base_size", "bit_count", "size_beside_slip", "tables_beside_slip"};
     return parts;
 }

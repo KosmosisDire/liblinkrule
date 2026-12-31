@@ -472,6 +472,7 @@ Program check_records(const Request& request) {
         const Result<RecordTraits> traits = record_traits(abi, *r);
         definitions += define(*r);
         if (!request.asks(question++)) continue;
+        program.of_seed = generator.of_seed(*r);
         const std::string& n = r->name;
         Asking asking(program, n);
         if (!layout || !traits) {
@@ -590,6 +591,7 @@ Program check_records(const Request& request) {
         definitions += "template <> struct " + probe + " { static LR_PROBE void run() {\n" + body + "} };\n";
         runs.push_back("    " + probe + "::run();\n");
     }
+    program.of_seed = false;
     // The other types whose layout has rules of its own.
     const auto type = [&](QualType t) {
         if (!request.asks(question++)) return;
@@ -605,12 +607,16 @@ Program check_records(const Request& request) {
     unknown->name = "Unknown";
     definitions += "struct Unknown;\n";
     std::vector<const Record*> classes(1, unknown);
-    for (size_t i = 0; i < generator.records().size(); i += 1 + generator.records().size() / 200)
-        classes.push_back(generator.records()[i]);
+    for (const bool of_seed : {false, true}) { // some of each, so that those of the seed do not change which others are asked
+        const size_t from = of_seed ? always_made : 0, to = of_seed ? generator.records().size() : always_made;
+        for (size_t i = from; i < to; i += 1 + (to - from) / 200) classes.push_back(generator.records()[i]);
+    }
     for (const Record* r : classes) {
+        program.of_seed = generator.of_seed(*r);
         type(context.member_pointer(r, context.scalar(TypeKind::Int)));
         type(context.member_pointer(r, context.function(method)));
     }
+    program.of_seed = false;
     for (TypeKind k : {TypeKind::Float, TypeKind::Double, TypeKind::LongDouble}) type(context.complex(context.scalar(k)));
     for (TypeKind k : {TypeKind::Char, TypeKind::Short, TypeKind::Int, TypeKind::LongLong, TypeKind::Float, TypeKind::Double})
         for (unsigned count = 1; count <= 64; count *= 2) {

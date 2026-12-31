@@ -15,7 +15,7 @@ class Names : private Declarations {
 public:
     explicit Names(const Request& request)
         : abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
-          msvc_(abi_.target.compiler == Compiler::Msvc), random_(request.seed), count_(request.count), drop_templates_(request.mistake == "templates_dropped"), drops_group_(request.drops_group()) {}
+          msvc_(abi_.target.compiler == Compiler::Msvc), random_(1), seed_(request.seed), count_(request.count), drop_templates_(request.mistake == "templates_dropped"), drops_group_(request.drops_group()) {}
 
     Program run() {
         build_world();
@@ -27,6 +27,8 @@ public:
         easily_confused();
         long_names();
         if (!itanium_) virtual_base_destructor();
+        random_ = Random(seed_); // up to here every seed draws the same, so that what is always asked is, too
+        program_.of_seed = true;
         for (unsigned i = 0; i < count_; ++i) {
             const Scope* scope = random_scope();
             free_function(scope, function_type(3, false));
@@ -48,6 +50,7 @@ private:
     const int std_;
     const bool msvc_;
     Random random_;
+    const uint64_t seed_;
     const unsigned count_;
     const bool drop_templates_; // mistakes: only every second template, and only every second operator
     const bool drops_group_;
