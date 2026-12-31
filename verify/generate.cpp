@@ -3555,6 +3555,41 @@ void Generator::every_vector() {
             }
 }
 
+void Generator::every_atomic(bool for_calls) {
+    if (!abi_.facts.max_padded_atomic) return;
+    const QualType byte = context_.scalar(TypeKind::Char), real = context_.scalar(TypeKind::Float), wide = context_.scalar(TypeKind::LongLong);
+    std::vector<QualType> values = {byte, context_.scalar(TypeKind::Bool), context_.scalar(TypeKind::UShort), context_.scalar(TypeKind::Int), real, wide, context_.scalar(TypeKind::LongDouble),
+                                    context_.pointer(byte), context_.enumeration(enums_[0]), context_.complex(real), context_.vector(real, 4)};
+    const std::vector<std::pair<QualType, unsigned>> parts = {{byte, 0}, {byte, 3}, {byte, 5}, {context_.scalar(TypeKind::Int), 3}, {wide, 2}, {byte, 17}, {wide, 3}};
+    for (const auto& part : parts) { // 1 (empty), 3, 5, 12, 16, 17 and 24 bytes
+        if (for_calls) break;
+        Record* r = start(Tag::Struct);
+        if (part.second) add_field(*r, context_.array(part.first, part.second));
+        if (finish(r)) values.push_back(context_.record(r));
+    }
+    for (QualType value : values) {
+        if (for_calls && layout_of(abi_, value)->size > 8) continue; // reading one can take a library, libatomic
+        const QualType atomic = context_.atomic(value);
+        const std::vector<std::vector<QualType>> shapes = {{atomic}, {atomic, atomic}, {atomic, value}, {byte, atomic, byte}, {real, atomic}, {context_.array(atomic, 2)}};
+        for (const std::vector<QualType>& shape : shapes)
+            for (unsigned pack : {0u, 1u, 4u}) {
+                if (pack && for_calls) continue;
+                Record* r = start(Tag::Struct);
+                r->pack = pack;
+                for (QualType t : shape) add_field(*r, t);
+                if (!finish(r) || pack) continue;
+                Record* below = start(Tag::Struct); // in the padding at its end, or not
+                add_base(*below, r, false);
+                add_field(*below, byte);
+                finish(below);
+            }
+        Record* either = start(Tag::Union);
+        add_field(*either, atomic);
+        add_field(*either, byte);
+        finish(either);
+    }
+}
+
 QualType Generator::random_type(unsigned depth) {
     if (depth < 2 && random_.chance(15)) {
         // Two draws in one call would come in the order the host's compiler likes, and one seed mean two programs.
@@ -3625,12 +3660,14 @@ void Generator::random_record(const Features& features) {
             if (!f.bit_width || random_.chance(8)) f.name.clear();
             if (features.no_unique_address && abi_.target.compiler == Compiler::Gcc) f.no_unique_address = random_.chance(10);
         } else {
-            add_field(*r, random_type(0));
+            QualType type = random_type(0);
+            if (features.atomics && random_.chance(40) && layout_of(abi_, context_.atomic(type))) type = context_.atomic(type);
+            add_field(*r, type);
             Field& f = r->fields.back();
             const Record* record = record_of(f.type);
             // Not where the alignment is above 8: compilers write such a field with aligned stores, even in a base that
             // #pragma pack of the class around it has misaligned.
-            if (features.specials && !is_union && !record && random_.chance(5))
+            if (features.specials && !is_union && !record && f.type.type->kind != TypeKind::Atomic && random_.chance(5)) // Clang takes no {} for one
                 f.has_initializer = layout_of(abi_, f.type)->align <= 8;
             if (features.no_unique_address) f.no_unique_address = random_.chance(f.type.type->kind == TypeKind::Record ? 60 : 15);
             if (features.alignment && random_.chance(12))

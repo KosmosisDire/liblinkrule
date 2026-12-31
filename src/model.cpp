@@ -97,6 +97,7 @@ const Type* Context::rvalue_ref(QualType to) { return intern(wrap(TypeKind::RVal
 const Type* Context::lvalue_ref(QualType to) { return intern(wrap(TypeKind::LValueRef, to)); }
 const Type* Context::array(QualType of, uint64_t count) { return intern(wrap(TypeKind::Array, of, count)); }
 const Type* Context::complex(QualType of) { return intern(wrap(TypeKind::Complex, of)); }
+const Type* Context::atomic(QualType of) { return intern(wrap(TypeKind::Atomic, of)); }
 const Type* Context::vector(QualType of, uint64_t count) { return intern(wrap(TypeKind::Vector, of, count)); }
 const Type* Context::template_param(unsigned index) {
     return intern(wrap(TypeKind::TemplateParam, QualType(), index));

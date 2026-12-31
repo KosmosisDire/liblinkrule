@@ -432,6 +432,7 @@ struct Eightbytes {
             for (uint64_t i = 0; i < 2; ++i) merge(i, inner.of[i]);
             return;
         }
+        if (t.kind == TypeKind::Atomic) return records.facts().atomics_are_memory ? merge(0, Memory) : add(records, *t.element.type, at);
         const SizeAlign l = *records.size_of(&t);
         const bool two = l.size > 8;
         const uint64_t first = two ? 0 : std::min<uint64_t>(at / 64, 1);
@@ -606,6 +607,15 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
         return s;
     }
     const Type* t = use == Use::Variadic ? &promoted(f, *type.type) : type.type;
+    const bool atomic = t->kind == TypeKind::Atomic; // travels like its value, but nobody extends it
+    if (atomic) {
+        const Result<SizeAlign> whole = records.size_of(t);
+        if (!whole) return whole.error();
+        if (use == Use::Variadic) return invalid("a value for `...` is no longer _Atomic");
+        t = t->element.type;
+        if (is_aggregate(*t) || t->kind == TypeKind::Vector || whole->size > 8)
+            return unsupported("passing an _Atomic class, complex number, vector, pointer to member or 16-byte number by value");
+    }
     const bool scoped = t->kind == TypeKind::Enum && t->enumeration->scoped;
     if (t->kind == TypeKind::Enum) t = t->enumeration->underlying.type;
     if (t->kind == TypeKind::Array || t->kind == TypeKind::FunctionProto)
@@ -691,7 +701,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     const bool extended = rules.document != CallRules::Win64 &&
                           (result ? f.results_extended_to_int : f.args_extended_to_int) &&
                           (!scoped || f.scoped_enums_extended);
-    if (extended && !is_aggregate(*t) && !is_floating(*t) && s.size < 4)
+    if (extended && !atomic && !is_aggregate(*t) && !is_floating(*t) && s.size < 4)
         s.extend = is_signed(f, *t) ? Part::Sign : Part::Zero;
 
     switch (rules.document) {

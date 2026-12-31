@@ -46,7 +46,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     static const std::map<std::string, bool AbiFacts::*> flags = {
 #define FLAG(name) {#name, &AbiFacts::name}
         FLAG(char_signed), FLAG(wchar_signed), FLAG(anonymous_bitfields_align), FLAG(wide_bitfields_use_int128),
-        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(empty_arrays_fill_unions), FLAG(pod_is_cxx11),
+        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(empty_arrays_fill_unions), FLAG(pod_is_cxx11), FLAG(pod_allows_atomics),
         FLAG(pod_forbids_alignas_with_members),
         FLAG(pod_allows_defaulted_ctors), FLAG(pod_allows_defaulted_members),
         FLAG(pod_allows_user_move_assign), FLAG(pod_allows_field_initializers), FLAG(pod_allows_overlapping_fields),
@@ -84,7 +84,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(win64_int_vectors_widened), FLAG(float128_is_memory), FLAG(va_arg_skips_empty), FLAG(half_empty_floats_uncounted),
         FLAG(va_arg_misreads_half_empty), FLAG(vectors_are_classes),
         FLAG(results_need_trivial_copy), FLAG(win64_long_double_in_memory), FLAG(lone_x87up_is_sse),
-        FLAG(nullptr_is_memory), FLAG(nullptr_stays_unnamed), FLAG(vector_bases_in_registers), FLAG(va_arg_aligns_above_16),
+        FLAG(atomics_are_memory), FLAG(nullptr_is_memory), FLAG(nullptr_stays_unnamed), FLAG(vector_bases_in_registers), FLAG(va_arg_aligns_above_16),
         FLAG(va_start_misses_padding),
         FLAG(wide_args_start_even), FLAG(stack_args_packed), FLAG(bases_align_args), FLAG(empty_args_ignored),
         FLAG(lone_element_aligns_twice), FLAG(empty_bases_align_args), FLAG(empty_fields_align_args),
@@ -115,6 +115,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "long_double") f.long_double.size += 4;
     else if (fact == "align_8byte_scalar") f.align_8byte_scalar = 12 - f.align_8byte_scalar;
     else if (fact == "max_vector_align") f.max_vector_align = 16 - f.max_vector_align;
+    else if (fact == "max_padded_atomic") f.max_padded_atomic /= 2;
     else if (fact == "max_alignas") f.max_alignas = 128 - f.max_alignas;
     else if (fact == "pointer_size") f.pointer_size = 12 - f.pointer_size;
     else if (fact == "call_rules") f.call_rules = f.call_rules == CallRules::SysV64 ? CallRules::Win64 : CallRules::SysV64;

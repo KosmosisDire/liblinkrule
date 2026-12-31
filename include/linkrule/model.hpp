@@ -34,6 +34,7 @@ enum class TypeKind {
     Float16, Float, Double, LongDouble, Float128, NullPtr,
     LastScalar = NullPtr,
     Complex,       // element
+    Atomic,        // element: `_Atomic(T)`, not `std::atomic<T>`, which is a class. In C++ only Clang has it. Its own quals stand around it
     Vector,        // element, count (in elements)
     Pointer,       // element
     LValueRef,     // element
@@ -361,6 +362,7 @@ public:
     const Type* array(QualType of, uint64_t count);
     const Type* unsized_array(QualType of);
     const Type* complex(QualType of);
+    const Type* atomic(QualType of);
     const Type* vector(QualType of, uint64_t count);
     const Type* member_pointer(const Record* of, QualType to);
     const Type* function(const FunctionType& signature);

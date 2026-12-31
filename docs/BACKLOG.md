@@ -7,7 +7,6 @@
   whichever compiler built the generator
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
-- Gaps in the core that real headers have shown: `_Atomic`
 - `void v()` overrides `void v() __restrict`: on main it does not, so tables, thunks and calls of such classes are wrong there. Repaired on
   `t/gaps-shown-by-real-headers-feef-review`, with the vcall offsets that Clang then keeps for both
 - Random classes with seeds 2 and 3 on every system, 4 on Windows: no wrong answer. What failed were mistakes of the checks and a crash of
@@ -46,6 +45,8 @@ what counts (`linkrule-gen evidence`):
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions). `__unaligned`: `int* __unaligned`, beside `&` or `&&` behind a member function, on a
   parameter or result itself, in deduced results, and with the Itanium ABI (docs/verification.md)
+- `_Atomic(T)`, declined: passed or returned by value itself where T is a class, a complex number, a vector, a pointer to member or has 16 bytes; around a class
+  without a size (docs/verification.md)
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
   by its address
 - Compiler-made symbols, what is refused: `thread_local` variables, their guards and the temporaries of `thread_local`

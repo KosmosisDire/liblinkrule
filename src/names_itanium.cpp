@@ -157,6 +157,9 @@ public:
         case TypeKind::LValueRef: return component([&](Itanium& e) { e.wrapped("R", base.element); });
         case TypeKind::RValueRef: return component([&](Itanium& e) { e.wrapped("O", base.element); });
         case TypeKind::Complex: return component([&](Itanium& e) { e.wrapped("C", base.element); });
+        case TypeKind::Atomic: // a vendor's qualifier, but one that belongs to the type
+            if (!abi_.facts.max_padded_atomic) return fail(unsupported("_Atomic, which this compiler does not have in C++"));
+            return component([&](Itanium& e) { e.wrapped("U7_Atomic", base.element); });
         case TypeKind::PackExpansion:
             if (!has_param(0)) return;
             return component([&](Itanium& e) { e.wrapped("Dp", base.element); });

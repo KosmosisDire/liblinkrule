@@ -35,6 +35,7 @@ struct Features {
     bool bitfields = false;
     bool alignment = false; // alignas, #pragma pack and packed
     bool no_unique_address = false;
+    bool atomics = false; // fields of _Atomic(T), where the compiler has it
     bool overriding = false; // with `bases`: overloads and results that differ from the overridden function's
 };
 
@@ -169,6 +170,9 @@ public:
     // #pragma vtordisp with each value: over virtual bases with and without functions, and on top of a class that has another value.
     void every_vtordisp_pragma();
     void every_vtordisp(); // and the thunks to functions in another virtual base, for Microsoft's ABI
+    // Fields of _Atomic(T), which only Clang has. For calls without #pragma pack, and without classes in them: Clang 20 says that a class
+    // with such a field can be copied, and then does not compile the copy.
+    void every_atomic(bool for_calls);
     void every_vector(); // with an alignment of its own, for Microsoft's ABI
     void random_records(unsigned count, const Features& features);
 

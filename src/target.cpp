@@ -171,6 +171,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.results_need_trivial_copy = t.compiler == Compiler::Clang;
     f.lone_x87up_is_sse = apple;
     f.nullptr_is_memory = any_clang; // seen in Clang 20
+    f.atomics_are_memory = any_clang; // the same
     // Seen in Clang 7 to 19, and not in 20 to 22. Of Apple Clang 21 is the first that is surely made from a later one.
     f.nullptr_stays_unnamed = any_clang && t.compiler_major < (t.compiler == Compiler::AppleClang ? 21 : 20);
     // Seen in Clang 7 to 20, and not in 21 and 22. From which version on Apple's follows is not known.
@@ -196,6 +197,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.empty_args_ignored = apple_arm64;
     f.variadic_args_on_stack = apple_arm64;
     f.has_complex = t.compiler != Compiler::Msvc;
+    f.max_padded_atomic = any_clang ? 16 : 0; // seen in Clang 20 for x64 and arm64. GCC and cl only have it in C
     f.gnu_vectors = t.compiler != Compiler::Msvc;
     // On Intel macOS Clang raises this with -mavx and -mavx512f; without such a flag it is 16.
     f.max_vector_align = arm || apple ? 16 : 0;
@@ -220,6 +222,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     const bool gcc = t.compiler == Compiler::Gcc;
     // Clang follows GCC here since 16, but Apple's targets kept the older rule.
     const bool clang_like_gcc = t.compiler == Compiler::Clang && t.compiler_major >= 16 && !apple;
+    f.pod_allows_atomics = !any_clang; // seen in Clang 20
     f.pod_is_cxx11 = (apple && t.arch == Arch::AArch64) || t.arch == Arch::Wasm32;
     // Clang works out the layout of a class with alignas before it knows that its defaulted members are trivial.
     f.pod_forbids_alignas_with_members = f.pod_is_cxx11 && !gcc;

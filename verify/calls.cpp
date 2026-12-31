@@ -131,7 +131,7 @@ public:
     // Whether the compilers let it through `...`. Clang and C++03 only allow plain data. That the library declines it does not
     // matter here: add() counts that.
     bool variadic(QualType t) const {
-        if (is_reference(t)) return false;
+        if (is_reference(t) || t.type->kind == TypeKind::Atomic) return false; // reading an _Atomic gives its value
         if (!is_record(t)) return true;
         const Result<RecordTraits> traits = record_traits(real_, *t.type->record);
         return traits->trivially_copyable && traits->standard_layout && traits->default_ctor.state == Member::Usable &&
@@ -389,6 +389,7 @@ private:
     // Random bytes that are a valid value of the type: no signalling NaN, no bool other than 0 and 1.
     void fill(QualType type, size_t at, Value& v) {
         const Type& t = *type.type;
+        if (t.kind == TypeKind::Atomic) return fill(t.element, at, v);
         const size_t size = static_cast<size_t>(layout_of(abi_, type)->size);
         if (t.kind == TypeKind::Array || t.kind == TypeKind::Complex) {
             const size_t count = t.kind == TypeKind::Complex ? 2 : static_cast<size_t>(t.count);
@@ -570,6 +571,12 @@ std::vector<QualType> plain_types(const Abi& abi, Calls& calls, const std::vecto
         vector(TypeKind::Int, 2);
         for (TypeKind k : {TypeKind::Int, TypeKind::Float, TypeKind::Double, TypeKind::LongDouble}) types.push_back(c.complex(c.scalar(k)));
     }
+    if (abi.facts.max_padded_atomic) {
+        for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k)
+            if (has_scalar(abi.target, static_cast<TypeKind>(k)) && k != static_cast<int>(TypeKind::Float16) && layout_of(abi, c.scalar(static_cast<TypeKind>(k)))->size <= 8) types.push_back(c.atomic(c.scalar(static_cast<TypeKind>(k))));
+        types.push_back(c.atomic(c.pointer(c.scalar(TypeKind::Void))));
+        for (const Enum* e : calls.generator().enums()) types.push_back(c.atomic(c.enumeration(e)));
+    }
     return types;
 }
 
@@ -605,6 +612,7 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     take(0, 9);
     few.assign(chosen.begin() + before, chosen.end());
     g.every_homogeneous();
+    g.every_atomic(true);
     g.every_destroyed();
     g.every_aligned();
     g.every_trivial_abi();

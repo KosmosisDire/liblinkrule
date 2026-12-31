@@ -184,6 +184,7 @@ struct AbiFacts {
     bool nullptr_is_memory;              // System V: nullptr_t has class MEMORY. A class with one goes on the stack. Alone it
                                          // still takes a register, but one the compiler does not count: a later value for
                                          // which it then expects room is torn apart
+    bool atomics_are_memory;             // System V: Clang does not look inside _Atomic, so a class with such a field has class MEMORY
     bool float128_is_memory;             // System V: the same for __float128, and va_arg does not find it either
     bool half_empty_floats_uncounted;    // System V: the same for a class with floating-point data in its second 8 bytes only
     bool va_arg_misreads_half_empty;     // System V: va_arg gets the first 8 bytes of a class that only has data in the second
@@ -211,6 +212,7 @@ struct AbiFacts {
     bool empty_results_ignored;        // AArch64: such a class is not returned at all, instead of by its size
     bool variadic_args_on_stack;       // all of them, even with registers left
     bool has_complex; // _Complex in C++
+    unsigned max_padded_atomic; // _Atomic(T) up to this size takes a power of two, and is aligned to it; 0: C++ has no _Atomic here
     bool gnu_vectors; // __attribute__((vector_size)); without it only the __m64 to __m512 types exist
     unsigned max_vector_align; // 0 for no limit
     unsigned max_alignas; // a larger alignas is ignored, 0 for no limit
@@ -222,6 +224,7 @@ struct AbiFacts {
     bool packs_every_field;         // packed also moves fields of a class that is not plain data
     unsigned max_register_class; // Microsoft: a class up to this size travels by value even if it has a destructor
     // Plain data for the purpose of layout (RecordTraits::abi_pod), Itanium only:
+    bool pod_allows_atomics;              // a field of _Atomic(T). By the C++11 rule it never matters
     bool pod_is_cxx11;                    // trivial and standard-layout, instead of the C++03 rule
     bool pod_forbids_alignas_with_members; // of that: alignas on a class that declares a copy, destructor or default one
     bool pod_allows_defaulted_ctors;      // a constructor that is = default or = delete keeps it

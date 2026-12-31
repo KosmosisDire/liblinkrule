@@ -713,7 +713,8 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
     for (const Piece& p : parts) {
         if (!p.field) continue;
         overlapping |= overlaps(*p.field);
-        pod_parts &= !is_reference(p.field->type) && (!p.traits || p.traits->abi_pod);
+        pod_parts &= !is_reference(p.field->type) && (!p.traits || p.traits->abi_pod) &&
+                     (facts_.pod_allows_atomics || element_of(p.field->type).type->kind != TypeKind::Atomic);
     }
     if (facts_.cxx_abi == CxxAbi::Microsoft) {
         // Observed, and the same as Clang's isTrivialForMSVC: a C++14 aggregate without bases that assigns and destroys

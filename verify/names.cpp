@@ -665,7 +665,7 @@ private:
     std::string variable_text(const Variable& v, bool in_class) {
         // A reference needs something to refer to, everything else can be empty.
         const bool reference = v.type.type->kind == TypeKind::LValueRef || v.type.type->kind == TypeKind::RValueRef;
-        std::string before, value = "{}";
+        std::string before, value = v.type.type->kind == TypeKind::Atomic ? "" : "{}"; // which Clang does not take for an _Atomic
         if (reference) {
             const std::string other = v.name + "_other";
             before = "extern " + spell(v.type.type->element) + " " + other + "; ";
@@ -1012,6 +1012,7 @@ private:
         for (bool extern_c : {false, true}) locals_of_function(nothing, extern_c);
         if (itanium_) conventions_and_internal_types();
         else unaligned_types();
+        atomic_types();
 
         if (itanium_) { // a name given by hand is the symbol, without the platform's prefix
             Function* named = new_function(nullptr, FunctionKind::Free, fresh("f"), main_type);
@@ -1074,6 +1075,25 @@ private:
         member.this_quals = QualUnaligned;
         const QualType bare = c_.function(member);
         free_function({c_.member_pointer(simple_, bare), c_.pointer(instance(templates_[0], {type_arg(bare)}))});
+    }
+
+    // _Atomic(T) wherever a type can stand: behind pointers, with qualifiers, repeated, beside its value, and in templates.
+    void atomic_types() {
+        if (!abi_.facts.max_padded_atomic) return;
+        for (const QualType& t : {QualType(scalar(TypeKind::Int)), QualType(c_.pointer(scalar(TypeKind::Int))), QualType(c_.record(simple_))}) {
+            const QualType atomic = c_.atomic(t), to = c_.pointer(atomic);
+            free_function({atomic}, t.type->kind == TypeKind::Int ? atomic : QualType());
+            free_function({to, t, to, c_.pointer(t)});
+            for (unsigned quals = 1; quals < 4; ++quals) free_function({c_.pointer(QualType(atomic.type, quals)), c_.lvalue_ref(QualType(atomic.type, quals))});
+            free_function({c_.pointer(c_.array(atomic, 2)), c_.member_pointer(simple_, atomic)});
+            free_function({c_.pointer(instance(templates_[0], {type_arg(atomic)}))});
+            variable(nullptr, atomic);
+            variable(nullptr, to);
+            FunctionType type;
+            type.result = atomic;
+            type.params = {to, atomic};
+            free_function({c_.pointer(c_.function(type))});
+        }
     }
 
     // Both conventions of x86-64, of which one is the default; and variables of a type that only this file knows, whose
@@ -1827,9 +1847,16 @@ private:
                 program_.reject("a constructor that deletes", symbol_name(abi_, *ctor, deleting));
         }
     }
+    Function* pointer_to_atomic() {
+        FunctionType type;
+        type.result = scalar(TypeKind::Void);
+        type.params = {c_.pointer(c_.atomic(scalar(TypeKind::Int)))};
+        return new_function(nullptr, FunctionKind::Free, "f", type);
+    }
     void refusals() {
         stray_template_params();
         structors_of_unknown_classes();
+        if (!abi_.facts.max_padded_atomic) program_.refuse("_Atomic, which only Clang has in C++", symbols(*pointer_to_atomic())[0]);
         const QualType i = scalar(TypeKind::Int);
         program_.refuse("an unsigned int of -1", taking(number(scalar(TypeKind::UInt), -1)));
         program_.refuse("a bool of 2", taking(number(scalar(TypeKind::Bool), 2)));

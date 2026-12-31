@@ -347,6 +347,23 @@ Itanium ABI, where Clang writes `U11__unaligned` and GCC does not have the word.
 A template of a member function has the word for cl as well (`??$t@H@S@@QEIAAXH@Z`), but cl also takes an explicit instantiation that forgets
 it, `template void S::t<int>(int);`, and then the name is `??$t@H@S@@QEAAXH@Z`. Clang refuses that one. GCC and Clang for Linux have `_ZN1S1tIiEEvT_`.
 
+**`_Atomic(T)`** (`TypeKind::Atomic`) is a type of Clang's in C++; GCC and cl have it only in C, and there the library declines it. (With
+GCC's `<stdatomic.h>` in C++23 it is a macro for `std::atomic<T>`, an ordinary class.) Clang 20 for Windows, Linux x64 and arm64 and macOS
+arm64 agree about all of this:
+
+| | |
+|---|---|
+| Size (`max_padded_atomic`) | up to 16 bytes the next power of two, and aligned to it: 3 bytes become 4, 12 become 16. A larger T stays as it is |
+| Names | `_Z1fPU7_Atomici`, `?f@@YAXPEAU?$_Atomic@H@__clang@@@Z` |
+| Class traits | as if the field were a number, also where T is a class. Clang then says that a class with an `_Atomic` class can be copied, and does not compile the copy |
+| Plain data | by the C++03 rule not (`pod_allows_atomics`), so a base class gives away the padding behind it: x64, and arm64 except Apple's |
+| By value | a number, pointer or enumeration travels like T, but one below 4 bytes is not extended |
+| In a class by value | x86-64 System V: the class goes in memory (`atomics_are_memory`). Elsewhere its size decides, and it is never homogeneous |
+| Type info | `__fundamental_type_info` |
+
+Declined: a class, complex number, vector or pointer to member that is itself `_Atomic` and passed by value, which goes in a way of its own on each
+target (cl's ABI: one argument for each field); a 16-byte number so passed, which no program confirmed (reading one takes libatomic); and T without a size (`int x[0]`), which gets one byte on Linux. T has to be trivially copyable.
+
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
 (`write` with `before_returns` in `src/names_itanium.cpp`; a name that is the same both ways is answered):

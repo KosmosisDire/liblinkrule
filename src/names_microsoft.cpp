@@ -171,6 +171,9 @@ public:
             return scopes(base.enumeration->scope);
         case TypeKind::Vector: return vector(base);
         case TypeKind::Complex: return clang_template("_Complex", base.element, 0);
+        case TypeKind::Atomic:
+            if (!abi_.facts.max_padded_atomic) return fail(unsupported("_Atomic, which this compiler does not have in C++"));
+            return clang_template("_Atomic", base.element, 0);
         case TypeKind::Auto: out_ += "_P"; return;
         case TypeKind::DecltypeAuto: out_ += "_T"; return;
         case TypeKind::TemplateParam:

@@ -144,6 +144,12 @@ public:
             all.push_back(c_.vector(i, 4));
             all.push_back(c_.pointer(c_.vector(i, 4)));
         }
+        if (abi_.facts.max_padded_atomic)
+            for (const QualType& t : {i, QualType(c_.pointer(i))}) {
+                all.push_back(c_.atomic(t));
+                all.push_back(c_.pointer(c_.atomic(t)));
+                all.push_back(c_.pointer(QualType(c_.atomic(t), QualConst)));
+            }
         FunctionType f;
         f.result = nothing;
         f.variadic = true;
