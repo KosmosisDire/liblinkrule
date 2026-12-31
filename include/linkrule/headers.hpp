@@ -67,9 +67,23 @@ struct Declaration {
     // Libraries often say it only if a define asks for it (Microsoft's: _DLL, as /MD sets it). False for a variable that is in a DLL all
     // the same: the headers were read without that define.
     bool dll_import;
-    // Not reported, although it decides who has the symbol: gnu_inline (the body in the header never becomes one),
-    // exclude_from_explicit_instantiation (a library that instantiates the template leaves it out), weak and selectany (several or none may
-    // have it), visibility("hidden") (a library has it and does not export it).
+    // Function and Variable: who has the symbol, as far as the headers say. Nobody for the other kinds.
+    enum Symbol {
+        InLibrary,   // whoever made the library, so link with it: only declared here, instantiated by `extern template`, or dllimport
+        InUsers,     // each source file that uses it makes its own, so a library need not have one: an inline function or a template with its
+                     // body here, or a constant with its value in the class. To reach it, compile a wrapper
+        InEverybody, // every source file that includes the headers has it: defined here and not inline
+        InNobody,    // deleted, consteval, pure virtual without a body (the virtual table leads to what overrides it), or a template or inline
+                     // function whose body is not here. A library can have instantiated such a template all the same
+    };
+    Symbol symbol;
+    // Enumeration: its enumerators. The bits of the value, as wide as the type below the enumeration and extended by its sign.
+    struct Constant {
+        std::string name;
+        uint64_t value;
+    };
+    std::vector<Constant> constants;
+    // Not reported: weak and selectany (several or none may have the symbol), visibility("hidden") (a library has it and does not export it).
     // Or why the model cannot say it. Then nothing that needs it by value has an answer, either.
     // InvalidInput: Clang found a mistake in it. Unsupported: everything else.
     Result<Model> model;

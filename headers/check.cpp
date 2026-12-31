@@ -191,6 +191,12 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
     typedef std::function<bool(Declaration&)> InDeclaration;
     const std::map<std::string, InDeclaration> in_declarations = {
         {"lost_dll_import", [](Declaration& d) { return d.dll_import && (d.dll_import = false, true); }},
+        {"other_symbol", [](Declaration& d) { // a wrapper where there is a symbol, and the other way round
+             if (!d.model || (!d.model->function && !d.model->variable) || (d.symbol != Declaration::InLibrary && d.symbol != Declaration::InUsers)) return false;
+             d.symbol = d.symbol == Declaration::InLibrary ? Declaration::InUsers : Declaration::InLibrary;
+             return true;
+         }},
+        {"other_value_of_an_enumerator", [](Declaration& d) { return !d.constants.empty() && (++d.constants.back().value, true); }},
         {"other_sign_of_enumerations", [&](Declaration& d) { return change_enumeration(d, false); }},
         {"other_size_of_enumerations", [&](Declaration& d) { return change_enumeration(d, true); }},
         {"char_for_typedefs", [&](Declaration& d) {
@@ -278,7 +284,7 @@ int main(int argc, char** argv) {
         if (!sample.empty()) {
             std::error_code failed;
             llvm::raw_fd_ostream file(sample, failed);
-            file << llvm::json::Value(ask_the_compiler(*theirs, parsed));
+            file << llvm::json::Value(ask_the_compiler(*theirs, parsed, request.headers.empty()));
         }
     });
     if (!read) return std::cerr << read.error().message << "\n", 1;

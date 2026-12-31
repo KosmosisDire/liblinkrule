@@ -1531,9 +1531,47 @@ private:
         return unsupported("a __declspec(property), which is a pair of functions");
     }
 
+    // Clang's linkage of a definition, which knows the inline of C and gnu_inline. A definition that is only here to be looked into has its
+    // symbol in the library.
+    static Declaration::Symbol symbol_of(clang::GVALinkage linkage) {
+        switch (linkage) {
+        case clang::GVA_AvailableExternally: return Declaration::InLibrary;
+        case clang::GVA_StrongExternal:
+        case clang::GVA_StrongODR: return Declaration::InEverybody;
+        case clang::GVA_Internal:
+        case clang::GVA_DiscardableODR: break;
+        }
+        return Declaration::InUsers;
+    }
+    Declaration::Symbol symbol_of(const clang::NamedDecl& d) const {
+        if (d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>()) return Declaration::InLibrary;
+        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
+            const clang::VarDecl* const written = v->getTemplateInstantiationPattern();
+            const clang::VarDecl* const def = v->getDefinition() ? v->getDefinition() : v->getActingDefinition();
+            if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return Declaration::InLibrary;
+            if (def) return symbol_of(ast_.GetGVALinkageForVariable(def));
+            if (v->getAnyInitializer() || (written && (written->getDefinition() || written->getAnyInitializer()))) return Declaration::InUsers;
+            return written ? Declaration::InNobody : Declaration::InLibrary;
+        }
+        const auto& f = *clang::cast<clang::FunctionDecl>(&d);
+        if (f.isDeleted() || f.isConsteval()) return Declaration::InNobody;
+        if (f.getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration)
+            return f.hasAttr<clang::ExcludeFromExplicitInstantiationAttr>() ? Declaration::InUsers : Declaration::InLibrary;
+        const clang::FunctionDecl* def = nullptr;
+        const clang::FunctionDecl* const written = f.getTemplateInstantiationPattern(false);
+        if (f.isDefined(def)) return symbol_of(ast_.GetGVALinkageForFunction(def));
+        if (f.isDefaulted() || (written && written->isDefined())) return Declaration::InUsers;
+        if (f.isPureVirtual() || written || f.getMostRecentDecl()->isInlined()) return Declaration::InNobody;
+        return Declaration::InLibrary;
+    }
+
     void add(Declaration::Kind kind, const clang::NamedDecl& d) {
         const bool linked = kind == Declaration::Function || kind == Declaration::Variable;
-        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), model_of(kind, d)};
+        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), linked ? symbol_of(d) : Declaration::InNobody, {}, model_of(kind, d)};
+        if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d))
+            if (const clang::EnumDecl* const def = e->getDefinition())
+                for (const clang::EnumConstantDecl* c : def->enumerators())
+                    out.constants.push_back({c->getNameAsString(), uint64_t(c->getInitVal().extOrTrunc(64).getZExtValue())});
         llvm::raw_string_ostream name(out.name);
         d.getNameForDiagnostic(name, ast_.getPrintingPolicy(), true);
         name.flush();

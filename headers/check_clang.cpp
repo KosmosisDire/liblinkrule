@@ -194,6 +194,39 @@ private:
         return nullptr;
     }
 
+    // Who has the symbol, by the words of the source: the reader asks Clang for the linkage.
+    static Declaration::Symbol who_has(const clang::Decl& d) {
+        const char* const how = in_a_library(d);
+        if (how && std::string(how) != "a template without a body") {
+            const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d);
+            const auto* v = clang::dyn_cast<clang::VarDecl>(&d);
+            if (f && std::string(how) == "no body" && (f->isPureVirtual() || f->getMostRecentDecl()->isInlined())) return Declaration::InNobody;
+            if (f && std::string(how) == "extern template" && f->hasAttr<clang::ExcludeFromExplicitInstantiationAttr>()) return Declaration::InUsers;
+            if (v && std::string(how) == "no definition" && v->getTemplateInstantiationPattern()) return Declaration::InNobody;
+            return Declaration::InLibrary;
+        }
+        if (how) return Declaration::InNobody;
+        const bool made = d.getASTContext().getLangOpts().CPlusPlus;
+        bool in_line = false, outside = false;
+        for (const clang::Decl* one : d.redecls()) {
+            if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(one)) {
+                if (f->isDeleted() || f->isConsteval()) return Declaration::InNobody;
+                in_line |= f->isInlineSpecified() || f->isConstexpr() || (f->isImplicit() && f->isDefaulted()) || (made && f->getLexicalDeclContext()->isRecord() && (f->doesThisDeclarationHaveABody() || f->isDefaulted()));
+                outside |= f->hasAttr<clang::GNUInlineAttr>() ? f->getStorageClass() == clang::SC_Extern : !made && !f->isInlineSpecified();
+                outside |= !made && f->getStorageClass() == clang::SC_Extern && !f->hasAttr<clang::GNUInlineAttr>();
+                if (f->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation) in_line = true;
+                if (f->hasAttr<clang::GNUInlineAttr>()) return f->getStorageClass() == clang::SC_Extern ? Declaration::InLibrary : Declaration::InEverybody;
+            } else if (const auto* v = clang::dyn_cast<clang::VarDecl>(one)) {
+                in_line |= v->isInline() || v->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation;
+                if (v->isStaticDataMember() && !v->getDefinition()) in_line = true;
+            }
+        }
+        if (!in_line) return Declaration::InEverybody;
+        // C99: an inline function alone is only there to be looked into; with a declaration that is not, this file has it.
+        if (!made && clang::isa<clang::FunctionDecl>(d) && !d.getASTContext().getTargetInfo().getCXXABI().isMicrosoft()) return outside ? Declaration::InEverybody : Declaration::InLibrary;
+        return Declaration::InUsers;
+    }
+
     static void decline(Count& c, const Declaration& d, const Error& why, const clang::Decl* from = nullptr) {
         if (why.message == kNothingToLink) {
             ++c.unlinked;
@@ -471,6 +504,7 @@ private:
         }
         One one;
         one.same("dllimport", d.dll_import, f.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
+        one.same("who has the symbol", int(d.symbol), int(who_has(f)));
         compare_declared(one, ours, f);
         for (const auto& v : variants) {
             const Result<std::string> name = symbol_name(abi_, ours, v.first);
@@ -546,6 +580,14 @@ private:
         const bool ints = parsed_.target.compiler == Compiler::Msvc && !e.getIntegerTypeSourceInfo();
         type(one, "underlying type", ours.underlying, ints ? ast_.IntTy : e.getIntegerType());
         one.same("scoped", ours.scoped, e.isScoped());
+        size_t at = 0;
+        for (const clang::EnumConstantDecl* c : e.enumerators()) {
+            const bool there = at < d.constants.size() && d.constants[at].name == c->getName();
+            const int64_t value = there ? int64_t(d.constants[at].value) : 0;
+            one.same(c->getNameAsString(), there ? c->getInitVal().isSigned() ? std::to_string(value) : std::to_string(uint64_t(value)) : "nothing", llvm::toString(c->getInitVal(), 10));
+            ++at;
+        }
+        one.same("how many enumerators", d.constants.size(), at);
         compare_type_name(one, d.model->type, ast_.getEnumType(&e));
         settle(enumerations, d, one);
     }
@@ -642,6 +684,7 @@ private:
     void compare(const Declaration& d, const clang::VarDecl& v) {
         One one;
         one.same("dllimport", d.dll_import, v.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
+        one.same("who has the symbol", int(d.symbol), int(who_has(v)));
         type(one, "type", d.model->variable->type, v.getCanonicalDecl()->getType());
         one.same("access", name_of(d.model->variable->access), name_of(v.getAccess()));
         one.same("extern \"C\"", d.model->variable->extern_c, !ast_.getLangOpts().CPlusPlus || v.isExternC());

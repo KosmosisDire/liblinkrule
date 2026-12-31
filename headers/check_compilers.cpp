@@ -76,7 +76,7 @@ private:
 // check.py makes a program of them. `answers` are the core's for that compiler.
 class Sample {
 public:
-    Sample(const Abi& abi, const Parsed& parsed) : abi_(abi), parsed_(parsed), c_(!parsed.sema.getLangOpts().CPlusPlus), in_c_(parsed) {}
+    Sample(const Abi& abi, const Parsed& parsed, bool ours) : abi_(abi), parsed_(parsed), ours_(ours), c_(!parsed.sema.getLangOpts().CPlusPlus), in_c_(parsed) {}
 
     llvm::json::Object all() {
         for (size_t i = 0; i < parsed_.declarations.size(); ++i) {
@@ -97,6 +97,7 @@ public:
 private:
     const Abi& abi_;
     const Parsed& parsed_;
+    const bool ours_; // the headers are a few lines of ours
     const bool c_;
     const InC in_c_;
     Context context_;
@@ -209,6 +210,8 @@ private:
         if (c_) a.ask("(LrT)-1 < (LrT)0", negative);
         else a.ask("std::is_same<std::underlying_type<LrT>::type, " + spell(d.model->enumeration->underlying) + ">::value", 1);
         if (!c_) a.ask("std::is_convertible<LrT, int>::value", !d.model->enumeration->scoped);
+        for (const Declaration::Constant& one : d.constants)
+            if (ours_) a.ask("(unsigned long long)" + (c_ ? "" : std::string("LrT::")) + one.name, one.value);
         add(d, spell(d.model->type), a);
     }
 
@@ -257,7 +260,7 @@ private:
         if (ours.kind == FunctionKind::Method && (!ours.scope || !ours.scope->record)) return void(can("a member without its class"));
         if (ours.is_virtual && ours.kind == FunctionKind::Method && !ours.is_deleted) return add_slot(d, *method);
         const bool ordinary = ours.kind == FunctionKind::Free || ours.kind == FunctionKind::Method || ours.kind == FunctionKind::StaticMethod;
-        if (!ordinary || ours.op != Operator::None || ours.is_template || f.isDefined() || f.getMostRecentDecl()->isInlined() || f.isDeleted() ||
+        if (!ordinary || ours.op != Operator::None || ours.is_template || (!ours_ && (f.isDefined() || f.getMostRecentDecl()->isInlined())) || d.symbol == Declaration::InNobody ||
             f.getBuiltinID() || (method && (method->isVirtual() || clang::isa<clang::ClassTemplateSpecializationDecl>(method->getParent()))))
             return;
         std::string why = unnameable(f);
@@ -271,7 +274,7 @@ private:
         if (!can(spelled.empty() ? "a type that C spells differently with each compiler" : "")) return;
         // In C an array of size -1 is refused, as the cast is in C++.
         const std::string text = c_ ? "(sizeof(char[_Generic(&" + ours.name + ", " + spelled + ": 1, default: -1)]), (void*)&" + ours.name + ")" : "static_cast<" + spelled + ">(&::" + d.name + ")";
-        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", text}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}});
+        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", text}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}, {"here", d.symbol != Declaration::InLibrary}});
     }
 
     // Where the virtual table has a function is in a pointer to it: as a number, or for Microsoft in the name of what it points to.
@@ -303,6 +306,6 @@ private:
 
 } // namespace
 
-llvm::json::Object ask_the_compiler(const Abi& abi, const Parsed& parsed) { return Sample(abi, parsed).all(); }
+llvm::json::Object ask_the_compiler(const Abi& abi, const Parsed& parsed, bool ours) { return Sample(abi, parsed, ours).all(); }
 
 } // namespace linkrule
