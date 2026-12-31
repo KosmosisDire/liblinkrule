@@ -2,6 +2,7 @@
 
     python headers/real.py                 every library of headers/libraries.py that is built here
     python headers/real.py --only sfml     rows whose name contains this
+    python headers/real.py --compiler MinGW     only with this compiler: cl, or the g++ of MinGW with what headers/build.py builds
 
 For each public function and variable of the headers: its symbol is looked up in the library that the compiler built, or, where every
 user makes it for itself (inline, templates) or the library does not have it, a wrapper is written and compiled with that compiler, and
@@ -47,17 +48,20 @@ def hash_of(files):
     return zlib.crc32(repr([(str(f), f.stat().st_mtime) for f in files]).encode())
 
 
-class Cl:
-    """cl with the libraries that vcpkg built."""
-    def __init__(self, version, cl, env):
-        self.name, self.cl, self.env, self.version = f"cl {version}", cl, env, version
+class Compiler:
+    """Has `name`, `env`, `cmake` (words that name it), `prefix` and `suffix` of a static library's file, `triple` for LLVM."""
+    prefix = ""
 
     def at(self, lib):
         """The folder with its include, lib and bin."""
-        if lib.place != "source":
-            return VCPKG
-        env = {**os.environ, **self.env}
-        return build.built(lib.name, self.name.replace(" ", "-"), [f"-DCMAKE_CXX_COMPILER={pathlib.Path(self.cl).as_posix()}", f"-DCMAKE_C_COMPILER={pathlib.Path(self.cl).as_posix()}"], env, run.OUT)
+        return VCPKG if lib.place != "source" else self.built(lib.name)
+
+    def built(self, name):
+        return build.built(name, self.name.replace(" ", "-"), self.cmake, {**os.environ, **self.env}, run.OUT)
+
+    def others(self, lib):
+        """What it needs of SOURCES, which is built with it."""
+        return [self.built(n) for n in build.SOURCES[lib.name].after] if lib.place == "source" and self.at(lib) else []
 
     def folder(self, lib):
         return self.at(lib) / "include" / lib.folder
@@ -66,27 +70,50 @@ class Cl:
         """What it was built to, and what else it needs."""
         if lib.place != "source":
             return sorted({f for pattern in lib.libs for f in (VCPKG / "lib").glob(pattern)}), [VCPKG / "lib" / n for n in lib.needs]
-        others = [build.built(n, self.name.replace(" ", "-"), [], None, run.OUT) for n in build.SOURCES[lib.name].after] if self.at(lib) else []
-        return (sorted({f for pattern in lib.libs for f in (self.at(lib) / "lib").glob(pattern + self.suffix)}),
-                sorted({f for o in others for pattern in lib.needs for f in (o / "lib").glob(pattern + self.suffix)}))
-    suffix = ".lib"
+
+        def find(folder, patterns):
+            return {f for pattern in patterns for f in (folder / "lib").glob(self.prefix + pattern + self.suffix)}
+        return sorted(find(self.at(lib), lib.libs)), sorted({f for o in self.others(lib) for f in find(o, lib.needs)})
 
     def includes(self, lib):
-        return [self.folder(lib), *([build.built(n, self.name.replace(" ", "-"), [], None, run.OUT) / "include" for n in build.SOURCES[lib.name].after] if lib.place == "source" and self.at(lib) else [])]
+        return [self.folder(lib), *(o / "include" for o in self.others(lib))]
+
+    def own_paths(self, lib):
+        return [a for i in self.includes(lib) for a in ("--include", str(i))]
+
+    def run(self, exe):
+        """Without what the library itself says on stderr."""
+        done = subprocess.run([str(exe)], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=60)
+        return done.returncode, done.stdout.decode("utf-8", "replace")
+
+    def first_file(self, headers, where):
+        first = where / "headers.hpp"
+        first.write_text("".join(f"#include <{h}>\n" for h in headers), encoding="utf-8")
+        return first
+
+
+class Cl(Compiler):
+    """cl with the libraries that vcpkg built."""
+    suffix, triple = ".lib", "x86_64-pc-windows-msvc"
+
+    def __init__(self, version, cl, env):
+        self.name, self.cl, self.env, self.version = f"cl {version}", cl, env, version
+        self.cmake = [f"-DCMAKE_{language}_COMPILER={pathlib.Path(cl).as_posix()}" for language in ("CXX", "C")]
 
     def reading(self, lib):
-        paths = [*(a for i in self.includes(lib) for a in ("--include", str(i))), *(a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p))]
+        paths = [*self.own_paths(lib), *(a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p))]
         return ["--target", "x86_64-windows-msvc", "--compiler", "msvc", "--version", self.version, *paths, "--define", "_DLL", "--define", "_MT"]
 
     def read_before(self, lib, headers, where):
         """Reads the headers once for all files with wrappers, which is most of the time that each of them takes."""
-        first = where / "headers.hpp"
-        first.write_text("".join(f"#include <{h}>\n" for h in headers), encoding="utf-8")
+        first = self.first_file(headers, where)
         source = where / "headers.cc"
         source.write_text("", encoding="utf-8")
         code, text = self.compile(lib, source, where / "headers.obj", f"/Yc{first}")
         if code:
             raise RuntimeError(f"{lib.name}: its headers do not compile: {text[-600:]}")
+        return [where / "headers.obj"]
 
     def compile(self, lib, source, out, precompiled=None):
         first = source.parent / "headers.hpp"  # `precompiled`: "" for a file that reads its own headers
@@ -101,12 +128,6 @@ class Cl:
                                     "legacy_stdio_definitions.lib", "kernel32.lib"], env=self.env, timeout=300)
         return "" if code == 0 else text[-900:]
 
-    def run(self, exe):
-        """Without what the library itself says on stderr."""
-        done = subprocess.run([str(exe)], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=60)
-        return done.returncode, done.stdout.decode("utf-8", "replace")
-
     def link(self, objects, files, out):
         """What the linker does not find: (symbol, the function that wants it)."""
         listed = out.with_suffix(".rsp")
@@ -116,6 +137,74 @@ class Cl:
                                     "user32.lib", "advapi32.lib", "shell32.lib", "ole32.lib", "uuid.lib", "ws2_32.lib", "version.lib", "ntdll.lib", "psapi.lib"], env=self.env, timeout=1500)
         lost = re.findall(r"unresolved external symbol (?:\"[^\"]*\" \()?([^\s)]+)\)?(?: referenced in function (?:\"[^\"]*\" \()?([^\s)]+))?", text)
         return code, lost, text
+
+    def errors(self, text):
+        """Each with what the compiler says about it: the line of the error, and all lines where it can name the wrapper."""
+        for block in re.split(r"\n(?=\S.*(?:error|fatal error)(?: C\d+)?:)", text):
+            if ERROR.search(block):
+                yield next(line for line in block.splitlines() if ERROR.search(line)), block
+
+
+class Gnu(Compiler):
+    """MinGW's g++ in the PATH, with the libraries that are built here."""
+    prefix, suffix, triple = "lib", ".a", "x86_64-w64-windows-gnu"
+    SYSTEM = ["-lws2_32", "-luser32", "-ladvapi32", "-lshell32", "-lole32", "-luuid", "-lbcrypt", "-ldbghelp"]
+
+    def __init__(self, version):
+        self.name, self.version, self.env = f"MinGW GCC {version}", version, dict(os.environ)
+        self.cmake = ["-DCMAKE_CXX_COMPILER=g++", "-DCMAKE_C_COMPILER=gcc"]
+        said = subprocess.run(["g++", "-E", "-v", "-xc++", "NUL"], capture_output=True, text=True).stderr
+        paths = [os.path.normpath(p.strip()) for p in said.split("search starts here:\n")[-1].split("End of search")[0].splitlines()]
+        cxx = [p for p in paths if "c++" in pathlib.Path(p).parts]
+        # Not the compiler's own <stddef.h> and so on: the reader has those that belong to its Clang.
+        self.paths = [*(a for p in cxx for a in ("--cxx-library", p)), *(a for p in paths if "c++" not in pathlib.Path(p).parts and "gcc" not in pathlib.Path(p).parts for a in ("--system", p))]
+
+    def reading(self, lib):
+        return ["--target", "x86_64-windows-gnu", "--compiler", "gcc", "--version", self.version, *self.own_paths(lib), *self.paths]
+
+    def read_before(self, lib, headers, where):
+        first = self.first_file(headers, where)
+        code, text = self.compile(lib, first, where / "headers.hpp.gch", "")
+        if code:
+            raise RuntimeError(f"{lib.name}: its headers do not compile: {text[-600:]}")
+        return []
+
+    def compile(self, lib, source, out, precompiled=None):
+        before = [] if precompiled == "" else ["-include", str(source.parent / "headers.hpp")]
+        return run.output_of(["g++", "-xc++-header" if source.suffix == ".hpp" else "-xc++", f"-std=c++{max(17, 0 if lib.std == 'c' else lib.std)}", "-w", "-fmax-errors=0", "-Wa,-mbig-obj", *before,
+                              *(f"-I{i}" for i in self.includes(lib)), *(f"-D{d}" for d in lib.defines), "-c", str(source), "-o", str(out)], timeout=1500)
+
+    def linked(self, words, objects, files, out):
+        listed = out.with_suffix(".rsp")
+        listed.write_text("\n".join(f'"{pathlib.Path(f).as_posix()}"' for f in objects) + "\n-Wl,--start-group\n" + "\n".join(f'"{pathlib.Path(f).as_posix()}"' for f in files) + "\n-Wl,--end-group\n",
+                          encoding="utf-8")
+        return run.output_of(["g++", "-static", "-Wl,--no-demangle", *words, "-o", str(out), f"@{listed}", *self.SYSTEM], timeout=1500)
+
+    def program(self, objects, files, out):
+        code, text = self.linked([], objects, files, out)
+        return "" if code == 0 else text[-900:]
+
+    def link(self, objects, files, out):
+        code, text = self.linked(["-shared", "-Wl,--exclude-all-symbols"], objects, files, out)
+        lost, by = [], None
+        for line in text.splitlines():
+            if inside := re.search(r"[Ii]n function [`']([^`']+)'", line):
+                by = inside[1]
+            elif wanted := re.search(r"undefined reference to [`']([^`']+)'", line):
+                # Or the section that it is in, which has the function's name.
+                section = re.search(r"\(\.text\$([^+)]+)\+", line)
+                lost.append((wanted[1], section[1] if section else by))
+        return code, lost, text
+
+    def errors(self, text):
+        """The lines before an error say for which use of a template it is."""
+        before = []
+        for line in text.splitlines():
+            if ERROR.search(line):
+                yield line, "\n".join([*before, line])
+                before = []
+            elif " note: " not in line:
+                before.append(line)
 
 
 IN_HEADERS = "in the library's headers: "  # the body of what was asked for, as C++ would make it, too
@@ -164,11 +253,11 @@ def compile_part(compiler, lib, source):
         lines = source.read_text(encoding="utf-8").split("\n")
         starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line))]
         bad = {}
-        for block in re.split(r"\n(?=\S.*(?:error|fatal error)(?: C\d+)?:)", text):
+        for error, block in compiler.errors(text):
             for at in re.findall(re.escape(source.name) + r"[:(](\d+)", block):
                 owner = max((s for s in starts if s[0] < int(at)), default=None)
-                if owner and ERROR.search(block):
-                    bad.setdefault(owner, next(line for line in block.splitlines() if ERROR.search(line)))
+                if owner:
+                    bad.setdefault(owner, error)
                     break
         ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in starts}
         if not bad:  # the compiler does not say for which one it was: look for one that fails alone
@@ -177,7 +266,7 @@ def compile_part(compiler, lib, source):
                 return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
             bad = {one: next((line for line in text.splitlines() if ERROR.search(line)), "error: " + text[-200:])}
         for (first, name), why in bad.items():
-            ours = pathlib.PureWindowsPath(why.split("(")[0].strip()).name == source.name
+            ours = source.name in why[:ERROR.search(why).start()]
             refused[name] = ("" if ours else IN_HEADERS) + why[ERROR.search(why).start():]
             leave_out(lines, first, ends[first, name])
         source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
@@ -218,11 +307,9 @@ def row(tool, compiler, lib, jobs):
         for d in answer["all"]:
             if d.get("symbol") in absent and d["how"] == "symbol":
                 d.update(how="not in the library", why="the library does not have the symbol")
-    if any(where.glob("part-*.cpp")):
-        compiler.read_before(lib, headers, where)
+    objects = compiler.read_before(lib, headers, where) if any(where.glob("part-*.cpp")) else []
     by_wrapper = {d["wrapper"]: d for d in answer["all"] if "wrapper" in d}
     sources = sorted(where.glob("part-*.cpp"))
-    objects = [where / "headers.obj"] if sources else []
 
     def take(refused, out, source):
         for name, why in refused.items():
@@ -291,7 +378,7 @@ def scenario(compiler, lib, mistake=""):
     if done.returncode:
         return f"client: {done.stderr[-600:]}"
     count = json.loads(done.stdout)
-    clang = subprocess.run(["clang++", "-c", "-O1", "-Wno-override-module", "--target=x86_64-pc-windows-msvc", str(where / "client.ll"), "-o", str(where / "client.obj")],
+    clang = subprocess.run(["clang++", "-c", "-O1", "-Wno-override-module", f"--target={compiler.triple}", str(where / "client.ll"), "-o", str(where / "client.obj")],
                            capture_output=True, text=True, timeout=300)
     if clang.returncode:
         return f"LLVM: {clang.stderr[-600:]}"
@@ -351,7 +438,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", default=[])
     parser.add_argument("--without", action="append", default=[])
-    parser.add_argument("--version", default="19.43")
+    parser.add_argument("--version", default="19.43", help="of cl")
+    parser.add_argument("--compiler", default="", help="only one whose name contains this: cl, MinGW")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--self-test", action="store_true", help="only: whether the scenarios notice planted mistakes")
     options = parser.parse_args()
@@ -359,7 +447,11 @@ def main():
         ctypes.windll.kernel32.SetErrorMode(0x8003)
     OUT.mkdir(parents=True, exist_ok=True)
     tool = next(f for f in ROOT.glob("build*/linkrule-real*") if f.suffix in ("", ".exe"))
-    compilers = {"microsoft": [Cl(v, cl, env) for cl, v, env in run.msvc_toolchains() if env and v == options.version] if run.WINDOWS else []}
+    microsoft = [Cl(v, cl, env) for cl, v, env in run.msvc_toolchains() if env and v == options.version] if run.WINDOWS else []
+    if run.WINDOWS:
+        run.find_mingw()
+    gnu = [Gnu(v)] if run.WINDOWS and (v := run.gnu_version(["g++"], run.Here(), "x86_64")) else []
+    compilers = {place: [c for c in some if options.compiler in c.name] for place, some in (("microsoft", microsoft), ("source", microsoft + gnu))}
     table, failed = [], 0
     if options.self_test:
         for mistake, name in MISTAKES.items():
@@ -374,7 +466,7 @@ def main():
     for lib in LIBRARIES:
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not lib.libs:
             continue
-        for compiler in compilers.get("microsoft" if lib.place == "source" else lib.place, []):
+        for compiler in compilers.get(lib.place, []):
             try:
                 result = row(tool, compiler, lib, options.jobs)
             except (RuntimeError, subprocess.TimeoutExpired) as why:
