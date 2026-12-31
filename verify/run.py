@@ -376,10 +376,12 @@ LIMITS = {
         ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0024),
         ("only_ran", "libstdc++ crashes in this cast in any program", "linux", 0.00015),
         ("skipped", "a cast to a base does not look at the object", MICROSOFT, 0.14),
-        ("skipped", "a cast to a base does not look at the object", ITANIUM, 0.38),
+        ("skipped", "a cast to a base does not look at the object", "^x86_64-macos", 0.38),
+        ("skipped", "a cast to a base does not look at the object", ITANIUM, 0.17),
         ("skipped", "a class that C++ cannot copy cannot be thrown or caught by value", MSVC, 0.028),
         ("skipped", "dynamic_cast needs a class with virtual functions", MICROSOFT, 0.014),
-        ("skipped", "dynamic_cast needs a class with virtual functions", ITANIUM, 0.027),
+        ("skipped", "dynamic_cast needs a class with virtual functions", "^x86_64-macos", 0.027),
+        ("skipped", "dynamic_cast needs a class with virtual functions", ITANIUM, 0.016),
     ],
     "names": [
         ("declined", "a deduced result with ABI tags: whether they are in this name depends on what the body does before its return; write the result "
@@ -433,6 +435,7 @@ LIMITS = {
     ],
     "llvm": [
         ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "-msvc clang", 0.14),
+        ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "windows-gnu clang", 0.22),
         ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", ITANIUM, 0.40),
         ("skipped", "no program can make, pass and destroy a value of this class", "", 0.0065),
         ("skipped", "the calls check counts what the library has no plan for", "", 0.011),
