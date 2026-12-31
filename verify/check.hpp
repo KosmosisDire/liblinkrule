@@ -182,11 +182,14 @@ std::string declare_type_info(const linkrule::Abi& abi);
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
 // Whether it can only copy one.
 bool can_be_copied(const linkrule::Abi& abi, const linkrule::Record& record);
+// Whether that would be the only way to make one, and GCC cannot do it.
+bool gcc_refuses_copy(const linkrule::Abi& abi, const linkrule::Record& record);
 // Why a program cannot make an object of just this class, or null.
 const char* why_no_object(const linkrule::Abi& abi, const linkrule::Record& record);
 // Why a check skips a base.
 const char* const kTwice = "C++ cannot name a base that is there twice";
 const char* const kNoBase = "the compiler allows no class below an abstract one with an array without elements";
+const char* const kNoCopy = "GCC cannot copy a class with an array without a size";
 const char* const kBrokenTables = "Clang makes broken tables for Windows for a class with a deleted function";
 // Whether the compiler allows a class below this one. Clang does not below one with `T x[]`, and cl neither below one with `T x[0]`;
 // GCC (13 to 15) allows both. An abstract class can only be made as part of another, so a check skips such a one.

@@ -43,11 +43,30 @@ static bool cl_copies(const Record& r) {
     return true;
 }
 
-bool can_be_copied(const Abi& abi, const Record& r) {
-    if (abi.target.compiler == Compiler::Msvc && !cl_copies(r)) return false;
+// GCC cannot write a copy constructor for a class with `T x[]`, whatever T is ("initializer for flexible array member": 13.1, 13.2 and 15.2).
+// It has nothing to write where the copy is trivial, or for `T x[0]`, and one that a user wrote is not its own.
+static bool gcc_copies(const Abi& abi, const Record& r) {
+    const Result<RecordTraits> t = record_traits(abi, r);
+    if (r.copy_ctor == Special::UserProvided || (t && t->copy_ctor.trivial)) return true;
+    for (const Base& b : r.bases)
+        if (!gcc_copies(abi, *b.record)) return false;
+    for (const Field& f : r.fields) {
+        const Type* type = f.type.type;
+        if (type->kind == TypeKind::Array && type->unsized) return false;
+        while (type->kind == TypeKind::Array && type->count) type = type->element.type;
+        if (type->kind == TypeKind::Record && !gcc_copies(abi, *type->record)) return false;
+    }
+    return true;
+}
+
+static bool copies_in_cxx(const Abi& abi, const Record& r) {
     const Result<RecordTraits> t = record_traits(abi, r);
     const bool defined = r.copy_ctor != Special::UserProvided; // else the tables are where its copy constructor is, and that is nowhere
     return t && t->dynamic && !t->abstract && defined && t->copy_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
+}
+bool gcc_refuses_copy(const Abi& abi, const Record& r) { return abi.target.compiler == Compiler::Gcc && copies_in_cxx(abi, r) && !gcc_copies(abi, r); }
+bool can_be_copied(const Abi& abi, const Record& r) {
+    return copies_in_cxx(abi, r) && !gcc_refuses_copy(abi, r) && (abi.target.compiler != Compiler::Msvc || cl_copies(r));
 }
 
 const char* why_no_object(const Abi& abi, const Record& r) {
@@ -248,6 +267,7 @@ Program check_tables(const Request& request) {
         const bool built = kept || can_be_built(request.real, *r), copied = !built && can_be_copied(request.real, *r);
         const bool asked = copied || (built && (!abstract || can_be_base(request.real, *r)));
         if (built && !asked) Asking(program, r->name).skipped(kNoBase);
+        if (!built && gcc_refuses_copy(request.real, *r)) Asking(program, r->name).skipped(kNoCopy);
         tables.add(*r, abstract, asked);
         if (!asked) continue; // a destructor of another class may still need its tables
         uses += making(*r, abstract, copied);

@@ -393,6 +393,7 @@ Program check_typeinfo(const Request& request) {
         const bool built = can_be_built(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
         const bool copied = !built && can_be_copied(request.real, *r), made = copied || (built && (!abstract || can_be_base(request.real, *r)));
         if (built && !made) Asking(program, r->name).skipped(kNoBase);
+        if (!built && gcc_refuses_copy(request.real, *r)) Asking(program, r->name).skipped(kNoCopy);
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
         if (made) program.source += making(*r, abstract, copied);
