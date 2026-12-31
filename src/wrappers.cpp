@@ -300,6 +300,9 @@ Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::str
 #include <memory>
 #include <new>
 #include <type_traits>
+#if defined __GNUC__ && !defined __clang__
+#pragma GCC diagnostic ignored "-Wuseless-cast" // the casts say which types the call has, also where it has them already
+#endif
 #ifndef LINKRULE_EXPORT
 #define LINKRULE_EXPORT
 #endif

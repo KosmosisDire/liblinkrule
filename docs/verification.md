@@ -731,8 +731,9 @@ at each of the first four places that can throw, which are the constructors of p
 call compares seven things: the state, which function ran, its `this`, its arguments (of references where they are), the value or the text, how many
 objects are alive after the value was ended, and that nothing beside the parts of the result was written.
 
-- The text also has to compile without a warning (`-Wall -Wextra -Werror`, `/W4 /WX`), with exceptions and without (`Program::strict`). There
-  the functions around it count as a system header.
+- The text also has to compile without a warning (`-Wall -Wextra -Wconversion -Wold-style-cast -Wshadow -Werror`, for GCC `-Wuseless-cast` too,
+  `/W4 /WX /permissive-`), with exceptions and without (`Program::strict`). There the functions around it count as a system header. Only
+  `-Wuseless-cast` is switched off in the text, by name: `#pragma GCC system_header` does nothing in a source file but warn about itself.
 - Nine texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
   a function, another type of a variable, another parameter of a constructor or one more. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
   `ResultLayout` alone as well (`refusals()`).

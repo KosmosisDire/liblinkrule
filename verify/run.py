@@ -718,7 +718,7 @@ def instructions(target):
 
 def gnu_compile(target, driver, *extra):
     kinds = {"program": ["-w", *extra], "object": ["-w", "-c"],
-             "strict": ["-Wall", "-Wextra", "-Werror", "-c"],
+             "strict": ["-Wall", "-Wextra", "-Wconversion", "-Wold-style-cast", "-Wshadow", "-Werror", "-c"],
              "tables": ["-w", "-S", "-DLR_STATIC"],
              # Without the limit a constructor with several callers is called, and then what it writes is not known.
              "static": ["-Wno-everything", "-DLR_STATIC", "-O2", "-mllvm", "-inline-threshold=100000", "-fno-exceptions", "-S"]}
@@ -733,7 +733,7 @@ def cl_compile(cl):
         kinds = {"object": ["/c", f"/Fo{out}"], "tables": ["/c", "/FA", f"/Fa{out}", f"/Fo{out}.obj"],
                  "program": [f"/Fe{out}", f"/Fo{out}.obj"]}
         if kind == "strict":
-            return [cl, "/nologo", "/W4", "/WX", "/bigobj", f"/std:c++{max(std, 14)}" if std != 23 else "/std:c++latest", src, "/c", f"/Fo{out}"]
+            return [cl, "/nologo", "/W4", "/WX", "/permissive-", "/bigobj", f"/std:c++{max(std, 14)}" if std != 23 else "/std:c++latest", src, "/c", f"/Fo{out}"]
         return [cl, "/nologo", "/w", "/EHsc", "/bigobj", "/std:c++latest" if std == 23 else f"/std:c++{max(std, 14)}", src, *kinds[kind]]
     return command
 
@@ -1523,7 +1523,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             if code in (-1, 124) or (code == 0) != accepted:  # out of time is not refused
                 return {**row, "result": "failed", "detail": f"{name} {i}: the compiler does not agree: {why_not(code, text)}"}
     if not broken and pathlib.Path(f"{src}.strict.cpp").exists():
-        for how, flags in {"with": ["/EHsc"], "without": ["/D_HAS_EXCEPTIONS=0"]}.items() if tool.compiler == "msvc" else {"with": [], "without": ["-fno-exceptions"]}.items():
+        for how, flags in {"with": ["/EHsc"], "without": ["/D_HAS_EXCEPTIONS=0"]}.items() if tool.compiler == "msvc" else {"with": ["-Wuseless-cast"] * (tool.compiler == "gcc"), "without": ["-fno-exceptions"]}.items():
             code, text = tool.compile(f"{src}.strict.cpp", f"{src}.strict.o", std, "strict", flags + ["-DLR_STATIC"] * (kind == "static") + ["/O2" if tool.compiler == "msvc" else "-O2"] * optimize)
             if code != 0:
                 return {**row, "result": "failed", "detail": f"not without a warning, {how} exceptions: {why_not(code, text)}"}
