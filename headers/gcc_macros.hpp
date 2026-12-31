@@ -94,14 +94,14 @@ const GccReplaced kGccFloats[] = {{"_Float32", "float"}, {"_Float64", "double"},
 // The predefined macros of a GCC in place of those of Clang. `clangs`: what Clang has defined, one #define in each line, and behind
 // them what the request defines.
 inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
-    const size_t asked = clangs.find("<command line>");
+    const size_t asked = clangs.find("# 1 \"<command line>\""); // what is in front counts as a system header, without warnings
     std::string out, own;
     for (size_t at = 0; at < clangs.size();) {
         const size_t end = std::min(clangs.find('\n', at), clangs.size() - 1) + 1;
         const std::string line = clangs.substr(at, end - at);
         bool drop = false;
         for (const char* start : {"#define __cpp_", "#define __clang_", "#define __llvm__", "#define __GXX_ABI_VERSION"}) drop |= line.compare(0, std::string(start).size(), start) == 0;
-        if (!drop || at > asked) (at > asked ? own : out) += line;
+        if (!drop || at >= asked) (at >= asked ? own : out) += line;
         at = end;
     }
     if (!c) {

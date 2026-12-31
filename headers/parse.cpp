@@ -364,7 +364,7 @@ public:
         const std::string clangs = preprocessor.getPredefines();
         const clang::LangOptions& lang = compiler.getLangOpts();
         const bool gcc = target_.compiler == Compiler::Gcc;
-        preprocessor.setPredefines(first_ + (gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : clangs));
+        preprocessor.setPredefines((first_.empty() ? "" : "# 1 \"<built-in>\" 3\n" + first_) + (gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : clangs));
         if (skipped_) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
         const std::shared_ptr<SkippedAttributes> attributes(skipped_ ? new SkippedAttributes(preprocessor, *skipped_) : nullptr);
         ReplacedNames* const replaced = gcc ? new ReplacedNames(preprocessor, said_) : nullptr; // the preprocessor owns it

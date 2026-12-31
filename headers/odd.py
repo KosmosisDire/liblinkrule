@@ -142,6 +142,8 @@ ODD = [
     Odd("a type of GCC that is a macro here, ifdef", GNU, "#ifdef _Float32\nvoid f(char (*)[4]);\n#endif\nvoid g(_Float32);", "c", refused="_Float32 is a macro for the reader alone", needs="gcc"),
     Odd("builtins that GCC says it has", GNU, "#if !__has_builtin(__builtin_isinff) || !__has_builtin(__builtin_isnanl) || !__has_builtin(__builtin_isinf)\n#error\n#endif\nstruct S { int i; };", version="13.0", needs="gcc"),
     Odd("macros of GCC where every warning is an error", GNU, "extern int x;", 23, flags=("-Werror", "-Wall", "-Wextra", "-Wpedantic"), needs="gcc"),
+    Odd("nothing of the reader has a warning, not even with all of Clang's", EVERY, "extern int x;", 17, flags=("-Werror", "-Weverything")),
+    Odd("nothing of the reader has a warning, not even with all of Clang's", EVERY, "extern int x;", "c", flags=("-Werror", "-Weverything")),
     Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); }", needs="gcc"),
     Odd("a delete that is told the size", GNU, "#ifndef __cpp_sized_deallocation\n#error\n#endif\ninline void f(int* p) { __builtin_operator_delete(p, sizeof(int)); }", 14, needs="gcc"),
     Odd("a builtin that only GCC has", GNU, "inline void* f() { return __builtin_apply_args(); }", refused="use of undeclared identifier '__builtin_apply_args'"),
