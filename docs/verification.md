@@ -933,7 +933,8 @@ struct N { char a; U u; };                      // trivially movable: Clang 1, G
 its tail padding. A deleted constructor beside the default, copy and move ones does not count for any of them, `S(int*) = delete`, except as a template
 for Clang on Windows and GCC before 10 (`deleted_templates_are_ctors`: `template <class T> S(T*) = delete`, also one that copies)
 and where GCC counts defaulted ones too (C++20 before GCC 16). But one that is
-`explicit` always counts for GCC and cl, even `explicit S() = default` (`explicit_ctors_end_pod`), and never for Clang.
+`explicit` always counts for GCC from 6 on and cl, even `explicit S() = default` (`explicit_ctors_end_pod`), and never for Clang and GCC 5, where
+only hand-written ones and templates do. Of GCC 5 that was seen in 5.4 and 5.5, C++11 and C++14; 5.1 to 5.3 no longer run anywhere here.
 
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class

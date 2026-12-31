@@ -369,7 +369,7 @@ void Generator::every_small_record() {
 std::vector<Record*> Generator::every_other_ctor(Tag tag) {
     std::vector<Record*> made;
     for (int other = 0; other < 4; ++other) // the last has none
-        for (Special usual : {Special::Implicit, Special::Defaulted})
+        for (Special usual : {Special::Implicit, Special::Defaulted, Special::Deleted})
             for (bool is_explicit : {false, true}) {
                 if (other == 3 && usual == Special::Implicit) continue;
                 Record* r = start(tag);
@@ -414,7 +414,18 @@ void Generator::every_special_member() {
                     finish(derived);
                 }
         }
-    for (Record* r : every_other_ctor(Tag::Struct)) {
+    std::vector<Record*> with_ctors = every_other_ctor(Tag::Struct);
+    for (Special usual : {Special::Implicit, Special::Defaulted}) // and an explicit copy or move, which is a constructor as well
+        for (Special written : {Special::Defaulted, Special::Deleted})
+            for (bool moves : {false, true}) {
+                Record* r = start(Tag::Struct);
+                r->default_ctor = usual;
+                (moves ? r->move_ctor : r->copy_ctor) = written;
+                (moves ? r->move_ctor_explicit : r->copy_ctor_explicit) = true;
+                add_field(*r, integer);
+                with_ctors.push_back(r);
+            }
+    for (Record* r : with_ctors) {
         add_field(*r, context_.scalar(TypeKind::Char));
         if (!finish(r)) continue;
         wrap(r);
