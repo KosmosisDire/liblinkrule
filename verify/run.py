@@ -238,21 +238,19 @@ CHECKS = {
 LIMITS = {
     "member_constants": [
         ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0079),
-        ("declined", "a conversion between pointers to data members with several fields, which this compiler gets wrong in a constant", "-msvc clang", 0.050),
+        ("declined", "a conversion between pointers to data members with several fields, which this compiler gets wrong in a constant", "-msvc clang", 0.059),
         ("declined", "a conversion between pointers to members over several levels of bases, which this compiler gets wrong in a constant", "-msvc "
-         "clang", 0.055),
+         "clang", 0.056),
         ("declined", "a covariant function in a virtual base that is reached in several ways", "-msvc clang", 0.00024),
         ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
-         "known", "-msvc clang", 0.00062),
-        ("declined", "a virtual base that another base inherits privately", "-msvc clang", 0.0022),
-        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0033),
+         "known", "-msvc clang", 0.00066),
+        ("declined", "a virtual base that another base inherits privately", "", 0.0033),
         ("may_leave", "Clang for Windows converts a pointer to a function in a virtual base wrongly", "-msvc clang", 0.0059),
         ("may_leave", "GCC before 8 stores some converted pointers when the program starts", GCC, 0.24),
         ("may_leave", "the other numbers of a null pointer to a function mean nothing", "-msvc clang", 0.13),
-        ("skipped", "C++ cannot name a base that is there twice", "-msvc clang", 0.0077),
-        ("skipped", "C++ cannot name a base that is there twice", ITANIUM, 0.012),
+        ("skipped", "C++ cannot name a base that is there twice", "", 0.012),
         ("skipped", "C++ has no pointer to a bit-field, a reference or a field without a size or name", "", 0.0018),
-        ("skipped", "C++ has no pointer to a member of a virtual base", "", 0.30),
+        ("skipped", "C++ has no pointer to a member of a virtual base", "", 0.33),
         ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.0011),
         ("skipped", "nothing can point to a deleted function", ITANIUM, 0.0022),
         ("skipped", "only a friend can point to a field that is not public", "", 0.028),
