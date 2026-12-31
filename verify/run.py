@@ -71,7 +71,8 @@ MEMBER_MISTAKES = ["member_offset", "member_slot", "member_null"]
 MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversion", "member_vbtable",
             "lost_slot",  # only where cl calls a wrong slot itself
             "own_empty_arrays_declined",  # those of which only the address is passed
-            "moved_table_answered"]  # tables that Clang for Windows can crash at
+            "moved_table_answered",  # tables that Clang for Windows can crash at
+            "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "earlier_names_unsaid"]
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
@@ -86,7 +87,7 @@ CHECKS = {
         "win64_float_pairs_by_address", "unnamed_bitfields_are_integers", "homogeneous_counts_unnamed",
         "homogeneous_counts_empty_bases", "homogeneous_counts_empty_fields", "homogeneous_lone_vectors",
         "max_register_class", "max_register_class_doubled",
-        "pod_asks_access_of_unnamed_bitfields", "zero_bitfields_fill_unions", "win64_lone_floats_in_xmm",
+        "pod_asks_access_of_unnamed_bitfields", "deleted_templates_are_ctors", "explicit_ctors_end_pod", "zero_bitfields_fill_unions", "win64_lone_floats_in_xmm",
         "float_pairs_in_classes_are_memory", "win64_int_vectors_widened", "float128_is_memory", "va_arg_skips_empty",
         "half_empty_floats_uncounted", "va_arg_misreads_half_empty", "win64_int128_by_address", "vectors_are_classes",
         "results_need_trivial_copy", "nullptr_is_memory", "nullptr_stays_unnamed", "vector_bases_in_registers",
@@ -100,6 +101,7 @@ CHECKS = {
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
+        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid", "explicit_copies_unsaid"], ""), "scope_unsaid": "^(?!.* gcc 15[.])", "beaten_template_said": "^(?!.*(gcc|clang) [5-9][.])", "vtordisp_pragma_unsaid": MICROSOFT, **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "other_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
         "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
@@ -126,7 +128,7 @@ CHECKS = {
         "packs_wide_bitfields": "linux-gnu gcc",
         "const_members_move_by_code": GCC + "|" + CLANG,
         **dict.fromkeys(["deleted_copies_by_address", "unwritten_copies_count_as_usable",
-                         "unnamed_bitfields_need_initializer", "empty_fields_stand_aside",
+                         "unnamed_bitfields_need_initializer", "empty_fields_stand_aside", "moved_parts_ignore_packing",
                          "max_alignas", "unpackable_field_ends_packed", "overlapping_fields_span_virtual_bases",
                          "overlapping_fields_end_at_bits"], GCC),
         # On Windows it could only show in packed classes that are declined there.
@@ -158,6 +160,7 @@ CHECKS = {
                          "anonymous_names_marked"], ITANIUM),
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "windows_entry_points": "",
+        "restrict_in_function_types": " (apple)?clang ",
         "operators_name_their_thunks": MICROSOFT,
         "member_pointers_fixed_in_class": "msvc msvc ",
         "member_pointers_ask_offsets": "msvc msvc ", # breaking it for Clang only makes the library refuse more
@@ -169,7 +172,8 @@ CHECKS = {
         "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
     }},
     "vtables": {"optimized": True, "facts": {
-        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC,
+        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC, "earlier_names_unsaid": MICROSOFT,
+        "mentioned_classes_move_slots": MICROSOFT,
     }},
     # The constants: of every target but cl, which makes most of them when the program starts. The programs: made, converted, compared and used, by C++ and as the library says.
     "member_constants": {"tables": True, "others": r"_?lr_mp", "targets": "^(?!.* msvc )",
@@ -183,8 +187,11 @@ CHECKS = {
         **dict.fromkeys(["member_pointers_ask_offsets", "member_pointers_fixed_in_class", "converted_pointers_have_vbptr", "overriders_compare_classes"], "msvc msvc ")}},
     "tables": {"tables": True, "others": r"_?_ZT[VTC]|\?\?_[78]", "facts": {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
-                         "constructions_have_vcall_offsets"], ITANIUM),
-        **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors"], MICROSOFT),
+                         "constructions_have_vcall_offsets", "restrict_splits_vcall_offsets"], ITANIUM),
+        **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors",
+                         "earlier_names_unsaid", "mentioned_classes_move_slots"], MICROSOFT),
+        "used_names_hide_functions": MSVC,
+        "implicit_equality_is_first": ITANIUM,
         "covariant_ways_are_mixed_up": "^x86_64-windows-msvc clang",  # for cl no class is made that is declined because of it
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
@@ -240,7 +247,7 @@ DECLINED = {
     "casts": [("", "", 0.005)],
     # With Microsoft's compiler all of it has [[msvc::no_unique_address]] fields, before 19.43 every such class,
     # or in C++20 from 19.50 on an int : 0 in an empty class.
-    "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", "", 0.0005)],
+    "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", GCC, 0.002), ("", "", 0.0005)],
     # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
     # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
     # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
@@ -326,6 +333,8 @@ SILENT = {
     "empty_results_ignored": (GCC, "nobody writes to the slot of a class without data; Clang shows it"),
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
+# The self-test runs in C++17. What only later standards have shows there.
+SELF_TEST_STANDARD = {"beaten_template_said": 20, "implicit_equality_is_first": 20}
 UNOPTIMIZED = {"lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
 # work out, or which leaves no answer, is never taken for one that holds. --self-test puts one of each into the program.
@@ -1078,7 +1087,8 @@ def why_not(code, text):
     reasons = [line for line in lines if re.search(r"\berror\b|\bKilled\b|\bterminated\b|out of memory|undefined reference", line)]
     if len(reasons) == 1 and re.search(r"\bld returned \d+ exit status|linker command failed with exit code", reasons[0]):
         reasons = [line for line in lines if re.match(r"(.*[/\\])?ld(\.\w+)*: ", line)][:3] + reasons  # the linker's own words
-    return "\n".join(line[:300] for line in reasons[:4] or lines[-4:]) or f"exit code {code}"
+    more = f"\n(4 of {len(reasons)} errors shown)" if len(reasons) > 4 else ""
+    return "\n".join(line[:300] for line in reasons[:4] or lines[-4:]) + more or f"exit code {code}"
 
 
 def first_of_each(text):
@@ -1207,6 +1217,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         if tool.target.startswith("x86_64"):
             # Its own constructors use aligned SSE stores even on a base that `packed` put at an address that is not aligned.
             flags.append("-mno-sse")
+    if check == "records" and tool.compiler == "msvc" and std < 20:
+        flags.append("/Zc:referenceBinding")  # as from C++20 on: `T&` takes no temporary, see docs/verification.md
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
         if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:
@@ -1557,8 +1569,8 @@ def check_all(args, found, missing):
             if re.search(CHECKS[c].get("targets", ""), str(t))
             for o in optimizations(c, t.object_only)]
     if args.self_test:
-        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in CHECKS[c]["facts"].items()
-                if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
+        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs for fact, who in CHECKS[c]["facts"].items()
+                if s == SELF_TEST_STANDARD.get(fact, 17) and re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     jobs = in_share(jobs, *args.share)
     failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()

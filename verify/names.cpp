@@ -433,6 +433,8 @@ private:
         default: return c_.pack_expansion(instance(templates_[pick(2)], {type_arg(t)}));
         }
     }
+    // In types of member functions. GCC and cl do it in some places only.
+    bool compiler_writes_restrict() const { return abi_.target.compiler == Compiler::Clang || abi_.target.compiler == Compiler::AppleClang; }
     FunctionType function_type(int depth, bool member) {
         FunctionType f;
         f.result = chance(35) ? QualType(scalar(TypeKind::Void)) : chance(20) ? reference(depth) : value(depth);
@@ -448,6 +450,7 @@ private:
         f.is_noexcept = std_ >= 17 && chance(15);
         if (member) {
             f.this_quals = pick(4);
+            if (compiler_writes_restrict() && chance(15)) f.this_quals |= QualRestrict;
             f.ref_qual = static_cast<RefQual>(pick(3));
         } else if (abi_.target.arch == Arch::X86_64 && !f.variadic && chance(10)) {
             f.conv = !itanium_ ? CallConv::Vectorcall : pick(2) ? CallConv::SysV64 : CallConv::Win64;
@@ -757,10 +760,12 @@ private:
             const bool is_static = chance(25);
             FunctionType type = function_type(2, !is_static);
             type.conv = CallConv::Default;
+            const bool restricted = !is_static && chance(15);
+            type.this_quals = (type.this_quals & ~unsigned(QualRestrict)) | (restricted ? unsigned(QualRestrict) : 0u);
             Function* f = method(r, is_static ? FunctionKind::StaticMethod : FunctionKind::Method, type);
             f->access = access();
             f->abi_tags = some_tags();
-            if (chance(25)) make_template(f, !is_static);
+            if (!(restricted && msvc_) && chance(25)) make_template(f, !is_static); // the library declines a template of one for cl
             else f->is_virtual = !is_static && can_be_virtual && chance(25);
             if (f->type->conv != CallConv::Default) continue;
             methods.push_back(f);
@@ -1014,6 +1019,15 @@ private:
     // Pointers to functions written out, as headers do and Id cannot: noexcept is not allowed in an alias before C++17,
     // and MSVC sees const on their parameters only this way.
     void direct_function_types() {
+        if (compiler_writes_restrict())
+            for (unsigned quals = 0; quals < 4; ++quals) {
+                FunctionType member;
+                member.result = scalar(TypeKind::Void);
+                member.this_quals = quals | QualRestrict;
+                const QualType bare = c_.function(member);
+                free_function({c_.member_pointer(simple_, bare)});
+                free_function({c_.pointer(instance(templates_[0], {type_arg(bare)}))});
+            }
         const QualType p = c_.pointer(scalar(TypeKind::Int));
         const auto pointer_to = [&](const std::vector<QualType>& params, bool is_noexcept) {
             FunctionType f;

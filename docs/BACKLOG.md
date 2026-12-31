@@ -7,12 +7,11 @@
   whichever compiler built the generator
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
-- Gaps in the core that real headers have shown: the order of cl's virtual tables where a function template, a `using` or a nested
-  type has the name of a virtual function before it, which is answered wrongly today; `trivially_copyable`, which is wrong for a class
-  that holds one with several assignments, such as Microsoft's `std::pair`; `#pragma vtordisp`; volatile fields; `__restrict` behind
-  member functions; a packed class with the same empty class twice (GCC); copies other than `const T&` before Clang 15 and with
-  Apple's. Then: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with `/permissive-`, which new Visual Studio
-  projects set; the destructor's name of a class that is only declared; `_Atomic`
+- Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
+  `/permissive-`, which new Visual Studio projects set;
+  the destructor's name of a class that is only declared; `_Atomic`
+- `void v()` overrides `void v() __restrict`: on main it does not, so tables, thunks and calls of such classes are wrong there. Repaired on
+  `t/gaps-shown-by-real-headers-feef-review`, with the vcall offsets that Clang then keeps for both
 - Random classes with seeds 2 and 3 on every system, 4 on Windows: no wrong answer. What failed were mistakes of the checks and a crash of
   libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
@@ -94,7 +93,7 @@ what counts (`linkrule-gen evidence`):
 - Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
   headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
-- Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
+- Record layout, declined today: C's empty structs, bit-fields with their own alignment, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
   `#pragma pack` (both in docs/verification.md; in C++20 also with `int : 0` instead of such a field), or on an
   empty class made of several empty ones, or with MSVC before 19.43 (19.29 agrees with the answers for all always-made classes, random ones were not tried); classes above one with only unnamed
@@ -102,11 +101,14 @@ what counts (`linkrule-gen evidence`):
   classes with a bit-field wider than its type or with an `alignas` field after a bit-field
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
+- Class traits, declined with Clang: anonymous unions and structs in others that hold a class with a move written by hand (docs/verification.md)
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
 - Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
-- Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
+- Compiler flags that change the interface (/permissive- before C++20 and /permissive from then on: the rules for
+  unnamed bit-fields follow it and not the standard, also in sizes; and `T&` takes a temporary without it,
+  -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - C API
 - Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64

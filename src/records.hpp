@@ -81,6 +81,52 @@ struct CallTraits {
     bool by_value = false;                         // RecordTraits::trivial_for_calls
 };
 
+// What a copy or a move starts from.
+// What a T is copied from: const T&, T&, const T&&, T&&, and the same with volatile.
+enum class CopySource { Const, Object, MovedConst, Moved, ConstVolatile, Volatile, MovedConstVolatile, MovedVolatile };
+
+// Every constructor, or every assignment, of a class that takes an object of the class itself: written, given by a template or
+// made by the compiler.
+struct CopyFunctions {
+    struct Candidate {
+        CopyFunction::Takes takes;
+        bool is_template;
+        RecordTraits::Member member;
+        Access access;
+        bool is_explicit; // it passes nothing by value
+    };
+    std::vector<Candidate> candidates;
+    // Of assignments that take a value, for each CopySource: whether a constructor of the class takes that at all, as far as the
+    // compiler asks, and whether the value can be made and destroyed by everybody. Only the class itself is asked for the second: one
+    // around it goes by the assignment that is chosen.
+    struct Argument { bool taken = true, made = true; } arguments[8];
+    // Whether none of those that C++ calls a copy, or a move, would need code: compilers look at all of them, not at the one that
+    // is chosen. Which ones count is theirs to say.
+    bool quiet_copies = true, quiet_moves = true;
+    bool can_copy = false, can_move = false; // one of those is not deleted
+    bool lost_move = false; // its own move cannot exist, so C++ copies instead ([over.match.funcs], CWG1402)
+    // One of those takes `T&` or another reference that is not `const T&`, which older Clangs never pass an object without, whatever its
+    // parts and trivial_abi say. Deleted ones only count where a deleted copy does (calls_ignore_moves).
+    bool others_run_code = false;
+    bool has_quiet_copy = false;             // one copy is not deleted and needs no code, whatever the others do
+
+    // How cl looks at it: whatever a part is copied from, it asks the part's copy from a const object; and passing the class asks the
+    // copy that is declared last.
+    bool part_is_quiet = true, last_is_quiet = true;
+    Access part_access = Access::Public; // of the first of the two
+
+    // The one that C++ chooses, null if there is none or no best one. Nothing else may decide which function copies a class.
+    // With `passes` among those that can make an argument ([over.match.copy]).
+    const Candidate* chosen(CopySource from, bool passes = false) const;
+    Access access(CopySource from, bool passes = false) const; // of that one
+    // What it is. Absent if none takes that, and Deleted if there is no best one.
+    RecordTraits::Member used(CopySource from, bool passes = false) const;
+    bool accepts(const Candidate& c, CopySource from, bool passes = false) const;
+    bool takes_const() const; // whether one that is no move and no template takes an object that is const
+    // Whether one that needs code can be chosen for something.
+    bool may_run_code() const;
+};
+
 class Records {
 public:
     explicit Records(const Abi& abi) : abi_(abi), facts_(abi.facts) {}
@@ -108,6 +154,10 @@ public:
     // Without trivial_for_calls, which can depend on the size: record_traits() adds it.
     const Result<RecordTraits>& traits(const Record& record);
     const Result<CallTraits>& calls(const Record& record);
+    struct Copies {
+        CopyFunctions ctors, assigns;
+    };
+    const Copies& copies(const Record& record) const { return copies_.at(&record); } // of a class whose traits are known
 
 private:
     Result<ClassLayout> work_out_layout(const Record& record);
@@ -119,6 +169,7 @@ private:
     std::map<const Record*, std::unique_ptr<Result<ClassLayout>>> layouts_;
     std::map<const Record*, std::unique_ptr<Result<RecordTraits>>> traits_;
     std::map<const Record*, std::unique_ptr<Result<CallTraits>>> calls_;
+    std::map<const Record*, Copies> copies_;
 };
 
 // What record_traits() answers, for rules that need it themselves.
