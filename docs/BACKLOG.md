@@ -17,6 +17,8 @@
   libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
+- Wrappers: C++ source that any language can call by a C signature, with exceptions as returned results (PLAN.md, "Wrappers"). First the
+  writer of C++ types moves from `verify/` into the core
 
 ## Next
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
@@ -105,8 +107,6 @@ what counts (`linkrule-gen evidence`):
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
-- Headers module on Clang, with generated wrappers for templates and inline functions
-- Exceptions as returned results
 - C API
 - Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64
