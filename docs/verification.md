@@ -478,11 +478,22 @@ struct A { virtual void f(); }; struct B { virtual void f(); }; struct C : virtu
 struct D : virtual C { void f(); }; // cl: the B in C; Clang: the A, which is in front of C
 ```
 
+If a class has the first one's class again as a direct base, cl takes that copy, wherever it lies; a class derived from it takes the
+first in the object again. cl 19.43 and 19.50 were asked about 2799 classes with up to three bases, 420 of them with a virtual one
+next to those, and the rule fits all of them:
+
+```cpp
+struct A { virtual void f(); int a; }; struct B : A { int b; };
+struct C : B, A { void f(); }; // cl: the A behind B; Clang: the A in B
+struct D : C { void f(); };    // both: the A in B
+```
+
 That is not all of cl's rule. It was asked about 3600 random hierarchies, 2889 of them with several tables, and no rule tried fits
 them all. The library declines where the simple one can be wrong (`Unsupported`), always with virtual bases: if the class that brings
 the chosen table is also in a virtual base; and if every table is in one, for a class that brings two of them, a class between that
 has several and does not override the function, and a base that is also a base of the one next to it. Of the 2889, 1297 are answered,
-all right, among them all 805 without a virtual base. Virtual calls are not concerned: for them any table will do.
+all right, among them all 805 without a virtual base; none of these was such a class. Virtual calls are not concerned: for
+them any table will do.
 
 ```cpp
 struct A { virtual void f(); }; struct B { virtual void f(); };
