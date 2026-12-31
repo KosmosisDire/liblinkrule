@@ -281,7 +281,9 @@ struct Record {
     Access copy_assign_access = Access::Public;
     Access move_assign_access = Access::Public;
     Access dtor_access = Access::Public;
-    std::vector<const Record*> friends; // classes only
+    // Classes only. A class inside a friend that is a function reaches everything, too, which this cannot say: a front end has to refuse
+    // one that holds or derives from this class.
+    std::vector<const Record*> friends;
     // Constructors that are none of those above and below; templates, too. One that can be called without an argument is the default
     // one, also if it is a template. Inherited ones are not this class's.
     bool has_other_ctors = false;
@@ -296,7 +298,8 @@ struct Record {
     // one is copied by whichever C++ chooses among all of them. `template <class U> T& operator=(U&&)` gives three: for Ref,
     // MovedRef and ConstMovedRef; leave out one that its constraints forbid. Of several templates that take the same
     // the library cannot tell which is more specialized or more constrained: list the one that is chosen, and for a constructor left
-    // out say has_other_ctors. Two in the list are ambiguous. They change no other rule: a function here
+    // out say has_other_ctors. If the chosen constructor is explicit and another that takes the same is not, making the argument of
+    // `operator=(T)` takes the other: a front end has to refuse such a class. Two in the list are ambiguous. They change no other rule: a function here
     // that is no template still keeps the compiler from writing a copy or a move of its own.
     // What has no place here: `volatile T&&`, an assignment only for a temporary (`operator=(...) &&`), and copies of which a `requires`
     // clause rules out every one. A front end has to refuse such a class.
