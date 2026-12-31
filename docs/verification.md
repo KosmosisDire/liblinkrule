@@ -65,6 +65,8 @@ asks with `how_seen()`. The rows are checked, not trusted:
   that the seed adds can hide that some of it is lost. In `calls` and `llvm` the seed also draws how a class that is always asked for is passed, so there
   another seed than 1 is held against its own numbers with `--count 0` (`DRAWN` in `run.py`): what that seed alone would lose at every count is not seen.
   What a check chooses must depend neither on the seed's classes nor on the part: `casts` once took another class to compare with in each part, and asked 132 comparisons fewer than its numbers say.
+- The numbers say how much is asked, not what: a question that is asked twice in place of another one is not noticed. Nor is one of the seed's own that is missing in the
+  program and in `planned` alike, as only the generator knows what a seed draws.
 - `LIMITS` in `run.py` is only for what the seed adds to that: a share of all that it adds, so that it holds for any `--count`, twice
   the largest seen with seeds 1 to 20, and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
   than the generator says of that program (`may_leave`).
