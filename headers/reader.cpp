@@ -1027,8 +1027,11 @@ private:
     Result<bool> add_qualified(Record& r, const clang::CXXRecordDecl& of, const std::vector<const clang::CXXMethodDecl*>& qualified, const std::vector<const clang::CXXMethodDecl*>& plain) {
         r.has_qualified_assign = !qualified.empty();
         const auto taken = [&](const clang::CXXMethodDecl& m) { return ast_.getCanonicalType(m.getParamDecl(0)->getType()); };
-        bool copies = false;
-        for (const clang::CXXMethodDecl* m : qualified) copies |= m->isCopyAssignmentOperator();
+        bool copies = false, code = false, code_of_plain = false;
+        for (const clang::CXXMethodDecl* m : qualified) copies |= m->isCopyAssignmentOperator(), code |= m->isUserProvided();
+        for (const clang::CXXMethodDecl* m : plain) code_of_plain |= m->isUserProvided();
+        // It decides whether the class is trivially copyable, and the model has no place for it.
+        if (code && !plain.empty() && !code_of_plain) return unsupported("an assignment that is itself const or volatile and has code, beside others without");
         for (const clang::CXXMethodDecl* m : qualified) {
             if (std::any_of(plain.begin(), plain.end(), [&](const clang::CXXMethodDecl* p) { return taken(*p) == taken(*m); })) continue;
             if (!plain.empty() || !copies) return unsupported("an assignment that is itself const or volatile beside others that are not");

@@ -229,7 +229,8 @@ private:
             a.ask("std::is_standard_layout<LrT>::value", traits->standard_layout);
             a.ask("std::is_trivially_copyable<LrT>::value", traits->trivially_copyable);
             const auto usable = [](const RecordTraits::Member& m, Access access) { return m.state == RecordTraits::Member::Usable && access == Access::Public; };
-            a.ask("std::is_default_constructible<LrT>::value", !traits->abstract && usable(traits->default_ctor, r.default_ctor_access) && usable(traits->dtor, r.dtor_access));
+            // Without one of its own a class can have one from a base by `using Base::Base;`, which the model does not say.
+            if (traits->default_ctor.state != RecordTraits::Member::Absent || r.bases.empty()) a.ask("std::is_default_constructible<LrT>::value", !traits->abstract && usable(traits->default_ctor, r.default_ctor_access) && usable(traits->dtor, r.dtor_access));
             FunctionType nothing;
             nothing.result = QualType(context_.scalar(TypeKind::Void));
             const Result<SizeAlign> pointer = layout_of(abi_, QualType(context_.member_pointer(&r, QualType(context_.function(nothing)))));
