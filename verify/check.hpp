@@ -16,7 +16,7 @@ namespace verify {
 struct Request {
     linkrule::Abi abi;
     uint64_t seed;
-    unsigned count; // how many random cases to add to the exhaustive ones
+    unsigned count; // how many random cases to add to those that are always made
     linkrule::Abi real; // the same as abi, but never sabotaged: what decides which code the compiler accepts
     // One program can be split into several, for a compiler that would take too long: each of them has the same classes and
     // asks its own share of the questions.
@@ -47,6 +47,13 @@ struct Program {
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
     std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
     std::map<std::string, unsigned> skipped;  // things that the check itself does not ask, and why
+    // True while a check asks what only the seed's count adds. That is counted apart: the rest has to be exactly what is always asked,
+    // whatever the seed and the count are, so that nothing the seed adds can hide that some of it is lost (asks_for_others() in run.py).
+    bool of_seed = false;
+    struct {
+        uint64_t planned = 0, compiled_planned = 0;
+        std::map<std::string, unsigned> declined, skipped;
+    } seeds;
     // Of the planned comparisons, those that only the compiler can say whether they can be made, and why not. How many it then did not
     // allow is counted where it is seen.
     std::map<std::string, unsigned> may_leave;
@@ -85,7 +92,19 @@ struct Program {
     void decline(const std::string& reason, unsigned times = 1) {
         unsupported += times;
         declined[reason] += times;
+        if (of_seed) seeds.declined[reason] += times;
     }
+    // Every comparison is planned here.
+    void plan(uint64_t comparisons, bool seeds_own) {
+        planned += comparisons;
+        if (seeds_own) seeds.planned += comparisons;
+    }
+    void plan(uint64_t comparisons) { plan(comparisons, of_seed); }
+    void plan_compiled(uint64_t comparisons, bool seeds_own) {
+        compiled_planned += comparisons;
+        if (seeds_own) seeds.compiled_planned += comparisons;
+    }
+    void plan_compiled(uint64_t comparisons) { plan_compiled(comparisons, of_seed); }
 };
 
 // One thing that a check sets out to ask. It has to end in comparisons, in an answer that the library declines, or in a reason why
@@ -101,7 +120,7 @@ public:
     // `text` holds this many comparisons.
     std::string compare(const std::string& text, unsigned comparisons = 1) {
         ended_ = ended_ || comparisons;
-        program_.planned += comparisons;
+        program_.plan(comparisons);
         return text;
     }
     std::string equal(const std::string& what, uint64_t library, const std::string& compiler) {
@@ -115,6 +134,7 @@ public:
     void skipped(const std::string& reason, unsigned times = 1) {
         ended_ = ended_ || times;
         if (times) program_.skipped[reason] += times;
+        if (times && program_.of_seed) program_.seeds.skipped[reason] += times;
     }
     // Its comparisons are those of something that others ask for, too, and were counted there.
     void shared() { ended_ = true; }
@@ -158,6 +178,8 @@ std::string define(const linkrule::Enum& enumeration);
 // What every generated program starts with: Id and the reporting helpers. A program that is only compiled uses the
 // second, which needs no headers, so that it compiles for systems whose headers are not here.
 std::string prelude();
+// The parts of what the compiler answers. Each is a mistake for the self-test: that part is wrong alone, and all others are right.
+const std::vector<std::string>& answer_parts();
 std::string declaration_prelude();
 // The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
 // `first` comes before them.
@@ -170,11 +192,14 @@ std::string declare_type_info(const linkrule::Abi& abi);
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
 // Whether it can only copy one.
 bool can_be_copied(const linkrule::Abi& abi, const linkrule::Record& record);
+// Whether that would be the only way to make one, and GCC cannot do it.
+bool gcc_refuses_copy(const linkrule::Abi& abi, const linkrule::Record& record);
 // Why a program cannot make an object of just this class, or null.
 const char* why_no_object(const linkrule::Abi& abi, const linkrule::Record& record);
 // Why a check skips a base.
 const char* const kTwice = "C++ cannot name a base that is there twice";
 const char* const kNoBase = "the compiler allows no class below an abstract one with an array without elements";
+const char* const kNoCopy = "GCC cannot copy a class with an array without a size";
 const char* const kBrokenTables = "Clang makes broken tables for Windows for a class with a deleted function";
 // Whether the compiler allows a class below this one. Clang does not below one with `T x[]`, and cl neither below one with `T x[0]`;
 // GCC (13 to 15) allows both. An abstract class can only be made as part of another, so a check skips such a one.
@@ -200,6 +225,8 @@ int check_evidence();
 
 // Adds the functions in LLVM IR for case `id` to the program, and what C++ has to know about them. All but the first
 // `fixed_args` of the plan are for `...`.
+// Whether its function in LLVM IR stores this value extended as well, for the program to look at the bits above it.
+bool is_widened(const linkrule::LlvmValue& v);
 void add_llvm(const std::string& id, const linkrule::CallPlan& plan, size_t fixed_args, const linkrule::LlvmCall& call,
               Program& program);
 std::string llvm_prelude();

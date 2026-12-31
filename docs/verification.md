@@ -19,12 +19,16 @@ What can be done is to compare with the compilers themselves, widely, and to ref
 4. **The checks are checked.** `run.py --self-test` makes one fact wrong at a time. A check that does not notice fails. It must
    notice by the cases that are always made: `--count 0` leaves out what the seed draws, and has to find the same facts.
    It also plants mistakes of the checks themselves (`LOSSES`). In every check: nothing compared, every second comparison dropped, a
-   whole group of questions never asked, and every answer of the compiler shifted by one, where every single comparison has to fail
+   whole group of questions never asked (which the row's own numbers have to show, too, and not only `counts.txt`), and every answer of the compiler shifted by one, where every single comparison has to fail
    (`always_wrong`: a comparison that always says yes does not). A program with one more comment is no mistake, and a check that
    takes it for one fails (`only_a_comment`). Where they apply: no object ever made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
    looks at, and names that a compiler may write but none does.
+   One comparison can look at an answer that has several parts: the bytes of a value, the notes of who was called, the fields of a pointer to
+   member. Each part is wrong alone once, with all others right (`ANSWER_PARTS`), or a part that nobody looks at would never show. Of bytes, notes and
+   fields it is another one in every comparison, and each of them has to notice: also behind padding, and what is behind the object.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here. These general mistakes are no wrong answers, so
-   each check also needs a mistake of its own for every toolchain it runs on, or the self-test fails and names both.
+   each check also has to notice a mistake of its own for every toolchain it runs on, or the self-test fails and names both.
+   That all of them are unused is no excuse. A share that holds only unused ones runs those of the other shares, until one is noticed.
    The programs write what they find at once and catch every crash in one place (`lr_catch_crashes`), as a wrong answer can end them in any way.
    Only a line that names the difference counts as noticing, not a crash.
    The programs of the calls and vtables checks are optimized for this, except for a fact that only shows without it (`UNOPTIMIZED` in `run.py`).
@@ -56,8 +60,11 @@ asks with `how_seen()`. The rows are checked, not trusted:
   change is meant, `python verify/run.py --write-counts` writes them anew and says for each check how much more or
   less is asked and left out than before (`FEWER` is what to look at); the difference is part of the commit; for a new
   compiler, `--write-counts "x86_64-linux-gnu gcc 17"`.
-- With `--count 0` and seed 1 a row has to ask exactly that, over all the parts it is built in. So what a check chooses must not depend on the
-  part: `casts` once took another class to compare with in each part, and asked 132 comparisons fewer than its numbers say.
+- Every row has to ask exactly that, over all the parts it is built in, whatever its seed and count are. What the seed adds is counted apart where it
+  is asked (`Program::of_seed`; `Generator::of_seed` says which classes are the seed's), and the generator prints the rest as `always`. So nothing
+  that the seed adds can hide that some of it is lost. In `calls` and `llvm` the seed also draws how a class that is always asked for is passed, so there
+  another seed than 1 is held against its own numbers with `--count 0` (`DRAWN` in `run.py`): what that seed alone would lose at every count is not seen.
+  What a check chooses must depend neither on the seed's classes nor on the part: `casts` once took another class to compare with in each part, and asked 132 comparisons fewer than its numbers say.
 - `LIMITS` in `run.py` is only for what the seed adds to that: a share of all that it adds, so that it holds for any `--count`, twice
   the largest seen with seeds 1 to 20, and 3 more. A reason without a line may not be added by a seed at all. What is `uncompared` may never be more
   than the generator says of that program (`may_leave`).
@@ -294,6 +301,7 @@ and not only at whether values arrive. For each signature of the calls check, an
   returned `this`, have no C++ here: the two calls with C++ are left out. `lifetime` has C++ on both sides of the same plans, and the stubs compare
   LLVM with the plan. Two of the planted mistakes are about them: every hidden argument taken for `this`, and no result where `this` comes back.
 - What `llvm_call` declines is counted here, what `call_plan` declines only by the calls check.
+- Of a small value that is widened and has several parts or padding, the value is compared, but not the widened bits (`lr_check_wide`).
 - What comes for `...` in a function written in LLVM IR is not checked, as the library gives no answer about it.
 
 **LLVM and a float for `...` on Apple's arm64.** LLVM makes a double of every `float` it passes there (`CC_AArch64_DarwinPCS_VarArg`).
@@ -669,7 +677,7 @@ does the library. Clang writes it as internal if such a class comes first in the
 with ours next to them, so `typeinfo` does not compare this one bit for Clang.
 
 **A bug of libstdc++.** Some casts between classes with several ways to a virtual base crash in any C++ program (GCC 5 to 16, and Clang with the
-same library, on Linux and with MinGW). A cast that crashes with the compiler's own type info is not asked with ours, and counted as `miscompiled`,
+same library, on Linux and with MinGW). A cast that crashes with the compiler's own type info is not asked with ours, only the `typeid` of its object, and counted as `miscompiled`,
 of which there may only be a few (0 to 3 of 23000 seen, with 13 seeds):
 
 ```cpp
@@ -773,9 +781,23 @@ So a check makes no case of what the compiler itself lacks, such as `__int128` w
 target, not from the library's facts. What the library must decline because any answer would be wrong is asked with `Program::refuse`, in the
 `names` and `special` checks.
 
-A question that a compiler is known to answer with broken code is not asked of that version and counted as `miscompiled`.
-There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
-the program itself proves that cl is wrong each time, and classes that show it are always made.
+A comparison that a compiler is known to get wrong counts as `miscompiled`, with its reason. An excuse takes out only what the bug itself spoils, never
+the rest of the case, and counts exactly that. These are all of them; `tables`, `llvm` and `lifetime` have none:
+
+| Check | What is wrong | Taken out each time | Asked all the same |
+|---|---|---|---|
+| `vtables` | cl calls the slot of another result, and runs another function or crashes | 1: cl's call through the library's tables | the library's call has to run the last overrider, in cl's tables and in the library's |
+| `vtables` | the same, but the right function runs and only the result is wrong | 1: that the library's call gives what cl's gives | the function, its `this`, and all calls through the library's tables, where cl may enter another slot than the library |
+| `member_pointers` | the same | 1: the number of the slot in cl's thunk, if it is another | cl's own call with the library's pointer, sizes and every conversion |
+| `member_pointers` | cl stops with an internal error at a conversion | 3: the converted pointer, its use, and C++'s null (not asked, it would not compile) | the library's conversion of the same pointer, and its use by cl |
+| `member_pointers` | cl or Clang converts a pointer so that it does not lead to the member | 2 to the derived class: the pointer and its use; 1 back to the base: the pointer | the library's conversion, both ways |
+| `casts` | libstdc++ crashes in a cast with the compiler's own type info | up to 2: `dynamic_cast` and `__dynamic_cast` with the library's (not asked) | `typeid` of the same object |
+| `records` | Clang before 19 stores nothing in a bit-field over a virtual base | 1: that bit-field (not asked) | the rest of the class |
+| `records` | Clang for Windows can crash when it makes the object | the places of the vtable and vbtable pointers and of the virtual bases (not asked) | size, alignment, fields, other bases, traits |
+| `records` | GCC 5 and 6 fail to compile the question for the traits | 1: the traits (not asked) | the rest of the class |
+
+What is asked all the same is what makes the excuse good: a wrong slot or a lost pointer only counts where the program itself proves that the compiler is
+wrong and the library is right, and classes that show it are always made.
 
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
@@ -813,8 +835,9 @@ Clang calls that one, too. The wrong slot can also be behind the end of the tabl
 a destructor, too, which then runs. The checks only believe this if the library's call gives what C++ itself makes of the result of the function
 that ran, as a pointer to the class that was asked for, and cl's call does not. If cl ran something else or crashed, the library's call also has to run
 the last function that overrides, with its own class's place in the object as C++ converts to it.
-What cl's call was needed for counts as `miscompiled`: in `vtables` the last of three comparisons, or the first two where cl ran something else or crashed;
-in `member_pointers` all but the use of the library's own pointer. That one is always compared, and the mistake `lost_slot` shifts it.
+Only what needs cl's wrong call or number counts as `miscompiled`, one comparison each time: in `vtables` cl's result, or its call through the library's
+tables where it ran something else or crashed; in `member_pointers` the number of the slot. Everything else is compared as ever, and the mistakes
+`lost_slot`, `size_beside_slip` and `tables_beside_slip` show it.
 
 ```cpp
 struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};

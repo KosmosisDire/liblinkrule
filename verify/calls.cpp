@@ -138,6 +138,8 @@ public:
                traits->default_ctor.trivial && traits->trivial_for_calls;
     }
 
+    // Whether what is asked now is only there for the seed's count.
+    void of_seed(bool is) { program_.of_seed = is; }
     // Once, whatever the part: see Request::asks.
     void skip(const std::string& why) {
         if (request_.asks(question_++)) Asking(program_, "a type").skipped(why);
@@ -240,7 +242,8 @@ public:
                   std::to_string(s.type.params.size()) + (plan->returns_this ? ", true" : ", false") +
                   (may_lose(s.type.result, plan->result) ? ", true" : ", false") +
                   (llvm_ ? ", reinterpret_cast<void*>(&lr_take_" + id + "), &lr_give_" + id + ", &lr_both_" + id + ", " +
-                           std::to_string(slot_align(*written)) : "") + "},\n";
+                           std::to_string(slot_align(*written)) + ", " + std::to_string(widened(*written)) + "ull, " +
+                           (written->result.size() == 1 && is_widened(written->result[0]) ? "true" : "false") : "") + "},\n";
     }
 
     Program finish() {
@@ -394,6 +397,12 @@ private:
         return target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 30 && is_record(t) &&
                result.mode == ArgPlan::Direct && result.parts[0].reg_class == RegClass::Float && result.parts.back().value_offset + result.parts.back().size <= 8 &&
                t.type->record->copy_ctor == Special::UserProvided && t.type->record->dtor == Special::UserProvided;
+    }
+    static uint64_t widened(const LlvmCall& call) {
+        uint64_t bits = 0;
+        for (size_t i = 0; i < call.fixed; ++i)
+            if (is_widened(call.params[i]) && call.params[i].arg < 64) bits |= uint64_t{1} << call.params[i].arg;
+        return bits;
     }
     // What LLVM may rely on of the slot that a caller hands to it.
     static uint64_t slot_align(const LlvmCall& call) {
@@ -602,21 +611,24 @@ std::vector<QualType> plain_types(const Abi& abi, Calls& calls, const std::vecto
 }
 
 // The classes to pass: all that have at most two fields or are homogeneous, and samples of the rest. `few` are those that
-// go through every convention.
-std::vector<QualType> class_types(const Request& request, Calls& calls, std::vector<QualType>& few,
+// go through every convention. What the seed and its count add is `sampled`: apart, so that all others stay the same cases.
+std::vector<QualType> class_types(const Request& request, Calls& calls, std::vector<QualType>& few, std::vector<QualType>& sampled,
                                   std::vector<const Record*>& inheritance) {
     Generator& g = calls.generator();
     std::vector<QualType> chosen;
     size_t from = 0;
+    bool random = false;
     const auto take = [&](unsigned samples, size_t max_fields) {
         const size_t to = g.records().size();
         for (size_t i = from; i < to; ++i) {
             const QualType t = calls.context().record(g.records()[i]);
-            const bool always = g.records()[i]->fields.size() <= max_fields;
-            if (!always && calls.random().below(static_cast<unsigned>(to - from)) >= samples) continue;
-            if (calls.passable(t)) chosen.push_back(t);
+            const bool always = !random && g.records()[i]->fields.size() <= max_fields;
+            if (!always && !random && calls.random().below(static_cast<unsigned>(to - from)) >= samples) continue;
+            calls.of_seed(!always);
+            if (calls.passable(t)) (always ? chosen : sampled).push_back(t);
             else calls.skip("no program can make, pass and destroy a value of this class");
         }
+        calls.of_seed(false);
         from = to;
     };
     g.every_small_record();
@@ -642,6 +654,7 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     take(0, 9);
     g.every_special_member();
     take(request.count / 2, 0);
+    random = true;
     g.random_records(request.count / 2, Features());
     take(0, 99);
     return chosen;
@@ -649,12 +662,12 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
 
 // The constructors and destructors of a class, with a virtual base and without, for each list of arguments: what is hidden
 // comes before the arguments, behind them, or on the stack.
-void structors(Calls& calls, const Request& request, const std::vector<QualType>& known, const std::vector<QualType>& classes) {
+void structors(Calls& calls, const Request& request, const std::vector<QualType>& known, const std::vector<QualType>& classes, bool of_seed = false) {
     Context& c = calls.context();
     const bool microsoft = request.real.facts.cxx_abi == CxxAbi::Microsoft;
     const QualType none = c.scalar(TypeKind::Void), integer = c.scalar(TypeKind::Int), real = c.scalar(TypeKind::Double);
     std::vector<Signature> lists;
-    for (size_t many = 0; many < 11; ++many)
+    for (size_t many = 0; many < (of_seed ? 0u : 11u); ++many)
         for (QualType t : {integer, real}) {
             Signature s;
             s.type.params.assign(many, t);
@@ -675,11 +688,12 @@ void structors(Calls& calls, const Request& request, const std::vector<QualType>
         lists.push_back(s);
     }
     for (bool virtual_base : {false, true}) {
+        if (of_seed && !virtual_base) continue; // that class has only the lists of numbers
         Record* const base = c.new_record();
-        base->name = virtual_base ? "LrVirtualBase" : "LrPlainBase";
+        base->name = of_seed ? "LrSeedBase" : virtual_base ? "LrVirtualBase" : "LrPlainBase";
         base->complete = true;
         Record* const r = c.new_record();
-        r->name = virtual_base ? "LrBelowVirtual" : "LrBelowPlain";
+        r->name = of_seed ? "LrBelowSeed" : virtual_base ? "LrBelowVirtual" : "LrBelowPlain";
         r->complete = r->has_other_ctors = true;
         r->dtor = Special::UserProvided;
         Base b;
@@ -768,9 +782,9 @@ Program check(const Request& request, bool llvm) {
     Random& random = calls.random();
     const AbiFacts& f = request.abi.facts;
     const QualType integer = c.scalar(TypeKind::Int), real = c.scalar(TypeKind::Double), none = c.scalar(TypeKind::Void);
-    std::vector<QualType> few;
+    std::vector<QualType> few, sampled;
     std::vector<const Record*> inheritance;
-    const std::vector<QualType> classes = class_types(request, calls, few, inheritance);
+    std::vector<QualType> classes = class_types(request, calls, few, sampled, inheritance);
 
     // Only signatures the library answers are worth combining; each type it declines is counted once, here.
     std::vector<QualType> known;
@@ -807,16 +821,19 @@ Program check(const Request& request, bool llvm) {
             }
 
     // Room for a result that nobody wants. Compilers align it less than a variable, if the class asks for more than the stack has.
-    for (CallConv conv : std::set<CallConv>(convs.begin(), convs.end()))
-        for (QualType t : classes) {
-            Signature s;
-            s.type.conv = conv;
-            s.type.result = t;
-            s.type.params.push_back(integer);
-            s.discarded = true;
-            const Result<CallPlan> plan = call_plan(request.abi, s.type, nullptr, s.extra);
-            if (plan && plan->result.temporary_align > 16 && calls.returnable(t)) calls.add(s);
-        }
+    const auto discarded = [&](const std::vector<QualType>& of) {
+        for (CallConv conv : std::set<CallConv>(convs.begin(), convs.end()))
+            for (QualType t : of) {
+                Signature s;
+                s.type.conv = conv;
+                s.type.result = t;
+                s.type.params.push_back(integer);
+                s.discarded = true;
+                const Result<CallPlan> plan = call_plan(request.abi, s.type, nullptr, s.extra);
+                if (plan && plan->result.temporary_align > 16 && calls.returnable(t)) calls.add(s);
+            }
+    };
+    discarded(classes);
 
     // Each of them for `...`, too, with an integer behind it.
     const auto for_ellipsis = [&](QualType t) {
@@ -873,31 +890,34 @@ Program check(const Request& request, bool llvm) {
             calls.add(s);
         }
     }
+    // Must it start at an even register?
+    const auto aligned = [&](const std::vector<QualType>& of) {
+        if (f.call_rules != CallRules::Aapcs64) return;
+        for (QualType t : of) {
+            const Result<RecordLayout> l = record_layout(request.real, *t.type->record);
+            if (l->align < 16) continue;
+            // Behind nine doubles, so that a homogeneous one is on the stack, and behind eleven: one of the two places is
+            // no multiple of 32, wherever the stack starts. As the last but one, before a double for `...`, and for it.
+            for (unsigned before : {9, 11})
+                for (unsigned way = 0; way < 3; ++way) {
+                    Signature full;
+                    full.type.result = none;
+                    full.type.params.assign(before, real);
+                    full.type.variadic = way > 0;
+                    (way == 2 ? full.extra : full.type.params).push_back(t);
+                    (way == 0 ? full.type.params : full.extra).push_back(real);
+                    if (l->size <= 64 && (way < 2 || calls.variadic(t)) && (before == 9 || l->align > 16)) calls.add(full);
+                }
+            if (l->size != 16) continue;
+            Signature s;
+            s.type.result = none;
+            s.type.params = {integer, t, integer};
+            calls.add(s);
+        }
+    };
     // Values for which the registers run out in the middle, where compilers have rules, and bugs, of their own.
     for (CallConv conv : std::set<CallConv>(convs.begin(), convs.end())) {
-        if (conv == CallConv::Default && f.call_rules == CallRules::Aapcs64) { // must it start at an even register?
-            for (QualType t : classes) {
-                const Result<RecordLayout> l = record_layout(request.real, *t.type->record);
-                if (l->align < 16) continue;
-                // Behind nine doubles, so that a homogeneous one is on the stack, and behind eleven: one of the two places is
-                // no multiple of 32, wherever the stack starts. As the last but one, before a double for `...`, and for it.
-                for (unsigned before : {9, 11})
-                    for (unsigned way = 0; way < 3; ++way) {
-                        Signature full;
-                        full.type.result = none;
-                        full.type.params.assign(before, real);
-                        full.type.variadic = way > 0;
-                        (way == 2 ? full.extra : full.type.params).push_back(t);
-                        (way == 0 ? full.type.params : full.extra).push_back(real);
-                        if (l->size <= 64 && (way < 2 || calls.variadic(t)) && (before == 9 || l->align > 16)) calls.add(full);
-                    }
-                if (l->size != 16) continue;
-                Signature s;
-                s.type.result = none;
-                s.type.params = {integer, t, integer};
-                calls.add(s);
-            }
-        }
+        if (conv == CallConv::Default) aligned(classes);
         if (conv != CallConv::Vectorcall) // does va_start count a class without data as the caller does?
             for (unsigned after : {1, 4}) {
                 Signature s;
@@ -1041,7 +1061,7 @@ Program check(const Request& request, bool llvm) {
     for (QualType t : known)
         for (size_t before = 0; before < 10; ++before) calls.add(behind(t, before, is_integer(t) || t.type->element.type ? integer : real));
 
-    for (QualType t : classes) {
+    const auto alone = [&](QualType t) {
         const unsigned before = random.below(10); // drawn first: see Generator::random_type
         Signature s = behind(t, before, random.chance(60) ? integer : real);
         s.member = random.chance(20);
@@ -1052,7 +1072,8 @@ Program check(const Request& request, bool llvm) {
         back.member = random.chance(50);
         if (random.chance(50)) back.type.conv = random.pick(convs);
         calls.add(back);
-    }
+    };
+    for (QualType t : classes) alone(t);
 
     // Floating-point values before and after `...`: a convention may pass them twice, and differently without a named one.
     const QualType single = c.scalar(TypeKind::Float);
@@ -1082,6 +1103,15 @@ Program check(const Request& request, bool llvm) {
         crowd_results = {none, two, large, large, large};
     }
 
+    if (llvm) structors(calls, request, known, classes);
+
+    // From here on only what the seed's count adds.
+    calls.of_seed(true);
+    if (llvm && !sampled.empty()) structors(calls, request, {}, sampled, true);
+    discarded(sampled);
+    aligned(sampled);
+    for (QualType t : sampled) alone(t);
+    classes.insert(classes.end(), sampled.begin(), sampled.end());
     for (unsigned n = 0; n < request.count; ++n) {
         const auto any = [&] { return random.chance(25) ? random.pick(classes) : random.pick(known); };
         Signature s;
@@ -1109,7 +1139,7 @@ Program check(const Request& request, bool llvm) {
         }
         calls.add(s);
     }
-    if (llvm) structors(calls, request, known, classes);
+    calls.of_seed(false);
     Program program = calls.finish();
     const std::string wrong = refusals(request, calls, program);
     if (!wrong.empty()) program.is_wrong(wrong);

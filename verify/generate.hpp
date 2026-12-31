@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -145,6 +146,8 @@ public:
 
     const std::vector<const linkrule::Enum*>& enums() const { return enums_; }
     const std::vector<const linkrule::Record*>& records() const { return records_; }
+    // Whether a random_...() made it: one that only the seed's count adds. See Program::of_seed.
+    bool of_seed(const linkrule::Record& r) const { return seeds_.count(&r) != 0; }
     // Tells the program what is missing there: what the library declines, the traits of a class or, after every_small_table(), its
     // tables, once for all parts; and what it called invalid. All of them are meant to be valid, so one of the two is wrong.
     void tell(const Request& request, Program& program) const;
@@ -183,7 +186,9 @@ private:
     std::vector<const linkrule::Record*> records_;
     std::vector<const linkrule::Record*> results_; // each can be returned where the first one was
     unsigned names_ = 0;
-    std::map<std::string, unsigned> declined_; // how many for which reason
+    bool random_now_ = false;                  // in a random_...()
+    std::set<const linkrule::Record*> seeds_;  // see of_seed()
+    std::map<std::string, unsigned> declined_[2]; // how many for which reason; those of the seed apart
     std::vector<const linkrule::Record*> forbidden_;
     std::vector<std::pair<const linkrule::Record*, bool>> expected_;
     std::string wrong_;

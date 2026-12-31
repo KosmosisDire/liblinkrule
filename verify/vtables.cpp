@@ -43,11 +43,31 @@ static bool cl_copies(const Record& r) {
     return true;
 }
 
-bool can_be_copied(const Abi& abi, const Record& r) {
-    if (abi.target.compiler == Compiler::Msvc && !cl_copies(r)) return false;
+// GCC cannot write a copy constructor for a class with `T x[]`, whatever T is ("initializer for flexible array member").
+// Asked: 13.1, 13.2 and 15.2 for Windows. The others are taken to be the same, which can only cost a class.
+// It has nothing to write where the copy is trivial, or for `T x[0]`, and one that a user wrote is not its own.
+static bool gcc_copies(const Abi& abi, const Record& r) {
+    const Result<RecordTraits> t = record_traits(abi, r);
+    if (r.copy_ctor == Special::UserProvided || (t && t->copy_ctor.trivial)) return true;
+    for (const Base& b : r.bases)
+        if (!gcc_copies(abi, *b.record)) return false;
+    for (const Field& f : r.fields) {
+        const Type* type = f.type.type;
+        if (type->kind == TypeKind::Array && type->unsized) return false;
+        while (type->kind == TypeKind::Array && type->count) type = type->element.type;
+        if (type->kind == TypeKind::Record && !gcc_copies(abi, *type->record)) return false;
+    }
+    return true;
+}
+
+static bool copies_in_cxx(const Abi& abi, const Record& r) {
     const Result<RecordTraits> t = record_traits(abi, r);
     const bool defined = r.copy_ctor != Special::UserProvided; // else the tables are where its copy constructor is, and that is nowhere
     return t && t->dynamic && !t->abstract && defined && t->copy_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
+}
+bool gcc_refuses_copy(const Abi& abi, const Record& r) { return abi.target.compiler == Compiler::Gcc && copies_in_cxx(abi, r) && !gcc_copies(abi, r); }
+bool can_be_copied(const Abi& abi, const Record& r) {
+    return copies_in_cxx(abi, r) && !gcc_refuses_copy(abi, r) && (abi.target.compiler != Compiler::Msvc || cl_copies(r));
 }
 
 const char* why_no_object(const Abi& abi, const Record& r) {
@@ -239,6 +259,7 @@ Program check_tables(const Request& request) {
     size_t question = 0;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
+        program.of_seed = generator.of_seed(*r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (!traits) Asking(program, r->name).declined(traits.error());
         if (!traits || !traits->dynamic) continue;
@@ -248,6 +269,7 @@ Program check_tables(const Request& request) {
         const bool built = kept || can_be_built(request.real, *r), copied = !built && can_be_copied(request.real, *r);
         const bool asked = copied || (built && (!abstract || can_be_base(request.real, *r)));
         if (built && !asked) Asking(program, r->name).skipped(kNoBase);
+        if (!built && gcc_refuses_copy(request.real, *r)) Asking(program, r->name).skipped(kNoCopy);
         tables.add(*r, abstract, asked);
         if (!asked) continue; // a destructor of another class may still need its tables
         uses += making(*r, abstract, copied);
@@ -562,7 +584,15 @@ static void lr_check(const LrObject& o) {
                 // C++'s call says nothing here.
                 const bool right = due && lr_is_final(*due, lr_log, lr_place) && lr_is_lost(call, strayed, result, got);
                 if (!lr_look(right)) printf("MISMATCH %s, %s: crashed, ran another function or one with another `this` as C++ calls it\n", o.name, call.what);
-                lr_leave("miscompiled", "cl calls the slot of another result", 2);
+                // Only cl's call through the library's tables cannot be made. The library's own has to find the function there, too.
+                lr_leave("miscompiled", "cl calls the slot of another result", 1);
+                entered = lr_log;
+                lr_step_now = "through the library's tables";
+                lr_make(o);
+                if (LR_ALONE != LR_tables_beside_slip) lr_put_tables(o);
+                lr_log.count = lr_entered = 0;
+                if (base.to(lr_place) == q) lr_call_as_said(said, q);
+                if (!lr_look(lr_entered == 1 && lr_same(entered, lr_log))) printf("MISMATCH %s, %s: the library's call does not find the right function in the library's tables\n", o.name, call.what);
                 continue;
             }
 
@@ -583,7 +613,7 @@ static void lr_check(const LrObject& o) {
             }
             lr_log.count = lr_entered = 0;
             void* const last = call.native(q);
-            const bool through_them = lr_same(entered, lr_log), another = !destructor && result != last;
+            const bool through_them = lr_same(entered, lr_log), another = !destructor && (result != last || LR_ALONE == LR_call_result);
             if (lr_look(lr_entered == 1 && through_them && !another)) {}
             else if (lr_entered != 1) printf("MISMATCH %s, %s: did not go through the library's tables\n", o.name, call.what);
             else if (!through_them) lr_wrong("through the library's tables", entered, lr_log, lr_place);
@@ -595,7 +625,7 @@ static void lr_check(const LrObject& o) {
             lr_log.count = lr_entered = 0;
             void* const mine = lr_call_as_said(call, q);
             const bool reached = lr_same(entered, lr_log);
-            const bool other_slot = lr_last_entered != entered_slot && lr_table_of[lr_last_entered] == lr_table_of[entered_slot] && !(!destructor && lr_is_lost(call, strayed, result, mine));
+            const bool other_slot = (lr_last_entered != entered_slot || LR_ALONE == LR_entered_slot) && lr_table_of[lr_last_entered] == lr_table_of[entered_slot] && !(!destructor && lr_is_lost(call, strayed, result, mine));
             if (lr_look(lr_entered == 1 && reached && !other_slot)) {}
             else if (lr_entered != 1) printf("MISMATCH %s, %s: the library's call entered %d of the library's tables' functions\n", o.name, call.what, lr_entered);
             else if (!reached) lr_wrong("as the library says, in its own tables", entered, lr_log, lr_place);
@@ -605,7 +635,7 @@ static void lr_check(const LrObject& o) {
             lr_make(o);
             lr_log.count = 0;
             void* const got = lr_call_as_said(call, q);
-            const bool called = lr_same(wanted, lr_log), other = !destructor && call.native && result != got && result;
+            const bool called = lr_same(wanted, lr_log), other = !destructor && call.native && (result != got || LR_ALONE == LR_call_result) && result;
             if (called && !destructor && result != got && lr_is_lost(call, strayed, result, got)) lr_leave("miscompiled", "cl calls the slot of another result", 1);
             else if (lr_look(called && !other)) {}
             else if (!called) lr_wrong("as the library says", wanted, lr_log, lr_place);
@@ -934,6 +964,7 @@ Program check_vtables(const Request& request) {
     size_t question = 0;
     for (const Record* r : generator.records()) {
         classes += calls.define(*r);
+        program.of_seed = generator.of_seed(*r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (traits && !traits->dynamic) continue; // has no tables
         const char* const why = has_broken_tables(request.real, *r)

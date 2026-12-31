@@ -13,12 +13,12 @@
   member functions; a packed class with the same empty class twice (GCC); copies other than `const T&` before Clang 15 and with
   Apple's. Then: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with `/permissive-`, which new Visual Studio
   projects set; the destructor's name of a class that is only declared; `_Atomic`
-- cl's pointer to a virtual function of a class that has the same base twice, once directly: `==` with C++'s own is wrong on main.
-  Repaired on `t/direct-base`, being tested
-- Random classes with other seeds, on GitHub's machines for what is not on this computer (cl 19.29, MinGW, Linux, Mac). Seed 1 alone
-  had missed a wrong thunk name of cl
+- Random classes with seeds 2 and 3 on every system, 4 on Windows: no wrong answer. What failed were mistakes of the checks and a crash of
+  libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
+- Wrappers: C++ source that any language can call by a C signature, with exceptions as returned results (PLAN.md, "Wrappers"). First the
+  writer of C++ types moves from `verify/` into the core
 
 ## Next
 - The other points of "Known inconsistencies", in one piece, when no other branch is open in `src/`
@@ -55,6 +55,8 @@ what counts (`linkrule-gen evidence`):
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions)
+- LLVM views, the `llvm` check: a small value that is widened is only looked at past its own size where it is one part without padding
+  (`lr_check_wide`). For the others the value is compared, the widened bits are not, and the row does not say so.
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
   by its address
 - Compiler-made symbols, what is refused: `thread_local` variables, their guards and the temporaries of `thread_local`
@@ -112,8 +114,6 @@ what counts (`linkrule-gen evidence`):
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
-- Headers module on Clang, with generated wrappers for templates and inline functions
-- Exceptions as returned results
 - C API
 - Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64

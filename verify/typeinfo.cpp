@@ -289,6 +289,7 @@ public:
     void add(QualType type, bool made) {
         Asking asking(program_, "the type info of " + spell(type));
         const Result<bool> good = gathered_.add(type);
+        of_seed_.resize(gathered_.all.size(), program_.of_seed);
         if (!good) {
             asking.declined(good.error());
             declined(type);
@@ -298,7 +299,9 @@ public:
     }
     void finish() {
         if (!gathered_.wrong.empty()) program_.wrong = gathered_.wrong;
-        for (const Gathered::One& one : gathered_.all) object(one);
+        size_t n = 0;
+        for (const Gathered::One& one : gathered_.all) program_.of_seed = of_seed_[n++], object(one);
+        program_.of_seed = false;
     }
 
 private:
@@ -306,6 +309,7 @@ private:
     Program& program_;
     Context context_;
     Gathered gathered_;
+    std::vector<bool> of_seed_; // for each that is gathered: whether only a class of the seed needs it
     std::set<const Record*> used_, locators_;
 
     // What the compiler has all the same.
@@ -347,7 +351,7 @@ private:
     void row(const std::string& symbol, const std::string& at, const std::string& value) {
         program_.tables.push_back(symbol + " " + at + " " + value);
         ++program_.cases;
-        ++program_.planned;
+        program_.plan(1);
     }
     void object(const Gathered::One& one) {
         const TypeInfoObject& o = one.object;
@@ -390,13 +394,16 @@ Program check_typeinfo(const Request& request) {
     std::string uses;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
+        program.of_seed = generator.of_seed(*r);
         const bool built = can_be_built(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
         const bool copied = !built && can_be_copied(request.real, *r), made = copied || (built && (!abstract || can_be_base(request.real, *r)));
         if (built && !made) Asking(program, r->name).skipped(kNoBase);
+        if (!built && gcc_refuses_copy(request.real, *r)) Asking(program, r->name).skipped(kNoCopy);
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
         if (made) program.source += making(*r, abstract, copied);
     }
+    program.of_seed = false;
     Types types(request.abi);
     types.drops_group = request.drops_group();
     types.make();
@@ -653,7 +660,9 @@ static void lr_check(const LrClass& c) {
 #ifndef _MSC_VER
         if (sigsetjmp(lr_back, 1)) {
             lr_is_native = false;
-            lr_leave("miscompiled", "libstdc++ crashes in this cast in any program", 1 + (!LR_BY_ADDRESS || cast.to < 0) + (cast.to >= 0));
+            lr_leave("miscompiled", "libstdc++ crashes in this cast in any program", (!LR_BY_ADDRESS || cast.to < 0) + (cast.to >= 0));
+            lr_make(c, lr_object, true);
+            lr_same("typeid of", cast.what, cast.type(from) == &info, true);
             continue;
         }
         lr_is_native = true;
@@ -943,17 +952,18 @@ Program check_casts(const Request& request) {
     Casts casts(request.abi, request.real, program, request.mistake);
     casts.drops_group = request.drops_group();
     size_t question = 0;
-    const Record* before = nullptr;
+    const Record* before[2] = {}; // the classes of the seed do not change which one another class is cast to
     for (const Enum* e : generator.enums()) classes += define(*e);
     for (const Record* r : generator.records()) {
         classes += define(*r);
         if (!has_virtual_functions(*r)) continue; // nothing looks at what its objects are
+        program.of_seed = generator.of_seed(*r);
         if (const char* why = why_no_object(request.real, *r)) {
             if (request.part == 0) Asking(program, r->name).skipped(why);
             continue;
         }
-        const Record* const other = before;
-        before = r;
+        const Record* const other = before[program.of_seed];
+        before[program.of_seed] = r;
         if (!request.asks(question++)) continue;
         casts.add(*r, other);
     }
