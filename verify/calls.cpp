@@ -648,12 +648,12 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
 
 // The constructors and destructors of a class, with a virtual base and without, for each list of arguments: what is hidden
 // comes before the arguments, behind them, or on the stack.
-void structors(Calls& calls, const Request& request, const std::vector<QualType>& known, const std::vector<QualType>& classes) {
+void structors(Calls& calls, const Request& request, const std::vector<QualType>& known, const std::vector<QualType>& classes, bool of_seed = false) {
     Context& c = calls.context();
     const bool microsoft = request.real.facts.cxx_abi == CxxAbi::Microsoft;
     const QualType none = c.scalar(TypeKind::Void), integer = c.scalar(TypeKind::Int), real = c.scalar(TypeKind::Double);
     std::vector<Signature> lists;
-    for (size_t many = 0; many < 11; ++many)
+    for (size_t many = 0; many < (of_seed ? 0u : 11u); ++many)
         for (QualType t : {integer, real}) {
             Signature s;
             s.type.params.assign(many, t);
@@ -674,11 +674,12 @@ void structors(Calls& calls, const Request& request, const std::vector<QualType>
         lists.push_back(s);
     }
     for (bool virtual_base : {false, true}) {
+        if (of_seed && !virtual_base) continue; // that class has only the lists of numbers
         Record* const base = c.new_record();
-        base->name = virtual_base ? "LrVirtualBase" : "LrPlainBase";
+        base->name = of_seed ? "LrSeedBase" : virtual_base ? "LrVirtualBase" : "LrPlainBase";
         base->complete = true;
         Record* const r = c.new_record();
-        r->name = virtual_base ? "LrBelowVirtual" : "LrBelowPlain";
+        r->name = of_seed ? "LrBelowSeed" : virtual_base ? "LrBelowVirtual" : "LrBelowPlain";
         r->complete = r->has_other_ctors = true;
         r->dtor = Special::UserProvided;
         Base b;
@@ -1091,6 +1092,7 @@ Program check(const Request& request, bool llvm) {
     if (llvm) structors(calls, request, known, classes);
 
     // From here on only what the seed's count adds.
+    if (llvm && !sampled.empty()) structors(calls, request, {}, sampled, true);
     discarded(sampled);
     aligned(sampled);
     for (QualType t : sampled) alone(t);
