@@ -73,6 +73,25 @@ inline bool gcc_has_sized_deallocation(int gcc, int cxx) {
     return false;
 }
 
+// What GCC has and Clang has not, or in another way. They are macros here and not in GCC, so parse.cpp refuses every use but a call.
+struct GccReplaced {
+    const char *name, *by;
+};
+const GccReplaced kGccReplaced[] = {
+    // Builtins that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__. They convert
+    // what they get, and minus infinity is -1 for GCC, also without a letter; Clang has that in another one.
+    {"__builtin_isinf", "(x) __builtin_isinf_sign(x)"},
+    {"__builtin_isinff", "(x) __builtin_isinf_sign((float)(x))"},
+    {"__builtin_isinfl", "(x) __builtin_isinf_sign((long double)(x))"},
+    {"__builtin_isnanf", "(x) __builtin_isnan((float)(x))"},
+    {"__builtin_isnanl", "(x) __builtin_isnan((long double)(x))"},
+    // An attribute for the optimizer, with an expression in it: stl_bvector.h. For Clang 18 it is one of OpenMP that wants a text.
+    {"__assume__", "(...)"},
+};
+
+// Words of GCC's C from version 7 on. `_Complex _Float32` has to work, so no typedef does.
+const GccReplaced kGccFloats[] = {{"_Float32", "float"}, {"_Float64", "double"}, {"_Float32x", "double"}, {"_Float64x", "long double"}, {"_Float128", nullptr /* by the processor */}};
+
 // The predefined macros of a GCC in place of those of Clang. `clangs`: what Clang has defined, one #define in each line, and behind
 // them what the request defines.
 inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
@@ -91,18 +110,13 @@ inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
             const std::string name = kGccFeatures[i].name;
             const long value = gcc_value(i, gcc, cxx);
             // A standard that this GCC does not know yet keeps Clang's __cplusplus.
-            if (value) out += (name[0] == '_' ? "#undef " + name + "\n#define " + name : "#define __cpp_" + name) + " " + std::to_string(value) + "L\n";
+            const std::string line = (name[0] == '_' ? "#define " + name : "#define __cpp_" + name) + " ";
+            const size_t clangs_own = out.find(line);
+            if (value && clangs_own != std::string::npos) out.erase(clangs_own, out.find('\n', clangs_own) + 1 - clangs_own);
+            if (value) out += line + std::to_string(value) + "L\n";
         }
     }
-    // GCC's builtins that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__.
-    // They convert what they get, and minus infinity is -1 for GCC, also without a letter; Clang has that in another one.
-    for (const char* type : {"", "f", "l"}) {
-        const std::string value = !*type ? "(x)\n" : std::string("((") + (*type == 'f' ? "float" : "long double") + ")(x))\n", name = std::string(type) + "(x) __builtin_";
-        out += "#define __builtin_isinf" + name + "isinf_sign" + value;
-        if (*type) out += "#define __builtin_isnan" + name + "isnan" + value;
-    }
-    // An attribute for the optimizer, with an expression in it: stl_bvector.h. For Clang 18 it is one of OpenMP that wants a text.
-    out += "#define __assume__(...)\n";
+    for (const GccReplaced& r : kGccReplaced) out += std::string("#define ") + r.name + r.by + "\n";
     // -fabi-version, the newest that each has.
     const int abi = gcc <= 7 ? gcc + 4 : gcc <= 9 ? 13 : gcc + 5;
     return out + "#define __GXX_ABI_VERSION " + std::to_string(1000 + abi) + "\n" + own;

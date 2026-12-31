@@ -4,6 +4,7 @@
 #include <set>
 
 #include <clang/Basic/Attributes.h>
+#include <clang/Basic/Builtins.h>
 #include <clang/Basic/Diagnostic.h>
 #include <clang/Basic/Stack.h>
 #include <clang/Basic/TargetInfo.h>
@@ -141,8 +142,7 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     each("-idirafter", request.system_include_paths);
     if (request.c && t.compiler == Compiler::Gcc && t.compiler_major >= 7) { // words of the language there, which Clang does not know
         const bool x87 = t.arch == Arch::X86_64 || t.arch == Arch::X86;
-        for (const char* same : {"_Float32=float", "_Float64=double", "_Float32x=double", "_Float64x=long double"}) args.push_back(std::string("-D") + same);
-        args.push_back(std::string("-D_Float128=") + (x87 ? "__float128" : "long double"));
+        for (const GccReplaced& r : kGccFloats) args.push_back(std::string("-D") + r.name + "=" + (r.by ? r.by : x87 ? "__float128" : "long double"));
     }
     each("-D", request.defines);
     args.insert(args.end(), request.flags.begin(), request.flags.end());
@@ -291,6 +291,51 @@ private:
     std::vector<Message>& said_;
 };
 
+// The names of kGccReplaced where the macro says something else than GCC does: in `#ifdef`, without a call, and __assume__ outside of an attribute.
+class ReplacedNames : public clang::PPCallbacks {
+public:
+    ReplacedNames(clang::Preprocessor& preprocessor, std::vector<Message>& said) : preprocessor_(preprocessor), said_(said) {
+        for (const GccReplaced& r : kGccReplaced) {
+            clang::IdentifierInfo* const name = preprocessor.getIdentifierInfo(r.name);
+            names_.insert(name);
+            if (name->getName().starts_with("__builtin_")) name->setBuiltinID(clang::Builtin::BI__builtin_isinf_sign); // for __has_builtin
+            else attribute_ = name;
+        }
+        if (!preprocessor.getLangOpts().CPlusPlus)
+            for (const GccReplaced& r : kGccFloats) floats_.insert(preprocessor.getIdentifierInfo(r.name));
+    }
+    void see(const clang::Token& t) {
+        if (!t.isAnnotation() && !t.isLiteral() && names_.count(t.getIdentifierInfo())) refuse(t, "is used without a call");
+        before_ = t.getKind();
+    }
+    void MacroExpands(const clang::Token& t, const clang::MacroDefinition&, clang::SourceRange, const clang::MacroArgs*) override {
+        if (t.getIdentifierInfo() == attribute_ && before_ != clang::tok::l_paren && before_ != clang::tok::comma && before_ != clang::tok::coloncolon) refuse(t, "is no attribute here");
+    }
+    void MacroUndefined(const clang::Token& t, const clang::MacroDefinition& macro, const clang::MacroDirective*) override { asked(t, macro); }
+    void Defined(const clang::Token& t, const clang::MacroDefinition& macro, clang::SourceRange) override { asked(t, macro); }
+    void Ifdef(clang::SourceLocation, const clang::Token& t, const clang::MacroDefinition& macro) override { asked(t, macro); }
+    void Ifndef(clang::SourceLocation, const clang::Token& t, const clang::MacroDefinition& macro) override { asked(t, macro); }
+    using PPCallbacks::Elifdef;
+    using PPCallbacks::Elifndef;
+    void Elifdef(clang::SourceLocation, const clang::Token& t, const clang::MacroDefinition& macro) override { asked(t, macro); }
+    void Elifndef(clang::SourceLocation, const clang::Token& t, const clang::MacroDefinition& macro) override { asked(t, macro); }
+
+private:
+    clang::Preprocessor& preprocessor_;
+    std::vector<Message>& said_;
+    std::set<const clang::IdentifierInfo*> names_, floats_;
+    const clang::IdentifierInfo* attribute_ = nullptr;
+    clang::tok::TokenKind before_ = clang::tok::unknown;
+
+    void asked(const clang::Token& t, const clang::MacroDefinition& macro) {
+        if (macro && (names_.count(t.getIdentifierInfo()) || floats_.count(t.getIdentifierInfo()))) refuse(t, "is a macro for the reader alone");
+    }
+    void refuse(const clang::Token& t, const std::string& why) {
+        const clang::PresumedLoc at = preprocessor_.getSourceManager().getPresumedLoc(t.getLocation());
+        said_.push_back(Message{true, std::string(at.isValid() ? at.getFilename() : "") + ":" + std::to_string(at.isValid() ? at.getLine() : 0) + ": " + t.getIdentifierInfo()->getName().str() + " " + why + ", which GCC takes in another way"});
+    }
+};
+
 typedef std::function<void(clang::Sema&)> Reader;
 
 class Consumer : public clang::SemaConsumer {
@@ -317,8 +362,11 @@ public:
         preprocessor.setPredefines(first_ + (gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : clangs));
         if (skipped_) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
         const std::shared_ptr<SkippedAttributes> attributes(skipped_ ? new SkippedAttributes(preprocessor, *skipped_) : nullptr);
-        preprocessor.setTokenWatcher([this, attributes](const clang::Token& t) {
+        ReplacedNames* const replaced = gcc ? new ReplacedNames(preprocessor, said_) : nullptr; // the preprocessor owns it
+        if (replaced) preprocessor.addPPCallbacks(std::unique_ptr<clang::PPCallbacks>(replaced));
+        preprocessor.setTokenWatcher([this, attributes, replaced](const clang::Token& t) {
             if (attributes) attributes->see(t);
+            if (replaced) replaced->see(t);
             if (t.is(clang::tok::annot_pragma_pack) || t.is(clang::tok::annot_pragma_align)) pragmas_.packs.push_back(t.getLocation());
         });
         return std::make_unique<Consumer>(read_);
