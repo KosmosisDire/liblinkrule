@@ -23,6 +23,8 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    (`always_wrong`: a comparison that always says yes does not). A program with one more comment is no mistake, and a check that
    takes it for one fails (`only_a_comment`). Where they apply: no object ever made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
    looks at, and names that a compiler may write but none does.
+   Each toolchain is tested with C++17, or with its newest standard where it has none (`self_test_standard()`): GCC 5 and 6 with C++14.
+   What a compiler or a standard cannot show is in `SILENT` in `run.py` with its reason, and its row says `unused` and why.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here. These general mistakes are no wrong answers, so
    each check also needs a mistake of its own for every toolchain it runs on, or the self-test fails and names both.
    The programs write what they find at once and catch every crash in one place (`lr_catch_crashes`), as a wrong answer can end them in any way.
