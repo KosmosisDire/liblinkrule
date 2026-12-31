@@ -207,8 +207,11 @@ std::string template_header(const std::vector<TemplateArg>& args) {
         const bool pack = args[i].kind == TemplateArg::Pack;
         const TemplateArg& a = pack && !args[i].pack.empty() ? args[i].pack[0] : args[i];
         s += i ? ", " : "";
-        if (a.kind == TemplateArg::Template) s += "template <class> class";
-        else if (a.kind == TemplateArg::TypeArg || !a.type.type) s += "class";
+        const bool empty = a.kind == TemplateArg::Pack;
+        if (a.kind == TemplateArg::Template) s += a.unlike_param ? "template <class...> class" : "template <class> class";
+        else if (empty && a.unlike_param) s += a.type.type ? "T0" : "template <class> class"; // `class T0, T0... T1`
+        else if (a.kind == TemplateArg::TypeArg) s += a.unlike_param ? "lr_any" : "class";
+        else if (!a.type.type) s += "class";
         else s += spell(a.type);
         s += (pack ? "... T" : " T") + std::to_string(i);
     }

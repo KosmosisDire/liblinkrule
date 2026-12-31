@@ -20,7 +20,7 @@ namespace {
 // has to be possible in the small headers of every place.
 const std::set<std::string> only_microsoft = {"lost_alignment_that_is_natural", "lost_earlier_names", "lost_vtordisps", "lost_empty_bases",
                                               "other_member_pointers", "lost_restrict"};
-const std::set<std::string> only_itanium = {"lost_record_tags", "lost_asm_label"};
+const std::set<std::string> only_itanium = {"lost_record_tags", "lost_asm_label", "lost_unlike_param"};
 const std::set<std::string> only_windows = {"lost_dll_import"}; // with either ABI
 
 bool plant(const std::string& mistake, Context& context, const Parsed& parsed, const Abi& abi) {
@@ -151,6 +151,11 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
              if (!(f.type->this_quals & QualRestrict)) return false;
              const_cast<FunctionType*>(f.type)->this_quals &= ~unsigned(QualRestrict);
              return true;
+         }},
+        {"lost_unlike_param", [](Function& f) {
+             bool any = false;
+             for (TemplateArg& a : f.template_args) any |= a.unlike_param, a.unlike_param = false;
+             return any;
          }},
         {"lost_ref_qualifier", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.ref_qual != RefQual::None && (t.ref_qual = RefQual::None, true); }); }},
         {"lost_dots", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.variadic && (t.variadic = false, true); }); }},

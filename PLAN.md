@@ -74,3 +74,10 @@ Decided on 30 Dec:
   be seen from the class, and a wrong guess would be silent.
 - Conversion through a virtual base is refused for every compiler. It is not C++, and only cl takes it.
 - Where cl converts wrongly, the answer is the value that works in cl's own code, and the check proves both in one program.
+
+## Wrappers (step 5)
+Decided on 30 Dec, the design is docs/wrappers.md on `t/wrappers`:
+- The library writes C++ source that the user compiles with the library's own compiler. Each wrapper has a C signature and fills a result in the
+  caller's memory: a state, and the value or a copy of the exception's text. The layout is reported, and a caller may give their own.
+- The exception itself is not kept for now: the text is enough to report, and a later field breaks nobody, as the layout is reported.
+- First the way towards C++ with its check, then C++ calling the language, on a branch of its own.

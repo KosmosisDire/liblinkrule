@@ -13,6 +13,7 @@ EVERY = (MICROSOFT, GNU, CLANG)
 # called: functions in the code of which the core has to say how they are called. needs: a processor or a compiler; only read where the place has it.
 Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called needs", defaults=(17, {}, (), None, None, (), None, (), None))
 
+UNLIKE = "a function template with an argument that does not show its parameter"
 KEPT = "a class of a template with an aligned typedef as an argument, whose alignment cl keeps"
 # A struct, a field, an enumeration and functions with it, and what has nothing to do with it. Nothing is lost inside of a body or on an enumerator.
 NEW = ("struct NEW S { int i; }; struct H { S s; }; struct G { NEW int i; int j; }; enum NEW E { one }; NEW void f(); NEW extern int v; void takes(S); struct Fine { int i; }; struct Holds { Fine f; }; "
@@ -146,6 +147,13 @@ ODD = [
     Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",), needs="gcc"),
     Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); enum [[gnu::flag_enum]] E { e = 1 }; void u(E); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; int b[2] = {0, 1}; return a[b[i]]; }", flags=("-Wall",)),
     Odd("attributes that Clang skips and nobody misses, Microsoft's", MICROSOFT, "struct __declspec(no_init_all) S { S(); char c; double d; }; struct H { char c; S s; }; S f(S, H*); __declspec(noalias) int g(int*); __declspec(safebuffers) int h(S); __declspec(spectre(nomitigation)) int i(H);", flags=("-w",)),
+    # Clang from 18 on writes their parameters into the names; the empty pack of numbers is the one that the core can write, too.
+    Odd("arguments that do not show their parameter", EVERY, "template <class T> struct V {}; template <class... T> struct M {}; template <template <class...> class T> void a(); extern template void a<V>(); extern template void a<M>(); "
+        "template <class T, T... N> void b(T); extern template void b(int); extern template void b<int, 1>(int); template <template <class> class... T> void c(); extern template void c<>(); extern template void c<V>(); "
+        "template <auto... N> void d(); extern template void d<>(); template <int... N> void e(); extern template void e<>(); extern template void e<1, 2>(); template <class... T> void g(T...); extern template void g(); extern template void g(int); "
+        "template <class T, T... N> struct Seq { T t; }; void h(Seq<int>);", reasons={**dict.fromkeys((GNU, CLANG), (UNLIKE, "a template parameter declared auto, or whose type depends on another")), MICROSOFT: ("a template parameter declared auto, or whose type depends on another",)}),
+    Odd("arguments with a concept", (GNU, CLANG), "template <class T> concept C = sizeof(T) > 0; template <C T> void a(T); extern template void a(int); template <C... T> void b(T...); extern template void b(); extern template void b(int); template <class T> void c(T); extern template void c(int);", 20,
+        reasons=dict.fromkeys((GNU, CLANG), (UNLIKE,))),
     Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),
     Odd("__restrict in a type", EVERY, "struct S; void f(void (S::*)() __restrict); void g(void (S::*)() const __restrict);", reasons={p: ("a type of a member function, or a template of one, with __restrict",) if p == MICROSOFT else ("a type of a member function with __restrict",) for p in BOTH}),
     Odd("a class that only using names", EVERY, "using X = struct { int a; }; void f(X*); using E = enum { e }; void g(E); typedef struct { int a; } Y; void h(Y*); struct O { using I = struct { int b; }; void m(I*); };", reasons={GNU: ("a class or enumeration that only `using` names",)}),
@@ -263,7 +271,7 @@ int f(struct s*, t, enum e); void g(cb, int[4]); extern int v; extern s w;
 """
 SMALL = [
     Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct Re { void r() __restrict; };\nstruct E2 {}; struct __declspec(empty_bases) Eb : Em, E2 { int i; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;", reasons={MICROSOFT: ("a typedef with an alignment of its own",)}),
-    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other");'),
+    Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other"); template <class T> struct Vu {}; template <template <class...> class T> void ua(); extern template void ua<Vu>();', reasons=dict.fromkeys((GNU, CLANG), (UNLIKE,))),
     Odd("small for Windows", GNU, "struct S { int i; }; __declspec(dllimport) int im(S);", target="x86_64-windows-gnu"),
     Odd("small", BOTH, _C, "c"),
 ]

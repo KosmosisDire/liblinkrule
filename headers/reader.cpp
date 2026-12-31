@@ -554,13 +554,22 @@ private:
         return out;
     }
 
-    // An empty pack of values whose type is another argument, as in integer_sequence<int>.
-    Result<TemplateArg> typed_pack(const TemplateArg& pack, const clang::NamedDecl& param, llvm::ArrayRef<clang::TemplateArgument> args) {
+    // What the model is told of an empty pack: whether its parameter is another than `class...` or `int...`, and the type of its values if
+    // that is another argument, as in integer_sequence<int>.
+    Result<TemplateArg> typed_pack(TemplateArg pack, const clang::NamedDecl& param, llvm::ArrayRef<clang::TemplateArgument> args) {
         const auto* value = clang::dyn_cast<clang::NonTypeTemplateParmDecl>(&param);
-        if (!value) return pack; // of types or templates
+        if (!value) { // of types or templates
+            const auto* types = clang::dyn_cast<clang::TemplateTypeParmDecl>(&param);
+            pack.unlike_param = !types || types->hasTypeConstraint();
+            return pack;
+        }
         clang::QualType t = value->getType();
         if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
-        if (t->getContainedDeducedType()) return unsupported("an empty pack of values of any type");
+        if (t->getContainedDeducedType()) {
+            pack.deduced_type = true;
+            return pack;
+        }
+        pack.unlike_param = true;
         clang::MultiLevelTemplateArgumentList all;
         all.addOuterTemplateArguments(args);
         clang::QualType real;
@@ -582,7 +591,9 @@ private:
         const auto* value = clang::dyn_cast_or_null<clang::NonTypeTemplateParmDecl>(param);
         out.deduced_type = value && (value->getType()->isDependentType() || value->getType()->getContainedDeducedType());
         switch (a.getKind()) {
-        case clang::TemplateArgument::Type: return with_type(out, a.getAsType());
+        case clang::TemplateArgument::Type:
+            if (const auto* p = clang::dyn_cast_or_null<clang::TemplateTypeParmDecl>(param)) out.unlike_param = p->hasTypeConstraint();
+            return with_type(out, a.getAsType());
         case clang::TemplateArgument::Integral: {
             const llvm::APSInt n = a.getAsIntegral();
             if (n.isUnsigned() ? n.getActiveBits() > 64 : n.getSignificantBits() > 64) return unsupported("a template argument of more than 64 bits");
@@ -617,6 +628,8 @@ private:
             const Result<const Scope*> scope = scope_of(*made->getDeclContext(), *made);
             if (!scope) return scope.error();
             if (microsoft() && !by_clang() && of_both_tags(*made)) return unsupported("a template argument that is a template, once declared as class and once as struct");
+            if (const auto* p = clang::dyn_cast_or_null<clang::TemplateTemplateParmDecl>(param))
+                out.unlike_param = !ast_.isSameTemplateParameterList(p->getTemplateParameters(), made->getTemplateParameters());
             out.kind = TemplateArg::Template;
             out.name = made->getName().str();
             out.scope = *scope;

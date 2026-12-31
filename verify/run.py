@@ -157,7 +157,8 @@ CHECKS = {
         **dict.fromkeys(["nullptr_arg_has_zero", "unified_structor_locals",
                          "long_double_is_float128", "linkage_in_names", "tags_by_declaration",
                          "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",
-                         "anonymous_names_marked"], ITANIUM),
+                         "anonymous_names_marked", "declares_empty_packs"], ITANIUM),
+        "declares_unlike_params": "^(?!.*-msvc).* (clang (1[89]|2[0-9])|gcc 1[4-9])[.]",  # breaking it for the others only makes the library refuse more
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "windows_entry_points": "",
         "restrict_in_function_types": " (apple)?clang ",
@@ -250,10 +251,12 @@ DECLINED = {
     "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", GCC, 0.002), ("", "", 0.0005)],
     # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
     # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
-    # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
+    # These two, deduced results with tags and a default convention written out, are all that GCC 7 to 13 declines (82 and 9 of
     # 11890 with GCC 13 for Windows); the limit was 0.0075 until _Float16 joined the random types, which drew more of the first.
-    "names": [("", " gcc [56][.]", 0.25), ("", GCC, 0.0082),
-              ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
+    # Clang from 18 and GCC from 14 on also write template parameters into names that the model does not have (TemplateArg::unlike_param).
+    # The check always makes those: 16 to 24 more of 11200 with Clang, 8 to 16 of 12100 with GCC.
+    "names": [("", " gcc [56][.]", 0.25), ("", " gcc 1[4-9][.]", 0.009), ("", GCC, 0.0082),
+              ("", ITANIUM + ".* clang (1[89]|2[0-9])[.]", 0.0083), ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
     "calls": [
         ("a base with only unnamed bit-fields, by Apple's Clang", "-macos appleclang ", 8),
         # More where a deleted copy leaves a class to travel itself, or a destructor does.

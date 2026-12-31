@@ -155,6 +155,8 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "tags_by_declaration") f.tags_by_declaration = !f.tags_by_declaration;
     else if (fact == "member_template_args_new") f.member_template_args_new = !f.member_template_args_new;
     else if (fact == "tags_on_template_args") f.tags_on_template_args = !f.tags_on_template_args;
+    else if (fact == "declares_empty_packs") f.declares_empty_packs = !f.declares_empty_packs;
+    else if (fact == "declares_unlike_params") f.declares_unlike_params = !f.declares_unlike_params;
     else if (fact == "tags_on_unscoped_templates") f.tags_on_unscoped_templates = !f.tags_on_unscoped_templates;
     else if (fact == "anonymous_names_marked") f.anonymous_names_marked = !f.anonymous_names_marked;
     else if (fact == "long_double_is_float128") f.long_double_is_float128 = !f.long_double_is_float128;

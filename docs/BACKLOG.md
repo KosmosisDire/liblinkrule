@@ -16,6 +16,8 @@
   libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
+- Wrappers: C++ source that any language can call by a C signature, with exceptions as returned results (PLAN.md, "Wrappers"). First the
+  writer of C++ types moves from `verify/` into the core
 
 ## Next
 - Headers: cl's own `__cpp_*` for each version, as GCC has them in `headers/gcc_macros.hpp`; `cl /Zc:preprocessor /PD /E` prints them. And a
@@ -47,7 +49,7 @@ what counts (`linkrule-gen evidence`):
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
-  `auto` parameters), Microsoft anonymous namespaces and 32-bit names, vectorcall and
+  `auto` parameters, and what `TemplateArg::unlike_param` marks), Microsoft anonymous namespaces and 32-bit names, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
@@ -114,8 +116,6 @@ what counts (`linkrule-gen evidence`):
   -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module: the names of variables, operators, constructors, destructors and function templates are only compared with Clang; cl and GCC are asked
   for those of functions whose address a program can take (`headers/check_compilers.cpp`)
-- Headers module on Clang, with generated wrappers for templates and inline functions
-- Exceptions as returned results
 - C API
 - Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64

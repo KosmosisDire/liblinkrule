@@ -330,6 +330,24 @@ template <class T> void member(T S::*) {}
 A template of a member function has the word for cl as well (`??$t@H@S@@QEIAAXH@Z`), but cl also takes an explicit instantiation that forgets
 it, `template void S::t<int>(int);`, and then the name is `??$t@H@S@@QEAAXH@Z`. Clang refuses that one. GCC and Clang for Linux have `_ZN1S1tIiEEvT_`.
 
+**Template parameters that the argument does not show.** Clang from 18 on writes the parameter in front of the argument in names of function
+templates, because two templates can differ in that alone; GCC from 14 on does so for some. Class templates cannot be overloaded, and their
+arguments stay as they were:
+
+| Function template | Clang 18 and later | GCC 14 and later | Before, and Apple's Clang |
+|---|---|---|---|
+| `template <int...>` with none | `ITpTniJEE` | `IJEE` | `IJEE` |
+| `template <template <class> class...>` with none | `ITpTtTyEJEE`, declined | `IJEE` | `IJEE` |
+| `template <class T, T...>` with `int` alone | `IiTpTnT_JEE`, declined | `IiJEE` | `IiJEE` |
+| `template <template <class...> class>` with `template <class T> struct V` | `ITtTpTyE1VE`, declined | the same, declined | `I1VE` |
+| `template <C T>` with `int` | `ITk1CiE`, declined | the same, declined | `IiE` |
+| `template <auto>` with 1 | declined | declined | declined |
+
+What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
+A front end has to set it, as `deduced_type`: the library cannot see that it is missing, and would answer with the older name. The rule is
+from the source of both compilers. The names check makes each kind but `auto` for every compiler, as functions with names inside of them, and the
+first also as members. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
+
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
 (`write` with `before_returns` in `src/names_itanium.cpp`; a name that is the same both ways is answered):
@@ -837,7 +855,7 @@ Attributes of cl and GCC that Clang does not know are not in its tree. Nor are t
 with `-w`. What is known not to matter (`is_harmless_when_skipped`) passes. Every other name is a reason of the declaration that it stands on, which the
 places in the source tell: `scalar_storage_order`, `[[vendor::x]]`, `__declspec(x)`. Where nothing is found, as on a namespace, and for
 `#pragma scalar_storage_order`, there is an error in `Headers::messages`. Inside of a function's body and on an enumerator it does not matter.
-If the library was made with Clang, none of this is asked: Clang skipped them there, too. Not noticed: `#pragma GCC target` and `optimize`, and a header that asks
+If the library was made with this Clang or an older one, none of this is asked: it skipped them there, too. Not noticed: `#pragma GCC target` and `optimize`, and a header that asks
 `__has_attribute` for what only GCC has, and is told no. Also not noticed: an attribute that Clang knows and ignores where it stands, if GCC honours it there.
 
 **Which macros the headers see.** They choose code by them: `std::variant` of libstdc++ 13 is another class with `__cpp_concepts` 202002 (GCC 13)

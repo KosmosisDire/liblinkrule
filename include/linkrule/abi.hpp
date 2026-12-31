@@ -218,6 +218,8 @@ Result<CallPlan> call_plan(const Abi& abi, const Function& function, StructorVar
 // ---- Names --------------------------------------------------------------------------------------------------
 
 // The symbol as it is in the object file, with the platform's own prefix (macOS and 32-bit Windows add one).
+// A template argument cannot show everything about its parameter: TemplateArg::deduced_type and TemplateArg::unlike_param
+// have to be set where they apply, or the name of a function template can be wrong without an error.
 Result<std::string> symbol_name(const Abi& abi, const Function& function, StructorVariant variant);
 Result<std::string> symbol_name(const Abi& abi, const Variable& variable);
 
