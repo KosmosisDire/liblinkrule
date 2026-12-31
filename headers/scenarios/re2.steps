@@ -14,8 +14,8 @@ text t
 room year int
 room month int
 room args re2::RE2::Arg 2
-call `re2::RE2::Arg::Arg<int, 0>(int*)` args.0 &year
-call `re2::RE2::Arg::Arg<int, 0>(int*)` args.1 &month
+call `re2::RE2::Arg::Arg<int>(int*)` args.0 &year
+call `re2::RE2::Arg::Arg<int>(int*)` args.1 &month
 room list ptr 2
 set list.0 &args.0
 set list.1 &args.1
@@ -35,8 +35,12 @@ call `std::string_view::basic_string_view(char const*)` text "on 2026-12-31 and 
 room found std::string_view 4
 call ok = re2::RE2::Match date text 5 31 re2::RE2::UNANCHORED &found 4
 print ok
-text found.0._Mydata found.0._Mysize
-text found.3._Mydata found.3._Mysize
+call t = std::string_view::data found.0
+call n = std::string_view::size found.0
+text t n
+call t = std::string_view::data found.3
+call n = std::string_view::size found.3
+text t n
 
 room words std::string
 call `std::string::basic_string()` words

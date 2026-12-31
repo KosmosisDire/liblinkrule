@@ -121,6 +121,20 @@ private:
         uint64_t count;
     };
 
+    // `std::ios_base::in` can be that of a base.
+    std::map<std::string, uint64_t>::const_iterator constant(const std::string& word) const {
+        auto k = constants_.find(word);
+        const size_t last = scope_end(word);
+        for (const Declaration& d : headers_.declarations) {
+            if (k != constants_.end() || last < 3) break;
+            if (d.kind != Declaration::Class || !d.model || d.name != word.substr(0, last - 2)) continue;
+            for (const Base& b : d.model->record->bases)
+                for (const Declaration& of : headers_.declarations)
+                    if (k == constants_.end() && of.kind == Declaration::Class && of.model && of.model->record == b.record) k = constant(of.name + "::" + word.substr(last));
+        }
+        return k;
+    }
+
     static size_t scope_end(const std::string& name) {
         int depth = 0; // the arguments of templates have scopes of their own
         for (size_t i = name.size(); i-- > 1;) {
@@ -481,7 +495,7 @@ private:
         if (word.compare(0, 7, "sizeof:") == 0) return {std::to_string(size_of(type_named(word.substr(7))).size), c_.scalar(TypeKind::LongLong), true};
         const std::string first = word.substr(0, word.find('.'));
         if (!vars_.count(first)) {
-            const auto k = constants_.find(word);
+            const auto k = constant(word);
             if (k != constants_.end()) return {std::to_string(static_cast<int64_t>(k->second)), c_.scalar(TypeKind::LongLong), true};
             const auto t = texts_.find(word);
             if (t != texts_.end()) return {literal(t->second), c_.pointer(c_.scalar(TypeKind::Char)), true};
@@ -576,6 +590,11 @@ private:
         return plain(type) + behind;
     }
 
+    // `f<int>` is `f<int, 0>`, too: libraries differ in the arguments that have a default.
+    static bool is_called(const std::string& name, const std::string& wanted) {
+        return name == wanted || (wanted.back() == '>' && name.compare(0, wanted.size() - 1, wanted, 0, wanted.size() - 1) == 0 && name.size() > wanted.size() && name[wanted.size() - 1] == ',');
+    }
+
     const Declaration& function(const std::string& name) {
         const size_t open = name.back() == ')' ? parameters_at(name) : std::string::npos;
         const std::string bare = plain(name.substr(0, open));
@@ -601,7 +620,7 @@ private:
         for (const Declaration& d : headers_.declarations)
             if (d.kind == Declaration::Typedef && d.model && d.model->type.type->kind == TypeKind::Record && plain(d.name) + "::" + last == bare) self = d.model->type.type->record;
         for (const Declaration& d : headers_.declarations) {
-            if (d.kind != Declaration::Function || (plain(d.name) != bare && !(self && d.model && d.model->function->scope && d.model->function->scope->record == self && (d.model->function->kind == FunctionKind::Constructor ? self->name : d.model->function->name) == last))) continue;
+            if (d.kind != Declaration::Function || (!is_called(plain(d.name), bare) && !(self && d.model && d.model->function->scope && d.model->function->scope->record == self && (d.model->function->kind == FunctionKind::Constructor ? self->name : d.model->function->name) == last))) continue;
             if (!d.model) {
                 all += " (declined: " + d.model.error().message + ")";
                 continue;
@@ -612,6 +631,10 @@ private:
             const std::string text = plain(s.params(type) + "");
             all += " " + text;
             if (params.empty() || text == params) found.push_back(&d);
+        }
+        if (found.size() == 2) { // as C++ does with an object that is not const
+            const auto is_const = [](const Declaration* d) { return (d->model->function->type->this_quals & QualConst) != 0; };
+            if (is_const(found[0]) != is_const(found[1])) found.erase(found.begin() + (is_const(found[0]) ? 0 : 1));
         }
         if (all.empty()) // what the steps may have meant
             for (const Declaration& d : headers_.declarations)

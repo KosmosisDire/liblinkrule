@@ -31,7 +31,7 @@ room name std::string
 call `std::string::basic_string()` name
 call `std::string::assign(char const*)` name "client"
 room pointer spdlog::sink_ptr
-call `std::shared_ptr<spdlog::sinks::sink>::shared_ptr<spdlog::sinks::sink, 0>(spdlog::sinks::sink*)` pointer &sink
+call `std::shared_ptr<spdlog::sinks::sink>::shared_ptr<spdlog::sinks::sink>(spdlog::sinks::sink*)` pointer &sink
 room logger spdlog::logger
 call `spdlog::logger::logger(std::string, spdlog::sink_ptr)` logger name pointer
 call n = spdlog::logger::name logger

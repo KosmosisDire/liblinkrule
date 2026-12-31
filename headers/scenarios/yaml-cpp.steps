@@ -88,7 +88,7 @@ end
 end
 call `std::string::assign(char const*)` key "a: &x [1, two]\nb: *x\nc:\n"
 room input std::istringstream
-call `std::istringstream::basic_istringstream(std::string const&, int)` input key std::_Iosb<int>::in
+call `std::istringstream::basic_istringstream(std::string const&, std::ios_base::openmode)` input key std::ios_base::in
 room parser YAML::Parser
 call `YAML::Parser::Parser(std::istream&)` parser input
 call ok = YAML::Parser::HandleNextDocument parser events
