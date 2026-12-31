@@ -24,8 +24,10 @@ public:
         TypeInfoObject object;
         std::set<const Record*> of; // the classes whose type info has it: two can have the same base descriptor
         bool also_internal; // one of them is internal, and this is not
+        bool of_seed;       // only a class that the seed adds needs it
     };
     std::deque<One> all;
+    bool of_seed = false; // whether add() is called for such a class
     std::string wrong; // set when the library says no to something that there is
 
     Gathered(const Abi& abi, const std::string& mistake) : abi_(abi), nothing_public_(mistake == "bases_not_public") {}
@@ -52,7 +54,7 @@ public:
         for (const TypeInfoObject& o : info->objects) {
             const std::string symbol = text_of(symbol_name(abi_, o.symbol));
             const auto at = index_.insert(std::make_pair(symbol, all.size()));
-            if (at.second) all.push_back(One{symbol, o, {}, false});
+            if (at.second) all.push_back(One{symbol, o, {}, false, of_seed});
             else if (!same(all[at.first->second].object, o)) wrong = symbol + ", which is another object in the type info of " + spell(type);
             One& one = all[at.first->second];
             one.of.insert(type.type->record);
@@ -288,8 +290,8 @@ public:
     // An object of a class that is `made` needs its virtual tables, and they need all of this.
     void add(QualType type, bool made) {
         Asking asking(program_, "the type info of " + spell(type));
+        gathered_.of_seed = program_.of_seed;
         const Result<bool> good = gathered_.add(type);
-        of_seed_.resize(gathered_.all.size(), program_.of_seed);
         if (!good) {
             asking.declined(good.error());
             declined(type);
@@ -299,8 +301,10 @@ public:
     }
     void finish() {
         if (!gathered_.wrong.empty()) program_.wrong = gathered_.wrong;
-        size_t n = 0;
-        for (const Gathered::One& one : gathered_.all) program_.of_seed = of_seed_[n++], object(one);
+        for (const Gathered::One& one : gathered_.all) {
+            program_.of_seed = one.of_seed;
+            object(one);
+        }
         program_.of_seed = false;
     }
 
@@ -309,7 +313,6 @@ private:
     Program& program_;
     Context context_;
     Gathered gathered_;
-    std::vector<bool> of_seed_; // for each that is gathered: whether only a class of the seed needs it
     std::set<const Record*> used_, locators_;
 
     // What the compiler has all the same.

@@ -1366,6 +1366,32 @@ def check_counts(gen, checks):
             **({"detail": "\n".join(wrong[:12])} if wrong else {})}
 
 
+def check_seeds(gen, checks):
+    """A row that needs no compiler either: with what a seed adds, every check still asks the always made cases exactly, in every standard,
+    for the newest release of each compiler, and of Clang for each ABI. So it shows whatever compiler built the generator, and not only where a row happens to run."""
+    asked = {(check, compiler, "msvc" in target, std): (target, version)
+             for check, target, compiler, version, std in sorted(read_counts(), key=lambda key: (float(key[3]), key)) if check in checks}
+
+    def ask(one):
+        (check, compiler, _, std), (target, version) = one
+        tool, seed = Counted(target, compiler, version), 1 if check in DRAWN else 2
+        code, text = output_of(generator(gen, check, tool, std, seed, 20, None))
+        if code != 0:
+            return f"{check} {tool} C++{std}: {text.strip()}"
+        answer, fixed = json.loads(text), fixed_cases(gen, check, tool, std)
+        always, compiled = answer["always"], answer.get("compiled", {})
+        if not fixed:
+            return f"{check} {tool} C++{std}: the generator finds something wrong"
+        other = asks_for_others({"seen": "ran", **{"always_" + field: always[field] for field in ALWAYS}}, fixed)
+        if compiled:
+            other = other or asks_for_others({"seen": "compiled", **{"always_" + field: always[field] for field in ALWAYS}, "always_planned": compiled["always"]}, fixed)
+        return f"{check} {tool} C++{std} seed {seed}: {other}" if other else ""
+
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        wrong = list(filter(None, pool.map(ask, asked.items())))
+    return {"row": "seeds", "check": "seeds", "cases": len(asked), "result": "failed" if wrong else "passed", **({"detail": "\n".join(wrong[:12])} if wrong else {})}
+
+
 def write_counts(gen, checks, only, more):
     """Counts the fixed cases of every compiler release in covered.txt, in counts.txt and in `more`, and writes counts.txt."""
     before = read_counts()
@@ -1920,6 +1946,10 @@ def check_all(args, found, missing):
     counted = check_counts(gens[-1], args.check or list(CHECKS)) if gens and not args.self_test else {"result": "passed"}
     if "row" in counted:
         print(json.dumps(counted), flush=True)
+        if args.share[0] == 1:  # once for each computer that built a generator
+            seeds = check_seeds(gens[-1], args.check or list(CHECKS))
+            print(json.dumps(seeds), flush=True)
+            counted = seeds if counted["result"] == "passed" else counted
     if not gens or not found:
         print("no linkrule-gen built" if not gens else "no toolchain matches", file=sys.stderr)
         return 2

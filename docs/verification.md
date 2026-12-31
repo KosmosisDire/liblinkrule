@@ -62,7 +62,8 @@ asks with `how_seen()`. The rows are checked, not trusted:
   compiler, `--write-counts "x86_64-linux-gnu gcc 17"`.
 - Every row has to ask exactly that, over all the parts it is built in, whatever its seed and count are. What the seed adds is counted apart where it
   is asked (`Program::of_seed`; `Generator::of_seed` says which classes are the seed's), and the generator prints the rest as `always`. So nothing
-  that the seed adds can hide that some of it is lost. In `calls` and `llvm` the seed also draws how a class that is always asked for is passed, so there
+  that the seed adds can hide that some of it is lost. The row `seeds` (in the first share of a run) asks the generator for this in every check and standard, without a compiler: a row of
+  a program shows it only for its own standard, and cl 19.52 once built a generator that split `typeinfo` in another way than any other. In `calls` and `llvm` the seed also draws how a class that is always asked for is passed, so there
   another seed than 1 is held against its own numbers with `--count 0` (`DRAWN` in `run.py`): what that seed alone would lose at every count is not seen.
   What a check chooses must depend neither on the seed's classes nor on the part: `casts` once took another class to compare with in each part, and asked 132 comparisons fewer than its numbers say.
 - `LIMITS` in `run.py` is only for what the seed adds to that: a share of all that it adds, so that it holds for any `--count`, twice
