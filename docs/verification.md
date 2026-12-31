@@ -1015,12 +1015,12 @@ although one that overrides both may follow: with `struct B : virtual A`, `struc
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
 not make such classes for cl.
 
-cl 19.29 also refuses `S(S&) = default` in C++14 and 17 beside any other copy constructor whose parameter is an `S&` with `const`, `volatile` or
-both, whether that one is written, deleted or defaulted, and in either order: `struct S { S(const S&) = delete; S(S&) = default; };` ("multiple
+cl 19.29 also refuses a defaulted copy constructor in C++14 and 17 beside any other copy constructor from an `S&`, `const S&`, `volatile S&` or `const
+volatile S&`, whether that one is written, deleted or defaulted, and in either order: `struct S { S(const S&) = default; S(S&); };` ("multiple
 versions of a defaulted special member functions are not allowed", C2580). Assignments do the same, and there one from `S` by value counts, too. A
-move beside it does not matter, nor an assignment beside a constructor. Nor do templates. 98 such classes were asked of 19.29.30159. In C++20 it takes them all, and so do
-19.43, 19.44 and 19.50 in every standard; 19.30 to 19.42 were not asked. For 19.29 before C++20 the generator does not make those classes, and records
-checks that they are refused.
+move beside it does not matter, nor an assignment beside a constructor, nor a template, nor a class around a refused one. In C++20 it takes them all, and so
+do 19.43, 19.44 and 19.50 in every standard; 19.30 to 19.42 were not asked. For 19.29 before C++20 the generator does not make those classes, and
+records checks that they are refused.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a

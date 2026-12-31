@@ -216,9 +216,8 @@ void Generator::finish(Record* r, bool answered) {
 }
 
 bool Generator::finish(Record* r) {
-    // Before C++20 cl 19.29 refuses `R(R&) = default` beside any other copy of an R that is not a temporary (C2580), however that is written,
-    // and the same for assignments, where one from `R` by value counts, too. Asked of it about all 38 pairs, and
-    // about 60 with a template or a `const R&&`, which do not count.
+    // Before C++20 cl 19.29 refuses a defaulted copy beside any other copy of an R that is not a temporary (C2580), however that is written,
+    // and the same for assignments, where one from `R` by value counts, too. Asked of it about all pairs; a template or a move does not count.
     const Target& target = abi_.target;
     if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 29 && target.cxx_std < 20) {
         const auto refused = [](Special usual, const std::vector<CopyFunction>& more) {
