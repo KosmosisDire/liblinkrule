@@ -66,12 +66,12 @@ std::string with_prefix(const Abi& abi, const std::string& symbol) {
 }
 
 // The C name of a __vectorcall function is f@@N, N being the bytes of its arguments in whole words.
-Result<std::string> vectorcall_c_name(const Abi& abi, const Function& f) {
+Result<std::string> vectorcall_c_name(Records& all, const Function& f) {
     uint64_t bytes = 0;
     for (QualType p : f.type->params) {
-        Result<SizeAlign> layout = Records(abi).size_of(p);
+        Result<SizeAlign> layout = all.size_of(p);
         if (!layout) return layout.error();
-        const uint64_t word = abi.facts.pointer_size;
+        const uint64_t word = all.facts().pointer_size;
         bytes += (layout->size + word - 1) / word * word;
     }
     return f.name + "@@" + std::to_string(bytes);
@@ -91,11 +91,11 @@ Result<bool> check_thread_local(const Abi& abi, const Variable& v) {
     return unsupported("a thread_local variable where the compiler may emulate them, which changes its symbol");
 }
 
-Result<bool> check_integral(const Abi& abi, const TemplateArg& a) {
+Result<bool> check_integral(Records& all, const TemplateArg& a) {
     const Type* t = a.type.type;
     if (t && t->kind == TypeKind::Enum) t = t->enumeration->underlying.type;
     if (!t) return invalid("a template argument or its enumeration has no type");
-    Result<SizeAlign> layout = Records(abi).size_of(QualType(t));
+    Result<SizeAlign> layout = all.size_of(QualType(t));
     if (!layout) return layout.error();
     bool is_signed = false;
     switch (t->kind) {
@@ -105,8 +105,8 @@ Result<bool> check_integral(const Abi& abi, const TemplateArg& a) {
     case TypeKind::Long:
     case TypeKind::LongLong:
     case TypeKind::Int128: is_signed = true; break;
-    case TypeKind::Char: is_signed = abi.facts.char_signed; break;
-    case TypeKind::WChar: is_signed = abi.facts.wchar_signed; break;
+    case TypeKind::Char: is_signed = all.facts().char_signed; break;
+    case TypeKind::WChar: is_signed = all.facts().wchar_signed; break;
     default: break;
     }
     const uint64_t bits = t->kind == TypeKind::Bool ? 1 : layout->size * 8;
@@ -116,20 +116,22 @@ Result<bool> check_integral(const Abi& abi, const TemplateArg& a) {
     return true;
 }
 
-Result<std::string> symbol_of(const Abi& abi, const std::vector<NamePiece>& pieces) {
+Result<std::string> symbol_of(Records& all, const std::vector<NamePiece>& pieces) {
+    const Abi& abi = all.abi();
     if (abi.facts.cxx_abi == CxxAbi::Itanium) {
-        Result<std::string> name = itanium_name(abi, pieces);
+        Result<std::string> name = itanium_name(all, pieces);
         return name ? Result<std::string>(with_prefix(abi, "_Z" + *name)) : name;
     }
     if (abi.facts.pointer_size != 8) return unsupported("Microsoft names for 32-bit targets");
-    Result<std::string> name = microsoft_name(abi, pieces);
+    Result<std::string> name = microsoft_name(all, pieces);
     if (!name) return name;
     const std::string symbol = "?" + *name;
     return symbol.size() <= abi.facts.longest_name ? symbol : microsoft_hash(symbol);
 }
 std::string microsoft_hash(const std::string& name) { return "??@" + md5(name) + "@"; }
 
-Result<std::string> name_of(const Abi& abi, const Function& f, StructorVariant variant) {
+Result<std::string> name_of(Records& all, const Function& f, StructorVariant variant) {
+    const Abi& abi = all.abi();
     if (!f.link_name.empty()) return f.link_name;
     if (!f.type) return invalid("the function has no type");
     if (has_plain_name(abi.facts, f)) {
@@ -137,21 +139,23 @@ Result<std::string> name_of(const Abi& abi, const Function& f, StructorVariant v
         if (f.type->conv == CallConv::Vectorcall) {
             if (abi.facts.cxx_abi != CxxAbi::Microsoft || !abi.facts.has_vectorcall)
                 return unsupported("__vectorcall for this target");
-            return vectorcall_c_name(abi, f);
+            return vectorcall_c_name(all, f);
         }
         if (abi.facts.pointer_size == 4 && f.type->conv != CallConv::Default && f.type->conv != CallConv::Cdecl)
             return unsupported("C names of 32-bit calling conventions");
         return with_prefix(abi, f.name);
     }
-    return symbol_of(abi, {NamePiece(NamePiece::Function, f, variant)});
+    return symbol_of(all, {NamePiece(NamePiece::Function, f, variant)});
 }
 
-Result<std::string> symbol_name(const Abi& abi, const Function& f, StructorVariant variant) {
+Result<std::string> symbol_name(const Session& session, const Function& f, StructorVariant variant) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::Names)) return unverified(abi.target, Question::Names);
-    return name_of(abi, f, variant);
+    return name_of(session.records(), f, variant);
 }
 
-Result<std::string> symbol_name(const Abi& abi, const Variable& v) {
+Result<std::string> symbol_name(const Session& session, const Variable& v) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::Names)) return unverified(abi.target, Question::Names);
     if (!v.link_name.empty()) return v.link_name;
     if (v.name.empty()) return invalid("the variable has no name");
@@ -160,11 +164,11 @@ Result<std::string> symbol_name(const Abi& abi, const Variable& v) {
     if (v.extern_c) return with_prefix(abi, v.name);
     if (!v.scope && abi.facts.cxx_abi == CxxAbi::Itanium) {
         // A global variable is its own symbol, unless ABI tags have to be part of the name.
-        Result<std::string> name = itanium_name(abi, {NamePiece(v)});
+        Result<std::string> name = itanium_name(session.records(), {NamePiece(v)});
         if (!name) return name;
         if (*name == std::to_string(v.name.size()) + v.name) return with_prefix(abi, v.name);
     }
-    return symbol_of(abi, {NamePiece(v)});
+    return symbol_of(session.records(), {NamePiece(v)});
 }
 
 } // namespace linkrule

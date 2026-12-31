@@ -269,7 +269,7 @@ struct Row {
 class Lifetime {
 public:
     explicit Lifetime(const Request& request)
-        : request_(request), abi_(request.abi), real_(request.real), microsoft_(real_.facts.cxx_abi == CxxAbi::Microsoft), random_(request.seed) {
+        : request_(request), session_(request.session), abi_(request.abi), real_(request.real), microsoft_(real_.facts.cxx_abi == CxxAbi::Microsoft), random_(request.seed) {
         make_rows();
     }
 
@@ -293,6 +293,7 @@ public:
 
 private:
     const Request& request_;
+    const Session& session_;
     const Abi &abi_, &real_;
     const bool microsoft_;
     Random random_;
@@ -337,14 +338,14 @@ private:
     bool forgets(QualType type) { return mistaken("no_arrays") || (mistaken("no_aligned_arrays") && layout_of(real_, type)->align > 8); }
     Result<ArrayCookie> cookie_of(QualType type) {
         if (forgets(type)) return Error{Errc::Unsupported, "forgotten on purpose"};
-        Result<ArrayCookie> cookie = array_cookie(abi_, type);
+        Result<ArrayCookie> cookie = array_cookie(session_, type);
         if (cookie && mistaken("element_size_unsaid")) cookie->element_size_offset = -1;
         return cookie;
     }
     Result<Allocation> allocation_of(QualType type, Operator which) {
         const bool array = which == Operator::NewArray || which == Operator::DeleteArray;
         if (array && forgets(type)) return Error{Errc::Unsupported, "forgotten on purpose"};
-        Result<Allocation> a = allocation(abi_, type, which);
+        Result<Allocation> a = allocation(session_, type, which);
         if (!a || which != Operator::DeleteArray || !mistaken("arrays_freed_by_size") || a->function->scope || a->function->type->params.size() > 1) return a;
         FunctionType with_size = *a->function->type;
         with_size.params.push_back(size_type());
@@ -512,7 +513,7 @@ private:
             ours_.push_back(*name);
             int64_t shift = 0;
             if (f.kind == FunctionKind::Destructor && microsoft_) {
-                const Result<StructorCall> call = structor_call(abi_, *m.record, FunctionKind::Destructor, ObjectRole::Base);
+                const Result<StructorCall> call = structor_call(session_, *m.record, FunctionKind::Destructor, ObjectRole::Base);
                 if (good("the destructor of " + m.record->name, call)) shift = call->this_offset;
             }
             const std::string id = str(m.id * 10 + (&f == m.other ? m.signature : 0)), n = m.record->name;
@@ -618,7 +619,7 @@ private:
         const auto known = known_cases_.insert(std::make_pair(std::make_pair(&f, variant), cases_made_));
         if (!known.second) return known.first->second;
         const Row& row = rows_of_[signature];
-        const Result<CallPlan> plan = call_plan(abi_, f, variant, row.extra);
+        const Result<CallPlan> plan = call_plan(session_, f, variant, row.extra);
         if (!has_plan("a constructor or destructor of " + f.scope->record->name, plan)) return add_case(CallPlan(), "none", {}, "{}");
         std::string values;
         std::vector<QualType> types = row.params;
@@ -651,7 +652,7 @@ private:
     // Constructs or destroys an object at `at`, an address as C++ text, as structor_call() says.
     std::string structor(const Made& m, const Function* f, ObjectRole role, const std::string& at, const std::string& vtt = "nullptr") {
         if (!f) return "";
-        const Result<StructorCall> call = structor_call(abi_, *m.record, f->kind, role);
+        const Result<StructorCall> call = structor_call(session_, *m.record, f->kind, role);
         if (!good("how to construct or destroy " + m.record->name, call)) return "";
         const std::string self = at + plus(call->this_offset);
         std::string s = "    lr_call(" + str(case_of(*f, call->variant, f == m.other ? m.signature : 0)) + ", " + symbol(symbol_name(real_, *f, call->variant)) + ", " + self + ", " + vtt + ", " +
@@ -711,7 +712,7 @@ private:
         if (!good("the operator for " + spell(type), a)) return "";
         const Function& f = *a->function;
         const Result<std::string> name = symbol_name(real_, f, StructorVariant::Complete);
-        const Result<CallPlan> plan = call_plan(abi_, f, StructorVariant::Complete, {});
+        const Result<CallPlan> plan = call_plan(session_, f, StructorVariant::Complete, {});
         if (!good("the operator for " + spell(type), name) || !has_plan(*name, plan)) return "";
         const auto known = known_operators_.insert(std::make_pair(*name, cases_made_));
         const std::string size = std::to_string(a->size(count));
@@ -808,7 +809,7 @@ private:
             for (const Subobjects::Node& node : all.nodes) { // not by the map: its order changes from run to run
                 const Made& from = *by_record_.at(node.record);
                 if (times.at(node.record) != 1 || !from.dtor->is_virtual) continue;
-                const Result<VirtualCall> call = virtual_call(abi_, *node.record, from.dtor, StructorVariant::Deleting);
+                const Result<VirtualCall> call = virtual_call(session_, *node.record, from.dtor, StructorVariant::Deleting);
                 if (!good("delete through " + from.record->name, call)) continue;
                 const std::string q = "(" + from.record->name + "*)" + star;
                 scenario("new of " + title + " and delete through " + from.record->name, bytes, Way{native.make, "    delete " + q + ";\n"},
@@ -847,7 +848,7 @@ private:
         const std::string title = (nested ? "an array of arrays of " : "an array of ") + n;
         scenario(title, bytes, native, Way{make, end});
         if (!m.dtor || !m.dtor->is_virtual) return;
-        const Result<VirtualCall> call = virtual_call(abi_, *m.record, m.dtor, StructorVariant::VectorDeleting);
+        const Result<VirtualCall> call = virtual_call(session_, *m.record, m.dtor, StructorVariant::VectorDeleting);
         const std::string what = "the destructor for arrays in the table of " + n;
         if (!microsoft_ || real_.facts.tables_have_scalar_destructors) refused(what, call, Errc::InvalidInput);
         else if (good(what, call)) scenario(title + " by its table", bytes, native, Way{make, by_table(m, *call, StructorVariant::VectorDeleting, "p", "p" + plus(-front))});
@@ -1134,11 +1135,11 @@ private:
         const std::string fine = "struct X {\npublic: int f; static void operator delete(void*); };\n";
         Record* r = one("Deleted");
         add_operator(*r, plain)->is_deleted = true;
-        refused("a deleted operator delete", allocation(abi_, c_.record(r), Operator::Delete), Errc::InvalidInput);
+        refused("a deleted operator delete", allocation(session_, c_.record(r), Operator::Delete), Errc::InvalidInput);
         cxx("struct X" + body + "static void operator delete(void*) = delete; };\n", fine);
         r = one("Hidden");
         add_operator(*r, plain)->access = Access::Private;
-        refused("a private operator delete", allocation(abi_, c_.record(r), Operator::Delete), Errc::InvalidInput);
+        refused("a private operator delete", allocation(session_, c_.record(r), Operator::Delete), Errc::InvalidInput);
         cxx("struct X {\nprivate: int f; static void operator delete(void*); };\n", fine);
         Record *const left = one("Left"), *const right = one("Right");
         add_operator(*left, plain);
@@ -1149,14 +1150,14 @@ private:
             from.record = b;
             r->bases.push_back(from);
         }
-        refused("operators delete from two bases", allocation(abi_, c_.record(r), Operator::Delete), Errc::Unsupported);
+        refused("operators delete from two bases", allocation(session_, c_.record(r), Operator::Delete), Errc::Unsupported);
         const std::string two = "struct L { static void operator delete(void*); }; struct R { static void operator delete(void*); };\nstruct X : L, R {";
         cxx(two + " int f; };\n", two + " using L::operator delete; };\n");
         r = one("Private");
         r->bases.push_back(Base());
         r->bases[0].record = left;
         r->bases[0].access = Access::Private;
-        refused("an operator delete of a private base", allocation(abi_, c_.record(r), Operator::Delete), Errc::InvalidInput);
+        refused("an operator delete of a private base", allocation(session_, c_.record(r), Operator::Delete), Errc::InvalidInput);
 
         r = one("Destroying");
         Record* const mark = one("destroying_delete_t");
@@ -1165,29 +1166,29 @@ private:
         mark->scope = space;
         Function* const f = member(*r, FunctionKind::StaticMethod, c_.scalar(TypeKind::Void), {c_.pointer(c_.record(r)), c_.record(mark)});
         f->op = Operator::Delete;
-        refused("a destroying operator delete", allocation(abi_, c_.record(r), Operator::Delete), Errc::Unsupported);
+        refused("a destroying operator delete", allocation(session_, c_.record(r), Operator::Delete), Errc::Unsupported);
 
         if (real_.facts.cookies_ignore_aligned_delete && real_.target.cxx_std >= 17) {
             r = one("Aligned"); // new[] of GCC writes no count and its delete[] reads one
             r->align = 32;
             add_operator(*r, Op{Operator::DeleteArray, true, true});
-            refused("an array whose operator delete[] takes size and alignment", array_cookie(abi_, c_.record(r)), Errc::Unsupported);
+            refused("an array whose operator delete[] takes size and alignment", array_cookie(session_, c_.record(r)), Errc::Unsupported);
         }
         const Made& m = made_.front();
-        refused("a deleting constructor", call_plan(abi_, *m.plain, StructorVariant::Deleting, {}), Errc::InvalidInput);
+        refused("a deleting constructor", call_plan(session_, *m.plain, StructorVariant::Deleting, {}), Errc::InvalidInput);
         FunctionType odd = *m.plain->type;
         odd.conv = real_.facts.call_rules == CallRules::Win64 ? CallConv::SysV64 : CallConv::Win64;
         Function converted = *m.plain;
         converted.type = c_.function(odd)->function;
-        refused("a constructor with a convention of its own", call_plan(abi_, converted, StructorVariant::Complete, {}), Errc::Unsupported);
-        if (!microsoft_) refused("a deleting destructor that is not virtual", call_plan(abi_, *m.dtor, StructorVariant::Deleting, {}), Errc::InvalidInput);
-        if (!microsoft_) refused("a destructor for arrays", call_plan(abi_, *m.dtor, StructorVariant::VectorDeleting, {}), Errc::InvalidInput);
+        refused("a constructor with a convention of its own", call_plan(session_, converted, StructorVariant::Complete, {}), Errc::Unsupported);
+        if (!microsoft_) refused("a deleting destructor that is not virtual", call_plan(session_, *m.dtor, StructorVariant::Deleting, {}), Errc::InvalidInput);
+        if (!microsoft_) refused("a destructor for arrays", call_plan(session_, *m.dtor, StructorVariant::VectorDeleting, {}), Errc::InvalidInput);
         r = one("Abstract");
         Function* const pure = member(*r, FunctionKind::Method, c_.scalar(TypeKind::Void), {});
         pure->name = "g";
         pure->is_virtual = pure->is_pure = true;
-        refused("a complete object of an abstract class", structor_call(abi_, *r, FunctionKind::Constructor, ObjectRole::Complete), Errc::InvalidInput);
-        refused("an array of an abstract class", array_cookie(abi_, c_.record(r)), Errc::InvalidInput);
+        refused("a complete object of an abstract class", structor_call(session_, *r, FunctionKind::Constructor, ObjectRole::Complete), Errc::InvalidInput);
+        refused("an array of an abstract class", array_cookie(session_, c_.record(r)), Errc::InvalidInput);
     }
 };
 } // namespace

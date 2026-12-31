@@ -41,4 +41,9 @@ if(LINKRULE_BUILD_VERIFY)
   target_link_libraries(linkrule-gen PRIVATE linkrule)
   target_include_directories(linkrule-gen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   linkrule_strict(linkrule-gen)
+
+  # How long the questions take, with and without a Session: a table, no check.
+  add_executable(linkrule-repeat verify/repeat.cpp)
+  target_link_libraries(linkrule-repeat PRIVATE linkrule)
+  linkrule_strict(linkrule-repeat)
 endif()

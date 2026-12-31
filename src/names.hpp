@@ -60,15 +60,15 @@ private:
 };
 
 // The finished symbol: "_Z" or "?" in front, the platform's prefix, and the hashed form of a long Microsoft name.
-Result<std::string> symbol_of(const Abi& abi, const std::vector<NamePiece>& pieces);
+Result<std::string> symbol_of(Records& all, const std::vector<NamePiece>& pieces);
 // What symbol_name() answers, for rules that need the name themselves.
-Result<std::string> name_of(const Abi& abi, const Function& function, StructorVariant variant);
-Result<std::string> name_of(const Abi& abi, const SpecialSymbol& symbol);
+Result<std::string> name_of(Records& all, const Function& function, StructorVariant variant);
+Result<std::string> name_of(Records& all, const SpecialSymbol& symbol);
 std::string microsoft_hash(const std::string& name); // that form
 
 // What stands behind it, one per ABI, without anything in front.
-Result<std::string> itanium_name(const Abi& abi, const std::vector<NamePiece>& pieces);
-Result<std::string> microsoft_name(const Abi& abi, const std::vector<NamePiece>& pieces);
+Result<std::string> itanium_name(Records& all, const std::vector<NamePiece>& pieces);
+Result<std::string> microsoft_name(Records& all, const std::vector<NamePiece>& pieces);
 
 // Numbers in names. Itanium: 5.1.10, what stands between S and _, or behind the name of a temporary. Microsoft: 1 to 10 are
 // one digit, one less. Others are hexadecimal with the digits A to P, ended by @.
@@ -136,6 +136,6 @@ QualType typeid_type(const Abi& abi, QualType type, std::deque<Type>& made);
 Result<bool> check_thread_local(const Abi& abi, const Variable& variable);
 
 // Why the value of a template argument cannot be one of its type, or false.
-Result<bool> check_integral(const Abi& abi, const TemplateArg& arg);
+Result<bool> check_integral(Records& all, const TemplateArg& arg);
 
 } // namespace linkrule

@@ -216,16 +216,18 @@ int main(int argc, char** argv) {
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
-    verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
-                               static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
-                               static_cast<unsigned>(std::atoi(options["--part"].c_str())),
-                               static_cast<unsigned>(std::atoi(options["--parts"].c_str())), mistake};
-    if (request.part >= request.parts) return fail("--part must be below --parts");
-    const verify::Program program = checks.at(argv[1])(request);
-    verify::Request honest = request;
-    honest.abi = real;
-    honest.mistake.clear();
-    const verify::Program right = options.count("--sabotage") || !mistake.empty() ? checks.at(argv[1])(honest) : verify::Program();
+    // Each check makes its own classes, and so gets a Session of its own.
+    const auto check = [&](const Abi& asked, const std::string& planted) {
+        const Session session(asked);
+        const verify::Request request = {asked, session, std::strtoull(options["--seed"].c_str(), nullptr, 10),
+                                         static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
+                                         static_cast<unsigned>(std::atoi(options["--part"].c_str())),
+                                         static_cast<unsigned>(std::atoi(options["--parts"].c_str())), planted};
+        return checks.at(argv[1])(request);
+    };
+    if (std::atoi(options["--part"].c_str()) >= std::atoi(options["--parts"].c_str())) return fail("--part must be below --parts");
+    const verify::Program program = check(*abi, mistake);
+    const verify::Program right = options.count("--sabotage") || !mistake.empty() ? check(real, "") : verify::Program();
     const bool same = right.source == program.source && right.llvm == program.llvm;
 
     if (!program.wrong.empty()) return fail("the library is wrong about " + program.wrong);

@@ -1,5 +1,5 @@
-// The questions the library answers. All of them take an Abi: a target with its facts worked out once. Where no compiler has
-// confirmed answers of that kind, they return Errc::Unverified (see evidence.hpp).
+// The questions the library answers. All of them take a Session: a target with its facts, and what earlier questions have worked
+// out. Where no compiler has confirmed answers of that kind, they return Errc::Unverified (see evidence.hpp).
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -21,9 +21,36 @@ struct Abi {
 
 Result<Abi> make_abi(const Target& target);
 
+// What the library remembers between questions: the layouts and traits of every class that a question led to, its virtual tables
+// once they were asked for, and the way to each virtual function that was. Everything else is quick to work out from those. Make one for each model and target, and keep it as long as the model:
+//     const Session session(*make_abi(target));
+//     record_layout(session, shape); virtual_tables(session, circle);   // the second knows Shape already
+// Every question also takes an Abi in its place, which makes a Session for that one question, with nothing to look after.
+//
+// - It knows a class, and a virtual function, by its address. Once a question led to a class, as itself or as a base, field, parameter or the like of
+//   something else, do not change or free the class or its functions, and do not complete one that was only declared: the answers would still be the
+//   old ones. A model that changes needs a new Session. Classes that are added are no change.
+// - One thread at a time, also for questions, which write down what they found. Threads with a Session each can ask about the
+//   same model at the same time.
+// - What a question returned does not depend on the Session and can outlive it.
+class Records; // what it remembers, internal
+class Session {
+public:
+    Session(const Abi& abi); // not explicit: see above. Copies the Abi
+    ~Session();
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+
+    const Abi& abi() const;
+    Records& records() const { return *records_; } // for the library itself
+
+private:
+    std::unique_ptr<Records> records_;
+};
+
 // ---- Layout -------------------------------------------------------------------------------------------------
 
-Result<SizeAlign> layout_of(const Abi& abi, QualType type);
+Result<SizeAlign> layout_of(const Session& session, QualType type);
 
 struct RecordLayout {
     uint64_t size = 0;
@@ -43,7 +70,7 @@ struct RecordLayout {
     int64_t vbptr_offset = -1;              // Microsoft: the virtual base table pointer, -1 for none
 };
 
-Result<RecordLayout> record_layout(const Abi& abi, const Record& record);
+Result<RecordLayout> record_layout(const Session& session, const Record& record);
 
 // ---- Class traits -------------------------------------------------------------------------------------------
 
@@ -67,7 +94,7 @@ struct RecordTraits {
     bool trivial_for_calls = false;  // passed like a C struct: its bytes may be copied. Large ones can still go by address
 };
 
-Result<RecordTraits> record_traits(const Abi& abi, const Record& record);
+Result<RecordTraits> record_traits(const Session& session, const Record& record);
 
 // ---- Calls --------------------------------------------------------------------------------------------------
 
@@ -142,7 +169,7 @@ struct CallPlan {
 // `self` is the class for a non-static member function, null otherwise. `variadic_args` are the types actually passed
 // for `...`, before default argument promotion.
 // The value of a reference is the address it refers to.
-Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Record* self,
+Result<CallPlan> call_plan(const Session& session, const FunctionType& type, const Record* self,
                            const std::vector<QualType>& variadic_args);
 
 // ---- Calls in LLVM IR ---------------------------------------------------------------------------------------
@@ -203,7 +230,7 @@ struct LlvmCall {
 
 // `plan` is the answer of call_plan() for `type`, which for a constructor or destructor is that of the Function. LLVM adds
 // "@@8" and the like to the name of a function with Vectorcall unless it starts with '?' or '\1'.
-Result<LlvmCall> llvm_call(const Abi& abi, const FunctionType& type, const CallPlan& plan);
+Result<LlvmCall> llvm_call(const Session& session, const FunctionType& type, const CallPlan& plan);
 
 // ---- Names --------------------------------------------------------------------------------------------------
 
@@ -212,14 +239,14 @@ enum class StructorVariant { Complete, Base, Deleting, VectorDeleting };
 
 // The same for a declared function, from what symbol_name() takes, too. The only way to ask about constructors and
 // destructors, which have more hidden arguments. `variant` is for those alone.
-Result<CallPlan> call_plan(const Abi& abi, const Function& function, StructorVariant variant,
+Result<CallPlan> call_plan(const Session& session, const Function& function, StructorVariant variant,
                            const std::vector<QualType>& variadic_args);
 
 // ---- Names --------------------------------------------------------------------------------------------------
 
 // The symbol as it is in the object file, with the platform's own prefix (macOS and 32-bit Windows add one).
-Result<std::string> symbol_name(const Abi& abi, const Function& function, StructorVariant variant);
-Result<std::string> symbol_name(const Abi& abi, const Variable& variable);
+Result<std::string> symbol_name(const Session& session, const Function& function, StructorVariant variant);
+Result<std::string> symbol_name(const Session& session, const Variable& variable);
 
 // What a compiler makes by itself. A kind that the target's ABI does not have is Errc::Unsupported.
 enum class SpecialKind {
@@ -311,7 +338,7 @@ struct SpecialSymbol {
     //       step, from the class before it to the class after it.
     unsigned attributes = 0;
 };
-Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol);
+Result<std::string> symbol_name(const Session& session, const SpecialSymbol& symbol);
 
 // ---- Virtual tables -----------------------------------------------------------------------------------------
 //
@@ -347,7 +374,7 @@ struct VirtualCall {
 };
 // `function` is from `record` or a base of it. A destructor needs `variant`: Complete or Deleting, and VectorDeleting
 // where delete[] goes through the table: cl, and Clang for Windows from 22 on. Microsoft has one slot for all. A destructor that is not written: null, with `record` its class.
-Result<VirtualCall> virtual_call(const Abi& abi, const Record& record, const Function* function,
+Result<VirtualCall> virtual_call(const Session& session, const Record& record, const Function* function,
                                  StructorVariant variant = StructorVariant::Complete);
 
 struct VtableEntry {
@@ -371,7 +398,7 @@ struct VtableEntry {
 };
 // What the entry holds the address of. InvalidInput for a number and for Zero. Unsupported for a thunk whose name is not known
 // (SpecialSymbol::unknown).
-Result<std::string> symbol_name(const Abi& abi, const VtableEntry& entry);
+Result<std::string> symbol_name(const Session& session, const VtableEntry& entry);
 
 struct Vtable {
     uint64_t vptr_offset = 0;   // in the object
@@ -430,7 +457,7 @@ struct VirtualTables {
     std::shared_ptr<const void> owned; // the functions that nobody wrote
 };
 // Also for a class that is not C++: describe it as a C++ compiler would see it, and fill its tables from the answer.
-Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record);
+Result<VirtualTables> virtual_tables(const Session& session, const Record& record);
 
 // ---- Pointers to members -------------------------------------------------------------------------------------
 //
@@ -466,7 +493,7 @@ struct MemberPointerLayout {
     std::vector<MemberPointerField> fields;
 };
 // `type` is a TypeKind::MemberPointer.
-Result<MemberPointerLayout> member_pointer_layout(const Abi& abi, QualType type);
+Result<MemberPointerLayout> member_pointer_layout(const Session& session, QualType type);
 
 struct MemberPointerUse {
     // Itanium, functions: the field whose lowest bit is set if the function is virtual, 0 or 1. Else -1: Microsoft's compilers
@@ -494,7 +521,7 @@ struct MemberPointerUse {
 // cl from 19.43 on and Clang store another null for data members of some classes with virtual functions (-1 and 0): between
 // files of the two a null pointer is not null, and a pointer to what is at 0 cannot be told from one.
 // `type` is a TypeKind::MemberPointer.
-Result<MemberPointerUse> member_pointer_use(const Abi& abi, QualType type);
+Result<MemberPointerUse> member_pointer_use(const Session& session, QualType type);
 
 struct MemberPointerValue {
     std::vector<int64_t> numbers; // one per field, as they are stored. Function: 0 if the address of a symbol belongs there
@@ -510,13 +537,13 @@ struct MemberPointerValue {
 // that base, which happens with a form that was fixed inside the class: cl's own pointer has a wrong `this` then.
 // Also for cl, only with virtual bases, if the function is in several virtual tables and it is not known which one C++'s pointer names:
 // another would work, but not be equal to it.
-Result<MemberPointerValue> member_pointer_to(const Abi& abi, QualType type, const Function& function);
+Result<MemberPointerValue> member_pointer_to(const Session& session, QualType type, const Function& function);
 // A pointer to what is at `offset` in the class `in`, which is that of `type` or a base of it: a field that is no
 // bit-field. record_layout() has its place; in an unnamed struct or union it is the sum of the two. A field of a base is asked
 // for with the base as `in`; InvalidInput for the place of a virtual base in `in`, which is another one in a derived class.
-Result<MemberPointerValue> member_pointer_to(const Abi& abi, QualType type, const Record& in, uint64_t offset);
+Result<MemberPointerValue> member_pointer_to(const Session& session, QualType type, const Record& in, uint64_t offset);
 // What the Function field holds the address of. InvalidInput if it holds none.
-Result<std::string> symbol_name(const Abi& abi, const MemberPointerValue& value);
+Result<std::string> symbol_name(const Session& session, const MemberPointerValue& value);
 
 // A null pointer becomes the null pointer of the new type. For any other, take the case with its VbtableOffset (0 if it has
 // no such field), add `add` to Offset, as it is stored, and put the others in their fields. Function stays as it is.
@@ -535,7 +562,7 @@ struct MemberPointerConversion {
 // If one of the classes has virtual bases, the conversions of the compilers for Windows can be wrong themselves: what cl gives
 // can lead to another field, what Clang gives for a function in a virtual base to another function (docs/verification.md). The
 // answer is what works.
-Result<MemberPointerConversion> member_pointer_conversion(const Abi& abi, QualType from, QualType to);
+Result<MemberPointerConversion> member_pointer_conversion(const Session& session, QualType from, QualType to);
 
 // ---- Constructors, destructors and arrays -------------------------------------------------------------------
 
@@ -558,7 +585,7 @@ struct StructorCall {
 // `kind` is Constructor or Destructor. How a class of your own constructs its bases is in VirtualTables. `delete` of an object
 // with a virtual destructor is a virtual_call() with StructorVariant::Deleting, which also frees the memory. Without a virtual one
 // it is this call for a Complete object, then allocation(Delete).
-Result<StructorCall> structor_call(const Abi& abi, const Record& record, FunctionKind kind, ObjectRole role);
+Result<StructorCall> structor_call(const Session& session, const Record& record, FunctionKind kind, ObjectRole role);
 
 // What new[] keeps in front of the first element, so that delete[] knows how many there are. All offsets are from the start of
 // the memory, where the array starts `size` bytes later. Without a cookie (`size` 0) nobody but the program knows the count.
@@ -570,7 +597,7 @@ struct ArrayCookie {
 // `element` is what new[] is asked for. delete[] destroys the elements from the last to the first and then frees the memory.
 // With cl, and Clang for Windows from 22 on, it is a virtual_call() with VectorDeleting if the destructor is virtual.
 // Not described: what becomes of an array when a constructor throws, and the error for a count that is too large.
-Result<ArrayCookie> array_cookie(const Abi& abi, QualType element);
+Result<ArrayCookie> array_cookie(const Session& session, QualType element);
 
 // The operator new or delete that a new or delete expression calls, of the class or its bases, or the global one.
 struct Allocation {
@@ -588,7 +615,7 @@ struct Allocation {
 // without a flag about it. Where array_cookie() has no answer, new and delete of the array have none either.
 // A function that is deleted or not public is Errc::InvalidInput. Unsupported: operators from several bases, and a destroying
 // operator delete (C++20), before which nobody may call the destructor.
-Result<Allocation> allocation(const Abi& abi, QualType type, Operator which);
+Result<Allocation> allocation(const Session& session, QualType type, Operator which);
 
 // ---- Type info ----------------------------------------------------------------------------------------------
 //
@@ -650,6 +677,6 @@ struct TypeInfo {
 // Itanium: the object and its name. Microsoft: the type descriptor, and for a class what its vtables and those of classes
 // derived from it need: hierarchy, base array, descriptors and a locator for each vtable.
 // (Not called type_info: Microsoft's compilers have a class of that name outside of every namespace.)
-Result<TypeInfo> type_info_of(const Abi& abi, QualType type);
+Result<TypeInfo> type_info_of(const Session& session, QualType type);
 
 } // namespace linkrule

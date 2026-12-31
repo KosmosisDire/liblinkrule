@@ -511,7 +511,7 @@ public:
                 continue;
             }
             if (times.at(in) > 1) {
-                refused(member_pointer_to(request_.abi, pointer(r, *in, plain(*in)), plain(*in)), r, *in, "a base that is there twice");
+                refused(member_pointer_to(request_.session, pointer(r, *in, plain(*in)), plain(*in)), r, *in, "a base that is there twice");
                 continue;
             }
             for (size_t i = 0; i < in->fields.size(); ++i) {
@@ -564,21 +564,21 @@ private:
         const QualType to = field ? field->type : QualType(context_.function(*f->type));
         m.type = context_.member_pointer(&r, to);
         m.base_type = context_.member_pointer(&in, to);
-        const Abi& abi = request_.abi;
-        const Result<MemberPointerValue> value = f ? member_pointer_to(abi, m.type, *f) : member_pointer_to(abi, m.type, in, offset);
+        const Session& session = request_.session;
+        const Result<MemberPointerValue> value = f ? member_pointer_to(session, m.type, *f) : member_pointer_to(session, m.type, in, offset);
         if (through_virtual) { // no C++, though cl allows the one from the base
             refused(value, r, in, "a virtual base");
-            refused(member_pointer_conversion(abi, m.base_type, m.type), r, in, "a virtual base");
-            return refused(member_pointer_conversion(abi, m.type, m.base_type), r, in, "back to a virtual base");
+            refused(member_pointer_conversion(session, m.base_type, m.type), r, in, "a virtual base");
+            return refused(member_pointer_conversion(session, m.type, m.base_type), r, in, "back to a virtual base");
         }
-        if (!keep(value, m.value, m) || !keep(f ? member_pointer_to(abi, m.base_type, *f) : member_pointer_to(abi, m.base_type, in, offset), m.base_value, m) ||
-            !keep(member_pointer_layout(abi, m.type), m.form, m) || !keep(member_pointer_layout(abi, m.base_type), m.base_form, m) ||
-            !keep(member_pointer_use(abi, m.type), m.use, m) || !keep(member_pointer_use(abi, m.base_type), m.base_use, m))
+        if (!keep(value, m.value, m) || !keep(f ? member_pointer_to(session, m.base_type, *f) : member_pointer_to(session, m.base_type, in, offset), m.base_value, m) ||
+            !keep(member_pointer_layout(session, m.type), m.form, m) || !keep(member_pointer_layout(session, m.base_type), m.base_form, m) ||
+            !keep(member_pointer_use(session, m.type), m.use, m) || !keep(member_pointer_use(session, m.base_type), m.base_use, m))
             return;
         m.has_down = &r != &in;
         if (&r != &in) {
-            if (!keep(member_pointer_conversion(abi, m.base_type, m.type), m.up, m)) return;
-            if (!keep(member_pointer_conversion(abi, m.type, m.base_type), m.down, m)) return;
+            if (!keep(member_pointer_conversion(session, m.base_type, m.type), m.up, m)) return;
+            if (!keep(member_pointer_conversion(session, m.type, m.base_type), m.down, m)) return;
         }
         spoil(m);
         out.push_back(m);
@@ -586,16 +586,16 @@ private:
 
     // What no pointer to member of C++ is.
     void ask_wrong(const Record& r, const Record& in, const RecordLayout& layout) {
-        const Abi& abi = request_.abi;
+        const Session& session = request_.session;
         const Type* number = context_.member_pointer(&in, context_.scalar(TypeKind::Int));
         std::vector<const Record*> virtuals;
         for (size_t i = 0; i < in.bases.size(); ++i)
             if (in.bases[i].is_virtual && !in.bases[i].record->fields.empty())
-                refused(member_pointer_to(abi, number, in, layout.base_offsets[i] + record_layout(request_.real, *in.bases[i].record)->field_bit_offsets[0] / 8), r, in, "the place of a virtual base");
-        if (&r != &in) refused(member_pointer_to(abi, pointer(in, r, plain(r)), plain(r)), in, r, "a derived class");
+                refused(member_pointer_to(session, number, in, layout.base_offsets[i] + record_layout(request_.real, *in.bases[i].record)->field_bit_offsets[0] / 8), r, in, "the place of a virtual base");
+        if (&r != &in) refused(member_pointer_to(session, pointer(in, r, plain(r)), plain(r)), in, r, "a derived class");
         FunctionType other;
         other.result = context_.scalar(TypeKind::Int);
-        refused(member_pointer_to(abi, context_.member_pointer(&in, context_.function(other)), plain(in)), in, in, "a function of another type");
+        refused(member_pointer_to(session, context_.member_pointer(&in, context_.function(other)), plain(in)), in, in, "a function of another type");
     }
 
     // Request::mistake: an answer that no fact leads to is wrong.
@@ -824,7 +824,7 @@ Program check_member_constants(const Request& request) {
             if (m.field && m.field->access != Access::Public) continue;
             const auto words = [&](const MemberPointerLayout& form, const MemberPointerValue& v) {
                 std::vector<std::string> out;
-                for (size_t i = 0; i < form.fields.size(); ++i) out.push_back(i == 0 && v.function ? called(symbol_name(request.abi, v)) : std::to_string(v.numbers[i]));
+                for (size_t i = 0; i < form.fields.size(); ++i) out.push_back(i == 0 && v.function ? called(symbol_name(request.session, v)) : std::to_string(v.numbers[i]));
                 return out;
             };
             const std::string made = "(" + spell(m.type) + ")&" + m.in->name + "::" + (m.field ? m.field->name : m.function->name);

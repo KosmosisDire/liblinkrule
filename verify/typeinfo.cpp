@@ -28,22 +28,22 @@ public:
     std::deque<One> all;
     std::string wrong; // set when the library says no to something that there is
 
-    explicit Gathered(const Abi& abi) : abi_(abi) {}
+    explicit Gathered(const Session& session) : session_(session), abi_(session.abi()) {}
 
     // False if the library declines it, or something that it refers to.
     bool add(QualType type) {
-        const Result<TypeInfo> info = type_info_of(abi_, type);
+        const Result<TypeInfo> info = type_info_of(session_, type);
         if (!info) {
             if (info.error().code != Errc::Unsupported) wrong = "the type info of " + spell(type) + ": " + info.error().message;
             return false;
         }
-        const std::string first = text_of(symbol_name(abi_, info->objects[0].symbol));
+        const std::string first = text_of(symbol_name(session_, info->objects[0].symbol));
         const auto known = types_.insert(std::make_pair(first, true));
         if (!known.second) return known.first->second;
         owned_.push_back(info->owned);
         bool good = true;
         for (const TypeInfoObject& o : info->objects) {
-            const std::string symbol = text_of(symbol_name(abi_, o.symbol));
+            const std::string symbol = text_of(symbol_name(session_, o.symbol));
             const auto at = index_.insert(std::make_pair(symbol, all.size()));
             if (at.second) all.push_back(One{symbol, o, {}, false});
             else if (!same(all[at.first->second].object, o)) wrong = symbol + ", which is another object in the type info of " + spell(type);
@@ -68,10 +68,11 @@ public:
         SpecialSymbol s;
         s.kind = SpecialKind::TypeInfo;
         s.type = type;
-        return find(text_of(symbol_name(abi_, s)));
+        return find(text_of(symbol_name(session_, s)));
     }
 
 private:
+    const Session& session_;
     const Abi& abi_;
     Context context_;
     std::map<std::string, bool> types_;
@@ -81,7 +82,7 @@ private:
     bool same(const TypeInfoObject& a, const TypeInfoObject& b) const {
         const auto alike = [&](const TypeInfoField& x, const TypeInfoField& y) {
             return x.kind == y.kind && x.form == y.form && x.offset == y.offset && x.size == y.size && x.value == y.value &&
-                   (x.form == TypeInfoField::Number || text_of(symbol_name(abi_, x.symbol)) == text_of(symbol_name(abi_, y.symbol)));
+                   (x.form == TypeInfoField::Number || text_of(symbol_name(session_, x.symbol)) == text_of(symbol_name(session_, y.symbol)));
         };
         return a.linking == b.linking && a.text == b.text && a.fields.size() == b.fields.size() && std::equal(a.fields.begin(), a.fields.end(), b.fields.begin(), alike);
     }
@@ -92,7 +93,7 @@ private:
 // Types that are no classes with bases, in every way that a type can be known outside of its file, or not.
 class Types : private Declarations {
 public:
-    explicit Types(const Abi& abi) : abi_(abi) {}
+    explicit Types(const Session& session) : session_(session), abi_(session.abi()) {}
     std::vector<QualType> all, made; // there is an object of those `made`, so they have everything
     std::string source;
     std::string wrong;
@@ -161,10 +162,11 @@ public:
         Function* unclear = new_function(nullptr, FunctionKind::Free, "lr_template", type);
         unclear->is_template = true;
         unclear->template_args = {type_arg(i)};
-        if (type_info_of(abi_, c_.record(new_record(inside(*unclear), Tag::Struct, "Local", {})))) wrong = "the type info of a class in a function template";
+        if (type_info_of(session_, c_.record(new_record(inside(*unclear), Tag::Struct, "Local", {})))) wrong = "the type info of a class in a function template";
     }
 
 private:
+    const Session& session_;
     const Abi& abi_;
 
     void around(QualType t, const Record* r, bool incomplete) {
@@ -266,7 +268,7 @@ private:
 
 class Objects {
 public:
-    Objects(const Abi& abi, Program& program) : abi_(abi), program_(program), gathered_(abi) {}
+    Objects(const Session& session, Program& program) : session_(session), abi_(session.abi()), program_(program), gathered_(session) {}
 
     // An object of a class that is `made` needs its virtual tables, and they need all of this.
     void add(QualType type, bool made) {
@@ -283,6 +285,7 @@ public:
     }
 
 private:
+    const Session& session_;
     const Abi& abi_;
     Program& program_;
     Context context_;
@@ -295,7 +298,7 @@ private:
             SpecialSymbol s;
             s.kind = kind;
             s.type = type;
-            const Result<std::string> name = symbol_name(abi_, s);
+            const Result<std::string> name = symbol_name(session_, s);
             if (name) program_.allowed.push_back(*name);
         }
         if (type.type->element.type) declined(type.type->element);
@@ -338,7 +341,7 @@ private:
         unsigned end = 0;
         for (const TypeInfoField& f : o.fields) {
             std::string value = std::to_string(f.value);
-            if (f.form != TypeInfoField::Number) value = text_of(symbol_name(abi_, f.symbol)) + (f.value > 0 ? "+" : "") + (f.value ? value : "");
+            if (f.form != TypeInfoField::Number) value = text_of(symbol_name(session_, f.symbol)) + (f.value > 0 ? "+" : "") + (f.value ? value : "");
             // cl does not always set this bit where it is true, and nothing reads it: run.py counts where they differ.
             if (f.kind == TypeInfoField::HierarchyFlags && abi_.target.compiler == Compiler::Msvc && f.value & 4) value += "~4";
             row(one.symbol, std::to_string(f.offset), value);
@@ -364,7 +367,7 @@ Program check_typeinfo(const Request& request) {
     program.unsupported = generator.unsupported();
     program.source = prelude() + declare_type_info(request.abi) + "void lr_touch(const volatile void*) noexcept;\n";
     for (const Enum* e : generator.enums()) program.source += define(*e);
-    Objects objects(request.abi, program);
+    Objects objects(request.session, program);
     std::string uses;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
@@ -375,7 +378,7 @@ Program check_typeinfo(const Request& request) {
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
         if (made) program.source += making(*r, abstract);
     }
-    Types types(request.abi);
+    Types types(request.session);
     types.make();
     if (!types.wrong.empty()) program.wrong = types.wrong;
     for (QualType t : types.all) objects.add(t, false);
@@ -671,10 +674,10 @@ static void lr_check(const LrClass& c) {
 // Everything from the library lies in one row of bytes: type info, virtual tables and tables of virtual bases.
 class Casts {
 public:
-    Casts(const Abi& abi, const Abi& real, Program& program) : abi_(abi), real_(real), program_(program), gathered_(abi) {}
+    Casts(const Session& session, const Abi& real, Program& program) : session_(session), abi_(session.abi()), real_(real), program_(program), gathered_(session) {}
 
     void add(const Record& r) {
-        const Result<VirtualTables> tables = virtual_tables(abi_, r);
+        const Result<VirtualTables> tables = virtual_tables(session_, r);
         const Result<RecordLayout> layout = record_layout(real_, r);
         if (!tables || !layout || layout->size > kSize || !gathered_.add(context_.record(&r)) || !gathered_.add(context_.pointer(context_.record(&r)))) {
             ++program_.unsupported;
@@ -691,7 +694,7 @@ public:
             const int start = room(static_cast<int>(t.entries.size()) * 8);
             for (const VtableEntry& e : t.entries) {
                 const int at = start + static_cast<int>(e.offset - first);
-                if (e.kind == VtableEntry::TypeInfo) waiting_.push_back(Waiting{at, text_of(symbol_name(abi_, e))});
+                if (e.kind == VtableEntry::TypeInfo) waiting_.push_back(Waiting{at, text_of(symbol_name(session_, e))});
                 else if (e.kind < VtableEntry::TypeInfo) field(0, 8, at, e.value, 0);
             }
             put(t.vptr_offset, start - static_cast<int>(first));
@@ -702,7 +705,8 @@ public:
             put(t.vbptr_offset, start);
         }
         // From every place that C++ can cast from, to every class but those for which it does not look at the object.
-        TableContext context(real_);
+        const Session session(real_);
+        TableContext context(session.records());
         const PlacedSubobjects all(context, r, 0, r);
         std::set<const Record*> classes;
         std::vector<const Record*> in_order;
@@ -771,11 +775,11 @@ public:
                 const int at = places[i] + static_cast<int>(f.offset);
                 end = f.offset + f.size;
                 if (f.kind == TypeInfoField::Vtable) {
-                    field(3, 8, at, f.value, runtime(text_of(symbol_name(abi_, f.symbol))));
+                    field(3, 8, at, f.value, runtime(text_of(symbol_name(session_, f.symbol))));
                 } else if (f.form == TypeInfoField::Number) {
                     field(f.kind == TypeInfoField::HierarchyFlags ? 4 : 0, static_cast<int>(f.size), at, f.value, 0);
                 } else {
-                    const std::string symbol = text_of(symbol_name(abi_, f.symbol));
+                    const std::string symbol = text_of(symbol_name(session_, f.symbol));
                     const int to = gathered_.find(symbol);
                     if (to < 0) program_.wrong = "nothing says what " + symbol + " is";
                     field(f.form == TypeInfoField::Address ? 1 : 2, static_cast<int>(f.size), at, f.value, to < 0 ? 0 : places[static_cast<size_t>(to)]);
@@ -820,6 +824,7 @@ private:
         int at;
         std::string symbol;
     };
+    const Session& session_;
     const Abi &abi_, &real_;
     Program& program_;
     Gathered gathered_;
@@ -899,7 +904,7 @@ Program check_casts(const Request& request) {
     program.wrong = generator.wrong();
     if (request.part == 0) program.unsupported = generator.unsupported();
     std::string classes;
-    Casts casts(request.abi, request.real, program);
+    Casts casts(request.session, request.real, program);
     size_t question = 0;
     for (const Enum* e : generator.enums()) classes += define(*e);
     for (const Record* r : generator.records()) {

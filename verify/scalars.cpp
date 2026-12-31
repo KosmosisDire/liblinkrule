@@ -12,7 +12,7 @@ Program check_scalars(const Request& request) {
     std::string body;
 
     const auto check = [&](QualType type) {
-        Result<SizeAlign> layout = layout_of(abi, type);
+        Result<SizeAlign> layout = layout_of(request.session, type);
         if (!layout) {
             ++program.unsupported;
             return;

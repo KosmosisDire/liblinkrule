@@ -95,8 +95,8 @@ unsigned cv(unsigned quals) { return quals & (QualConst | QualVolatile); } // 0 
 // over. A raw encoder writes everything out in full; that text is what identifies a parameter.
 class Microsoft : public NameWriter {
 public:
-    explicit Microsoft(const Abi& abi, bool raw = false, bool in_template_args = false)
-        : abi_(abi), raw_(raw), as_written_(!raw && !in_template_args) {}
+    explicit Microsoft(Records& all, bool raw = false, bool in_template_args = false)
+        : all_(all), abi_(all.abi()), raw_(raw), as_written_(!raw && !in_template_args) {}
 
     void piece(const NamePiece& p) {
         switch (p.kind) {
@@ -181,7 +181,7 @@ public:
 
     void name(const Function& f, StructorVariant variant) {
         if (f.is_template) {
-            Microsoft inner(abi_, raw_, true);
+            Microsoft inner(all_, raw_, true);
             inner.out_ = "?$";
             inner.unqualified(f, variant);
             inner.template_args(f.template_args, true);
@@ -268,6 +268,7 @@ public:
     }
 
 private:
+    Records& all_;
     const Abi& abi_;
     const bool raw_;
     bool as_written_; // whether const on the parameters of a function type is seen: not in a template argument
@@ -314,7 +315,7 @@ private:
         template_instance(r.name, r.template_args);
     }
     void template_instance(const std::string& name, const std::vector<TemplateArg>& args) {
-        Microsoft inner(abi_, raw_, true);
+        Microsoft inner(all_, raw_, true);
         inner.out_ = "?$";
         inner.source_name(name);
         inner.template_args(args);
@@ -434,7 +435,7 @@ private:
     }
     // Types that only Clang has are written as templates of a namespace __clang.
     void clang_template(const std::string& name, QualType element, uint64_t count) {
-        Microsoft inner(abi_, raw_, true);
+        Microsoft inner(all_, raw_, true);
         inner.out_ = "?$";
         inner.source_name(name);
         inner.type(element, Escape);
@@ -502,7 +503,7 @@ private:
         // are written differently: the raw form leaves it out, so the second one refers to the first.
         if (!as_written_) t.quals = abi_.facts.restrict_tells_params ? t.quals & QualRestrict : 0;
         if (raw_) return type(t, Drop);
-        Microsoft full(abi_, true);
+        Microsoft full(all_, true);
         full.type(t, Drop);
         absorb(full);
         // const on the parameter itself does tell two apart, even where it is not written.
@@ -539,7 +540,7 @@ private:
         const Type& t = *a.type.type;
         if (!t.member_of || !t.element.type) return fail(invalid("a pointer to member without a class or a type"));
         const bool function = t.element.type->kind == TypeKind::FunctionProto, null = a.kind == TemplateArg::NullPointer;
-        TableContext context(abi_);
+        TableContext context(all_);
         const linkrule::Result<std::vector<MemberPointerField>> fields = member_pointer_fields(context.records, *t.member_of, function);
         if (!fields) return fail(fields.error());
         std::vector<int64_t> numbers;
@@ -583,7 +584,7 @@ private:
         case TemplateArg::TypeArg: return type(a.type, Escape);
         case TemplateArg::Integral: {
             // As a signed 64-bit number whatever the type: the highest unsigned long long is -1.
-            const linkrule::Result<bool> fits = check_integral(abi_, a);
+            const linkrule::Result<bool> fits = check_integral(all_, a);
             if (!fits) return fail(fits.error());
             const bool negative = a.value < 0;
             const uint64_t bits = static_cast<uint64_t>(a.value);
@@ -610,7 +611,7 @@ private:
                                                                                                                 : "$1?";
             if (abi_.facts.static_members_start_over && a.variable->scope &&
                 a.variable->scope->kind == ScopeKind::Record) {
-                Microsoft inner(abi_, raw_);
+                Microsoft inner(all_, raw_);
                 inner.encoding(*a.variable);
                 absorb(inner);
                 out_ += inner.out_;
@@ -642,8 +643,8 @@ std::string microsoft_number(uint64_t magnitude, bool negative) {
     return sign + digits + "@";
 }
 
-Result<std::string> microsoft_name(const Abi& abi, const std::vector<NamePiece>& pieces) {
-    Microsoft e(abi);
+Result<std::string> microsoft_name(Records& all, const std::vector<NamePiece>& pieces) {
+    Microsoft e(all);
     for (const NamePiece& p : pieces) e.piece(p);
     return e.result();
 }

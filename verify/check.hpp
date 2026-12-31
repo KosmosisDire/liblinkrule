@@ -15,6 +15,9 @@ namespace verify {
 
 struct Request {
     linkrule::Abi abi;
+    // Of `abi`, for this check alone: it asks this one for every answer that is compared, so that a remembered answer has to be as right as
+    // a fresh one. `abi` itself, or `real`, is for classes that still change, and those that are made for one question.
+    const linkrule::Session& session;
     uint64_t seed;
     unsigned count; // how many random cases to add to the exhaustive ones
     linkrule::Abi real; // the same as abi, but never sabotaged: what decides which code the compiler accepts
@@ -27,7 +30,7 @@ struct Request {
 };
 
 // The tables, and where the library does not know a thunk of cl the one that does all, as Clang's: right in a finished object.
-linkrule::Result<linkrule::VirtualTables> whole_tables(const linkrule::Abi& abi, const linkrule::Record& record);
+linkrule::Result<linkrule::VirtualTables> whole_tables(const linkrule::Session& session, const linkrule::Record& record);
 
 struct Program {
     std::string source;

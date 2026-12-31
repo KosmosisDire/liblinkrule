@@ -1,9 +1,11 @@
-// Internal: everything the rules work out about classes. One Records object lives for one query and works out each class
-// once, however often the type being asked about uses it. Layouts are in layout*.cpp, traits in traits.cpp.
+// Internal: everything the rules work out about classes. One Records object lives as long as a Session and works out each
+// class once, however often and by whichever question it is asked for. It knows a class by its address: never give it one that is made
+// for a question and gone afterwards (member_pointer_form() has Records of its own for that). Layouts are in layout*.cpp, traits in traits.cpp.
 #pragma once
 #include <map>
 #include <memory>
 #include <set>
+#include <tuple>
 
 #include "linkrule/abi.hpp"
 
@@ -129,7 +131,9 @@ struct CopyFunctions {
 
 class Records {
 public:
-    explicit Records(const Abi& abi) : abi_(abi), facts_(abi.facts) {}
+    explicit Records(const Abi& abi) : abi_(abi), facts_(abi_.facts) {}
+    Records(const Records&) = delete;
+    Records& operator=(const Records&) = delete;
     const Abi& abi() const { return abi_; }
 
     const AbiFacts& facts() const { return facts_; }
@@ -159,12 +163,19 @@ public:
     };
     const Copies& copies(const Record& record) const { return copies_.at(&record); } // of a class whose traits are known
 
+    // What is worth keeping of the answers about virtual tables, because each needs whole tables. They are filled where they are worked
+    // out: `virtual_calls` in call_of(), only with answers, by class, function (null: a destructor that nobody wrote), variant and
+    // `for_pointer`; `virtual_tables` in virtual_tables().
+    typedef std::tuple<const Record*, const Function*, StructorVariant, bool> CallKey;
+    std::map<CallKey, VirtualCall> virtual_calls;
+    std::map<const Record*, std::unique_ptr<Result<VirtualTables>>> virtual_tables;
+
 private:
     Result<ClassLayout> work_out_layout(const Record& record);
     Result<RecordTraits> work_out_traits(const Record& record);
     Result<CallTraits> work_out_calls(const Record& record);
 
-    const Abi& abi_;
+    const Abi abi_;
     const AbiFacts& facts_;
     std::map<const Record*, std::unique_ptr<Result<ClassLayout>>> layouts_;
     std::map<const Record*, std::unique_ptr<Result<RecordTraits>>> traits_;
@@ -173,7 +184,7 @@ private:
 };
 
 // What record_traits() answers, for rules that need it themselves.
-Result<RecordTraits> traits_of(const Abi& abi, const Record& record);
+Result<RecordTraits> traits_of(Records& all, const Record& record);
 
 // The two sets of rules. Every base and field is known to have a layout and traits already.
 Result<ClassLayout> itanium_layout(Records& all, const Record& record);
