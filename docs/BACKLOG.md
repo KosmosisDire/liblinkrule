@@ -102,6 +102,13 @@ what counts (`linkrule-gen evidence`):
 - Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
+- Headers module: the names of variables, operators, constructors, destructors and function templates are only compared with Clang; cl and GCC are asked
+  for those of functions whose address a program can take (`headers/check_compilers.cpp`)
+- Headers: cl's own `__cpp_*` for each version, as GCC has them in `headers/gcc_macros.hpp`; `cl /Zc:preprocessor /PD /E` prints them. And a
+  reason where a header asks `__has_builtin` or `__has_attribute` for something that Clang and the compiler of the library answer differently
+- Headers: a reason where `aligned`, `packed`, `ms_struct`, `mode`, `vector_size`, `regparm`, a calling convention, `abi_tag` or
+  `trivial_abi` is written and Clang ignores it at that place, because GCC may honour it. Not everything that is ignored: `packed` on a `char`
+  and `stdcall` on x64 are ignored by both. `vector_size`, `regparm` and conventions end in the type, not in an attribute
 - More compiler flags that change the interface, beside /permissive in `Target::flags` (/Zc:referenceBinding, without which `T&` takes a temporary; /vd,
   -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - C API
