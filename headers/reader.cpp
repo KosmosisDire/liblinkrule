@@ -180,7 +180,7 @@ private:
             if (!is_read(a->getKind()) && !is_harmless(a->getKind())) return unsupported(std::string("the attribute ") + a->getSpelling());
         if (!out_.skipped.empty())
             for (const clang::Decl* one : d.redecls())
-                if (const Skipped* s = skipped_on(*one)) return unsupported("the attribute " + s->name + ", which the reader's Clang does not know");
+                if (const Skipped* s = skipped_on(*one)) return unsupported("the attribute " + s->name + ", which the Clang of the reader does not know");
         return std::nullopt;
     }
     const Skipped* skipped_on(const clang::Decl& d) const {

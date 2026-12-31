@@ -862,7 +862,8 @@ If the library was made with this Clang or an older one, none of this is asked: 
 than with 201907 (Clang 18). For GCC the reader sets, by version from 5 on and by standard, every `__cpp_*` that GCC has without further flags, and
 takes away those that only Clang has (`headers/gcc_macros.hpp`, written by `headers/gcc_macros.py` from GCC's own `c-cppbuiltin.cc`), and `__cplusplus`, which is 202100 for C++23 before 14;
 `__GNUC__`, `__GNUC_MINOR__` and `__GXX_ABI_VERSION`; and there is no `__clang__`, `__clang_*__` or `__llvm__`. The values are those of the last release of
-each version: GCC 12.1 and the like can have an older one. A header that then uses what Clang cannot do is an error in `Headers::messages`;
+each version: GCC 12.1 and the like can have an older one. A header that then uses what Clang cannot do is an error in `Headers::messages`
+(the library of GCC 16 has `this` parameters before C++23, which Clang 18 and 20 refuse: read it as C++23 or with a newer Clang);
 only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) become Clang's `__builtin_isnan` and `__builtin_isinf_sign` with
 the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is the latter, too (minus infinity is -1 for GCC), and
 `__attribute__((__assume__(...)))` (libstdc++ from 13) is nothing. Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row

@@ -376,7 +376,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
         read_declarations(context, messages.all, parsed);
         const clang::SourceManager& source = sema.getSourceManager();
         for (const Skipped& s : parsed.skipped)
-            if (!s.placed) out.messages.push_back({true, source.getPresumedLoc(s.first).getFilename() + (":" + std::to_string(source.getPresumedLoc(s.first).getLine())) + ": the reader's Clang does not know the attribute " + s.name + ", and what it stands on was not found"});
+            if (!s.placed) out.messages.push_back({true, source.getPresumedLoc(s.first).getFilename() + (":" + std::to_string(source.getPresumedLoc(s.first).getLine())) + ": the Clang of the reader does not know the attribute " + s.name + ", and what it stands on was not found"});
         if (look) look(parsed);
         out.declarations = std::move(parsed.declarations);
         read = true;
