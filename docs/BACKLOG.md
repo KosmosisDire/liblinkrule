@@ -10,10 +10,8 @@
 - Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
   `/permissive-`, which new Visual Studio projects set;
   the destructor's name of a class that is only declared; `_Atomic`
-- cl's pointer to a virtual function of a class that has the same base twice, once directly: `==` with C++'s own is wrong on main.
-  Repaired on `t/direct-base`, being tested
-- Random classes with other seeds, on GitHub's machines for what is not on this computer (cl 19.29, MinGW, Linux, Mac). Seed 1 alone
-  had missed a wrong thunk name of cl
+- Random classes with seeds 2 and 3 on every system, 4 on Windows: no wrong answer. What failed were mistakes of the checks and a crash of
+  libstdc++'s own `dynamic_cast` with MinGW; the last two repairs come with the branch for cl 19.30 to 19.42
 - Every check with cl 19.30 to 19.42, the compilers of most Visual Studio 2022 installations, which are all refused today. On GitHub's
   windows-2022 machine, where the installer adds 19.30, 19.34, 19.36, 19.38, 19.40 and 19.42, three of them in 4 to 5 minutes
 
