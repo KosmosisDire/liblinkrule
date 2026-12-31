@@ -442,7 +442,8 @@ x86_64-windows-gnu clang 19.1 | 11 14 17 20 23 | ran | compiled records | dda670
 x86_64-windows-gnu clang 19.1 | 23 | ran | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 20 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 20 | 11 14 17 20 | ran | compiled special tables | 24639ed
-x86_64-windows-gnu clang 20.1 | 11 14 17 20 23 | ran calls casts lifetime llvm member_pointers records scalars vtables | compiled member_constants names special tables typeinfo | 5dfa670
+x86_64-windows-gnu clang 20.1 | 11 14 17 20 23 | ran calls casts llvm member_pointers records scalars vtables | compiled member_constants names special tables typeinfo | 5dfa670
+x86_64-windows-gnu clang 20.1 | 11 14 17 20 23 | ran lifetime | compiled | e6df670
 x86_64-windows-gnu clang 21 | 11 14 17 20 | ran | compiled llvm | f785ab5
 x86_64-windows-gnu clang 21 | 11 14 17 20 | ran | compiled special tables | 24639ed
 x86_64-windows-gnu clang 21.1 | 11 14 17 20 23 | ran | compiled lifetime llvm member_constants names records scalars special tables typeinfo | 5dfa670
@@ -455,6 +456,7 @@ x86_64-windows-gnu clang 22.1 | 11 14 17 20 | ran calls | compiled | 23aec6a
 x86_64-windows-gnu clang 22.1 | 11 14 17 20 | ran casts records scalars vtables | compiled special tables | 175bce3
 x86_64-windows-gnu clang 22.1 | 23 | ran calls casts | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 22.1 | 23 | ran records scalars vtables | compiled | 175bce3
+x86_64-windows-gnu gcc 13.1 | 11 14 17 20 23 | ran lifetime | compiled | e6df670
 x86_64-windows-gnu gcc 13.2 | 11 14 17 20 23 | ran llvm | compiled | ab35a38
 x86_64-windows-gnu gcc 13.2 | 11 14 17 20 | ran calls | compiled names | 23aec6a
 x86_64-windows-gnu gcc 13.2 | 11 14 17 20 | ran casts records scalars vtables | compiled special tables typeinfo | 175bce3
