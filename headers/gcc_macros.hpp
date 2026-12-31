@@ -95,8 +95,12 @@ inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
         }
     }
     // GCC's builtins that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__.
-    for (const char* kind : {"isnan", "isinf"})
-        for (const char* type : {"f", "l"}) out += std::string("#define __builtin_") + kind + type + " __builtin_" + kind + "\n";
+    // They convert what they get, and minus infinity is -1 for GCC, also without a letter; Clang has that in another one.
+    for (const char* type : {"", "f", "l"}) {
+        const std::string value = !*type ? "(x)\n" : std::string("((") + (*type == 'f' ? "float" : "long double") + ")(x))\n", name = std::string(type) + "(x) __builtin_";
+        out += "#define __builtin_isinf" + name + "isinf_sign" + value;
+        if (*type) out += "#define __builtin_isnan" + name + "isnan" + value;
+    }
     // An attribute for the optimizer, with an expression in it: stl_bvector.h. For Clang 18 it is one of OpenMP that wants a text.
     out += "#define __assume__(...)\n";
     // -fabi-version, the newest that each has.

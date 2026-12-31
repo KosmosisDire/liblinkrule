@@ -17,17 +17,19 @@ KEPT = "a class of a template with an aligned typedef as an argument, whose alig
 # A struct, a field, an enumeration and functions with it, and what has nothing to do with it. Nothing is lost inside of a body or on an enumerator.
 NEW = ("struct NEW S { int i; }; struct H { S s; }; struct G { NEW int i; int j; }; enum NEW E { one }; NEW void f(); NEW extern int v; void takes(S); struct Fine { int i; }; struct Holds { Fine f; }; "
        "inline int body() { NEW int i = 1; return i; } template <class T> struct Never { NEW T t; };")
-HARMLESS = " ".join(
+# The name of a section, which has two parts on a Mac.
+SECTION = "#ifdef __APPLE__\n#define PLACE \"__DATA,x\"\n#else\n#define PLACE \"x\"\n#endif\n"
+HARMLESS = SECTION + " ".join(
     [f"__attribute__(({a})) int* f{i}(unsigned long);" for i, a in enumerate("""pure const noinline always_inline flatten cold hot leaf nothrow malloc returns_nonnull warn_unused_result deprecated unused used
         no_instrument_function no_split_stack returns_twice noreturn weak constructor destructor retain noduplicate convergent minsize optnone disable_tail_calls not_tail_called nomerge nodebug
-        no_stack_protector no_sanitize("address") assume_aligned(16) alloc_size(1) alloc_align(1) section("x") visibility("hidden") visibility("default") no_profile_instrument_function
+        no_stack_protector no_sanitize("address") assume_aligned(16) alloc_size(1) alloc_align(1) section(PLACE) visibility("hidden") visibility("default") no_profile_instrument_function
         force_align_arg_pointer patchable_function_entry(2) zero_call_used_regs("used") function_return("keep") exclude_from_explicit_instantiation no_thread_safety_analysis nouwtable
         xray_always_instrument speculative_load_hardening cfi_canonical_jump_table enforce_tcb("t")""".split())]
     + ["inline __attribute__((gnu_inline, artificial)) int* g(unsigned long) { return nullptr; }"]
     + [f"struct __attribute__(({a})) R{i} {{ char c; int i; virtual ~R{i}(); }}; struct H{i} : R{i} {{ char d; }}; R{i} r{i}(R{i}, H{i}*);" for i, a in enumerate("""deprecated unused may_alias visibility("hidden")
         visibility("default") type_visibility("default") lockable scoped_lockable consumable(unknown) warn_unused lto_visibility_public capability("mutex") standalone_debug coro_return_type
         coro_only_destroy_when_complete swift_name("S")""".split())]
-    + [f"extern __attribute__(({a})) int v{i};" for i, a in enumerate('unused weak section("y") visibility("hidden") nocommon deprecated no_destroy always_destroy selectany nodebug guarded_var'.split())]
+    + [f"extern __attribute__(({a})) int v{i};" for i, a in enumerate('unused weak section(PLACE) visibility("hidden") nocommon deprecated no_destroy always_destroy selectany nodebug guarded_var'.split())]
     + ['extern thread_local __attribute__((tls_model("initial-exec"))) int tls;']
     + [f"enum __attribute__(({a})) E{i} {{ one{i} }}; void e{i}(E{i});" for i, a in enumerate('deprecated flag_enum enum_extensibility(open) unused visibility("hidden") type_visibility("default")'.split())])
 ASSIGNS = "a virtual assignment operator that is overridden by one that nobody wrote"
@@ -126,16 +128,21 @@ ODD = [
                         ("behind a pointer", "template <class T> struct P; template <class T> struct P<T*> { char c; T x; }; struct R { P<A*> p; };"), ("behind a function", "template <class T> struct P; template <class T> struct P<T()> { char c; T x; }; struct R { P<A()> p; };"),
                         ("by a call", "template <class T> X<T> make(T); extern A v; struct R { decltype(make(v)) m; };"))),
     Odd("an attribute that only GCC knows", GNU, 'struct __attribute__((scalar_storage_order("big-endian"))) S { unsigned int x; }; struct H { struct S s; }; struct T { int i; } __attribute__((__packed__, __scalar_storage_order__("big-endian"))); struct F { int i; }; typedef struct { int i; } __attribute__((scalar_storage_order("big-endian"))) U;', "c", reasons={GNU: ("the attribute scalar_storage_order, which Clang does not know",)}, flags=("-w",)),
-    *(Odd(f"an attribute that nobody has looked at, {how}", places, NEW.replace("NEW", text), reasons=dict.fromkeys((GNU, MICROSOFT), (f"the attribute {name}, which Clang does not know",)), flags=("-w",), version="19.43" if places == MICROSOFT else None)
-      for how, places, text, name in (("GNU's way", GNU, "__attribute__((packed, __brand_new__(1, 2)))", "brand_new"), ("in brackets", GNU, "[[deprecated, vendor::brand_new(1, 2)]]", "vendor::brand_new"),
-                                      ("in brackets with using", GNU, "[[using gnu: packed, brand_new]]", "gnu::brand_new"), ("Microsoft's way", MICROSOFT, "__declspec(deprecated brand_new(1))", "brand_new"))),
-    Odd("an attribute on what is no declaration", GNU, "namespace N __attribute__((brand_new)) { struct S { int i; }; }", refused="Clang does not know the attribute brand_new", flags=("-w",)),
+    *(Odd(f"an attribute that nobody has looked at, {how}", places, NEW.replace("NEW", text), flags=("-w",), version="19.43" if places == MICROSOFT else None,
+          reasons={**dict.fromkeys((GNU, MICROSOFT), (f"the attribute {name}, which Clang does not know",)), CLANG: ("packed on a field alone",) if "packed" in text else ()})
+      for how, places, text, name in (("GNU's way", (GNU, CLANG), "__attribute__((packed, __brand_new__(1, 2)))", "brand_new"), ("in brackets", (GNU, CLANG), "[[deprecated, vendor::brand_new(1, 2)]]", "vendor::brand_new"),
+                                      ("in brackets with using", (GNU, CLANG), "[[using gnu: packed, brand_new]]", "gnu::brand_new"), ("Microsoft's way", MICROSOFT, "__declspec(deprecated brand_new(1))", "brand_new"))),
+    Odd("an attribute on what is no declaration", GNU, "namespace N __attribute__((brand_new)) { struct S { int i; }; }", refused="Clang does not know the attribute brand_new", flags=("-w",), needs="gcc"),
+    # Clang skips it, and so does the reader for Clang. The size asks the compiler itself whether it knows the two.
+    Odd("what only GCC could know, for Clang", CLANG, "namespace N __attribute__((brand_new)) { struct S { int i; char known[1 + __has_attribute(brand_new) + 2 * __has_attribute(scalar_storage_order)]; }; }\n#pragma scalar_storage_order big-endian\nstruct B { unsigned int x; };", flags=("-w",)),
     Odd("harmless attributes, each alone", (GNU, CLANG), HARMLESS, 20),
-    Odd("builtins that Clang has under another name", GNU, "inline int f(float v) { return __builtin_isnanf(v) + __builtin_isinff(v); } inline int g(long double v) { return __builtin_isnanl(v) + __builtin_isinfl(v); }"),
-    Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); }"),
-    Odd("a delete that is told the size", GNU, "#ifndef __cpp_sized_deallocation\n#error\n#endif\ninline void f(int* p) { __builtin_operator_delete(p, sizeof(int)); }", 14),
+    Odd("builtins that Clang has under another name", GNU, "inline int f(float v) { return __builtin_isnanf(v) + __builtin_isinff(v); } inline int g(long double v) { return __builtin_isnanl(v) + __builtin_isinfl(v); }", needs="gcc"),
+    # GCC is asked the sizes, and Clang the same by the assertions, where there is no GCC.
+    Odd("builtins that convert what they get", GNU, 'static_assert(__builtin_isinff(1e100) == 1 && __builtin_isinff(-1e100) == -1 && !__builtin_isinf(1e100) && __builtin_isinf(-__builtin_inf()) == -1 && !__builtin_isinfl(1e100) && __builtin_isnanf(__builtin_nan("")) && !__builtin_isnanl(1), ""); extern char a[3 + __builtin_isinff(1e100)], b[3 + __builtin_isinff(-1e100)], c[3 + __builtin_isinf(-__builtin_inf())], d[3 + __builtin_isinfl(1e100)], e[3 + !!__builtin_isnanf(__builtin_nan(""))], f[3 + __builtin_isnanl(1)];', needs="gcc"),
+    Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); }", needs="gcc"),
+    Odd("a delete that is told the size", GNU, "#ifndef __cpp_sized_deallocation\n#error\n#endif\ninline void f(int* p) { __builtin_operator_delete(p, sizeof(int)); }", 14, needs="gcc"),
     Odd("a builtin that only GCC has", GNU, "inline void* f() { return __builtin_apply_args(); }", refused="use of undeclared identifier '__builtin_apply_args'"),
-    Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",)),
+    Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",), needs="gcc"),
     Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); enum [[gnu::flag_enum]] E { e = 1 }; void u(E); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; int b[2] = {0, 1}; return a[b[i]]; }", flags=("-Wall",)),
     Odd("attributes that Clang skips and nobody misses, Microsoft's", MICROSOFT, "struct __declspec(no_init_all) S { S(); char c; double d; }; struct H { char c; S s; }; S f(S, H*); __declspec(noalias) int g(int*); __declspec(safebuffers) int h(S); __declspec(spectre(nomitigation)) int i(H);", flags=("-w",)),
     Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),
@@ -193,7 +200,7 @@ ODD = [
     Odd("attributes, a transparent union", (GNU, CLANG), "typedef struct __attribute__((aligned(8))) { float a, b; } P; typedef union { P s; long l; } U __attribute__((transparent_union)); void f(U); void g(U*); void h(P);", "c", dict.fromkeys((GNU, CLANG), ("the attribute transparent_union",))),
     Odd("attributes, one of a parameter that adds another", CLANG, "void f(void *const p __attribute__((pass_object_size(0)))); void g(void*);", reasons={CLANG: ("the attribute pass_object_size",)}),
     Odd("attributes, of a function and of a field", CLANG, "struct F; void f(F*) __attribute__((annotate(\"x\"), interrupt)); struct S { void (*p)() __attribute__((no_caller_saved_registers)); }; void g(S*);", reasons={CLANG: ("the attribute interrupt", "the attribute no_caller_saved_registers")}, needs="x86_64"),
-    Odd("attributes that change nothing", (GNU, CLANG), "struct [[deprecated]] D; struct __attribute__((visibility(\"default\"), may_alias)) S { int a [[maybe_unused]]; }; enum class [[nodiscard]] E { one [[deprecated]] }; typedef int I __attribute__((unused)); __attribute__((pure, nothrow, warn_unused_result, nonnull(1))) int f(const char*, I); [[noreturn]] void g(E) __attribute__((cold, noinline)); extern int v __attribute__((weak, section(\"x\"))); void h(const char*, ...) __attribute__((format(printf, 1, 2)));"),
+    Odd("attributes that change nothing", (GNU, CLANG), SECTION + "struct [[deprecated]] D; struct __attribute__((visibility(\"default\"), may_alias)) S { int a [[maybe_unused]]; }; enum class [[nodiscard]] E { one [[deprecated]] }; typedef int I __attribute__((unused)); __attribute__((pure, nothrow, warn_unused_result, nonnull(1))) int f(const char*, I); [[noreturn]] void g(E) __attribute__((cold, noinline)); extern int v __attribute__((weak, section(PLACE))); void h(const char*, ...) __attribute__((format(printf, 1, 2)));"),
     Odd("attributes that change nothing for cl", MICROSOFT, "struct __declspec(novtable) __declspec(uuid(\"00000000-0000-0000-C000-000000000046\")) S { virtual void a(); }; __declspec(noalias) __declspec(restrict) void* f(int); __declspec(noreturn) void g(); __declspec(deprecated) int h(S*); extern __declspec(selectany) int v = 1;"),
     Odd("attributes, constinit", (GNU, CLANG), "extern constinit thread_local int x; extern constinit int y;", 20, dict.fromkeys((GNU, CLANG), ("a thread_local variable with constinit",))),
     Odd("attributes, long vectors for another processor", (GNU, CLANG), "typedef float V __attribute__((vector_size(32))); __attribute__((target(\"avx\"))) void f(V); __attribute__((target(\"avx\"))) void g(V*, int);", reasons=dict.fromkeys((GNU, CLANG), ("a function for another processor",)), needs="x86_64"),
@@ -256,5 +263,6 @@ int f(struct s*, t, enum e); void g(cb, int[4]); extern int v; extern s w;
 SMALL = [
     Odd("small", MICROSOFT, _CXX.replace("NO_ADDRESS", "[[msvc::no_unique_address]]") + "struct Vo { virtual void f(); int i; };\n#pragma vtordisp(push, 2)\nstruct Vt : virtual Vo { int j; };\n#pragma vtordisp(pop)\ntypedef __declspec(align(4)) int A4;\n#pragma pack(push, 1)\nstruct Pa { char c; A4 x; };\n#pragma pack(pop)\nstruct Re { void r() __restrict; };\nstruct E2 {}; struct __declspec(empty_bases) Eb : Em, E2 { int i; };\nint __vectorcall vc(int); __declspec(dllimport) int im(int); extern __declspec(thread) int th;", reasons={MICROSOFT: ("a typedef with an alignment of its own",)}),
     Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other");'),
+    Odd("small for Windows", GNU, "struct S { int i; }; __declspec(dllimport) int im(S);", target="x86_64-windows-gnu"),
     Odd("small", BOTH, _C, "c"),
 ]
