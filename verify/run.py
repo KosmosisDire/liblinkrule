@@ -1898,32 +1898,49 @@ def check_all(args, found, missing):
         jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in (CHECKS[c]["facts"] | dict.fromkeys(LOSSES[:5], "")).items()
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
-        untested -= {(c, t.name) for c, t, _, _, fact in jobs if fact in CHECKS[c]["facts"]}  # those of every check say nothing about its answers
-        for check, name in sorted(untested):
-            print(f"no mistake of its own is planted in {check} for {name}: nothing shows that it notices a wrong answer there", file=sys.stderr)
+    own = {}  # the mistakes of a check itself: those of every check say nothing about its answers
+    for job in jobs if args.self_test else []:
+        if job[4] in CHECKS[job[0]]["facts"]:
+            own.setdefault((job[0], job[1].name), []).append(job)
+    untested -= own.keys()
     jobs = in_share(jobs, *args.share)
+    unproven = {pair for pair, theirs in own.items() if not set(theirs).isdisjoint(jobs)}  # by this share, until one is noticed or a row fails
+
+    def finished(job, ask):
+        """The row that ask() gives, or a failed one, printed."""
+        try:
+            row = ask()
+        except Exception as why:  # fails this row, and the others still run
+            row = {**start_row(*job), "result": "failed", "detail": str(why)}
+            if not isinstance(why, Unreachable):  # a mistake in here
+                row["detail"] = "".join(traceback.format_exception_only(why)).strip().splitlines()[-1]
+                traceback.print_exception(why)
+        if row["result"] != "unused" and job in own.get((job[0], job[1].name), []):
+            unproven.discard((job[0], job[1].name))
+        print(json.dumps(row), flush=True)
+        return row
     failed, answered, unused, noticed = (evidence["result"] == "failed") + (counted["result"] == "failed"), 0, set(), set()
     print(PLANNED.format(len(jobs)), flush=True)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         cases = {pool.submit(run_case, gens[-1], c, t, s, o, args.seed, args.count, b): (c, t, s, o, b) for c, t, s, o, b in jobs}
         for case in concurrent.futures.as_completed(cases):
-            try:
-                row = case.result()
-            except Exception as why:  # fails this row, and the others still run
-                row = {**start_row(*cases[case]), "result": "failed", "detail": str(why)}
-                if not isinstance(why, Unreachable):  # a mistake in here
-                    row["detail"] = "".join(traceback.format_exception_only(why)).strip().splitlines()[-1]
-                    traceback.print_exception(why)
+            row = finished(cases[case], case.result)
             answered += 1
             failed += row["result"] == "failed"
             if "fact" in row:
                 (unused if row["result"] == "unused" else noticed).add((row["check"], row["fact"]))
-            print(json.dumps(row), flush=True)
+    # A share whose own mistakes for a check and toolchain are all unused borrows those of the others, until one is noticed.
+    for pair in sorted(unproven):
+        for job in own[pair]:
+            if pair in unproven and job not in jobs:
+                failed += finished(job, lambda: run_case(gens[-1], *job[:4], args.seed, args.count, job[4]))["result"] == "failed"
+    for check, name in sorted(untested | unproven):
+        print(f"{check} notices no mistake of its own for {name}: nothing shows that it finds a wrong answer there", file=sys.stderr)
     for check, fact in sorted(unused - noticed):
         print(f"not tested here: {check} without {fact}, no toolchain on this machine can show it", file=sys.stderr)
     print(f"{len(jobs) + 1 - failed} of {len(jobs) + 1} {'did not fail' if args.self_test else 'passed'}", file=sys.stderr)
     print(f"{answered} of {len(jobs)} planned rows have a result", file=sys.stderr)
-    return 1 if failed or untested or not jobs or answered != len(jobs) else 0
+    return 1 if failed or untested or unproven or not jobs or answered != len(jobs) else 0
 
 
 if __name__ == "__main__":
