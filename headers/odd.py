@@ -13,6 +13,13 @@ EVERY = (MICROSOFT, GNU, CLANG)
 # called: functions in the code of which the core has to say how they are called. needs: a processor or a compiler; only read where the place has it.
 Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called needs values", defaults=(17, {}, (), None, None, (), None, (), None, None))
 
+
+def reasons_for(odd, place, wanted, version):
+    """The reasons that this row has to name: of `reasons` those for (GNU, 13) if it is read as for a GCC before 13, else for the place by its whole name, else for GNU."""
+    before = [key for key in odd.reasons if isinstance(key, tuple) and key[0] == wanted and int(version.split(".")[0]) < key[1]]
+    return odd.reasons[min(before, key=lambda key: key[1])] if before else odd.reasons.get(place, odd.reasons.get(wanted, ()))
+
+
 UNLIKE = "a function template with an argument that does not show its parameter"
 KEPT = "a class of a template with an aligned typedef as an argument, whose alignment cl keeps"
 # A struct, a field, an enumeration and functions with it, and what has nothing to do with it. Nothing is lost inside of a body or on an enumerator.
@@ -101,7 +108,7 @@ ODD = [
     Odd("a default constructor by a template", EVERY, "struct A { template <class U = int> A(); int i; }; struct B { template <class... U> B(U...); int i; }; struct C { template <class U> C(U); int i; }; struct D { template <class U = int> D() = delete; }; struct HA { A a; }; struct HB { B b; }; struct HC { C c; }; struct HD { D d; };"),
     Odd("copies, a volatile T&&", EVERY, "struct X { X(); X(volatile X&&); int i; }; struct H { X x; };", reasons=dict.fromkeys(EVERY, ("a copy or a move that takes a volatile T&&",))),
     Odd("copies, ruled out by requires", EVERY, "template <class T> struct X { X(); X(const X&) requires (sizeof(T) > 4); T t; }; struct No { X<char> x; }; struct Yes { X<double> x; };", 20, dict.fromkeys(EVERY, ("a class whose copies or moves `requires` rules out", "a function with a `requires` of its own"))),
-    Odd("copies, only moves ruled out by requires", EVERY, "template <class T> struct X { X(); X(const X&) = default; X(X&&) = default; X& operator=(const X&) = delete; X& operator=(const X&) requires (sizeof(T) > 4); X& operator=(X&&) requires (sizeof(T) > 4); T t; }; struct No { X<char> x; }; struct Yes { X<double> x; }; void take(X<char>, No); extern X<char> c; extern X<double> d;", 20, {**dict.fromkeys(EVERY, ("a function with a `requires` of its own",)), GNU: ("a class whose copies or moves `requires` rules out", "a function with a `requires` of its own")}),
+    Odd("copies, only moves ruled out by requires", EVERY, "template <class T> struct X { X(); X(const X&) = default; X(X&&) = default; X& operator=(const X&) = delete; X& operator=(const X&) requires (sizeof(T) > 4); X& operator=(X&&) requires (sizeof(T) > 4); T t; }; struct No { X<char> x; }; struct Yes { X<double> x; }; void take(X<char>, No); extern X<char> c; extern X<double> d;", 20, {**dict.fromkeys(EVERY, ("a function with a `requires` of its own",)), (GNU, 13): ("a class whose copies or moves `requires` rules out", "a function with a `requires` of its own")}),
     Odd("copies, a move ruled out and nothing written", EVERY, "template <class T> struct X { X(); X(X&&) requires (sizeof(T) > 4); T t; }; struct No { X<char> x; }; struct Yes { X<double> x; }; void take(X<char>, No); extern X<char> c; extern X<double> d;", 20, dict.fromkeys(EVERY, ("a class whose copies or moves `requires` rules out", "a function with a `requires` of its own"))),
     Odd("copies, a move assignment ruled out and nothing written", EVERY, "template <class T> struct X { X(); X& operator=(X&&) requires (sizeof(T) > 4); T t; }; struct No { X<char> x; }; struct Yes { X<double> x; }; void take(X<char>, No); extern X<char> c; extern X<double> d;", 20, dict.fromkeys(EVERY, ("a class whose copies or moves `requires` rules out", "a function with a `requires` of its own"))),
     Odd("copies, a move ruled out beside a written copy", EVERY, "template <class T> struct X { X(); X(const X&) = default; X(X&&) requires (sizeof(T) > 4); T t; }; struct No { X<char> x; }; struct Yes { X<double> x; }; void take(X<char>, No); extern X<char> c; extern X<double> d;", 20, dict.fromkeys(EVERY, ("a class whose copies or moves `requires` rules out", "a function with a `requires` of its own"))),

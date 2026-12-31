@@ -27,7 +27,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
-from odd import CLANG, GNU, ODD, SMALL  # noqa: E402  beside this file
+from odd import CLANG, GNU, ODD, SMALL, reasons_for  # noqa: E402  beside this file
 
 OUT = run.OUT / "headers"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -195,7 +195,7 @@ def rows(clang):
                 continue
             small = odd in SMALL
             found.append(Row(f"{'' if small else 'odd '}{odd.name}{' C' if odd.std == 'c' else ''}, {place}", odd.target or target, compiler, odd.version or version, odd.std, [], odd.code,
-                             [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], odd.reasons.get(place, odd.reasons.get(wanted, ())), odd.refused, small,
+                             [*paths, *(a for f in odd.flags for a in ("--flag", f)), *odd.more], reasons_for(odd, place, wanted, odd.version or version), odd.refused, small,
                              not (odd.target or odd.version or odd.more), odd.called, odd.values))
 
     for name, where in places.items():
