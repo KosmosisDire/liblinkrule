@@ -1806,8 +1806,30 @@ private:
             program_.reject("the second parameter of a template that has one", symbols(*f)[0]);
         }
     }
+    // A class that is only declared, alone and as a base, may have virtual bases: Microsoft's complete destructor is then ??_D, not ??1.
+    void structors_of_unknown_classes() {
+        FunctionType type;
+        type.result = scalar(TypeKind::Void);
+        Record *const r = new_record(nullptr, Tag::Struct, "Unknown", {}), *const below = new_record(nullptr, Tag::Struct, "Below", {});
+        r->complete = false;
+        Base base;
+        base.record = r;
+        below->bases.push_back(base);
+        for (Record* of : {r, below}) {
+            const Function *const dtor = method(of, FunctionKind::Destructor, type), *const ctor = method(of, FunctionKind::Constructor, type);
+            const Result<std::string> complete = symbol_name(abi_, *dtor, StructorVariant::Complete);
+            if (!itanium_) program_.reject("the complete destructor of a class that is not known", complete);
+            else if (!complete) program_.symbols.push_back("<" + complete.error().message + ">");
+            for (const Result<std::string>& known : {symbol_name(abi_, *dtor, StructorVariant::Base), symbol_name(abi_, *dtor, StructorVariant::Deleting),
+                                                     symbol_name(abi_, *ctor, StructorVariant::Complete)})
+                if (!known) program_.symbols.push_back("<" + known.error().message + ">");
+            for (StructorVariant deleting : {StructorVariant::Deleting, StructorVariant::VectorDeleting})
+                program_.reject("a constructor that deletes", symbol_name(abi_, *ctor, deleting));
+        }
+    }
     void refusals() {
         stray_template_params();
+        structors_of_unknown_classes();
         const QualType i = scalar(TypeKind::Int);
         program_.refuse("an unsigned int of -1", taking(number(scalar(TypeKind::UInt), -1)));
         program_.refuse("a bool of 2", taking(number(scalar(TypeKind::Bool), 2)));

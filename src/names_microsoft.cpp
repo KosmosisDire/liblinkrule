@@ -1,6 +1,7 @@
 // The names of the Microsoft C++ ABI. There is no official document: every rule here is what cl.exe was seen to do, and
 // clang's MicrosoftMangle.cpp describes the same grammar.
 #include <algorithm>
+#include <set>
 
 #include "member_pointers.hpp"
 #include "names.hpp"
@@ -301,9 +302,14 @@ private:
     static unsigned access(Access a) { return a == Access::Public ? 0 : a == Access::Protected ? 1 : 2; }
 
     static bool deletes(StructorVariant v) { return v == StructorVariant::Deleting || v == StructorVariant::VectorDeleting; }
-    static bool destroys_virtual_bases(const Function& f, StructorVariant variant) {
-        return f.kind == FunctionKind::Destructor && variant == StructorVariant::Complete && f.scope &&
-               f.scope->record && has_virtual_bases(*f.scope->record);
+    // Whether it is ??_D, which only a class with virtual bases has, and not ??1.
+    bool destroys_virtual_bases(const Function& f, StructorVariant variant) {
+        if (f.kind != FunctionKind::Destructor || variant != StructorVariant::Complete || !f.scope || !f.scope->record) return false;
+        std::set<const Record*> all;
+        collect_bases(*f.scope->record, all);
+        for (const Record* r : all)
+            if (!r->complete) fail(invalid("the complete destructor of '" + f.scope->record->name + "': '" + r->name + "' is not complete and may have virtual bases"));
+        return has_virtual_bases(*f.scope->record);
     }
 
     // The digit of something seen before, or false after remembering it.

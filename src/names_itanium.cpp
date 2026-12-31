@@ -605,8 +605,6 @@ private:
         const bool unified = in_local_name && abi_.facts.unified_structor_locals;
         switch (f.kind) {
         case FunctionKind::Constructor: // 5.1.4.3
-            if (variant == StructorVariant::Deleting || variant == StructorVariant::VectorDeleting)
-                return fail(invalid("a constructor has no deleting variant"));
             out_ += unified ? "C4" : variant == StructorVariant::Complete ? "C1" : "C2";
             break;
         case FunctionKind::Destructor:
