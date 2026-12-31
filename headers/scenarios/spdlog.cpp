@@ -1,6 +1,7 @@
 // The same as spdlog.steps, by hand: a logger with a sink of our own.
 #include <cstdio>
 #include <memory>
+#include <spdlog/sinks/sink.h>
 #include <spdlog/spdlog.h>
 
 static void print(long long n) { std::printf("%lld\n", n); }

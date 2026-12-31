@@ -232,15 +232,19 @@ public:
         whole_objects();
         constructors();
         abstract_class();
+        part_of_an_object();
+        constructor_template();
         variables();
         standard_library();
         // What the seed draws: anything as anything.
+        program_.of_seed = true;
         for (unsigned i = 0; i < request_.count; ++i) {
             std::vector<QualType> params;
             for (unsigned n = random_.below(6); n; --n) params.push_back(random_.pick(types_));
             const Shape shape = static_cast<Shape>(random_.below(kShapes));
             add(shape, random_.chance(20) ? QualType(c_.scalar(TypeKind::Void)) : random_.pick(types_), params);
         }
+        program_.of_seed = false;
         refusals();
         write();
         return program_;
@@ -257,6 +261,8 @@ private:
         QualType value; // none for void; for a variable a reference to it
         std::string by_hand; // a call with its own expectations, in place of the usual one: a statement that uses `r` and SYMBOL
         bool judged = true;
+        WrapperItem::Way way = WrapperItem::Calls;
+        bool of_seed = false; // the seed drew it
     };
 
     // ---- The world
@@ -425,6 +431,7 @@ private:
     Item& item(const Function& f, const Function* neighbour = nullptr) {
         items_.emplace_back();
         Item& i = items_.back();
+        i.of_seed = program_.of_seed;
         i.function = &f;
         i.neighbour = neighbour;
         i.id = ids_[&f];
@@ -519,6 +526,63 @@ private:
         Item& i = item(function("now", c_.scope_of(&r), FunctionKind::Method, integer, {integer}));
         i.by_hand = "LrDone done;\n        lr_arm(0);\n        SYMBOL(room, &done, attempt);\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == "
                     "lr_number_of(r.returned, r.state_size) && lr_number(r.value, 4) == 40ull + attempt);\n";
+        i.judged = false;
+    }
+    // What a class of the language's own needs of its base: an abstract one with something in it, whose constructor and destructor only
+    // derived classes reach. The function that is not overridden has to be in its table.
+    void part_of_an_object() {
+        const QualType integer = c_.scalar(TypeKind::Int), none = c_.scalar(TypeKind::Void);
+        Record& r = *c_.new_record();
+        r.name = "Based";
+        r.complete = r.has_other_ctors = true;
+        r.dtor = Special::UserProvided;
+        r.dtor_access = Access::Protected;
+        Field field;
+        field.name = "kept";
+        field.type = integer;
+        r.fields.push_back(field);
+        for (const char* name : {"later", "inherited"}) {
+            Function& f = function(name, c_.scope_of(&r), FunctionKind::Method, integer, {});
+            f.is_virtual = true;
+            f.is_pure = name[0] == 'l';
+            r.methods.push_back(&f);
+        }
+        made_ += "static int lr_ended;\nstruct Based {\n    int kept;\n    virtual int later() = 0;\n    virtual int inherited() { return kept; }\n"
+                 "protected:\n    explicit Based(int n) : kept(n) { lr_point(); }\n    ~Based() { lr_ended += kept; }\n};\n"
+                 "struct LrWhole : Based { LrWhole() : Based(5) {} int later() override { return 1; } };\n";
+        const std::string returned = "lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size)";
+        const auto part = [&](FunctionKind kind, const std::vector<QualType>& params, const std::string& test) {
+            Function& f = function("", c_.scope_of(&r), kind, none, params);
+            f.access = Access::Protected;
+            Item& i = item(f);
+            i.way = WrapperItem::CallsForPart;
+            i.by_hand = test;
+            i.judged = false;
+        };
+        part(FunctionKind::Constructor, {integer}, "Based* const made = reinterpret_cast<Based*>(lr_memory);\n        lr_arm(0);\n        SYMBOL(room, made, attempt + 3);\n"
+             "        lr_same(\"answer\", 1, " + returned + " && made->inherited() == attempt + 3);\n");
+        part(FunctionKind::Destructor, {}, "LrWhole* const made = ::new (static_cast<void*>(lr_memory)) LrWhole;\n        const int before = lr_ended;\n        lr_arm(0);\n"
+             "        SYMBOL(room, made);\n        lr_same(\"answer\", 1, " + returned + " && lr_ended == before + 5);\n");
+    }
+    void constructor_template() {
+        const QualType integer = c_.scalar(TypeKind::Int);
+        Record& r = *c_.new_record();
+        r.name = "Templated";
+        r.complete = r.has_other_ctors = true;
+        Field field;
+        field.name = "got";
+        field.type = integer;
+        r.fields.push_back(field);
+        made_ += "struct Templated {\n    int got;\n    template <class T> explicit Templated(T n) : got(static_cast<int>(sizeof(T)) * 100 + static_cast<int>(n)) {}\n};\n";
+        Function& f = function("", c_.scope_of(&r), FunctionKind::Constructor, c_.scalar(TypeKind::Void), {integer});
+        f.is_template = true;
+        TemplateArg argument;
+        argument.type = integer;
+        f.template_args.push_back(argument);
+        f.pattern = f.type; // nothing here asks for its name
+        Item& i = item(f);
+        i.by_hand = "lr_arm(0);\n        SYMBOL(room, reinterpret_cast<Templated*>(lr_memory), attempt);\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == "
+                    "lr_number_of(r.returned, r.state_size) && reinterpret_cast<Templated*>(lr_memory)->got == 400 + attempt);\n";
         i.judged = false;
     }
     void made_class(bool is_explicit, const std::vector<std::vector<QualType>>& all, bool neighbours) {
@@ -852,7 +916,7 @@ private:
             const Item& i = items_[n];
             const auto make = [&](const ResultLayout* l) {
                 if (i.variable) return WrapperItem(i.variable, l);
-                return WrapperItem(request_.mistake == "neighbour_wrapped" && i.neighbour ? i.neighbour : i.function, l);
+                return WrapperItem(request_.mistake == "neighbour_wrapped" && i.neighbour ? i.neighbour : i.function, l, i.way);
             };
             asked[0].push_back(make(nullptr));
             SizeAlign size = {0, 1};
@@ -872,6 +936,7 @@ private:
             if (!all) return program_.is_wrong("wrappers: " + all.error().message);
             text += with_headers(all->source);
             for (size_t n = 0; n < items_.size(); ++n) {
+                program_.of_seed = items_[n].of_seed;
                 Asking asking(program_, "a wrapper");
                 if (request_.drops_group() && n % 4 == 1) {
                     asking.shared();
@@ -887,7 +952,7 @@ private:
                 std::string params;
                 for (const QualType& p : w->function->type->params) params += (params.empty() ? "" : ", ") + spell(p);
                 signatures.push_back(asking.compare("    lr_equal(\"signature of " + symbol + "\", 1, LrSame<decltype(lr_params(&" + symbol + ")), LrList<" + params + ">*>::value);\n"));
-                ++program_.compiled_planned;
+                program_.plan_compiled(1);
                 ResultLayout layout = w->result;
                 mistake(layout);
                 tests += test(items_[n], *w, layout);
@@ -896,6 +961,7 @@ private:
                 runs.push_back(asking.compare("    run_" + symbol + "();\n", !i.judged ? 9 : constructor ? kComparisons + 9 : kComparisons));
             }
         }
+        program_.of_seed = false;
         const std::string world = headers() + kWorld + world_ + made_ + functions + host + variables_;
         strict(world, text);
         wrong_models();

@@ -31,9 +31,34 @@ room name std::string
 call `std::string::basic_string()` name
 call `std::string::assign(char const*)` name "client"
 room pointer spdlog::sink_ptr
-call `std::shared_ptr<spdlog::sinks::sink>::shared_ptr<spdlog::sinks::sink, 0>` pointer &sink
+call `std::shared_ptr<spdlog::sinks::sink>::shared_ptr<spdlog::sinks::sink, 0>(spdlog::sinks::sink*)` pointer &sink
 room logger spdlog::logger
 call `spdlog::logger::logger(std::string, spdlog::sink_ptr)` logger name pointer
 call n = spdlog::logger::name logger
 call t = std::string::c_str n
 text t
+room at spdlog::string_view_t
+set at.data_ "careful"
+set at.size_ 7
+call `spdlog::logger::log(spdlog::level::level_enum, spdlog::string_view_t)` logger spdlog::level::warn at
+set at.data_ "not said"
+set at.size_ 8
+call `spdlog::logger::log(spdlog::level::level_enum, spdlog::string_view_t)` logger spdlog::level::debug at
+call spdlog::logger::set_level logger spdlog::level::err
+set at.data_ "no longer"
+set at.size_ 9
+call `spdlog::logger::log(spdlog::level::level_enum, spdlog::string_view_t)` logger spdlog::level::warn at
+call ok = spdlog::logger::should_log logger spdlog::level::critical
+print ok
+set at.data_ "the end"
+set at.size_ 7
+call `spdlog::logger::log(spdlog::level::level_enum, spdlog::string_view_t)` logger spdlog::level::critical at
+call spdlog::logger::flush logger
+print flushed
+call `std::string::assign(char const*)` name "%v"
+call spdlog::sinks::sink::set_pattern sink name
+call `std::string::assign(char const*)` name "no such file"
+fail `spdlog::throw_spdlog_ex(std::string const&, int)` name 2
+end logger
+end pointer
+end name

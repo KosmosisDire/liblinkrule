@@ -551,9 +551,41 @@ private:
 
     // ---- Calls
 
-    const Declaration& function(const std::string& name) const {
+    std::string spelled(std::string type) {
+        std::string behind;
+        for (bool more = true; more;) {
+            while (!type.empty() && type.back() == ' ') type.pop_back();
+            while (!type.empty() && type.front() == ' ') type.erase(0, 1);
+            more = false;
+            for (const std::string part : {"&", "*", " const"})
+                if (type.size() > part.size() && type.compare(type.size() - part.size(), part.size(), part) == 0) {
+                    type.erase(type.size() - part.size());
+                    behind = plain(part) + behind;
+                    more = true;
+                }
+        }
+        for (const Declaration& d : headers_.declarations)
+            if (d.kind == Declaration::Typedef && d.model && plain(d.name) == plain(type)) return plain(Speller(SpellingPlace{"", "", true, true}).type(d.model->type)) + behind;
+        return plain(type) + behind;
+    }
+
+    const Declaration& function(const std::string& name) {
         const size_t open = name.back() == ')' ? parameters_at(name) : std::string::npos;
-        const std::string bare = plain(name.substr(0, open)), params = open == std::string::npos ? "" : plain(name.substr(open));
+        const std::string bare = plain(name.substr(0, open));
+        std::string params;
+        if (open != std::string::npos) { // each as we spell it: the steps may use a typedef
+            int depth = 0;
+            for (size_t i = open + 1, from = i; i < name.size(); ++i) {
+                if (name[i] == '<' || name[i] == '(') ++depth;
+                if ((name[i] == ',' && !depth) || i + 1 == name.size()) {
+                    params += (params.empty() ? "(" : ",") + spelled(name.substr(from, i - from));
+                    from = i + 1;
+                } else if (name[i] == '>' || name[i] == ')') {
+                    --depth;
+                }
+            }
+            params += ")";
+        }
         std::vector<const Declaration*> found;
         std::string all;
         // `std::string::size`: a class may be named by a typedef.
@@ -562,7 +594,7 @@ private:
         for (const Declaration& d : headers_.declarations)
             if (d.kind == Declaration::Typedef && d.model && d.model->type.type->kind == TypeKind::Record && plain(d.name) + "::" + last == bare) self = d.model->type.type->record;
         for (const Declaration& d : headers_.declarations) {
-            if (d.kind != Declaration::Function || (plain(d.name) != bare && !(self && d.model && d.model->function->scope && d.model->function->scope->record == self && d.model->function->name == last))) continue;
+            if (d.kind != Declaration::Function || (plain(d.name) != bare && !(self && d.model && d.model->function->scope && d.model->function->scope->record == self && (d.model->function->kind == FunctionKind::Constructor ? self->name : d.model->function->name) == last))) continue;
             if (!d.model) {
                 all += " (declined: " + d.model.error().message + ")";
                 continue;
@@ -570,7 +602,7 @@ private:
             Speller s(SpellingPlace{"", "", true, true});
             FunctionType type = *d.model->function->type;
             for (QualType& p : type.params) p.quals = QualNone;
-            const std::string text = plain(s.params(type) + (type.this_quals & QualConst ? "const" : ""));
+            const std::string text = plain(s.params(type) + "");
             all += " " + text;
             if (params.empty() || text == params) found.push_back(&d);
         }
