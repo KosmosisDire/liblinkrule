@@ -384,6 +384,9 @@ private:
             add(static_cast<Shape>(shape), c_.scalar(TypeKind::Void), {});
         }
         const QualType place = c_.rvalue_ref(owner);
+        // What GCC 13 takes for a reference to the argument, and warns about.
+        add(Free, c_.lvalue_ref(QualType(owner.type, QualConst)), {owner});
+        add(Free, place, {owner});
         for (Operator op : {Operator::Plus, Operator::Less, Operator::Greater, Operator::Comma, Operator::Call, Operator::Subscript, Operator::PlusEqual, Operator::GreaterGreater}) {
             Function& f = function("", c_.scope_of(host_), FunctionKind::Method, owner, {place});
             f.op = op;

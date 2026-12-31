@@ -76,7 +76,7 @@ public:
         const std::string room = "::new (static_cast<void*>(at + " + text_of(r.value_offset) + ")) ";
         if (!result_.type) body += "        " + call + ";\n";
         else if (is_reference(result_))
-            body += "        Value value = " + call + ";\n        " + room + "Address(::std::addressof(value));\n";
+            body += "        " + room + "Address(linkrule_text::address<Value>(" + call + "));\n";
         else body += "        " + room + "Value(" + call + ");\n";
         body += "    }\n    LINKRULE_CATCH(" + unit_ + "_failed, state, " + literal(r.exception_state) + ", " + literal(r.other_state) +
                 ", at + " + text_of(r.text_offset) + ", at + " + text_of(r.length_offset) + ")\n";
@@ -318,6 +318,8 @@ template <class C> struct Makes {
     template <class... A> static constexpr decltype(::new (static_cast<void*>(nullptr)) C(some<A>()...), true) from(int) { return true; }
     template <class... A> static constexpr bool from(...) { return false; }
 };
+// Where a reference leads. For a named one GCC 13 warns that it could lead to an argument.
+template <class R> inline auto address(R&& r) noexcept -> decltype(::std::addressof(r)) { return ::std::addressof(r); }
 // Its size has the alignment that a field gets: cl's alignof(decltype(nullptr)) is 1.
 template <class T> struct Beside { char before; T value; };
 }
