@@ -3002,6 +3002,29 @@ void Generator::every_restricted_override() {
     finish(below);
 }
 
+// `__unaligned` does: one with it and one without it are two functions, in one class and below it.
+void Generator::every_unaligned_override() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    with_tables_ = true;
+    const auto unaligned = [&](Record& r, unsigned name) {
+        Function* const f = add_virtual(r, name);
+        FunctionType type = *f->type;
+        type.this_quals |= QualUnaligned;
+        f->type = context_.function(type)->function;
+    };
+    Record *const r = start(Tag::Struct), *const below = start(Tag::Struct);
+    unaligned(*r, 0);
+    add_virtual(*r, 2);
+    unaligned(*r, 4);
+    add_field(*r, context_.scalar(TypeKind::Int));
+    if (!finish(r)) return;
+    add_base(*below, r, false);
+    unaligned(*below, 2);
+    add_virtual(*below, 0);
+    unaligned(*below, 4);
+    finish(below);
+}
+
 void Generator::every_small_table() {
     with_tables_ = true;
     // The order in one class, with a name that a function that is not virtual had first, and below it.

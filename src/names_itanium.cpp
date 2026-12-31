@@ -376,6 +376,7 @@ private:
         }
     }
     void quals(unsigned q) {
+        if (q & QualUnaligned) fail(unsupported("__unaligned outside Microsoft's ABI"));
         if (q & QualRestrict) out_ += "r";
         if (q & QualVolatile) out_ += "V";
         if (q & QualConst) out_ += "K";

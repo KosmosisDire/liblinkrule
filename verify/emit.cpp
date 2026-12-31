@@ -117,6 +117,7 @@ std::string signature_text(const FunctionType& f, bool in_class = false) { // th
     s += ")";
     if (f.this_quals & QualConst) s += " const";
     if (f.this_quals & QualVolatile) s += " volatile";
+    if (f.this_quals & QualUnaligned) s += " __unaligned";
     if (f.this_quals & QualRestrict) s += " __restrict";
     if (f.ref_qual == RefQual::LValue) s += " &";
     if (f.ref_qual == RefQual::RValue) s += " &&";
@@ -192,6 +193,7 @@ std::string spell(QualType type) {
     if (type.quals & QualConst) s += " const";
     if (type.quals & QualVolatile) s += " volatile";
     if (type.quals & QualRestrict) s += " __restrict";
+    if (type.quals & QualUnaligned) s += " __unaligned";
     return s;
 }
 

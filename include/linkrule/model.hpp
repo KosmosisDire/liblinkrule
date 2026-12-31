@@ -16,7 +16,8 @@ struct Enum;
 struct Function;
 struct Variable;
 
-enum Quals : unsigned { QualNone = 0, QualConst = 1, QualVolatile = 2, QualRestrict = 4 };
+// Unaligned is Microsoft's __unaligned, on what a pointer or reference points to, a variable or a field. `int* __unaligned` is declined.
+enum Quals : unsigned { QualNone = 0, QualConst = 1, QualVolatile = 2, QualRestrict = 4, QualUnaligned = 8 };
 
 struct QualType {
     const Type* type;
@@ -72,7 +73,7 @@ struct FunctionType {
     bool variadic = false;
     bool is_noexcept = false;
     CallConv conv = CallConv::Default;
-    unsigned this_quals = QualNone; // of a member function: const, volatile, restrict (`void f() __restrict`)
+    unsigned this_quals = QualNone; // of a member function: const, volatile, restrict (`void f() __restrict`), unaligned
     RefQual ref_qual = RefQual::None;
 };
 

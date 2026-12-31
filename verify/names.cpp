@@ -413,6 +413,9 @@ private:
         QualType t = chance(50) ? qualified(value(depth)) : value(depth);
         if (t.type->kind == TypeKind::Pointer && t.type->element.type->kind != TypeKind::FunctionProto && chance(20))
             t.quals |= QualRestrict;
+        // On a pointer itself, on arrays and on types that only stand for others the library declines it or the two compilers differ.
+        if (!itanium_ && (t.type->kind <= TypeKind::LastScalar || t.type->kind == TypeKind::Record || t.type->kind == TypeKind::Enum) && chance(12))
+            t.quals |= QualUnaligned;
         return t;
     }
     QualType reference(int depth) {
@@ -452,6 +455,7 @@ private:
             f.this_quals = pick(4);
             if (compiler_writes_restrict() && chance(15)) f.this_quals |= QualRestrict;
             f.ref_qual = static_cast<RefQual>(pick(3));
+            if (!itanium_ && f.ref_qual == RefQual::None && chance(12)) f.this_quals |= QualUnaligned;
         } else if (abi_.target.arch == Arch::X86_64 && !f.variadic && chance(10)) {
             f.conv = !itanium_ ? CallConv::Vectorcall : pick(2) ? CallConv::SysV64 : CallConv::Win64;
             // Clang before 12 crashes for Windows on the body of such a function when its locals do not fill 8 bytes.
@@ -1007,6 +1011,7 @@ private:
         nothing.result = scalar(TypeKind::Void);
         for (bool extern_c : {false, true}) locals_of_function(nothing, extern_c);
         if (itanium_) conventions_and_internal_types();
+        else unaligned_types();
 
         if (itanium_) { // a name given by hand is the symbol, without the platform's prefix
             Function* named = new_function(nullptr, FunctionKind::Free, fresh("f"), main_type);
@@ -1042,6 +1047,24 @@ private:
             Function* f = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
             if (expect(symbols(*f))) text_ += "void " + f->name + "(" + one.second + ")" + kBody + "\n";
         }
+    }
+
+    // __unaligned where nothing points to it: at the end of variables, in arrays and as a template argument.
+    void unaligned_types() {
+        const QualType integer(scalar(TypeKind::Int), QualUnaligned), constant(integer.type, QualUnaligned | QualVolatile);
+        for (const QualType& t : {integer, constant, QualType(c_.record(simple_), QualUnaligned)}) {
+            const QualType row = c_.array(t, 3), pointer = c_.pointer(t);
+            for (const QualType& v : {t, row, QualType(c_.array(row, 2)), pointer, QualType(c_.array(pointer, 2)), QualType(c_.pointer(pointer)),
+                                      QualType(c_.pointer(row)), QualType(c_.member_pointer(simple_, t))})
+                variable(nullptr, v);
+            free_function({c_.pointer(row), pointer, c_.lvalue_ref(row), pointer});
+            for (const QualType& a : {t, pointer, row}) free_function({c_.pointer(instance(templates_[0], {type_arg(a)}))});
+        }
+        FunctionType member;
+        member.result = scalar(TypeKind::Void);
+        member.this_quals = QualUnaligned;
+        const QualType bare = c_.function(member);
+        free_function({c_.member_pointer(simple_, bare), c_.pointer(instance(templates_[0], {type_arg(bare)}))});
     }
 
     // Both conventions of x86-64, of which one is the default; and variables of a type that only this file knows, whose

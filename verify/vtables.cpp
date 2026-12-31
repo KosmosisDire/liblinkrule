@@ -97,6 +97,7 @@ void generate(Generator& generator, const Request& request) {
     generator.every_earlier_name();
     generator.every_small_hierarchy();
     generator.every_restricted_override();
+    generator.every_unaligned_override();
     generator.every_vtordisp_pragma();
     Features features;
     features.bases = features.overriding = true;

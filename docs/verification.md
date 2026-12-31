@@ -324,6 +324,23 @@ template <class T> void member(T S::*) {}
 | `deduced(&S::r)` | yes: `??$deduced@P8S@@EIAAXXZ@@YAXP8S@@EIAAXXZ@Z` | no: `_Z7deducedIM1SFvvEEvT_` | `_Z7deducedIM1SrFvvEEvT_` |
 | `member(&S::r)` | no: `??$member@$$A6AXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z6memberIFvvEEvM1ST_` | `_Z6memberIrFvvEEvM1ST_` |
 
+**`__unaligned`** (`QualUnaligned`, Microsoft's names only). Behind `*`, `&`, `&&` and `S::*`, and behind a member function, cl 19.43 and
+19.50 and Clang 20 for Windows all write an `F` in front of the letter for `const` and `volatile`: `void p(__unaligned int*)` is
+`?p@@YAXPEFAH@Z`, `void S::f() const __unaligned` is `?f@S@@QEFBAXXZ`. Unlike `__restrict` it makes another function: one with it does not
+override one without it (cl: C3668), and both may stand in one class. Class layout and traits do not change, only `alignof` of the type itself
+does with Clang (1). Where nothing points to the type, only cl writes the `F` (`unaligned_ends_names`):
+
+| | cl | Clang for Windows |
+|---|---|---|
+| `__unaligned int v;` | `?v@@3HFA` | `?v@@3HA` |
+| `__unaligned int* p;` | `?p@@3PEFAHEFA` | `?p@@3PEFAHEA` |
+| `typedef __unaligned int U; U a[2];` | `?a@@3PFAHFA` | `?a@@3PAHA` |
+| `void q(U (*)[2])` | `?q@@YAXPEAY01$$CFAH@Z` | `?q@@YAXPEAY01$$CAH@Z` |
+
+Declined: `int* __unaligned`, whose `F` Clang gives to what the pointer points to and cl leaves out; a member function with `__unaligned` and
+`&` or `&&` (cl `GF`, Clang `FG`); a parameter or result that is itself `__unaligned`, and deduced results with it, which nobody asked about; and the
+Itanium ABI, where Clang writes `U11__unaligned` and GCC does not have the word.
+
 A template of a member function has the word for cl as well (`??$t@H@S@@QEIAAXH@Z`), but cl also takes an explicit instantiation that forgets
 it, `template void S::t<int>(int);`, and then the name is `??$t@H@S@@QEAAXH@Z`. Clang refuses that one. GCC and Clang for Linux have `_ZN1S1tIiEEvT_`.
 
