@@ -1,4 +1,4 @@
-# Wrappers (built: 1 to 4 and 6, in `include/linkrule/wrappers.hpp`; 5 is a design)
+# Wrappers (built: 1 to 4 and 6, in `include/linkrule/wrappers.hpp`; 5 is a design, at the end)
 
 `write_wrappers(abi, unit, includes, items)` answers with one C++ source file, which the user compiles with the compiler and flags of the
 library, and for each item the wrapper as a `Function`, which has its name and C signature, and its `ResultLayout`. `call_plan()`, `llvm_call()` and
@@ -42,10 +42,7 @@ get a prefix from whoever writes the text around them. The user names the header
 Two files collide only with the same `unit`, which the user picks; two equal hashes in one file are an error. `LINKRULE_EXPORT` is empty unless the user
 defines it, for a DLL.
 
-**5. The other way.** For a C++ function type and the C symbol of a function of the language, the text defines a C++ function that calls it with
-the same C signature and result, moves the value out and ends it, or throws `linkrule_error`, a `std::runtime_error` with the text, and frees that. For this the file also has `<unit>_alloc`, with which the
-language makes the text.
-A virtual function is overridden in a written class that holds one pointer for the language. Without exceptions it calls `std::abort()`.
+**5. The other way**, where C++ calls the language: [below](#the-other-way-a-design).
 
 **6. Proof.** The check `wrappers`, see [verification.md](verification.md#wrappers).
 
@@ -82,3 +79,64 @@ exceptions, warnings as errors: value, `std::out_of_range` and a thrown `int` ca
 ## Decided
 The C++ exception itself is not kept now: the text is enough to report, and as the layout is reported, a later field breaks nobody. The way towards C++
 (1 to 4, with the check) comes first; point 5 gets a branch of its own.
+
+## The other way (a design)
+C++ calls a function that the language implements. **Mostly this needs no wrapper:** `symbol_name()`, `call_plan()` and `virtual_tables()` say under
+which name, how, and from which table C++ calls it, and the language emits just that. Only an error that has to become a C++ exception needs C++
+text, as the language throws nothing itself. So such an item always can throw; whatever cannot is left to the core.
+
+It is one more kind of `WrapperItem`, in the same call and the same file. **The language implements exactly the C function that the first direction
+would call:** the same parameters, `ResultLayout` and rule for the symbol, from the same code. The C++ function that the text defines calls it, and returns or throws.
+
+**a. Which functions.** The body is always the same; the head is one of two:
+
+| | Head | For |
+|---|---|---|
+| Declared by the headers | its own name, `Thing Shop::name(int a0, Thing a1) const` | free, static and member functions, operators, conversions, virtual functions of the library's own classes |
+| Not declared there | a name of the text's own, free or in an empty class: `Thing shop_get_<hash>::call(...)` | callbacks (its address is the function pointer), and overriders in the language's own classes (its symbol goes into the slot) |
+
+- The first head does not compile if the model is wrong, also about `noexcept`. In the global namespace, where GCC allows no `::k` in a definition, the
+  text takes the address of `k` by its exact type first, as in 2. The second head has nothing to be compared with, except sizes.
+- `this` arrives as the slot gives it. A thunk that adjusts `this` ends in a jump, so an exception can pass it. One that adjusts the result cannot be
+  passed without unwind tables: for such a slot the item has the type of the overridden function, and the language returns the adjusted pointer.
+- Left out: **constructors**, as C++ has made the bases and fields before the body begins, and would end them after a throw; `...`; templates; a
+  callback's context (`std::function`), which is the language's own matter.
+
+**b. The result.** The text gives memory on its stack and reads the `ResultLayout`. Every state but `value_state` is an error.
+- Value: moved (or copied) out into C++'s result. A guard ends the one in the memory, also if the move throws; that exception then goes out. So a
+  type with neither move nor copy is refused, here in C++17, too.
+- Error: a guard frees the text, also if making the exception throws; then that one goes out (`std::bad_alloc`).
+- Arguments: C++ ends its own, as always; the language may move from them.
+- The language makes the text with `<unit>_alloc(length)`, the mirror of `<unit>_free`. If that gives null, it returns null.
+
+**c. What is thrown.** The original, if the error came from C++ and it was kept; else a type that the user names once per file, made from the text
+(`const char*`), by default `std::runtime_error`.
+- **The original travels with the text.** The text then has a `std::exception_ptr` in front of it, which `<unit>_alloc` leaves empty and the wrappers of the first
+  direction fill. The language passes text and length on as they are; `<unit>_free` ends both. So `ResultLayout` gets no new field, and nobody has a
+  second thing to end. Something that is no `std::exception` then has an empty text instead of null, and null means no memory.
+- **Only if the user switches it on for the file.** Microsoft's runtime copies an exception to keep it. If its class has no copy constructor, it copies the
+  bytes: one object was made and three were ended (cl 19.43, 19.50, Clang 20 for Windows), so an exception that owns memory frees it twice. The text
+  cannot see that in time. GCC's runtime keeps the object itself. Switched off, the first direction stays as it is, and what is thrown is always the user's type.
+- An error goes back into the file (`unit`) it came from. For another one the language makes a new text there, and the original type is lost.
+- **`noexcept` functions and destructors are refused.** A wrapper could only end the program without a word. The language implements them directly,
+  and says itself what went wrong before it stops. For the same reason a file with such items does not compile without exceptions (`#error`).
+
+**d. Proof.** The cases of `wrappers` once more, turned round, in the same check. For each function `f` of the list there is a `g` of the same type, which the language
+is to implement. **The language is played by `f`'s own wrapper**: it has the C signature that `g` needs, and the check already calls it nine times:
+once whole, and with two kinds of exceptions at four points. C++ then calls `g`, and must not be able to tell it from `f`.
+- The same seven comparisons, with "value or text" now value or exception: its type, its text, and that it is the original. Both layouts, all types, all seeds.
+  The first direction is checked against numbers of its own, so two equal mistakes cannot cancel out.
+- One of the two layouts has the switch on, the other off: there the user's type is expected in place of the original.
+- By hand, as no wrapper of `f` can do it: an error of the language's own, a move that throws, an exception type that throws while it is made, no
+  memory, a callback, and a slot of a real table that gets the symbol, called by C++.
+- Planted: the value is not ended; it is ended before the move; the text is not freed; the original is lost; the wrong state counts as value; value or text is read from the
+  wrong place; `this` is that of the slot's neighbour; two parameters are swapped. By the audit's mechanism, as all others.
+- Refused texts: `g` declared with another parameter, result or `const`, and without `noexcept` where the header has it.
+
+Tried by hand (30 Dec): a member and a slot of a table, each with value, own error, original class, thrown `int`, throwing move and throwing exception type: the right
+outcome, nothing left alive, the text freed once. GCC 13 for MinGW (C++11, 17), cl 19.43, 19.50 and Clang 20 for Windows (C++14, 17), plain and optimized.
+
+**Used, not copied:** `Speller` for both heads, `ResultLayout` with `lay_out()`, the symbol rule and the C parameters of `src/wrappers.cpp`; the case list, both layouts and the
+judge of `verify/wrappers.cpp`. New are the two heads, one body and the few lines about the original.
+
+**To decide:** (1) the original in front of the text, behind a switch that is off by default; (2) `noexcept` refused.
