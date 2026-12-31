@@ -2,9 +2,11 @@
 //     [--sabotage FACT]   answers from one wrong fact: the check must then fail, which shows it can
 //     [--mistake NAME]    the same for a wrong answer that no fact leads to
 // linkrule-gen evidence   what the library says was confirmed, for run.py to compare, after asking every public question
-// Prints one JSON line: how many cases the program holds, how many the library declined and why, and for a check that is
+//     [--mistake NAME]    one mistake on purpose, of an answer or of the check itself
+// Prints one JSON line: how many cases the program holds, how many comparisons are planned, what is left out and why, and for a check that is
 // judged on its object file the symbols that must be in it; with --sabotage also "same" when the wrong fact changed no
 // answer, because no rule for this target reads it.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +14,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
 
 #include "verify/check.hpp"
 
@@ -161,11 +164,49 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     return true;
 }
 
-// Symbols never hold a quote or a backslash.
-std::string json_list(const std::vector<std::string>& items) {
+std::string json(const std::string& text) {
+    std::string s = "\"";
+    for (char c : text) s += c == '"' || c == '\\' ? std::string("\\") + c : std::string(1, c);
+    return s + "\"";
+}
+std::string json(unsigned count) { return std::to_string(count); }
+template <class T> std::string json(const std::vector<T>& items) {
     std::string s;
-    for (const std::string& item : items) s += (s.empty() ? "\"" : ", \"") + item + "\"";
+    for (const T& item : items) s += (s.empty() ? "" : ", ") + json(item);
     return "[" + s + "]";
+}
+template <class T> std::string json(const std::map<std::string, T>& by_name) {
+    std::string s;
+    for (const auto& one : by_name) s += (s.empty() ? "" : ", ") + json(one.first) + ":" + json(one.second);
+    return "{" + s + "}";
+}
+// A mistake of the judge: it loses these, though they are planned.
+void lose(std::vector<std::string>& items, const std::string& mistake) {
+    if (mistake == "nothing_compared") items.clear();
+    size_t kept = 0;
+    for (size_t i = 0; mistake == "half_dropped" && i < items.size(); i += 2) items[kept++] = items[i];
+    if (mistake == "half_dropped") items.resize(kept);
+    for (std::string& item : items) { // a symbol, or the last word of an entry in a table
+        const size_t value = item.rfind(' ') + 1;
+        if (mistake != "always_wrong" || item.compare(value, 8, "unknown:") == 0 || item.back() == '*') continue; // not compared
+        const size_t end = value ? std::min(item.find('~', value), item.size()) : 0; // of a number, with the bits behind it that may differ
+        const bool number = end > value && item.find_first_not_of("-0123456789", value) >= end;
+        item = number ? item.substr(0, value) + std::to_string(std::strtoll(item.c_str() + value, nullptr, 10) + 1) + item.substr(end) : item + "_not";
+    }
+}
+// The same of the lines of Program::places: "function gets|gives variable offset kind number size".
+void lose_places(std::string& places, const std::string& mistake) {
+    if (mistake != "nothing_compared" && mistake != "half_dropped" && mistake != "always_wrong") return;
+    std::istringstream lines(places);
+    std::string kept, function, way, variable, kind;
+    unsigned long long offset, number, size;
+    for (size_t i = 0; lines >> function >> way >> variable >> offset >> kind >> number >> size; ++i) {
+        if (mistake == "nothing_compared" || (mistake == "half_dropped" && i % 2)) continue;
+        // Wrong is where a value is not: where it really is, the judge must still find one.
+        if (mistake == "always_wrong") ++(way == "gets" ? number : offset);
+        kept += function + " " + way + " " + variable + " " + std::to_string(offset) + " " + kind + " " + std::to_string(number) + " " + std::to_string(size) + "\n";
+    }
+    places = kept;
 }
 } // namespace
 
@@ -208,11 +249,11 @@ int main(int argc, char** argv) {
     Result<Abi> abi = make_abi(*target);
     if (!abi) return fail(abi.error().message);
     const Abi real = *abi;
-    static const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size",
-                                                   "hidden_as_this", "returned_this_left_out", "last_result_piece", "later_result_pieces", "eight_byte_integers",
-                                                   "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot",
-                                                   "own_empty_arrays_declined", "moved_table_answered"};
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
+    const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size", "hidden_as_this", "returned_this_left_out", "last_result_piece",
+                                            "later_result_pieces", "eight_byte_integers", "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot", "nothing_compared", "half_dropped",
+                                            "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
+                                            "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment", "own_empty_arrays_declined", "moved_table_answered", "bases_not_public"};
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
@@ -220,7 +261,22 @@ int main(int argc, char** argv) {
                                static_cast<unsigned>(std::atoi(options["--part"].c_str())),
                                static_cast<unsigned>(std::atoi(options["--parts"].c_str())), mistake};
     if (request.part >= request.parts) return fail("--part must be below --parts");
-    const verify::Program program = checks.at(argv[1])(request);
+    verify::Program program = checks.at(argv[1])(request);
+    const std::set<std::string> unused(program.unused_tables.begin(), program.unused_tables.end());
+    for (const std::string& entry : program.tables) {
+        const size_t why = entry.find(" unknown:");
+        std::string reason = unused.count(entry.substr(0, entry.find(' '))) ? "the compiler leaves out a table that nothing needs" : why == std::string::npos ? "" : entry.substr(why + 9);
+        std::replace(reason.begin(), reason.end(), '_', ' ');
+        if (!reason.empty()) ++program.may_leave[reason];
+    }
+    if (mistake == "only_a_comment") program.source += "// nothing\n";
+    const bool of_object = !program.symbols.empty(), of_tables = !program.tables.empty();
+    lose(program.symbols, mistake);
+    lose(program.tables, mistake);
+    lose_places(program.places, mistake);
+    if (mistake == "allowed_misnamed")
+        for (auto& names : program.allowed)
+            for (std::string& name : names.second) name += "_not";
     verify::Request honest = request;
     honest.abi = real;
     honest.mistake.clear();
@@ -229,7 +285,9 @@ int main(int argc, char** argv) {
 
     if (!program.wrong.empty()) return fail("the library is wrong about " + program.wrong);
 
-    const auto write = [](const std::string& path, const std::string& text) {
+    const bool wanted = options.count("--out") != 0; // or only the numbers
+    const auto write = [wanted](const std::string& path, const std::string& text) {
+        if (!wanted) return true;
         std::ofstream out(path.c_str(), std::ios::binary);
         out << text;
         out.close();
@@ -244,21 +302,23 @@ int main(int argc, char** argv) {
     if (!program.assembly.empty() && !write(options["--out"] + ".asm", program.assembly)) return fail("cannot write beside --out");
     if (!program.llvm.empty() && !(write(options["--out"] + ".ll", program.llvm) && write(options["--out"] + ".places", program.places)))
         return fail("cannot write beside --out");
-    std::string declined;
-    for (const auto& reason : program.declined)
-        declined += (declined.empty() ? "\"" : ",\"") + reason.first + "\":" + std::to_string(reason.second);
-    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"unasked\":%u,\"declined\":{%s}%s", program.cases,
-                program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled, program.unasked, declined.c_str(),
+    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"declined\":%s,\"skipped\":%s,\"known_broken\":%s%s",
+                program.cases, program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled,
+                json(program.declined).c_str(), json(program.skipped).c_str(), json(program.known_broken).c_str(),
                 same ? ",\"same\":true" : "");
     if (program.planned)
-        std::printf(",\"planned\":%llu,\"uncompared\":%llu", static_cast<unsigned long long>(program.planned),
-                    static_cast<unsigned long long>(program.uncompared));
-    if (!program.symbols.empty())
-        std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json_list(program.symbols).c_str(),
-                    json_list(program.other_symbols).c_str(), json_list(program.allowed).c_str());
-    if (!program.tables.empty())
-        std::printf(",\"tables\":%s,\"unused_tables\":%s,\"allowed\":%s", json_list(program.tables).c_str(),
-                    json_list(program.unused_tables).c_str(), json_list(program.allowed).c_str());
+        std::printf(",\"planned\":%llu,\"may_leave\":%s", static_cast<unsigned long long>(program.planned), json(program.may_leave).c_str());
+    if (program.compiled_planned)
+        std::printf(",\"compiled\":{\"planned\":%llu,\"may_leave\":%s}", static_cast<unsigned long long>(program.compiled_planned), json(program.compiled_left).c_str());
+    std::map<std::string, unsigned> allowed; // how many names of each kind
+    for (const auto& names : program.allowed) allowed[names.first] = static_cast<unsigned>(names.second.size());
+    std::printf(",\"may_write\":%s", json(allowed).c_str());
+    if (of_object)
+        std::printf(",\"symbols\":%s,\"other_symbols\":%s,\"allowed\":%s", json(program.symbols).c_str(),
+                    json(program.other_symbols).c_str(), json(program.allowed).c_str());
+    if (of_tables)
+        std::printf(",\"tables\":%s,\"unused_tables\":%s,\"allowed\":%s", json(program.tables).c_str(),
+                    json(program.unused_tables).c_str(), json(program.allowed).c_str());
     std::printf("}\n");
     return 0;
 }

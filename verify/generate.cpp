@@ -302,9 +302,15 @@ void Generator::forbid(const Record& r) {
 }
 
 bool Generator::decline(const Error& error) {
-    if (error.code == Errc::Unsupported) ++unsupported_;
+    if (error.code == Errc::Unsupported) ++declined_[error.message];
     else if (wrong_.empty()) wrong_ = error.message;
     return false;
+}
+
+void Generator::tell(const Request& request, Program& program) const {
+    if (!wrong_.empty()) program.is_wrong(wrong_);
+    if (request.part == 0)
+        for (const auto& reason : declined_) program.decline(reason.first, reason.second);
 }
 
 void Generator::every_small_record() {
