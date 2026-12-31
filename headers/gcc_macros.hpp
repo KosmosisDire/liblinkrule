@@ -73,23 +73,24 @@ inline bool gcc_has_sized_deallocation(int gcc, int cxx) {
     return false;
 }
 
-// What GCC has and Clang has not, or in another way. They are macros here and not in GCC, so parse.cpp refuses every use but a call.
-struct GccReplaced {
-    const char *name, *by;
+// Builtins of GCC that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__. They convert what
+// they get. Nothing here is a macro: #ifdef, # and ## would show it. __builtin_isinf itself: see parse.cpp.
+struct GccBuiltin {
+    const char *name, *takes, *by;
 };
-const GccReplaced kGccReplaced[] = {
-    // Builtins that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__. They convert
-    // what they get. __builtin_isinf itself is no macro: parse.cpp gives Clang's name GCC's meaning, -1 for minus infinity.
-    {"__builtin_isinff", "(x) __builtin_isinf_sign((float)(x))"},
-    {"__builtin_isinfl", "(x) __builtin_isinf_sign((long double)(x))"},
-    {"__builtin_isnanf", "(x) __builtin_isnan((float)(x))"},
-    {"__builtin_isnanl", "(x) __builtin_isnan((long double)(x))"},
-    // An attribute for the optimizer, with an expression in it: stl_bvector.h. For Clang 18 it is one of OpenMP that wants a text.
-    {"__assume__", "(...)"},
+const GccBuiltin kGccBuiltins[] = {
+    {"__builtin_isinff", "float", "__builtin_isinf_sign"},
+    {"__builtin_isinfl", "long double", "__builtin_isinf_sign"},
+    {"__builtin_isnanf", "float", "__builtin_isnan"},
+    {"__builtin_isnanl", "long double", "__builtin_isnan"},
 };
 
-// Words of GCC's C from version 7 on. `_Complex _Float32` has to work, so no typedef does.
-const GccReplaced kGccFloats[] = {{"_Float32", "float"}, {"_Float64", "double"}, {"_Float32x", "double"}, {"_Float64x", "long double"}, {"_Float128", nullptr /* by the processor */}};
+// From version 13 on types of their own in C++, and words of C from version 7 on, where `_Complex _Float32` has to work, so no typedef does.
+struct GccFloat {
+    const char* name;
+    enum { Float, Double, LongDouble, Quad } in_c;
+};
+const GccFloat kGccFloats[] = {{"_Float32", GccFloat::Float}, {"_Float64", GccFloat::Double}, {"_Float32x", GccFloat::Double}, {"_Float64x", GccFloat::LongDouble}, {"_Float128", GccFloat::Quad}};
 
 // The predefined macros of a GCC in place of those of Clang. `clangs`: what Clang has defined, one #define in each line, and behind
 // them what the request defines.
@@ -115,7 +116,6 @@ inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
             if (value) out += line + std::to_string(value) + "L\n";
         }
     }
-    for (const GccReplaced& r : kGccReplaced) out += std::string("#define ") + r.name + r.by + "\n";
     // -fabi-version, the newest that each has.
     const int abi = gcc <= 7 ? gcc + 4 : gcc <= 9 ? 13 : gcc + 5;
     return out + "#define __GXX_ABI_VERSION " + std::to_string(1000 + abi) + "\n" + own;

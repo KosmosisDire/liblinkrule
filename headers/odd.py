@@ -141,20 +141,27 @@ ODD = [
     Odd("builtins that Clang has under another name", GNU, "inline int f(float v) { return __builtin_isnanf(v) + __builtin_isinff(v); } inline int g(long double v) { return __builtin_isnanl(v) + __builtin_isinfl(v); }", needs="gcc"),
     # GCC is asked the sizes, and Clang the same by the assertions, where there is no GCC.
     Odd("builtins that convert what they get", GNU, 'static_assert(__builtin_isinff(1e100) == 1 && __builtin_isinff(-1e100) == -1 && !__builtin_isinf(1e100) && __builtin_isinf(-__builtin_inf()) == -1 && !__builtin_isinfl(1e100) && __builtin_isnanf(__builtin_nan("")) && !__builtin_isnanl(1), ""); extern char a[3 + __builtin_isinff(1e100)], b[3 + __builtin_isinff(-1e100)], c[3 + __builtin_isinf(-__builtin_inf())], d[3 + __builtin_isinfl(1e100)], e[3 + !!__builtin_isnanf(__builtin_nan(""))], f[3 + __builtin_isnanl(1)];', needs="gcc"),
-    *(Odd(f"a builtin that is a macro here, {how}", GNU, code, std, refused=why, needs="gcc") for std in (14, "c") for how, code, why in (
-        ("in parentheses", "void f(char (*)[3 + (__builtin_isinff)(1.0f)]);", "__builtin_isinff is used without a call"), ("ifdef", "#ifdef __builtin_isinff\nvoid f(char (*)[4]);\n#else\nvoid f(char (*)[2]);\n#endif", "__builtin_isinff is a macro for the reader alone"),
-        ("ifndef", "#ifndef __builtin_isnanl\nvoid f();\n#endif", "__builtin_isnanl is a macro for the reader alone"), ("defined", "#if 1 && !defined(__builtin_isinfl)\nvoid f();\n#endif", "__builtin_isinfl is a macro for the reader alone"),
-        ("undef", "#undef __builtin_isnanf\nvoid f();", "__builtin_isnanf is a macro for the reader alone"), ("an attribute as a function", "void __assume__(int); void f();", "__assume__ is no attribute here"))),
+    # What the preprocessor could show of names that Clang does not have.
+    *(Odd("names that only GCC has are no macros", GNU, "#if defined(__builtin_isinff) || defined(__builtin_isnanl) || defined(__assume__) || defined(_Float32) || defined(_Float64x)\n#error\n#endif\n#undef __builtin_isnanf\n"
+           "#define PASTE1(t) t ## _vector\n#define PASTE(t) PASTE1(t)\n#define STR1(x) #x\n#define STR(x) STR1(x)\nstruct PASTE(_Float32) { float elements[4]; }; struct PASTE(__builtin_isinfl) { int i; }; struct PASTE(__assume__) { char c; };\n"
+           "void scale(struct PASTE(_Float32)*, struct PASTE(__builtin_isinfl)*, struct PASTE(__assume__)*); void a(char (*)[sizeof(STR(__builtin_isinff(0)))]); void b(char (*)[sizeof(STR(_Float64x))]); void c(char (*)[sizeof(STR(__assume__(0)))]);\n"
+           f"{word}(sizeof(STR(__builtin_isinff(0))) == 20 && sizeof(STR(_Float64x)) == 10 && sizeof(STR(__assume__(0))) == 14, \"\"); void __assume__(int); void d(int (__assume__(int)));", std, needs="gcc") for std, word in ((14, "static_assert"), ("c", "_Static_assert"))),
+    Odd("a builtin in parentheses", GNU, 'void f(char (*)[3 + (__builtin_isinff)(-1e100)]); static_assert(sizeof(char[3 + (__builtin_isinff)(-1e100)]) == 2, "");', 14, needs="gcc"),
+    Odd("a builtin without a value", GNU, "extern char a[3 + __builtin_isinff(1.0f)];", "c", refused="array", needs="gcc"),
+    Odd("words of GCC in C", GNU, "extern _Float32 a; _Float64 b(_Float32x); _Complex _Float64x c(_Float64x*, _Complex _Float32); struct S { _Float128 q; const _Float64x x; unsigned char c; }; typedef _Float64x X; X d(X, _Float128);", "c", needs="gcc"),
+    Odd("a question that tells _Float32 from float", GNU, "extern char a[_Generic((_Float32)0, float: 4, default: 2)];", "c", refused="types of their own for GCC", needs="gcc"),
+    Odd("a question that tells _Float32 from float, by a typedef", GNU, "typedef _Float32 F; struct S { unsigned b : __builtin_types_compatible_p(F, float) ? 4 : 2; };", "c", refused="types of their own for GCC", needs="gcc"),
+    Odd("the same question in a body", GNU, "typedef _Float32 F; static inline int f(F x) { return _Generic(x, float: 4, default: 2); } extern char a[_Generic(1, int: 3)];", "c", refused="types of their own for GCC", needs="gcc"),
+    Odd("a question in a body alone", GNU, "static inline int f(_Float32 x) { return _Generic(x, float: 4, default: 2); } struct S { _Float32 x; };", "c", needs="gcc"),
     # -1 for GCC. By the assertions, for Clang would agree with itself.
     *(Odd("minus infinity", GNU, "#ifdef __builtin_isinf\n#error\n#endif\n" + " ".join(f"void f{i}(char (*)[3 + {call}]); {word}(sizeof(char[3 + {call}]) == {size}, \"\");" for i, (call, size) in enumerate((
-        ("__builtin_isinf(-__builtin_inf())", 2), ("(__builtin_isinf)(-__builtin_inf())", 2), ("(__builtin_isinf)(__builtin_inff())", 4), ("__builtin_isinf(1.0)", 3), ("__builtin_isinff(-__builtin_inff())", 2)))), std, needs="gcc")
+        ("__builtin_isinf(-__builtin_inf())", 2), ("(__builtin_isinf)(-__builtin_inf())", 2), ("(__builtin_isinf)(__builtin_inff())", 4), ("__builtin_isinf(1.0)", 3)))), std, needs="gcc")
       for std, word in ((14, "static_assert"), ("c", "_Static_assert"))),
-    Odd("a type of GCC that is a macro here, ifdef", GNU, "#ifdef _Float32\nvoid f(char (*)[4]);\n#endif\nvoid g(_Float32);", "c", refused="_Float32 is a macro for the reader alone", needs="gcc"),
     Odd("builtins that GCC says it has", GNU, "#if !__has_builtin(__builtin_isinff) || !__has_builtin(__builtin_isnanl) || !__has_builtin(__builtin_isinf)\n#error\n#endif\nstruct S { int i; };", version="13.0", needs="gcc"),
     Odd("macros of GCC where every warning is an error", GNU, "extern int x;", 23, flags=("-Werror", "-Wall", "-Wextra", "-Wpedantic"), needs="gcc"),
     Odd("nothing of the reader has a warning, not even with all of Clang's", EVERY, "extern int x;", 17, flags=("-Werror", "-Weverything")),
     Odd("nothing of the reader has a warning, not even with all of Clang's", EVERY, "extern int x;", "c", flags=("-Werror", "-Weverything")),
-    Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); }", needs="gcc"),
+    Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); __attribute__((assume(i > 0), __assume__(i != 2))); }", flags=("-Werror", "-Wall"), needs="gcc"),
     Odd("a delete that is told the size", GNU, "#ifndef __cpp_sized_deallocation\n#error\n#endif\ninline void f(int* p) { __builtin_operator_delete(p, sizeof(int)); }", 14, needs="gcc"),
     Odd("a builtin that only GCC has", GNU, "inline void* f() { return __builtin_apply_args(); }", refused="use of undeclared identifier '__builtin_apply_args'"),
     Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",), needs="gcc"),

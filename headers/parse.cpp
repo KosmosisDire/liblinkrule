@@ -29,6 +29,9 @@
 namespace linkrule {
 
 namespace {
+// The attribute __assume__ of GCC under a name that no Clang knows: it says nothing to a linker, and that of Clang 18 wants a text.
+const char* const kAssume = "linkrule_assume";
+
 // In a folder that cannot exist, or `#include "x.h"` would first look beside it.
 const char* const kFile = "<linkrule>/headers";
 
@@ -41,6 +44,7 @@ public:
         if (level < clang::DiagnosticsEngine::Warning) return;
         llvm::SmallString<200> what;
         info.FormatDiagnostic(what);
+        if (what.str().contains(kAssume)) return;
         std::string where;
         if (info.hasSourceManager() && info.getLocation().isValid()) {
             const clang::PresumedLoc at = info.getSourceManager().getPresumedLoc(info.getLocation());
@@ -83,13 +87,19 @@ std::string source_of(const HeaderRequest& request) {
     return text + "#line 1 \"code\"\n" + request.code + "\n";
 }
 
-// From version 13 on GCC has these in C++ as types of their own, with names of their own in symbols, and glibc uses them without declaring
-// them. A class in the place of each keeps the headers around them readable; the reader declines what has one.
-std::string types_of_gcc(const HeaderRequest& request) {
-    if (request.c || request.target.compiler != Compiler::Gcc || request.target.compiler_major < 13) return "";
+// What GCC knows and Clang does not. In C++ from version 13 on a class in the place of each _Float32 and the like, which glibc uses without
+// declaring them, keeps the headers around them readable; the reader declines what has one. In C a builtin has no value here: where one is
+// needed, as in the size of an array, that is an error.
+std::string first_for_gcc(const HeaderRequest& request) {
+    if (request.target.compiler != Compiler::Gcc) return "";
     std::string text;
-    for (const std::string name : {"_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x"})
-        text += "struct __attribute__((annotate(\"" + std::string(kOnlyGccHasIt) + "\"))) " + name + " { " + name + "() = default; constexpr " + name +
+    for (const GccBuiltin& b : kGccBuiltins) {
+        const std::string head = std::string("int ") + b.name + "(" + b.takes + " x)";
+        text += request.c ? head + ";\n" : "constexpr " + head + " noexcept { return " + b.by + "(x); }\n";
+    }
+    if (request.c || request.target.compiler_major < 13) return text;
+    for (const GccFloat& f : kGccFloats)
+        text += "struct __attribute__((annotate(\"" + std::string(kOnlyGccHasIt) + "\"))) " + f.name + " { " + f.name + "() = default; constexpr " + f.name +
                 "(long double x) : value(x) {} constexpr operator long double() const { return value; } long double value; };\n";
     return text;
 }
@@ -140,10 +150,6 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     // that of a C library have headers of the same names that only their own compiler understands.
     for (const std::string& path : request.cxx_library_paths) args.push_back("-stdlib++-isystem" + path);
     each("-idirafter", request.system_include_paths);
-    if (request.c && t.compiler == Compiler::Gcc && t.compiler_major >= 7) { // words of the language there, which Clang does not know
-        const bool x87 = t.arch == Arch::X86_64 || t.arch == Arch::X86;
-        for (const GccReplaced& r : kGccFloats) args.push_back(std::string("-D") + r.name + "=" + (r.by ? r.by : x87 ? "__float128" : "long double"));
-    }
     each("-D", request.defines);
     args.insert(args.end(), request.flags.begin(), request.flags.end());
     args.push_back(kFile);
@@ -221,6 +227,8 @@ public:
         }
         before_ = t.getKind();
     }
+    // Whether an identifier is now the name of an attribute in __attribute__((x)).
+    bool name_is_next() const { return kind_ == Gnu && depth_ == 2 && wanted_; }
 
 private:
     enum Kind { None, Gnu, Declspec, Brackets }; // __attribute__((x)), __declspec(x), [[x]]
@@ -270,7 +278,7 @@ private:
     void skipped(const Name& n) {
         llvm::StringRef bare = n.name->getName();
         if (bare.size() > 4 && bare.starts_with("__") && bare.ends_with("__")) bare = bare.drop_front(2).drop_back(2);
-        if (is_harmless_when_skipped(bare)) return;
+        if (bare == kAssume || is_harmless_when_skipped(bare)) return;
         Skipped s;
         s.name = (n.scope ? n.scope->getName().str() + "::" : "") + bare.str();
         s.first = first_;
@@ -291,49 +299,58 @@ private:
     std::vector<Message>& said_;
 };
 
-// The names of kGccReplaced where the macro says something else than GCC does: in `#ifdef`, without a call, and __assume__ outside of an attribute.
-class ReplacedNames : public clang::PPCallbacks {
+// Words of GCC that Clang reads as something else. They change behind the preprocessor, which could show it: `#ifdef`, `#` and `##`.
+class GccWords : public clang::PPCallbacks {
 public:
-    ReplacedNames(clang::Preprocessor& preprocessor, std::vector<Message>& said) : preprocessor_(preprocessor), said_(said) {
-        for (const GccReplaced& r : kGccReplaced) {
-            clang::IdentifierInfo* const name = preprocessor.getIdentifierInfo(r.name);
-            names_.insert(name);
-            if (name->getName().starts_with("__builtin_")) name->setBuiltinID(clang::Builtin::BI__builtin_isinf_sign); // for __has_builtin
-            else attribute_ = name;
+    GccWords(clang::CompilerInstance& compiler, const Target& target, std::vector<Message>& said) : compiler_(compiler), preprocessor_(compiler.getPreprocessor()), said_(said) {
+        if (preprocessor_.getLangOpts().CPlusPlus || target.compiler_major < 7) return;
+        const bool x87 = target.arch == Arch::X86_64 || target.arch == Arch::X86;
+        for (const GccFloat& f : kGccFloats) {
+            clang::IdentifierInfo* const word = preprocessor_.getIdentifierInfo(f.name);
+            const bool two = f.in_c == GccFloat::LongDouble || (f.in_c == GccFloat::Quad && !x87);
+            word->revertIdentifierToTokenID(two ? clang::tok::kw_long : f.in_c == GccFloat::Quad ? clang::tok::kw___float128 : f.in_c == GccFloat::Double ? clang::tok::kw_double : clang::tok::kw_float);
+            floats_[word] = two;
         }
-        if (!preprocessor.getLangOpts().CPlusPlus)
-            for (const GccReplaced& r : kGccFloats) floats_.insert(preprocessor.getIdentifierInfo(r.name));
     }
-    void see(const clang::Token& t) {
-        if (!t.isAnnotation() && !t.isLiteral() && names_.count(t.getIdentifierInfo())) refuse(t, "is used without a call");
-        before_ = t.getKind();
+    // `t` is what the parser gets next.
+    void see(clang::Token& t, const SkippedAttributes& attributes) {
+        if (t.isAnnotation() || t.isLiteral()) return;
+        const clang::IdentifierInfo* const word = t.getIdentifierInfo();
+        if (word && attributes.name_is_next() && (word->isStr("__assume__") || word->isStr("assume"))) t.setIdentifierInfo(preprocessor_.getIdentifierInfo(kAssume));
+        const auto found = floats_.find(word);
+        if (found != floats_.end()) {
+            float_seen_ = true;
+            if (found->second) { // long, and behind it
+                clang::Token more = t;
+                more.setIdentifierInfo(preprocessor_.getIdentifierInfo("double"));
+                more.setKind(clang::tok::kw_double);
+                preprocessor_.EnterToken(more, /*IsReinject=*/true);
+            }
+        }
+        // To GCC _Float32 is another type than float. That shows only here, and matters outside of the body of a function.
+        if (!floats_.empty() && t.isOneOf(clang::tok::kw__Generic, clang::tok::kw___builtin_types_compatible_p) && !(compiler_.hasSema() && compiler_.getSema().CurContext && compiler_.getSema().CurContext->isFunctionOrMethod()))
+            asks_ = t.getLocation();
+        if (t.is(clang::tok::semi) && asks_.isValid()) {
+            const clang::PresumedLoc at = preprocessor_.getSourceManager().getPresumedLoc(asks_);
+            if (float_seen_) said_.push_back(Message{true, std::string(at.getFilename()) + ":" + std::to_string(at.getLine()) + ": a question about types where _Float32 or the like is used, which are types of their own for GCC"});
+            asks_ = clang::SourceLocation();
+        }
     }
-    void MacroExpands(const clang::Token& t, const clang::MacroDefinition&, clang::SourceRange, const clang::MacroArgs*) override {
-        if (t.getIdentifierInfo() == attribute_ && before_ != clang::tok::l_paren && before_ != clang::tok::comma && before_ != clang::tok::coloncolon) refuse(t, "is no attribute here");
+    // For __has_builtin, once the declarations of first_for_gcc() are read: as a builtin none could be declared.
+    void FileChanged(clang::SourceLocation at, FileChangeReason, clang::SrcMgr::CharacteristicKind, clang::FileID) override {
+        const bool first = preprocessor_.getSourceManager().getFileID(at) == preprocessor_.getPredefinesFileID();
+        if (!first && first_seen_)
+            for (const GccBuiltin& b : kGccBuiltins) preprocessor_.getIdentifierInfo(b.name)->setBuiltinID(clang::Builtin::BI__builtin_isinf_sign);
+        first_seen_ |= first;
     }
-    void MacroUndefined(const clang::Token& t, const clang::MacroDefinition& macro, const clang::MacroDirective*) override { asked(t, macro); }
-    void Defined(const clang::Token& t, const clang::MacroDefinition& macro, clang::SourceRange) override { asked(t, macro); }
-    void Ifdef(clang::SourceLocation, const clang::Token& t, const clang::MacroDefinition& macro) override { asked(t, macro); }
-    void Ifndef(clang::SourceLocation, const clang::Token& t, const clang::MacroDefinition& macro) override { asked(t, macro); }
-    using PPCallbacks::Elifdef;
-    using PPCallbacks::Elifndef;
-    void Elifdef(clang::SourceLocation, const clang::Token& t, const clang::MacroDefinition& macro) override { asked(t, macro); }
-    void Elifndef(clang::SourceLocation, const clang::Token& t, const clang::MacroDefinition& macro) override { asked(t, macro); }
 
 private:
+    clang::CompilerInstance& compiler_;
     clang::Preprocessor& preprocessor_;
     std::vector<Message>& said_;
-    std::set<const clang::IdentifierInfo*> names_, floats_;
-    const clang::IdentifierInfo* attribute_ = nullptr;
-    clang::tok::TokenKind before_ = clang::tok::unknown;
-
-    void asked(const clang::Token& t, const clang::MacroDefinition& macro) {
-        if (macro && (names_.count(t.getIdentifierInfo()) || floats_.count(t.getIdentifierInfo()))) refuse(t, "is a macro for the reader alone");
-    }
-    void refuse(const clang::Token& t, const std::string& why) {
-        const clang::PresumedLoc at = preprocessor_.getSourceManager().getPresumedLoc(t.getLocation());
-        said_.push_back(Message{true, std::string(at.isValid() ? at.getFilename() : "") + ":" + std::to_string(at.isValid() ? at.getLine() : 0) + ": " + t.getIdentifierInfo()->getName().str() + " " + why + ", which GCC takes in another way"});
-    }
+    std::map<const clang::IdentifierInfo*, bool> floats_; // whether it is `long double`
+    clang::SourceLocation asks_;
+    bool float_seen_ = false, first_seen_ = false;
 };
 
 typedef std::function<void(clang::Sema&)> Reader;
@@ -367,11 +384,11 @@ public:
         preprocessor.setPredefines((first_.empty() ? "" : "# 1 \"<built-in>\" 3\n" + first_) + (gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : clangs));
         if (gcc || target_.compiler == Compiler::Msvc) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
         const std::shared_ptr<SkippedAttributes> attributes(skipped_ ? new SkippedAttributes(preprocessor, *skipped_) : nullptr);
-        ReplacedNames* const replaced = gcc ? new ReplacedNames(preprocessor, said_) : nullptr; // the preprocessor owns it
-        if (replaced) preprocessor.addPPCallbacks(std::unique_ptr<clang::PPCallbacks>(replaced));
-        preprocessor.setTokenWatcher([this, attributes, replaced](const clang::Token& t) {
+        GccWords* const words = gcc ? new GccWords(compiler, target_, said_) : nullptr; // the preprocessor owns it
+        if (words) preprocessor.addPPCallbacks(std::unique_ptr<clang::PPCallbacks>(words));
+        preprocessor.setTokenWatcher([this, attributes, words](const clang::Token& t) {
+            if (words && attributes) words->see(const_cast<clang::Token&>(t), *attributes); // it is the token that the parser gets
             if (attributes) attributes->see(t);
-            if (replaced) replaced->see(t);
             if (t.is(clang::tok::annot_pragma_pack) || t.is(clang::tok::annot_pragma_align)) pragmas_.packs.push_back(t.getLocation());
         });
         return std::make_unique<Consumer>(read_, gcc);
@@ -437,7 +454,7 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
     clang::CompilerInstance compiler;
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
-    Action action(request.target, reader, types_of_gcc(request), pragmas, skips_the_same(request.target) ? nullptr : &skipped, messages.all);
+    Action action(request.target, reader, first_for_gcc(request), pragmas, skips_the_same(request.target) ? nullptr : &skipped, messages.all);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
     with_room.join();
