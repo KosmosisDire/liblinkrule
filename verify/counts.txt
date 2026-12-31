@@ -1,7 +1,7 @@
 # Written by run.py --write-counts; do not edit. What a check asks and leaves out in the cases that are always made:
 # check, planned, declined, skipped, may_leave, miscompiled, may_write, compiled | compiler and releases | standards | targets
-scalars 120 0 0 0 0 0 0 | msvc 19.29 19.43 19.44 19.50 19.52 | 14 17 | x86_64-windows-msvc
-scalars 126 0 0 0 0 0 0 | msvc 19.29 | 20 | x86_64-windows-msvc
+scalars 120 0 0 0 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 19.43 19.44 19.50 19.52 | 14 17 | x86_64-windows-msvc
+scalars 126 0 0 0 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 20 | x86_64-windows-msvc
 scalars 126 0 0 0 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 20 23 | x86_64-windows-msvc
 scalars 132 0 0 0 0 0 0 | clang 7 8 9 10 11 12 13 14 | 11 14 17 | x86_64-windows-msvc
 scalars 132 0 0 0 0 0 0 | gcc 7 8 9 10 11 12 | 11 14 17 | aarch64-linux-gnu
@@ -39,9 +39,11 @@ scalars 150 0 0 0 0 0 0 | clang 18 20 21 22 | 20 23 | x86_64-android
 scalars 150 0 0 0 0 0 0 | gcc 12 13 14 15 16 | 20 23 | x86_64-linux-gnu
 scalars 150 0 0 0 0 0 0 | gcc 13 15 | 20 23 | x86_64-windows-gnu
 scalars 150 0 0 0 0 0 0 | gcc 14 | 20 23 | x86_64-linux-musl
-calls 67507 2711 1457 0 0 0 0 | msvc 19.29 | 14 | x86_64-windows-msvc
-calls 70411 2711 1415 0 0 0 0 | msvc 19.29 | 17 | x86_64-windows-msvc
-calls 70507 2711 1431 0 0 0 0 | msvc 19.29 | 20 | x86_64-windows-msvc
+calls 67507 2711 1457 0 0 0 0 | msvc 19.29 19.30 | 14 | x86_64-windows-msvc
+calls 67969 2711 1456 0 0 0 0 | msvc 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 14 | x86_64-windows-msvc
+calls 70093 2711 1414 0 0 0 0 | msvc 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 17 | x86_64-windows-msvc
+calls 70411 2711 1415 0 0 0 0 | msvc 19.29 19.30 | 17 | x86_64-windows-msvc
+calls 70507 2711 1431 0 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 20 | x86_64-windows-msvc
 calls 71882 2711 1456 0 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
 calls 74669 2711 1414 0 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 17 | x86_64-windows-msvc
 calls 74807 2711 1431 0 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 20 23 | x86_64-windows-msvc
@@ -238,9 +240,11 @@ calls 113023 2814 1442 0 0 0 0 | clang 15 16 17 | 20 23 | x86_64-windows-msvc
 calls 113098 2809 1442 0 0 0 0 | clang 19 | 20 23 | x86_64-windows-msvc
 calls 113788 2787 1442 0 0 0 0 | clang 21 22 | 17 | x86_64-windows-msvc
 calls 114101 2784 1442 0 0 0 0 | clang 21 22 | 20 23 | x86_64-windows-msvc
-llvm 135795 2682 1486 0 0 0 245404 | msvc 19.29 | 14 | x86_64-windows-msvc
-llvm 141424 2682 1445 0 0 0 257902 | msvc 19.29 | 17 | x86_64-windows-msvc
-llvm 141767 2682 1461 0 0 0 258096 | msvc 19.29 | 20 | x86_64-windows-msvc
+llvm 135795 2682 1486 0 0 0 245404 | msvc 19.29 19.30 | 14 | x86_64-windows-msvc
+llvm 136718 2682 1485 0 0 0 248678 | msvc 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 14 | x86_64-windows-msvc
+llvm 140782 2682 1444 0 0 0 256816 | msvc 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 17 | x86_64-windows-msvc
+llvm 141424 2682 1445 0 0 0 257902 | msvc 19.29 19.30 | 17 | x86_64-windows-msvc
+llvm 141767 2682 1461 0 0 0 258096 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 20 | x86_64-windows-msvc
 llvm 144301 2682 1485 0 0 0 260306 | msvc 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
 llvm 149728 2682 1443 0 0 0 271472 | msvc 19.43 19.44 19.50 19.52 | 17 | x86_64-windows-msvc
 llvm 150162 2682 1460 0 0 0 270512 | msvc 19.43 19.44 19.50 19.52 | 20 23 | x86_64-windows-msvc
@@ -437,7 +441,7 @@ llvm 224322 2624 1632 0 0 0 413077 | clang 15 16 17 | 20 23 | x86_64-windows-msv
 llvm 224506 2624 1627 0 0 0 413904 | clang 19 | 20 23 | x86_64-windows-msvc
 llvm 225841 2624 1605 0 0 0 417038 | clang 21 22 | 17 | x86_64-windows-msvc
 llvm 226481 2624 1602 0 0 0 417704 | clang 21 22 | 20 23 | x86_64-windows-msvc
-records 94554 6133 10999 2320 0 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+records 94554 6133 10999 2320 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 14 17 20 | x86_64-windows-msvc
 records 100238 0 10306 1614 1 0 0 | clang 16 17 18 | 11 14 17 20 23 | x86_64-windows-gnu
 records 100309 0 10235 1614 1 0 0 | clang 11 12 | 11 14 17 20 | x86_64-windows-gnu
 records 100309 0 10235 1614 1 0 0 | clang 13 14 15 | 11 14 17 20 23 | x86_64-windows-gnu
@@ -510,11 +514,12 @@ records 168194 0 16964 2306 7 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64
 names 6086 0 48 0 0 0 0 | msvc 19.29 | 20 | x86_64-windows-msvc
 names 6353 0 0 0 0 1 0 | clang 7 8 9 | 17 | x86_64-windows-msvc
 names 6373 0 0 0 0 1 0 | clang 7 8 9 | 11 | x86_64-windows-msvc
-names 6413 0 0 0 0 0 0 | msvc 19.29 | 14 | x86_64-windows-msvc
-names 6415 0 0 0 0 0 0 | msvc 19.29 | 17 | x86_64-windows-msvc
+names 6413 0 0 0 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 14 | x86_64-windows-msvc
+names 6415 0 0 0 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 17 | x86_64-windows-msvc
 names 6438 3 1 0 0 1 0 | clang 18 20 21 22 | 11 | aarch64-windows-msvc
 names 6441 0 0 0 0 1 0 | clang 10 11 12 13 14 | 11 | x86_64-windows-msvc
 names 6441 0 1 0 0 1 0 | clang 15 16 17 18 19 20 21 22 | 11 | x86_64-windows-msvc
+names 6470 0 0 0 0 0 0 | msvc 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 20 | x86_64-windows-msvc
 names 6515 0 0 0 0 1 0 | clang 7 8 9 | 14 | x86_64-windows-msvc
 names 6557 0 0 0 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
 names 6559 0 0 0 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 17 | x86_64-windows-msvc
@@ -631,7 +636,7 @@ vtables 54285 9 1545 0 0 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-windows-msv
 vtables 54285 9 1545 0 0 0 0 | clang 13 14 15 16 17 18 19 20 21 | 11 14 17 20 23 | x86_64-windows-msvc
 vtables 54285 9 1545 0 0 0 0 | clang 18 20 21 | 11 14 17 20 23 | aarch64-windows-msvc
 vtables 54285 9 1545 0 0 0 0 | clang 8 9 | 11 14 17 | x86_64-windows-msvc
-vtables 57321 21 1541 0 0 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+vtables 57321 21 1541 0 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 14 17 20 | x86_64-windows-msvc
 vtables 57321 21 1541 0 0 0 0 | msvc 19.43 19.44 19.50 | 14 17 20 23 | x86_64-windows-msvc
 vtables 57340 20 1541 0 0 0 0 | msvc 19.52 | 14 17 20 23 | x86_64-windows-msvc
 vtables 58272 9 1545 0 0 0 0 | clang 22 | 11 14 17 20 23 | aarch64-windows-msvc x86_64-windows-msvc
@@ -674,11 +679,11 @@ member_pointers 146153 1164 8030 0 0 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64
 member_pointers 146153 1164 8030 0 0 0 0 | clang 13 14 15 16 | 11 14 17 20 23 | x86_64-windows-msvc
 member_pointers 146153 1164 8030 0 0 0 0 | clang 9 | 11 14 17 | x86_64-windows-msvc
 member_pointers 157879 271 8004 0 1500 0 0 | msvc 19.52 | 14 17 20 23 | x86_64-windows-msvc
-member_pointers 159808 117 8001 0 2240 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+member_pointers 159808 117 8001 0 2240 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 14 17 20 | x86_64-windows-msvc
 member_pointers 159808 117 8001 0 2240 0 0 | msvc 19.43 19.44 19.50 | 14 17 20 23 | x86_64-windows-msvc
 member_pointers 161767 9 8030 0 0 0 0 | clang 17 18 19 20 21 22 | 11 14 17 20 23 | x86_64-windows-msvc
 member_pointers 161767 9 8030 0 0 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-windows-msvc
-tables 13992 195 0 144 0 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+tables 13992 195 0 144 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 14 17 20 | x86_64-windows-msvc
 tables 13992 195 0 144 0 0 0 | msvc 19.43 19.44 19.50 | 14 17 20 23 | x86_64-windows-msvc
 tables 13999 194 0 144 0 0 0 | msvc 19.52 | 14 17 20 23 | x86_64-windows-msvc
 tables 14225 15 0 110 0 0 0 | clang 7 | 11 14 17 | x86_64-windows-msvc
@@ -738,9 +743,9 @@ typeinfo 24130 49 0 0 0 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 20 23 | aarc
 typeinfo 24130 49 0 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 17 | x86_64-linux-gnu x86_64-windows-gnu
 typeinfo 24130 49 0 0 0 0 0 | clang 18 20 21 22 | 20 23 | aarch64-android aarch64-ios aarch64-macos x86_64-android x86_64-macos
 typeinfo 24322 49 0 0 0 0 0 | clang 15 16 17 18 19 20 21 22 | 20 23 | x86_64-linux-gnu x86_64-windows-gnu
-typeinfo 64429 42 1 4229 0 0 0 | msvc 19.29 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
-typeinfo 65213 42 1 4229 0 0 0 | msvc 19.29 19.43 19.44 19.50 19.52 | 17 | x86_64-windows-msvc
-typeinfo 65325 42 1 4229 0 0 0 | msvc 19.29 | 20 | x86_64-windows-msvc
+typeinfo 64429 42 1 4229 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
+typeinfo 65213 42 1 4229 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 19.43 19.44 19.50 19.52 | 17 | x86_64-windows-msvc
+typeinfo 65325 42 1 4229 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 20 | x86_64-windows-msvc
 typeinfo 65325 42 1 4229 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 20 23 | x86_64-windows-msvc
 typeinfo 65619 49 1 3979 0 0 0 | clang 13 14 | 11 14 | x86_64-windows-msvc
 typeinfo 65619 49 1 3979 0 0 0 | clang 7 8 9 10 11 12 | 11 14 17 | x86_64-windows-msvc
@@ -768,7 +773,7 @@ casts 24481 49 2069 0 0 0 0 | gcc 5 6 | 11 14 | x86_64-linux-gnu
 casts 24481 49 2069 0 0 0 0 | gcc 7 8 9 | 11 14 17 | aarch64-linux-gnu x86_64-linux-gnu
 casts 24979 49 2069 0 0 0 0 | appleclang 17 21 | 11 14 17 20 23 | aarch64-ios aarch64-macos
 casts 24979 49 2069 0 0 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-ios aarch64-macos
-casts 64032 42 5711 0 0 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+casts 64032 42 5711 0 0 0 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 14 17 20 | x86_64-windows-msvc
 casts 64032 42 5711 0 0 0 0 | msvc 19.43 19.44 19.50 19.52 | 14 17 20 23 | x86_64-windows-msvc
 casts 70628 49 5463 0 0 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-windows-msvc
 casts 70628 49 5463 0 0 0 0 | clang 13 14 15 16 17 18 19 20 21 22 | 11 14 17 20 23 | x86_64-windows-msvc
@@ -814,7 +819,7 @@ lifetime 23894 0 344 0 0 0 2858 | clang 19 20 21 22 | 17 20 23 | aarch64-linux-g
 lifetime 23894 0 344 0 0 0 2858 | clang 20 21 22 | 17 20 23 | aarch64-android x86_64-android x86_64-macos
 lifetime 25247 0 424 0 0 0 1165 | clang 22 | 11 | x86_64-windows-msvc
 lifetime 25248 0 424 0 0 0 1165 | clang 22 | 14 | x86_64-windows-msvc
-lifetime 25248 0 424 0 0 0 1165 | msvc 19.29 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
+lifetime 25248 0 424 0 0 0 1165 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
 lifetime 25326 0 424 0 0 0 2854 | clang 10 11 12 | 17 20 | x86_64-windows-msvc
 lifetime 25326 0 424 0 0 0 2854 | clang 13 14 15 16 17 18 | 17 20 23 | x86_64-windows-msvc
 lifetime 25326 0 424 0 0 0 2854 | clang 7 8 9 | 17 | x86_64-windows-msvc
@@ -824,7 +829,7 @@ lifetime 25413 0 344 0 0 0 2858 | clang 18 | 17 20 23 | aarch64-ios aarch64-maco
 lifetime 25415 0 344 0 0 0 2858 | clang 20 21 22 | 17 20 23 | aarch64-ios aarch64-macos
 lifetime 25622 0 424 0 0 0 4622 | clang 18 20 21 | 11 14 | aarch64-windows-msvc
 lifetime 26897 0 424 0 0 0 2627 | clang 22 | 17 20 23 | x86_64-windows-msvc
-lifetime 26897 0 424 0 0 0 2627 | msvc 19.29 | 17 20 | x86_64-windows-msvc
+lifetime 26897 0 424 0 0 0 2627 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 17 20 | x86_64-windows-msvc
 lifetime 26897 0 424 0 0 0 2627 | msvc 19.43 19.44 19.50 19.52 | 17 20 23 | x86_64-windows-msvc
 lifetime 27191 0 424 0 0 0 4614 | clang 22 | 11 14 | aarch64-windows-msvc
 lifetime 27582 0 424 0 0 0 6508 | clang 18 20 21 | 17 20 23 | aarch64-windows-msvc
@@ -847,7 +852,7 @@ special 2321 0 0 0 0 3344 0 | gcc 14 | 11 | aarch64-linux-musl x86_64-linux-musl
 special 2321 0 0 0 0 3344 0 | gcc 9 10 11 12 13 14 15 16 | 11 | aarch64-linux-gnu x86_64-linux-gnu
 special 2341 6 0 0 0 3451 0 | clang 18 20 21 22 | 17 20 23 | aarch64-android x86_64-android
 special 2349 0 0 0 0 3669 0 | gcc 7 8 | 17 | aarch64-linux-gnu x86_64-linux-gnu
-special 2378 0 0 0 0 1930 0 | msvc 19.29 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
+special 2378 0 0 0 0 1930 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 19.43 19.44 19.50 19.52 | 14 | x86_64-windows-msvc
 special 2383 0 0 0 0 3450 0 | gcc 13 15 | 17 20 23 | x86_64-windows-gnu
 special 2399 6 0 0 0 3533 0 | appleclang 17 | 14 | aarch64-ios aarch64-macos x86_64-macos
 special 2399 6 0 0 0 3533 0 | clang 11 12 13 14 15 16 17 18 19 20 21 22 | 14 | aarch64-linux-gnu
@@ -855,7 +860,7 @@ special 2399 6 0 0 0 3533 0 | clang 18 20 21 22 | 14 | aarch64-ios aarch64-macos
 special 2399 6 0 0 0 3533 0 | clang 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 | 14 | x86_64-linux-gnu x86_64-windows-gnu
 special 2415 0 0 0 0 3532 0 | gcc 14 | 14 | aarch64-linux-musl x86_64-linux-musl
 special 2415 0 0 0 0 3532 0 | gcc 9 10 11 12 13 14 15 16 | 14 | aarch64-linux-gnu x86_64-linux-gnu
-special 2416 0 0 0 0 2023 0 | msvc 19.29 | 17 20 | x86_64-windows-msvc
+special 2416 0 0 0 0 2023 0 | msvc 19.29 19.30 19.31 19.32 19.33 19.34 19.36 19.38 19.40 19.42 | 17 20 | x86_64-windows-msvc
 special 2416 0 0 0 0 2023 0 | msvc 19.43 19.44 19.50 19.52 | 17 20 23 | x86_64-windows-msvc
 special 2418 6 0 0 0 3489 0 | appleclang 21 | 17 20 23 | aarch64-ios aarch64-macos x86_64-macos
 special 2499 0 0 0 0 1813 0 | clang 18 20 21 | 11 | aarch64-windows-msvc

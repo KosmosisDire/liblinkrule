@@ -1096,7 +1096,9 @@ def judge_tables(text, expected, unused, others, allowed):
 
 
 def standards(compiler, version):
-    """The standards a GCC or Clang has, not counting those whose support had only begun."""
+    """The standards a compiler has, not counting those whose support had only begun."""
+    if compiler == "msvc":  # which has no switch below C++14
+        return [14, 17, 20] + [23] * (version >= "19.43")
     major = int(version.split(".")[0])
     first = {17: 7, 20: 10, 23: 11} if compiler == "gcc" else {17: 5, 20: 10, 23: 13}
     return [11, 14] + [std for std, since in first.items() if major >= since]
@@ -1200,7 +1202,7 @@ def discover(only="", every=False):
         msvc = [m for m in msvc if m[2]]
         for cl, version, env in msvc:
             found.append(Toolchain(f"windows-x64-msvc-{version}", "x86_64-windows-msvc", "msvc", version,
-                                   [14, 17, 20] + [23] * (version >= "19.43"), cl_compile(cl), here, env=env))
+                                   standards("msvc", version), cl_compile(cl), here, env=env))
         if not msvc:
             missing.append("windows-x64-msvc")
         add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"],
