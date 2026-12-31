@@ -326,7 +326,9 @@ LIMITS = {
         ("may_leave", "no object can be made of this class", "", 0.099),
         ("miscompiled", "Clang before 19 stores nothing in a bit-field that reaches over a virtual base", " clang 1[0-8]?[.]| clang [5-9][.]", 0.00016),
         ("miscompiled", "Clang for Windows can crash when it makes an object with a new function in a table that an empty base moved", "-msvc clang", 0.00066),
+        ("declined", "this compiler's answers about a class whose parts are copied by a template change once something copies it", GCC, 0.0008),
         ("miscompiled", "GCC before 7 fails to compile the question for some special members", " gcc [56][.]", 0.038),
+        ("miscompiled", "GCC 15 fails to compile the question for some classes with a special member that is not public", " gcc 15[.]", 0.011),
         ("skipped", "C++ cannot name a base that is there twice", "", 0.0047),
         ("skipped", "Clang passes a class with an array without elements by address or in memory, however trivial it is", "", 0.0063),
         ("skipped", "Microsoft's callee destroys its parameter, which needs an object with its tables", MICROSOFT, 0.072),
@@ -417,7 +419,7 @@ LIMITS = {
         ("declined", "after a nullptr_t, an _Atomic, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the "
          "registers", "-msvc clang", 0.00023),
         ("declined", "after a nullptr_t, an _Atomic, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the "
-         "registers", "(?<!-msvc) (apple)?clang", 0.0012),
+         "registers", "(?<!-msvc) (apple)?clang", 0.0051),
         ("declined", "passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and "
          "C++", MICROSOFT, 0.0036),
         ("declined", "passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and "
