@@ -441,8 +441,8 @@ struct Place {
     bool in_virtual_base;
 };
 
-// The one cl takes for the class at `node`: the lowest in the object of those that need no virtual base of that class, else what it
-// takes for the first of its bases that has any.
+// The one cl takes for the class at `node`: the lowest in the object of those that need no virtual base of that class, or a direct
+// base's if that is the same class again. Without any, what it takes for the first of its bases that has one.
 const Place* place_in(const PlacedSubobjects& all, const std::vector<Place>& places, size_t node) {
     const Place* best = nullptr;
     std::vector<size_t> inside(1, node);
@@ -452,7 +452,13 @@ const Place* place_in(const PlacedSubobjects& all, const std::vector<Place>& pla
         for (size_t b : all.nodes[inside[i]].bases)
             if (!all.nodes[b].is_virtual) inside.push_back(b);
     }
-    for (size_t b : all.nodes[node].bases)
+    const std::vector<size_t>& direct = all.nodes[node].bases;
+    if (best)
+        for (const Place& p : places)
+            if (!all.nodes[p.node].is_virtual && all.nodes[p.node].record == all.nodes[best->node].record
+                && std::find(direct.begin(), direct.end(), p.node) != direct.end())
+                return &p;
+    for (size_t b : direct)
         if (!best) best = place_in(all, places, b);
     return best;
 }

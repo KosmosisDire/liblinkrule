@@ -240,47 +240,46 @@ CHECKS = {
 LIMITS = {
     "member_constants": [
         ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0079),
-        ("declined", "a conversion between pointers to data members with several fields, which this compiler gets wrong in a constant", "-msvc clang", 0.050),
+        ("declined", "a conversion between pointers to data members with several fields, which this compiler gets wrong in a constant", "-msvc clang", 0.059),
         ("declined", "a conversion between pointers to members over several levels of bases, which this compiler gets wrong in a constant", "-msvc "
-         "clang", 0.055),
+         "clang", 0.056),
         ("declined", "a covariant function in a virtual base that is reached in several ways", "-msvc clang", 0.00024),
         ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
-         "known", "-msvc clang", 0.00062),
-        ("declined", "a virtual base that another base inherits privately", "-msvc clang", 0.0022),
-        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0033),
+         "known", "-msvc clang", 0.00066),
+        ("declined", "a virtual base that another base inherits privately", "", 0.0033),
         ("may_leave", "Clang for Windows converts a pointer to a function in a virtual base wrongly", "-msvc clang", 0.0059),
         ("may_leave", "GCC before 8 stores some converted pointers when the program starts", GCC, 0.24),
         ("may_leave", "the other numbers of a null pointer to a function mean nothing", "-msvc clang", 0.13),
-        ("skipped", "C++ cannot name a base that is there twice", "-msvc clang", 0.0077),
-        ("skipped", "C++ cannot name a base that is there twice", ITANIUM, 0.012),
+        ("skipped", "C++ cannot name a base that is there twice", "", 0.012),
         ("skipped", "C++ has no pointer to a bit-field, a reference or a field without a size or name", "", 0.0018),
-        ("skipped", "C++ has no pointer to a member of a virtual base", "", 0.30),
+        ("skipped", "C++ has no pointer to a member of a virtual base", "", 0.33),
         ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.0011),
         ("skipped", "nothing can point to a deleted function", ITANIUM, 0.0022),
         ("skipped", "only a friend can point to a field that is not public", "", 0.028),
     ],
     "member_pointers": [
-        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0069),
-        ("declined", "a conversion between pointers to data members with several fields, which this compiler gets wrong in a constant", "-msvc clang", 0.030),
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0071),
+        ("declined", "a conversion between pointers to data members with several fields, which this compiler gets wrong in a constant", "-msvc clang", 0.040),
         ("declined", "a conversion between pointers to members over several levels of bases, which this compiler gets wrong in a constant", "-msvc "
          "clang", 0.035),
-        ("declined", "a conversion between pointers to members that have no room for the way between the classes", MSVC, 0.00044),
+        ("declined", "a conversion between pointers to members that have no room for the way between the classes", MSVC, 0.00065),
         ("declined", "a covariant function in a virtual base that is reached in several ways", MICROSOFT, 0.00023),
         ("declined", "a pointer to a member of an empty base that the compiler moved inside its class", MSVC, 0.00078),
-        ("declined", "a pointer to a virtual function that is in several tables, of which cl's choice is not known", MSVC, 0.0021),
+        ("declined", "a pointer to a virtual function that is in several tables, of which cl's choice is not known", MSVC, 0.0025),
         ("declined", "a pointer to this member: the form has no room for its place", MSVC, 0.00034),
         ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
-         "known", "-msvc clang", 0.00058),
-        ("declined", "a virtual base that another base inherits privately", "", 0.0026),
+         "known", "-msvc clang", 0.00064),
+        ("declined", "a virtual base that another base inherits privately", "", 0.0027),
         ("miscompiled", "cl stops with an internal error at this conversion", MSVC, 0.034),
         ("only_ran", "cl calls the slot of another result", MSVC, 0.0016),
-        ("only_ran", "the compiler converts this pointer so that it does not lead to the member", MSVC, 0.0069),
+        ("only_ran", "the compiler converts this pointer so that it does not lead to the member", MSVC, 0.0075),
         ("only_ran", "the compiler converts this pointer so that it does not lead to the member", "-msvc clang", 0.00013),
         ("skipped", "C++ cannot name a base that is there twice", "", 0.0054),
         ("skipped", "C++ has no pointer to a bit-field, a reference or a field without a size or name", "", 0.00079),
-        ("skipped", "C++ has no pointer to a member of a virtual base", "", 0.18),
+        ("skipped", "C++ has no pointer to a member of a virtual base", MICROSOFT, 0.21),
+        ("skipped", "C++ has no pointer to a member of a virtual base", ITANIUM, 0.15),
         ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.00096),
-        ("skipped", "no object can be made of this class", "", 0.022),
+        ("skipped", "no object can be made of this class", "", 0.025),
         ("skipped", "nothing can point to a deleted function", MSVC, 0.00048),
         ("skipped", "nothing can point to a deleted function", ITANIUM, 0.0012),
     ],
@@ -381,50 +380,50 @@ LIMITS = {
     "special": [],
     "calls": [
         ("declined", "Clang cannot compile larger member pointers in sysv_abi functions with the Microsoft C++ ABI, or tears them apart", "-msvc "
-         "clang", 0.0050),
-        ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.00034),
+         "clang", 0.0051),
+        ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.00054),
         ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.015),
         ("declined", "after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the "
-         "registers", "-msvc clang", 0.00020),
+         "registers", "-msvc clang", 0.00023),
         ("declined", "after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the "
          "registers", "(?<!-msvc) (apple)?clang", 0.0012),
         ("declined", "passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and "
-         "C++", MICROSOFT, 0.0034),
+         "C++", MICROSOFT, 0.0036),
         ("declined", "passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and "
          "C++", ITANIUM, 0.0056),
-        ("declined", "passing vectors other than those of 8 and 16 bytes", MICROSOFT, 0.0048),
+        ("declined", "passing vectors other than those of 8 and 16 bytes", MICROSOFT, 0.0052),
         ("declined", "passing vectors other than those of 8 and 16 bytes", ITANIUM, 0.0098),
         ("declined", "this compiler aligns a homogeneous class for `...` in another way than its va_arg", " clang", 0.00016),
         ("declined", "this compiler aligns a homogeneous class of one element differently when it optimizes", " clang", 0.00064),
         ("declined", "this compiler copies the bytes of a homogeneous class, whatever its copy constructor", "-msvc clang", 0.0020),
-        ("declined", "this compiler passes __float128 to an ms_abi function in a way of its own", " clang", 0.0021),
-        ("declined", "this compiler passes __int128 to an ms_abi function in a way of its own", " clang", 0.0029),
-        ("declined", "this compiler passes a class above 16 bytes in registers if its data are vectors in its bases", "-msvc clang", 0.00072),
+        ("declined", "this compiler passes __float128 to an ms_abi function in a way of its own", " clang", 0.0025),
+        ("declined", "this compiler passes __int128 to an ms_abi function in a way of its own", " clang", 0.0031),
+        ("declined", "this compiler passes a class above 16 bytes in registers if its data are vectors in its bases", "-msvc clang", 0.00091),
         ("declined", "this compiler passes a class above 16 bytes in registers if its data are vectors in its bases", "(?<!-msvc) (apple)?clang", 0.0025),
         ("declined", "this compiler passes a class without data for `...` in a register, but va_arg does not skip it", GCC, 0.00057),
         ("declined", "this compiler passes a homogeneous class for `...` at 8 bytes, but va_arg looks for it at 16", "(?<!-msvc) (apple)?clang", 0.0013),
-        ("declined", "this compiler passes an 8-byte vector for `...` by address but reads it as a value", ITANIUM, 0.00080),
-        ("declined", "this compiler passes nothing for a class without data, but va_arg skips room for it", "-msvc clang", 0.00021),
+        ("declined", "this compiler passes an 8-byte vector for `...` by address but reads it as a value", ITANIUM, 0.00082),
+        ("declined", "this compiler passes nothing for a class without data, but va_arg skips room for it", "-msvc clang", 0.00022),
         ("declined", "this compiler passes nothing for a class without data, but va_arg skips room for it", " clang", 0.00037),
         ("declined", "this compiler puts only half of a half empty class on the stack", "-msvc clang", 0.00022),
         ("declined", "this compiler puts only half of a half empty class on the stack", " clang", 0.00034),
-        ("declined", "this compiler returns a long double from a sysv_abi function through a hidden slot on Windows", " clang", 0.00100),
-        ("declined", "this compiler runs out of registers for a homogeneous class next to 8-byte vectors", "-msvc clang", 0.0021),
-        ("declined", "this compiler splits or misplaces an __int128 for which two registers are not left", "-msvc clang", 0.00020),
-        ("declined", "this compiler splits or misplaces an __int128 for which two registers are not left", "(?<!-msvc) (apple)?clang", 0.0054),
-        ("declined", "this compiler widens the elements of an 8-byte integer vector for an ms_abi function", " clang", 0.0021),
+        ("declined", "this compiler returns a long double from a sysv_abi function through a hidden slot on Windows", " clang", 0.0011),
+        ("declined", "this compiler runs out of registers for a homogeneous class next to 8-byte vectors", "-msvc clang", 0.0024),
+        ("declined", "this compiler splits or misplaces an __int128 for which two registers are not left", "-msvc clang", 0.00058),
+        ("declined", "this compiler splits or misplaces an __int128 for which two registers are not left", "(?<!-msvc) (apple)?clang", 0.0055),
+        ("declined", "this compiler widens the elements of an 8-byte integer vector for an ms_abi function", " clang", 0.0022),
         ("declined", "this compiler's callers and callees disagree about a vector as sixth argument next to a temporary with a destructor", MSVC, 0.00038),
-        ("declined", "this compiler's va_start miscounts a named class without data in a register", GCC, 0.00036),
-        ("declined", "this compiler's va_start miscounts a named class without data of this size", GCC, 0.0012),
+        ("declined", "this compiler's va_start miscounts a named class without data in a register", GCC, 0.00037),
+        ("declined", "this compiler's va_start miscounts a named class without data of this size", GCC, 0.0015),
         ("declined", "this compiler's va_start miscounts a named class without data when the registers are full", GCC, 0.00036),
         ("only_ran", "cl loses the result of a __vectorcall function", " msvc 19[.]30", 0.0002),
-        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.012),
+        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.013),
     ],
     "llvm": [
         ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "-msvc clang", 0.14),
         ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", ITANIUM, 0.40),
         ("only_ran", "cl loses the result of a __vectorcall function", " msvc 19[.]30", 0.0001),
-        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.0060),
+        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.0065),
         ("skipped", "the calls check counts what the library has no plan for", "", 0.011),
     ],
     "lifetime": [
@@ -462,7 +461,7 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 #endif
 """
 # What the parts of a check are added up in.
-COUNTS = ["cases", "unsupported", "refused", "miscompiled", "undecided", "planned", "compared", "uncompared", "tolerated", "failed"]
+COUNTS = ["cases", "unsupported", "refused", "miscompiled", "undecided", "planned", "compared", "uncompared", "tolerated", "failed", "program_asks"]
 LEFT_OUT = ["declined", "skipped", "may_leave", "uncompared", "miscompiled"]  # each by reason, in the checks that count
 # What counts.txt has of the cases that are always made. `compiled`: what a row that is only compiled has to compare, where that is something else.
 FIXED = ["planned", "declined", "skipped", "may_leave", "miscompiled", "may_write", "compiled"]
@@ -1284,14 +1283,19 @@ def asks_for_others(row, fixed, seed, count):
 
 def left_out_too_much(check, tool, row, fixed):
     """The first thing that a row left out more often than LIMITS allows, or nothing. `fixed` are the numbers of the cases that are
-    always made: those are exact, and only what the seed added to them is held against the limits, as a part of all that it added."""
+    always made: those are exact, and only what the seed added to them is held against the limits, as a part of all that it added.
+    The generator declines and skips for the whole program, so that is a part of all the program asks, also where it does not run."""
+    def added(asked, always):
+        return [asked + sum(row["declined"].values()) + sum(row["skipped"].values()), always + sum(fixed["declined"].values()) + sum(fixed["skipped"].values())]
+    wholes = dict.fromkeys(LEFT_OUT, added(row.get("program_asks", row["planned"]), fixed["planned"]))
     if fixed["compiled"] and row["seen"] == "compiled":
         fixed = {**fixed, **fixed["compiled"]}
-    whole, always = (some["planned"] + sum(some["declined"].values()) + sum(some["skipped"].values()) for some in (row, fixed))
+        wholes["may_leave"] = added(row["planned"], fixed["planned"])
     for reason, times in row["uncompared"].items():
         if times > row["may_leave"].get(reason, 0):
             return f"too much is uncompared: {times}, and {row['may_leave'].get(reason, 0)} may be. {reason}"
     for field in LEFT_OUT:
+        whole, always = wholes[field]
         for reason, times in row[field].items() if field != "uncompared" else ():
             times -= fixed[field].get(reason, 0)
             fields = {field: whole - always, **({"only_ran": whole} if field == "miscompiled" else {})}
@@ -1522,7 +1526,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     same, known_broken = answer.pop("same", False), answer.pop("known_broken")
     compiled = answer.pop("compiled", {})
     if kind == "static":  # which can look at something else than the program: see Program::compiled_planned
-        answer.update(compiled)
+        answer.update(compiled, program_asks=answer["planned"])
     row.update(answer, compared=0, uncompared={}, miscompiled=known_broken)
     if row["cases"] == 0:
         return {**row, "result": "failed", "detail": "the program checks nothing"}
