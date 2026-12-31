@@ -65,7 +65,7 @@ Value value_of(const clang::ASTContext& ast, const clang::Expr* e) {
         v.integer = uint64_t(is.getLValueOffset().getQuantity());
     } else if (is.isInt() && is.getInt().getBitWidth() <= 64) {
         v.kind = Value::Integer;
-        v.integer = uint64_t(is.getInt().getExtValue());
+        v.integer = uint64_t(is.getInt().extOrTrunc(64).getZExtValue());
         v.is_signed = is.getInt().isSigned();
     } else if (is.isFloat()) {
         llvm::APFloat number = is.getFloat();
@@ -76,6 +76,13 @@ Value value_of(const clang::ASTContext& ast, const clang::Expr* e) {
     } else return v;
     v.size = unsigned(ast.getTypeSizeInChars(e->getType()).getQuantity());
     return v;
+}
+
+// `#define LIST 1, 2` is a list, and only the parentheses that read_macros() needs make it an expression with the value 2. `(1, 2)` is one.
+static bool is_list(const clang::Expr* e) {
+    const auto* ours = clang::dyn_cast_or_null<clang::ParenExpr>(e ? e->IgnoreImpCasts() : nullptr);
+    const auto* comma = ours ? clang::dyn_cast<clang::BinaryOperator>(ours->getSubExpr()->IgnoreImpCasts()) : nullptr;
+    return comma && comma->isCommaOp();
 }
 
 std::vector<Macro> macros_of(clang::Sema& sema, std::string& questions) {
@@ -108,7 +115,7 @@ std::vector<Macro> macros_of(clang::Sema& sema, std::string& questions) {
 void read_macros(clang::Sema& sema, std::vector<Macro>& macros) {
     for (const clang::Decl* d : sema.Context.getTranslationUnitDecl()->decls()) {
         const auto* v = clang::dyn_cast<clang::VarDecl>(d);
-        if (!v || !v->getIdentifier() || !v->getName().starts_with(kMacro) || v->isInvalidDecl()) continue;
+        if (!v || !v->getIdentifier() || !v->getName().starts_with(kMacro) || v->isInvalidDecl() || is_list(v->getInit())) continue;
         size_t at = macros.size();
         if (!v->getName().substr(llvm::StringRef(kMacro).size()).getAsInteger(10, at) && at < macros.size()) macros[at].value = value_of(sema.Context, v->getInit());
     }

@@ -29,6 +29,7 @@ Program check_scalars(const Request& request) {
         check(scalar);
         check(context.pointer(scalar));
         check(context.array(scalar, 3));
+        if (abi.facts.max_padded_atomic) check(context.atomic(scalar));
     }
     check(context.pointer(context.scalar(TypeKind::Void)));
     FunctionType callback;
@@ -52,6 +53,11 @@ Program check_scalars(const Request& request) {
         const bool declined = !facts && facts.error().code == Errc::Unsupported;
         if (declined != !is_apple(target)) program.wrong = std::string("Apple's Clang for ") + name;
     }
+    // What Clang does not let be _Atomic, and _Atomic itself where the compiler has it only in C.
+    const QualType integer = context.scalar(TypeKind::Int), atomic = context.atomic(integer);
+    for (const QualType& no : {QualType(integer.type, QualConst), QualType(context.lvalue_ref(integer)), QualType(context.array(integer, 2)), atomic})
+        if (layout_of(abi, context.atomic(no))) program.is_wrong("_Atomic(" + spell(no) + ")");
+    if (static_cast<bool>(layout_of(abi, atomic)) != (abi.target.compiler == Compiler::Clang || abi.target.compiler == Compiler::AppleClang)) program.is_wrong("_Atomic(int)");
     program.source = prelude() + "\n" + run_all(request, runs);
     return program;
 }

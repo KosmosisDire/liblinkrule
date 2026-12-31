@@ -24,8 +24,10 @@ public:
         TypeInfoObject object;
         std::set<const Record*> of; // the classes whose type info has it: two can have the same base descriptor
         bool also_internal; // one of them is internal, and this is not
+        bool of_seed;       // only a class that the seed adds needs it
     };
     std::deque<One> all;
+    bool of_seed = false; // whether add() is called for such a class
     std::string wrong; // set when the library says no to something that there is
 
     Gathered(const Abi& abi, const std::string& mistake) : abi_(abi), nothing_public_(mistake == "bases_not_public") {}
@@ -52,7 +54,7 @@ public:
         for (const TypeInfoObject& o : info->objects) {
             const std::string symbol = text_of(symbol_name(abi_, o.symbol));
             const auto at = index_.insert(std::make_pair(symbol, all.size()));
-            if (at.second) all.push_back(One{symbol, o, {}, false});
+            if (at.second) all.push_back(One{symbol, o, {}, false, of_seed});
             else if (!same(all[at.first->second].object, o)) wrong = symbol + ", which is another object in the type info of " + spell(type);
             One& one = all[at.first->second];
             one.of.insert(type.type->record);
@@ -161,6 +163,12 @@ public:
             all.push_back(c_.vector(i, 4));
             all.push_back(c_.pointer(c_.vector(i, 4)));
         }
+        if (abi_.facts.max_padded_atomic)
+            for (const QualType& t : {i, QualType(c_.pointer(i))}) {
+                all.push_back(c_.atomic(t));
+                all.push_back(c_.pointer(c_.atomic(t)));
+                all.push_back(c_.pointer(QualType(c_.atomic(t), QualConst)));
+            }
         FunctionType f;
         f.result = nothing;
         f.variadic = true;
@@ -288,6 +296,7 @@ public:
     // An object of a class that is `made` needs its virtual tables, and they need all of this.
     void add(QualType type, bool made) {
         Asking asking(program_, "the type info of " + spell(type));
+        gathered_.of_seed = program_.of_seed;
         const Result<bool> good = gathered_.add(type);
         if (!good) {
             asking.declined(good.error());
@@ -298,7 +307,11 @@ public:
     }
     void finish() {
         if (!gathered_.wrong.empty()) program_.wrong = gathered_.wrong;
-        for (const Gathered::One& one : gathered_.all) object(one);
+        for (const Gathered::One& one : gathered_.all) {
+            program_.of_seed = one.of_seed;
+            object(one);
+        }
+        program_.of_seed = false;
     }
 
 private:
@@ -347,7 +360,7 @@ private:
     void row(const std::string& symbol, const std::string& at, const std::string& value) {
         program_.tables.push_back(symbol + " " + at + " " + value);
         ++program_.cases;
-        ++program_.planned;
+        program_.plan(1);
     }
     void object(const Gathered::One& one) {
         const TypeInfoObject& o = one.object;
@@ -390,13 +403,16 @@ Program check_typeinfo(const Request& request) {
     std::string uses;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
+        program.of_seed = generator.of_seed(*r);
         const bool built = can_be_built(request.real, *r), abstract = built && record_traits(request.real, *r)->abstract;
         const bool copied = !built && can_be_copied(request.real, *r), made = copied || (built && (!abstract || can_be_base(request.real, *r)));
         if (built && !made) Asking(program, r->name).skipped(kNoBase);
+        if (!built && gcc_refuses_copy(request.real, *r)) Asking(program, r->name).skipped(kNoCopy);
         objects.add(context.record(r), made && has_virtual_functions(*r));
         uses += "    lr_touch(&typeid(" + r->name + "));\n";
         if (made) program.source += making(*r, abstract, copied);
     }
+    program.of_seed = false;
     Types types(request.abi);
     types.drops_group = request.drops_group();
     types.make();
@@ -503,16 +519,25 @@ LR_NOINLINE static void lr_make(const LrClass& c, unsigned char* at, bool ours) 
     if (ours) lr_put(c, at);
 }
 static const std::type_info& lr_info(int at) { return *reinterpret_cast<const std::type_info*>(lr_ours + at); }
-#ifndef _WIN32
+#ifndef _MSC_VER
 // libstdc++ crashes in some casts between classes with several ways to a virtual base, in any C++ program: what crashes with
 // the compiler's own type info is not asked with ours.
+#ifdef _WIN32 // MinGW, where signals have no mask to put back. (Clang's __builtin_longjmp crashes there itself.)
+typedef jmp_buf sigjmp_buf;
+#define sigsetjmp(back, mask) setjmp(back)
+#define siglongjmp longjmp
+#endif
 static sigjmp_buf lr_back;
-static bool lr_is_native;
+static volatile bool lr_is_native;
 #endif
-static void lr_crashed(int) {
-#ifndef _WIN32
-    if (lr_is_native) siglongjmp(lr_back, 1);
+static void lr_crashed(int number) {
+#ifndef _MSC_VER
+    if (lr_is_native) {
+        signal(number, lr_crashed); // Windows forgets it at the first one
+        siglongjmp(lr_back, 1);
+    }
 #endif
+    (void)number;
     printf("CRASH in %s%s\n", lr_now ? lr_now->name : "at the start", lr_part_now);
     _Exit(1);
 }
@@ -641,10 +666,12 @@ static void lr_check(const LrClass& c) {
         unsigned char* const from = lr_object + cast.offset;
         lr_make(c, lr_object, false);
         long long asked = 0;
-#ifndef _WIN32
+#ifndef _MSC_VER
         if (sigsetjmp(lr_back, 1)) {
             lr_is_native = false;
-            lr_leave("miscompiled", "libstdc++ crashes in this cast in any program", 1 + (!LR_BY_ADDRESS || cast.to < 0) + (cast.to >= 0));
+            lr_leave("miscompiled", "libstdc++ crashes in this cast in any program", (!LR_BY_ADDRESS || cast.to < 0) + (cast.to >= 0));
+            lr_make(c, lr_object, true);
+            lr_same("typeid of", cast.what, cast.type(from) == &info, true);
             continue;
         }
         lr_is_native = true;
@@ -653,7 +680,7 @@ static void lr_check(const LrClass& c) {
 #ifndef _MSC_VER
         if (cast.to >= 0) asked = lr_ask_cast(from, *cast.from_type(false), *cast.to_type(false));
 #endif
-#ifndef _WIN32
+#ifndef _MSC_VER
         lr_is_native = false;
 #endif
         (void)asked;
@@ -934,17 +961,18 @@ Program check_casts(const Request& request) {
     Casts casts(request.abi, request.real, program, request.mistake);
     casts.drops_group = request.drops_group();
     size_t question = 0;
-    const Record* before = nullptr;
+    const Record* before[2] = {}; // the classes of the seed do not change which one another class is cast to
     for (const Enum* e : generator.enums()) classes += define(*e);
     for (const Record* r : generator.records()) {
         classes += define(*r);
         if (!has_virtual_functions(*r)) continue; // nothing looks at what its objects are
+        program.of_seed = generator.of_seed(*r);
         if (const char* why = why_no_object(request.real, *r)) {
             if (request.part == 0) Asking(program, r->name).skipped(why);
             continue;
         }
-        const Record* const other = before;
-        before = r;
+        const Record* const other = before[program.of_seed];
+        before[program.of_seed] = r;
         if (!request.asks(question++)) continue;
         casts.add(*r, other);
     }

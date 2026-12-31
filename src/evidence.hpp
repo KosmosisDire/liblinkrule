@@ -10,6 +10,9 @@ Seen how_seen(const std::vector<Confirmed>& table, const Target& target, Questio
 inline bool may_answer(const Abi& abi, Question question) {
     return abi.target.accept_unverified || abi.seen[static_cast<int>(question)] != Seen::Never;
 }
+// Whether cl takes code that is not C++, as with /permissive: by the flag, or by itself up to C++17.
+bool is_permissive(const Flags& flags, int cxx_std);
+
 // Why not, with the nearest that was seen.
 Error unverified(const Target& target, Question question);
 

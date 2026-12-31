@@ -15,7 +15,7 @@ class Names : private Declarations {
 public:
     explicit Names(const Request& request)
         : abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
-          msvc_(abi_.target.compiler == Compiler::Msvc), random_(request.seed), count_(request.count), drop_templates_(request.mistake == "templates_dropped"), drops_group_(request.drops_group()) {}
+          msvc_(abi_.target.compiler == Compiler::Msvc), random_(1), seed_(request.seed), count_(request.count), drop_templates_(request.mistake == "templates_dropped"), drops_group_(request.drops_group()) {}
 
     Program run() {
         build_world();
@@ -27,6 +27,8 @@ public:
         easily_confused();
         long_names();
         if (!itanium_) virtual_base_destructor();
+        random_ = Random(seed_); // up to here every seed draws the same, so that what is always asked is, too
+        program_.of_seed = true;
         for (unsigned i = 0; i < count_; ++i) {
             const Scope* scope = random_scope();
             free_function(scope, function_type(3, false));
@@ -48,6 +50,7 @@ private:
     const int std_;
     const bool msvc_;
     Random random_;
+    const uint64_t seed_;
     const unsigned count_;
     const bool drop_templates_; // mistakes: only every second template, and only every second operator
     const bool drops_group_;
@@ -420,6 +423,9 @@ private:
         QualType t = chance(50) ? qualified(value(depth)) : value(depth);
         if (t.type->kind == TypeKind::Pointer && t.type->element.type->kind != TypeKind::FunctionProto && chance(20))
             t.quals |= QualRestrict;
+        // On a pointer itself, on arrays and on types that only stand for others the library declines it or the two compilers differ.
+        if (!itanium_ && !abi_.facts.unaligned_follows_spelling && (t.type->kind <= TypeKind::LastScalar || t.type->kind == TypeKind::Record || t.type->kind == TypeKind::Enum) && chance(12))
+            t.quals |= QualUnaligned;
         return t;
     }
     QualType reference(int depth) {
@@ -459,6 +465,7 @@ private:
             f.this_quals = pick(4);
             if (compiler_writes_restrict() && chance(15)) f.this_quals |= QualRestrict;
             f.ref_qual = static_cast<RefQual>(pick(3));
+            if (!itanium_ && f.ref_qual == RefQual::None && chance(12)) f.this_quals |= QualUnaligned;
         } else if (abi_.target.arch == Arch::X86_64 && !f.variadic && chance(10)) {
             f.conv = !itanium_ ? CallConv::Vectorcall : pick(2) ? CallConv::SysV64 : CallConv::Win64;
             // Clang before 12 crashes for Windows on the body of such a function when its locals do not fill 8 bytes.
@@ -674,7 +681,7 @@ private:
     std::string variable_text(const Variable& v, bool in_class) {
         // A reference needs something to refer to, everything else can be empty.
         const bool reference = v.type.type->kind == TypeKind::LValueRef || v.type.type->kind == TypeKind::RValueRef;
-        std::string before, value = "{}";
+        std::string before, value = v.type.type->kind == TypeKind::Atomic ? "" : "{}"; // which Clang does not take for an _Atomic
         if (reference) {
             const std::string other = v.name + "_other";
             before = "extern " + spell(v.type.type->element) + " " + other + "; ";
@@ -814,7 +821,10 @@ private:
             f->abi_tags = some_tags();
             methods.push_back(f);
         }
-        if (chance(30)) {
+        // In C++20 cl 19.30 (in alpha::beta::alpha) and 19.34 to 19.40 (elsewhere, too) do not understand the definition of such
+        // a template outside its class: `template <class T0> C::operator ::alpha::Box<T0>() {}`.
+        const bool misread = msvc_ && std_ >= 20 && abi_.target.compiler_minor >= 30 && abi_.target.compiler_minor < 42;
+        if (!misread && chance(30)) {
             FunctionType pattern;
             pattern.result = instance(templates_[pick(2)], {type_arg(c_.template_param(0))});
             Function* f = method(r, FunctionKind::Conversion, pattern);
@@ -1080,6 +1090,8 @@ private:
         nothing.result = scalar(TypeKind::Void);
         for (bool extern_c : {false, true}) locals_of_function(nothing, extern_c);
         if (itanium_) conventions_and_internal_types();
+        else unaligned_types();
+        atomic_types();
 
         if (itanium_) { // a name given by hand is the symbol, without the platform's prefix
             Function* named = new_function(nullptr, FunctionKind::Free, fresh("f"), main_type);
@@ -1123,6 +1135,79 @@ private:
             type.params = one.first;
             Function* f = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
             if (expect(symbols(*f))) text_ += "void " + f->name + "(" + one.second + ")" + kBody + "\n";
+        }
+    }
+
+    // A variable and a parameter of a type that the compiler names by how it is written.
+    void must_be_refused(const QualType& t) {
+        Variable* v = c_.new_variable();
+        v->name = fresh("v");
+        v->type = t;
+        FunctionType type;
+        type.result = scalar(TypeKind::Void);
+        type.params = {t};
+        for (const Result<std::string>& name : {symbol_name(abi_, *v), symbols(*new_function(nullptr, FunctionKind::Free, fresh("f"), type)).front()}) {
+            ++program_.cases;
+            if (name || name.error().code != Errc::Unsupported)
+                program_.symbols.push_back("<" + (name ? *name + ", which depends on how the type is written" : name.error().message) + ">");
+        }
+    }
+
+    // Pointers to __unaligned by a typedef: cl names them as without one, Clang does not.
+    void aliased_unaligned(const QualType& t) {
+        FunctionType type;
+        type.result = scalar(TypeKind::Void);
+        type.params = {c_.pointer(t), c_.member_pointer(simple_, t)};
+        Function* f = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
+        const std::string alias = fresh("U");
+        if (expect(symbols(*f)))
+            text_ += "typedef " + spell(t) + " " + alias + "; void " + f->name + "(" + alias + "*, " + alias + " (" + spell(c_.record(simple_)) + "::*))" + kBody + "\n";
+    }
+
+    // __unaligned where nothing points to it: at the end of variables, in arrays and as a template argument.
+    void unaligned_types() {
+        const QualType integer(scalar(TypeKind::Int), QualUnaligned), constant(integer.type, QualUnaligned | QualVolatile);
+        for (const QualType& t : {integer, constant, QualType(c_.record(simple_), QualUnaligned)}) {
+            const QualType row = c_.array(t, 3), pointer = c_.pointer(t);
+            for (const QualType& v : {t, row, QualType(c_.array(row, 2)), QualType(c_.pointer(row))}) variable(nullptr, v);
+            free_function({c_.pointer(row), c_.lvalue_ref(row)});
+            for (const QualType& a : {t, row}) free_function({c_.pointer(instance(templates_[0], {type_arg(a)}))});
+            aliased_unaligned(t);
+            if (abi_.target.compiler != Compiler::Msvc) {
+                for (const QualType& v : {pointer, QualType(c_.array(pointer, 2)), QualType(c_.pointer(pointer)), QualType(c_.member_pointer(simple_, t)),
+                                          QualType(c_.lvalue_ref(t)), QualType(c_.pointer(instance(templates_[0], {type_arg(pointer)})))})
+                    must_be_refused(v);
+                continue;
+            }
+            for (const QualType& v : {pointer, QualType(c_.array(pointer, 2)), QualType(c_.pointer(pointer)),
+                                      QualType(c_.member_pointer(simple_, t))})
+                variable(nullptr, v);
+            free_function({c_.pointer(row), pointer, c_.lvalue_ref(row), pointer});
+            free_function({c_.pointer(instance(templates_[0], {type_arg(pointer)}))});
+        }
+        FunctionType member;
+        member.result = scalar(TypeKind::Void);
+        member.this_quals = QualUnaligned;
+        const QualType bare = c_.function(member);
+        free_function({c_.member_pointer(simple_, bare), c_.pointer(instance(templates_[0], {type_arg(bare)}))});
+    }
+
+    // _Atomic(T) wherever a type can stand: behind pointers, with qualifiers, repeated, beside its value, and in templates.
+    void atomic_types() {
+        if (!abi_.facts.max_padded_atomic) return;
+        for (const QualType& t : {QualType(scalar(TypeKind::Int)), QualType(c_.pointer(scalar(TypeKind::Int))), QualType(c_.record(simple_))}) {
+            const QualType atomic = c_.atomic(t), to = c_.pointer(atomic);
+            free_function({atomic}, t.type->kind == TypeKind::Int ? atomic : QualType());
+            free_function({to, t, to, c_.pointer(t)});
+            for (unsigned quals = 1; quals < 4; ++quals) free_function({c_.pointer(QualType(atomic.type, quals)), c_.lvalue_ref(QualType(atomic.type, quals))});
+            free_function({c_.pointer(c_.array(atomic, 2)), c_.member_pointer(simple_, atomic)});
+            free_function({c_.pointer(instance(templates_[0], {type_arg(atomic)}))});
+            variable(nullptr, atomic);
+            variable(nullptr, to);
+            FunctionType type;
+            type.result = atomic;
+            type.params = {to, atomic};
+            free_function({c_.pointer(c_.function(type))});
         }
     }
 
@@ -1845,8 +1930,37 @@ private:
             program_.reject("the second parameter of a template that has one", symbols(*f)[0]);
         }
     }
+    // A class that is only declared, alone and as a base, may have virtual bases: Microsoft's complete destructor is then ??_D, not ??1.
+    void structors_of_unknown_classes() {
+        FunctionType type;
+        type.result = scalar(TypeKind::Void);
+        Record *const r = new_record(nullptr, Tag::Struct, "Unknown", {}), *const below = new_record(nullptr, Tag::Struct, "Below", {});
+        r->complete = false;
+        Base base;
+        base.record = r;
+        below->bases.push_back(base);
+        for (Record* of : {r, below}) {
+            const Function *const dtor = method(of, FunctionKind::Destructor, type), *const ctor = method(of, FunctionKind::Constructor, type);
+            const Result<std::string> complete = symbol_name(abi_, *dtor, StructorVariant::Complete);
+            if (!itanium_) program_.reject("the complete destructor of a class that is not known", complete);
+            else if (!complete) program_.symbols.push_back("<" + complete.error().message + ">");
+            for (const Result<std::string>& known : {symbol_name(abi_, *dtor, StructorVariant::Base), symbol_name(abi_, *dtor, StructorVariant::Deleting),
+                                                     symbol_name(abi_, *ctor, StructorVariant::Complete)})
+                if (!known) program_.symbols.push_back("<" + known.error().message + ">");
+            for (StructorVariant deleting : {StructorVariant::Deleting, StructorVariant::VectorDeleting})
+                program_.reject("a constructor that deletes", symbol_name(abi_, *ctor, deleting));
+        }
+    }
+    Function* pointer_to_atomic() {
+        FunctionType type;
+        type.result = scalar(TypeKind::Void);
+        type.params = {c_.pointer(c_.atomic(scalar(TypeKind::Int)))};
+        return new_function(nullptr, FunctionKind::Free, "f", type);
+    }
     void refusals() {
         stray_template_params();
+        structors_of_unknown_classes();
+        if (!abi_.facts.max_padded_atomic) program_.refuse("_Atomic, which only Clang has in C++", symbols(*pointer_to_atomic())[0]);
         const QualType i = scalar(TypeKind::Int);
         program_.refuse("an unsigned int of -1", taking(number(scalar(TypeKind::UInt), -1)));
         program_.refuse("a bool of 2", taking(number(scalar(TypeKind::Bool), 2)));

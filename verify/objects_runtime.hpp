@@ -31,9 +31,12 @@ static void lr_note(int who, const volatile void* self) {
     ++lr_log.count;
 }
 static bool lr_same(const LrLog& a, const LrLog& b) {
-    if (a.count + LR_SHIFT != b.count || a.count > 1000) return false;
+    if (a.count + LR_OFF(note_count) != b.count || a.count > 1000) return false;
+    const int wrong = lr_pick(LR_ALONE == LR_note_kind || LR_ALONE == LR_note_place, a.count);
     for (int i = 0; i < a.count; ++i)
-        if (a.events[i].who != b.events[i].who || a.events[i].self != b.events[i].self) return false;
+        if (a.events[i].who != b.events[i].who + (i == wrong && LR_ALONE == LR_note_kind) ||
+            a.events[i].self != static_cast<const char*>(b.events[i].self) + (i == wrong && LR_ALONE == LR_note_place)) return false;
+    lr_unseen(wrong);
     return true;
 }
 // The objects that functions return pointers to.

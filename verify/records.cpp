@@ -124,6 +124,7 @@ void define_all(const Record& r, std::set<const Record*>& done, std::string& out
     for (const Base& b : r.bases) define_all(*b.record, done, out);
     for (const Field& f : r.fields)
         if (const Record* record = record_of(f.type)) define_all(*record, done, out);
+    if (r.is_template) return; // LrHold is in the prelude
     if (!around || std::count(beside(*around).inside.begin(), beside(*around).inside.end(), &r)) out += define(r);
 }
 
@@ -294,7 +295,7 @@ static void lr_bits(const char* what, size_t size, unsigned long long first, uns
         if (lr_room[i / 8] >> i % 8 & 1) {
             if (!set++) found = i;
         }
-    if (!lr_look(first == found + LR_SHIFT && count == set))
+    if (!lr_look(first == found + LR_SHIFT && count == set + (LR_ALONE == LR_bit_count)))
         printf("MISMATCH %s: the library says %llu from %llu, the compiler says %llu from %llu\n", what, count, first, set, found);
 }
 #define LR_BITS(what, T, field, ones, first, count) \
@@ -447,6 +448,8 @@ Program check_records(const Request& request) {
     generator.every_vtordisp_pragma();
     generator.every_small_overlap();
     generator.every_overlapping_type(false);
+    generator.every_atomic(false);
+    generator.every_unaligned_field();
     generator.every_vector();
     generator.every_own_pointer(true);
     generator.every_pair_of_empties();
@@ -470,6 +473,8 @@ Program check_records(const Request& request) {
     generator.random_records(request.count * 2, features);
     features.no_unique_address = true;
     generator.random_records(request.count * 2, features);
+    features.atomics = true;
+    if (request.real.facts.max_padded_atomic) generator.random_records(request.count, features);
 
     Program program;
     generator.tell(request, program);
@@ -499,6 +504,8 @@ Program check_records(const Request& request) {
             below += text;
         }
     }
+    const std::string refused = refusals(abi);
+    if (!refused.empty()) program.is_wrong(refused);
     std::set<const Record*> declined; // on purpose
     for (const auto& e : generator.expected()) { // from the real facts, also while one is wrong on purpose
         if (static_cast<bool>(record_layout(request.real, *e.first)) != e.second)
@@ -550,12 +557,14 @@ Program check_records(const Request& request) {
         asked = as_written;
         definitions += define(*r);
         if (!request.asks(question++)) continue;
+        program.of_seed = generator.of_seed(*r);
         const std::string& n = r->name;
         Asking asking(program, n);
         if (!layout || !traits) {
             asking.declined(layout ? traits.error() : layout.error());
             continue;
         }
+        const RecordTraits seen = seen_from_outside(*r, *traits);
         const std::string wrong_about = contradiction(*r, *layout, *traits, request.real.facts.cxx_abi == CxxAbi::Microsoft);
         if (!wrong_about.empty()) runs.push_back(asking.equal(wrong_about + " of " + n + " as the class says", 1, "0"));
         const std::string probe = "LrProbe<" + std::to_string(index++) + ">";
@@ -578,7 +587,10 @@ Program check_records(const Request& request) {
         };
         for (size_t i = 0; i < r->fields.size(); ++i) {
             const Field& f = r->fields[i];
-            if (f.name.empty() && !f.is_bitfield) inside(*record_of(f.type), layout->field_bit_offsets[i] / 8);
+            if (f.name.empty() && !f.is_bitfield) {
+                inside(*record_of(f.type), layout->field_bit_offsets[i] / 8);
+                continue;
+            }
             if (f.name.empty()) {
                 asking.skipped("an unnamed bit-field cannot be looked at: what follows it shows its size");
                 continue;
@@ -647,15 +659,16 @@ Program check_records(const Request& request) {
                 else
                     equal("offset of " + n + "'s virtual base " + base, v.offset, "lr_distance<" + base + ">(p)");
             }
-            const bool can = !traits->abstract && traits->default_ctor.state == RecordTraits::Member::Usable && traits->dtor.state == RecordTraits::Member::Usable;
+            const bool can = !traits->abstract && seen.default_ctor.state == RecordTraits::Member::Usable && seen.dtor.state == RecordTraits::Member::Usable;
             body += "    } else LR_NOT_BUILT(\"" + n + "\", " + std::to_string(can) + ", " + std::to_string(program.planned - before) + ");\n";
             if (!can) program.may_leave["no object can be made of this class"] += static_cast<unsigned>(program.planned - before);
         }
         const bool broken = asking_is_an_error(request, *r);
-        if (broken) asking.miscompiled("GCC before 7 fails to compile the question for some special members");
+        if (broken) asking.miscompiled(request.real.target.compiler_major < 7 ? "GCC before 7 fails to compile the question for some special members"
+                                                                   : "GCC 15 fails to compile the question for some classes with a special member that is not public");
         else {
             ++program.cases;
-            body += asking.compare("    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(seen_from_outside(*r, *traits))) + ", lr_traits<" + n + ">());\n");
+            body += asking.compare("    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(seen)) + ", lr_traits<" + n + ">());\n");
         }
         // On Windows x64 a class of another size than a register's is passed by address for that reason alone. Microsoft's
         // callee also destroys the object, which needs a vtable in a dynamic class.
@@ -668,6 +681,7 @@ Program check_records(const Request& request) {
         if (!real || !real_traits) asking.skipped("the size of this class is not known");
         else if (real_traits->abstract) asking.skipped("an abstract class is no parameter");
         else if (real_traits->dtor.state != RecordTraits::Member::Usable) asking.skipped("a class that cannot be destroyed is no parameter");
+        else if (r->dtor_access != Access::Public) asking.skipped("a class that only some may destroy is no parameter");
         else if (microsoft && real_traits->dynamic) asking.skipped("Microsoft's callee destroys its parameter, which needs an object with its tables");
         else if (holds_empty_array(*r, true)) asking.skipped("Clang passes a class with an array without elements by address or in memory, however trivial it is");
         else if (!telling) asking.skipped("a class of this size goes by address for its size alone, if it is not of a few floats");
@@ -679,6 +693,7 @@ Program check_records(const Request& request) {
         definitions += "template <> struct " + probe + " { static LR_PROBE void run() {\n" + body + "} };\n";
         runs.push_back("    " + probe + "::run();\n");
     }
+    program.of_seed = false;
     // The other types whose layout has rules of its own.
     const auto type = [&](QualType t) {
         if (!request.asks(question++)) return;
@@ -694,12 +709,16 @@ Program check_records(const Request& request) {
     unknown->name = "Unknown";
     definitions += "struct Unknown;\n";
     std::vector<const Record*> classes(1, unknown);
-    for (size_t i = 0; i < generator.records().size(); i += 1 + generator.records().size() / 200)
-        classes.push_back(generator.records()[i]);
+    for (const bool of_seed : {false, true}) { // some of each, so that those of the seed do not change which others are asked
+        const size_t from = of_seed ? always_made : 0, to = of_seed ? generator.records().size() : always_made;
+        for (size_t i = from; i < to; i += 1 + (to - from) / 200) classes.push_back(generator.records()[i]);
+    }
     for (const Record* r : classes) {
+        program.of_seed = generator.of_seed(*r);
         type(context.member_pointer(r, context.scalar(TypeKind::Int)));
         type(context.member_pointer(r, context.function(method)));
     }
+    program.of_seed = false;
     for (TypeKind k : {TypeKind::Float, TypeKind::Double, TypeKind::LongDouble}) type(context.complex(context.scalar(k)));
     for (TypeKind k : {TypeKind::Char, TypeKind::Short, TypeKind::Int, TypeKind::LongLong, TypeKind::Float, TypeKind::Double})
         for (unsigned count = 1; count <= 64; count *= 2) {

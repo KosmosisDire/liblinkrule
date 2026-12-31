@@ -16,7 +16,8 @@ struct Enum;
 struct Function;
 struct Variable;
 
-enum Quals : unsigned { QualNone = 0, QualConst = 1, QualVolatile = 2, QualRestrict = 4 };
+// Unaligned is Microsoft's __unaligned, on what a pointer or reference points to, a variable or a field. `int* __unaligned` is declined.
+enum Quals : unsigned { QualNone = 0, QualConst = 1, QualVolatile = 2, QualRestrict = 4, QualUnaligned = 8 };
 
 struct QualType {
     const Type* type;
@@ -33,6 +34,7 @@ enum class TypeKind {
     Float16, Float, Double, LongDouble, Float128, NullPtr,
     LastScalar = NullPtr,
     Complex,       // element
+    Atomic,        // element: `_Atomic(T)`, not `std::atomic<T>`, which is a class. In C++ only Clang has it. Its own quals stand around it
     Vector,        // element, count (in elements)
     Pointer,       // element
     LValueRef,     // element
@@ -72,7 +74,7 @@ struct FunctionType {
     bool variadic = false;
     bool is_noexcept = false;
     CallConv conv = CallConv::Default;
-    unsigned this_quals = QualNone; // of a member function: const, volatile, restrict (`void f() __restrict`)
+    unsigned this_quals = QualNone; // of a member function: const, volatile, restrict (`void f() __restrict`), unaligned
     RefQual ref_qual = RefQual::None;
 };
 
@@ -366,6 +368,7 @@ public:
     const Type* array(QualType of, uint64_t count);
     const Type* unsized_array(QualType of);
     const Type* complex(QualType of);
+    const Type* atomic(QualType of);
     const Type* vector(QualType of, uint64_t count);
     const Type* member_pointer(const Record* of, QualType to);
     const Type* function(const FunctionType& signature);

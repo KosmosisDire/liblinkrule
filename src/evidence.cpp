@@ -25,6 +25,10 @@ std::string release_text(Compiler c, int release) {
     return std::to_string(release / 100) + "." + (release % 100 < 10 ? "0" : "") + std::to_string(release % 100);
 }
 
+std::string mode_text(const Flags& flags) {
+    return flags.permissive == Flag::Default ? "" : flags.permissive == Flag::On ? " with /permissive" : " with /permissive-";
+}
+
 std::string listed(const std::vector<std::string>& items) {
     std::string s;
     for (size_t i = 0; i < items.size(); ++i) s += (!i ? "" : i + 1 < items.size() ? ", " : " and ") + items[i];
@@ -32,6 +36,7 @@ std::string listed(const std::vector<std::string>& items) {
 }
 
 template <class T> bool has(const std::vector<T>& all, const T& one) { return std::find(all.begin(), all.end(), one) != all.end(); }
+bool same_mode(const Confirmed& row, const Target& t, int cxx_std) { return is_permissive(row.flags, cxx_std) == is_permissive(t.flags, cxx_std); }
 bool answers(const Confirmed& row, Question q) { return has(row.ran, q) || has(row.compiled, q); }
 
 // "5 to 9, 11 and 12"
@@ -50,7 +55,8 @@ std::string releases(Compiler c, std::vector<std::pair<int, int>> ranges) {
 }
 } // namespace
 
-// Every release and every standard in a row was seen; what was not is in no row. The rows are checked against what the runs
+// Every release and every standard in a row was seen; what was not is in no row. Only cl 19.35, 37, 39 and 41 were not: both
+// neighbours of each were, and give the same answers for them. The rows are checked against what the runs
 // covered (verify/covered.txt), and a row that claims more fails.
 const std::vector<Confirmed>& confirmed() {
     // What each kind of answer needs from the checks is `ANSWERS` in verify/run.py.
@@ -64,8 +70,22 @@ const std::vector<Confirmed>& confirmed() {
     const std::vector<Question> kLlvm = {Question::LlvmViews}; // in rows of its own: it needs LLVM as well as the compiler
     const std::vector<Question> kMemberConstants = {Question::MemberPointers}; // how one is used takes a program
     const std::vector<Question> kObjects = {Question::Lifetime, Question::MemberPointers, Question::MemberPointerUse};
+    // Of cl with the setting of /permissive that it does not have by itself.
+    std::vector<Question> with_flag = kPrograms;
+    with_flag.insert(with_flag.end(), kObjects.begin(), kObjects.end());
+    with_flag.insert(with_flag.end(), kLlvm.begin(), kLlvm.end());
+    Flags strict, permissive;
+    strict.permissive = Flag::Off;
+    permissive.permissive = Flag::On;
     static const std::vector<Confirmed> table = {
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17}, with_flag, kSymbols, strict},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17}, with_flag, kSymbols, strict},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17}, with_flag, kSymbols, strict},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {20}, with_flag, kSymbols, permissive},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {20}, with_flag, kSymbols, permissive},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {20}, with_flag, kSymbols, permissive},
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kPrograms, kSymbols},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1930, 1942, {14, 17, 20}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kPrograms, kSymbols},
         {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kPrograms, kSymbols},
@@ -116,6 +136,7 @@ const std::vector<Confirmed>& confirmed() {
         {"x86_64-android", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kCompiled},
         {"x86_64-android", Compiler::Clang, 20, 22, {11, 14, 17, 20, 23}, kNothing, kCompiled},
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kLlvm, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1930, 1942, {14, 17, 20}, kLlvm, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kLlvm, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kLlvm, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kLlvm, kNothing},
@@ -188,6 +209,7 @@ const std::vector<Confirmed>& confirmed() {
         {"aarch64-windows-msvc", Compiler::Clang, 18, 18, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
         {"aarch64-windows-msvc", Compiler::Clang, 20, 21, {11, 14, 17, 20, 23}, kNothing, kMemberConstants},
         {"x86_64-windows-msvc", Compiler::Msvc, 1929, 1929, {14, 17, 20}, kObjects, kNothing},
+        {"x86_64-windows-msvc", Compiler::Msvc, 1930, 1942, {14, 17, 20}, kObjects, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1943, 1944, {14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kObjects, kNothing},
@@ -232,12 +254,14 @@ const char* question_name(Question question) {
     return "";
 }
 
+bool is_permissive(const Flags& flags, int cxx_std) { return flags.permissive == Flag::Default ? cxx_std < 20 : flags.permissive == Flag::On; }
+
 Seen how_seen(const std::vector<Confirmed>& table, const Target& target, Question question) {
     const std::string name = target_name(target);
     const int release = release_of(target);
     for (const Confirmed& row : table)
         if (row.compiler == target.compiler && row.first <= release && release <= row.last && has(row.standards, target.cxx_std) &&
-            answers(row, question) && name == row.target)
+            same_mode(row, target, target.cxx_std) && answers(row, question) && name == row.target)
             return has(row.ran, question) ? Seen::Ran : Seen::Compiled;
     return Seen::Never;
 }
@@ -256,9 +280,10 @@ Error unverified(const Target& t, Question question) {
             continue;
         }
         here[row.compiler].push_back(std::make_pair(row.first, row.last));
-        if (has(row.standards, t.cxx_std)) here_so[row.compiler].push_back(std::make_pair(row.first, row.last));
+        if (has(row.standards, t.cxx_std) && same_mode(row, t, t.cxx_std)) here_so[row.compiler].push_back(std::make_pair(row.first, row.last));
         if (row.compiler == t.compiler && row.first <= release && release <= row.last)
-            for (int std : row.standards) standards[std] = true;
+            for (int std : row.standards)
+                if (same_mode(row, t, std)) standards[std] = true;
     }
     std::vector<std::string> seen;
     if (!standards.empty()) {
@@ -266,7 +291,7 @@ Error unverified(const Target& t, Question question) {
         seen = {"in C++" + listed(seen)};
     } else if (here.count(t.compiler)) {
         const bool so = here_so.count(t.compiler) != 0;
-        seen = {"with " + releases(t.compiler, (so ? here_so : here)[t.compiler]) + (so ? "" : " in other standards")};
+        seen = {"with " + releases(t.compiler, (so ? here_so : here)[t.compiler]) + (so ? "" : t.flags.permissive == Flag::Default ? " in other standards" : " without that flag")};
     } else if (!here.empty()) {
         for (const std::pair<const Compiler, std::vector<std::pair<int, int>>>& c : here)
             seen.push_back("with " + compiler_text(c.first) + " " + releases(c.first, c.second));
@@ -274,7 +299,7 @@ Error unverified(const Target& t, Question question) {
         seen = {"on " + listed(elsewhere)};
     }
     return Error{Errc::Unverified, std::string(question_name(question)) + " for " + compiler_text(t.compiler) + " " +
-                                       release_text(t.compiler, release) + " on " + name + " in C++" + std::to_string(t.cxx_std) +
+                                       release_text(t.compiler, release) + " on " + name + " in C++" + std::to_string(t.cxx_std) + mode_text(t.flags) +
                                        " were never confirmed: " + (seen.empty() ? "no compiler was asked" : "seen " + listed(seen)) +
                                        " (Target::accept_unverified skips this check)"};
 }

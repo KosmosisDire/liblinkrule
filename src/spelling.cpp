@@ -145,6 +145,7 @@ std::string Speller::qualifiers(const FunctionType& f, bool with_noexcept) {
     std::string s;
     if (f.this_quals & QualConst) s += " const";
     if (f.this_quals & QualVolatile) s += " volatile";
+    if (f.this_quals & QualUnaligned) s += " __unaligned";
     if (f.this_quals & QualRestrict) s += " __restrict";
     if (f.ref_qual == RefQual::LValue) s += " &";
     if (f.ref_qual == RefQual::RValue) s += " &&";
@@ -190,6 +191,7 @@ std::string Speller::unqualified(const Type& t) {
         if (!t.function) break;
         return place_.aliases + "Id<" + result_and_convention(*t.function) + params(*t.function) + qualifiers(*t.function, place_.noexcept_in_types) + ">";
     case TypeKind::Complex: return "_Complex " + type(t.element);
+    case TypeKind::Atomic: return "_Atomic(" + type(t.element) + ")";
     case TypeKind::Vector: return place_.aliases + "Vec<" + type(t.element) + ", " + std::to_string(t.count) + ">";
     case TypeKind::Record:
         if (!t.record) break;
@@ -217,6 +219,7 @@ std::string Speller::type(QualType type) {
     if (type.quals & QualConst) s += " const";
     if (type.quals & QualVolatile) s += " volatile";
     if (type.quals & QualRestrict) s += " __restrict";
+    if (type.quals & QualUnaligned) s += " __unaligned";
     return s;
 }
 
