@@ -307,8 +307,8 @@ bool same_function(const Function& a, const Function& b) {
     if (a.kind == FunctionKind::Destructor || b.kind == FunctionKind::Destructor) return a.kind == b.kind;
     if (a.kind != b.kind || a.op != b.op || a.name != b.name) return false;
     if (a.kind == FunctionKind::Conversion && !same_type(a.type->result, b.type->result)) return false;
-    // `__restrict` behind the parameters belongs to the definition alone: one without it overrides one with it.
-    return same_parameters(*a.type, *b.type) && !((a.type->this_quals ^ b.type->this_quals) & (QualConst | QualVolatile)) && a.type->ref_qual == b.type->ref_qual;
+    // `__restrict` behind the parameters belongs to the definition alone: one without it overrides one with it. `__unaligned` does not.
+    return same_parameters(*a.type, *b.type) && !((a.type->this_quals ^ b.type->this_quals) & ~unsigned(QualRestrict)) && a.type->ref_qual == b.type->ref_qual;
 }
 
 bool has_virtual_dtor(const Record& r) {
@@ -713,7 +713,8 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
     for (const Piece& p : parts) {
         if (!p.field) continue;
         overlapping |= overlaps(*p.field);
-        pod_parts &= !is_reference(p.field->type) && (!p.traits || p.traits->abi_pod);
+        pod_parts &= !is_reference(p.field->type) && (!p.traits || p.traits->abi_pod) &&
+                     (facts_.pod_allows_atomics || element_of(p.field->type).type->kind != TypeKind::Atomic);
     }
     if (facts_.cxx_abi == CxxAbi::Microsoft) {
         // Observed, and the same as Clang's isTrivialForMSVC: a C++14 aggregate without bases that assigns and destroys

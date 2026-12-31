@@ -145,6 +145,8 @@ Result<std::string> name_of(Records& all, const Function& f, StructorVariant var
             return unsupported("C names of 32-bit calling conventions");
         return with_prefix(abi, f.name);
     }
+    if (f.kind == FunctionKind::Constructor && (variant == StructorVariant::Deleting || variant == StructorVariant::VectorDeleting))
+        return invalid("a constructor has no deleting variant");
     return symbol_of(all, {NamePiece(NamePiece::Function, f, variant)});
 }
 

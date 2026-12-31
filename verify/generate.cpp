@@ -216,9 +216,8 @@ void Generator::finish(Record* r, bool answered) {
 }
 
 bool Generator::finish(Record* r) {
-    // Before C++20 cl 19.29 refuses `R(R&) = default` beside any other copy of an R that is not a temporary (C2580), however that is written,
-    // and the same for assignments, where one from `R` by value counts, too. Asked of it about all 38 pairs, and
-    // about 60 with a template or a `const R&&`, which do not count.
+    // Before C++20 cl 19.29 refuses a defaulted copy beside any other copy of an R that is not a temporary (C2580), however that is written,
+    // and the same for assignments, where one from `R` by value counts, too. Asked of it about all pairs; a template or a move does not count.
     const Target& target = abi_.target;
     if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 29 && target.cxx_std < 20) {
         const auto refused = [](Special usual, const std::vector<CopyFunction>& more) {
@@ -312,6 +311,7 @@ bool Generator::finish(Record* r) {
     }
     if (abi_.target.compiler == Compiler::Msvc && overriders_meet_too_early(*r)) return false;
     records_.push_back(r);
+    if (random_now_) seeds_.insert(r);
     return true;
 }
 
@@ -322,9 +322,19 @@ void Generator::forbid(const Record& r) {
 }
 
 bool Generator::decline(const Error& error) {
-    if (error.code == Errc::Unsupported) ++unsupported_;
+    if (error.code == Errc::Unsupported) ++declined_[random_now_][error.message];
     else if (wrong_.empty()) wrong_ = error.message;
     return false;
+}
+
+void Generator::tell(const Request& request, Program& program) const {
+    if (!wrong_.empty()) program.is_wrong(wrong_);
+    if (request.part != 0) return;
+    for (const bool of_seed : {false, true}) {
+        program.of_seed = of_seed;
+        for (const auto& reason : declined_[of_seed]) program.decline(reason.first, reason.second);
+    }
+    program.of_seed = false;
 }
 
 void Generator::every_small_record() {
@@ -2497,7 +2507,7 @@ void Generator::every_overlap_above_a_base() {
                 if (as) add_field(*r, context_.record(holder));
                 fill(*r, {Int});
                 if (shape == 1) add_virtual(*r, 0);
-                const bool counts = holder == overlapping || target.cxx_std >= 20;
+                const bool counts = holder == overlapping || abi_.facts.overlapping_fields_see_inside;
                 if (cl >= 1943) finish(r, !shape || cl < 1950 || !counts);
                 else finish(r);
             }
@@ -3056,6 +3066,30 @@ void Generator::every_restricted_override() {
     }
 }
 
+// `__unaligned` does: one with it and one without it are two functions, in one class and below it.
+void Generator::every_unaligned_override() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    with_tables_ = true;
+    const auto unaligned = [&](Record& r, unsigned name) {
+        Function* const f = add_virtual(r, name);
+        FunctionType type = *f->type;
+        type.this_quals |= QualUnaligned;
+        f->type = context_.function(type)->function;
+    };
+    Record *const r = start(Tag::Struct), *const below = start(Tag::Struct);
+    unaligned(*r, 0);
+    add_virtual(*r, 2);
+    unaligned(*r, 4);
+    add_field(*r, context_.scalar(TypeKind::Int));
+    if (!finish(r)) return;
+    add_base(*below, r, false);
+    unaligned(*below, 2);
+    add_virtual(*below, 0);
+    unaligned(*below, 4);
+    for (unsigned name : {1, 3}) add_virtual(*below, name); // or a slot too few would lead behind the table, which only crashes
+    finish(below);
+}
+
 void Generator::every_small_table() {
     with_tables_ = true;
     // The order in one class, with a name that a function that is not virtual had first, and below it.
@@ -3542,6 +3576,68 @@ void Generator::every_vector() {
             }
 }
 
+void Generator::every_unaligned_field() {
+    if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
+    const QualType byte = context_.scalar(TypeKind::Char), integer = context_.scalar(TypeKind::Int);
+    Record* const small = start(Tag::Struct);
+    add_field(*small, context_.scalar(TypeKind::Short));
+    add_field(*small, integer);
+    finish(small);
+    const std::vector<QualType> types = {integer, context_.scalar(TypeKind::Double), context_.record(small), integer}; // the last a bit-field
+    for (unsigned pack : {0u, 2u})
+        for (size_t only = 0; only <= types.size(); ++only) { // each alone, then all of them
+            Record* const r = start(Tag::Struct);
+            r->pack = pack;
+            add_field(*r, byte);
+            for (size_t i = 0; i < types.size(); ++i) {
+                if (only != i && only != types.size()) continue;
+                add_field(*r, QualType(types[i].type, QualUnaligned));
+                r->fields.back().is_bitfield = i == 3;
+                r->fields.back().bit_width = i == 3 ? 3 : 0;
+            }
+            if (!finish(r)) continue;
+            Record* const below = start(Tag::Struct);
+            add_base(*below, r, false);
+            add_field(*below, byte);
+            finish(below);
+        }
+}
+
+void Generator::every_atomic(bool for_calls) {
+    if (!abi_.facts.max_padded_atomic) return;
+    const QualType byte = context_.scalar(TypeKind::Char), real = context_.scalar(TypeKind::Float), wide = context_.scalar(TypeKind::LongLong);
+    std::vector<QualType> values = {byte, context_.scalar(TypeKind::Bool), context_.scalar(TypeKind::UShort), context_.scalar(TypeKind::Int), real, wide, context_.scalar(TypeKind::LongDouble),
+                                    context_.pointer(byte), context_.enumeration(enums_[0]), context_.complex(real), context_.vector(real, 4)};
+    const std::vector<std::pair<QualType, unsigned>> parts = {{byte, 0}, {byte, 3}, {byte, 5}, {context_.scalar(TypeKind::Int), 3}, {wide, 2}, {byte, 17}, {wide, 3}};
+    for (const auto& part : parts) { // 1 (empty), 3, 5, 12, 16, 17 and 24 bytes
+        if (for_calls) break;
+        Record* r = start(Tag::Struct);
+        if (part.second) add_field(*r, context_.array(part.first, part.second));
+        if (finish(r)) values.push_back(context_.record(r));
+    }
+    for (QualType value : values) {
+        if (for_calls && layout_of(abi_, value)->size > 8) continue; // reading one can take a library, libatomic
+        const QualType atomic = context_.atomic(value);
+        const std::vector<std::vector<QualType>> shapes = {{atomic}, {atomic, atomic}, {atomic, value}, {byte, atomic, byte}, {real, atomic}, {context_.array(atomic, 2)}};
+        for (const std::vector<QualType>& shape : shapes)
+            for (unsigned pack : {0u, 1u, 4u}) {
+                if (pack && for_calls) continue;
+                Record* r = start(Tag::Struct);
+                r->pack = pack;
+                for (QualType t : shape) add_field(*r, t);
+                if (!finish(r) || pack) continue;
+                Record* below = start(Tag::Struct); // in the padding at its end, or not
+                add_base(*below, r, false);
+                add_field(*below, byte);
+                finish(below);
+            }
+        Record* either = start(Tag::Union);
+        add_field(*either, atomic);
+        add_field(*either, byte);
+        finish(either);
+    }
+}
+
 QualType Generator::random_type(unsigned depth) {
     if (depth < 2 && random_.chance(15)) {
         // Two draws in one call would come in the order the host's compiler likes, and one seed mean two programs.
@@ -3612,12 +3708,14 @@ void Generator::random_record(const Features& features) {
             if (!f.bit_width || random_.chance(8)) f.name.clear();
             if (features.no_unique_address && abi_.target.compiler == Compiler::Gcc) f.no_unique_address = random_.chance(10);
         } else {
-            add_field(*r, random_type(0));
+            QualType type = random_type(0);
+            if (features.atomics && random_.chance(40) && layout_of(abi_, context_.atomic(type))) type = context_.atomic(type);
+            add_field(*r, type);
             Field& f = r->fields.back();
             const Record* record = record_of(f.type);
             // Not where the alignment is above 8: compilers write such a field with aligned stores, even in a base that
             // #pragma pack of the class around it has misaligned.
-            if (features.specials && !is_union && !record && random_.chance(5))
+            if (features.specials && !is_union && !record && f.type.type->kind != TypeKind::Atomic && random_.chance(5)) // Clang takes no {} for one
                 f.has_initializer = layout_of(abi_, f.type)->align <= 8;
             if (features.no_unique_address) f.no_unique_address = random_.chance(f.type.type->kind == TypeKind::Record ? 60 : 15);
             if (features.alignment && random_.chance(12))
@@ -3712,7 +3810,9 @@ void Generator::random_record(const Features& features) {
 
 void Generator::random_records(unsigned count, const Features& features) {
     const size_t goal = records_.size() + count;
+    random_now_ = true;
     while (records_.size() < goal) random_record(features);
+    random_now_ = false;
 }
 
 void Generator::every_small_inheritance() {
@@ -3831,6 +3931,7 @@ void Generator::every_moved_base() {
 void Generator::random_vtordisps(unsigned count) {
     if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
     with_tables_ = true;
+    random_now_ = true;
     while (count) {
         std::vector<const Record*> family;
         const bool deep = random_.chance(50); // more classes, and nearly all bases virtual
@@ -3852,10 +3953,12 @@ void Generator::random_vtordisps(unsigned count) {
             if (finish(r)) family.push_back(r);
         }
     }
+    random_now_ = false;
 }
 
 void Generator::random_families(unsigned count) {
     with_tables_ = true;
+    random_now_ = true;
     while (count) {
         std::vector<const Record*> family;
         for (unsigned size = 3 + random_.below(5); size && count; --size, --count) {
@@ -3874,6 +3977,7 @@ void Generator::random_families(unsigned count) {
             if (finish(r)) family.push_back(r);
         }
     }
+    random_now_ = false;
 }
 
 const char* Declarations::keyword(Tag tag) {

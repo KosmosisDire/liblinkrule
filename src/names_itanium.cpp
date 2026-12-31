@@ -157,6 +157,9 @@ public:
         case TypeKind::LValueRef: return component([&](Itanium& e) { e.wrapped("R", base.element); });
         case TypeKind::RValueRef: return component([&](Itanium& e) { e.wrapped("O", base.element); });
         case TypeKind::Complex: return component([&](Itanium& e) { e.wrapped("C", base.element); });
+        case TypeKind::Atomic: // a vendor's qualifier, but one that belongs to the type
+            if (!abi_.facts.max_padded_atomic) return fail(unsupported("_Atomic, which this compiler does not have in C++"));
+            return component([&](Itanium& e) { e.wrapped("U7_Atomic", base.element); });
         case TypeKind::PackExpansion:
             if (!has_param(0)) return;
             return component([&](Itanium& e) { e.wrapped("Dp", base.element); });
@@ -377,6 +380,7 @@ private:
         }
     }
     void quals(unsigned q) {
+        if (q & QualUnaligned) fail(unsupported("__unaligned outside Microsoft's ABI"));
         if (q & QualRestrict) out_ += "r";
         if (q & QualVolatile) out_ += "V";
         if (q & QualConst) out_ += "K";
@@ -605,8 +609,6 @@ private:
         const bool unified = in_local_name && abi_.facts.unified_structor_locals;
         switch (f.kind) {
         case FunctionKind::Constructor: // 5.1.4.3
-            if (variant == StructorVariant::Deleting || variant == StructorVariant::VectorDeleting)
-                return fail(invalid("a constructor has no deleting variant"));
             out_ += unified ? "C4" : variant == StructorVariant::Complete ? "C1" : "C2";
             break;
         case FunctionKind::Destructor:
@@ -640,8 +642,22 @@ private:
 
     void template_args(const std::vector<TemplateArg>& args, bool of_function = false) {
         out_ += "I";
-        for (const TemplateArg& a : args) template_arg(a, of_function);
+        for (const TemplateArg& a : args) {
+            if (of_function) param_declaration(a);
+            template_arg(a, of_function);
+        }
         out_ += "E";
+    }
+    // <template-param-decl>, in front of an argument that does not show its parameter: functions can differ in that alone. A pack
+    // is judged by its first element.
+    void param_declaration(const TemplateArg& a) {
+        const bool pack = a.kind == TemplateArg::Pack, empty = pack && a.pack.empty();
+        if (empty ? !abi_.facts.declares_empty_packs : !abi_.facts.declares_unlike_params) return;
+        if ((pack && !empty ? a.pack[0] : a).unlike_param)
+            return fail(unsupported("a function template with an argument that does not show its parameter, which this compiler writes into the name"));
+        if (!empty || !a.type.type) return;
+        out_ += "TpTn";
+        type(QualType(a.type.type));
     }
     static unsigned dimensions(QualType t) {
         unsigned n = 0;

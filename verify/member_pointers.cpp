@@ -30,6 +30,8 @@ struct LrMember {
     long long numbers[4], base_numbers[4]; // what the library puts into each; the address of a function is left out
     int thunk; // Microsoft, virtual: which of lr_thunks. Else -1
     LrConversion up, down;
+    int comparisons; // in lr_check()
+    int cpp_size, cpp_base_size;
     LrShape shape;
     void* (*said)(void*, void*);
     LrFinal last;      // of a function that returns a pointer; else -1
@@ -80,16 +82,18 @@ LR_NOINLINE static long long lr_place_of(const void* thunk) {
 }
 #endif
 
-static int lr_miscompiled, lr_looked;
+static const char* const kLost = "the compiler converts this pointer so that it does not lead to the member";
 static const char* lr_what_now = "";
 static const char* lr_step_now = "";
 static void lr_crashed(int) {
     printf("CRASH in %s, %s\n", lr_what_now, lr_step_now);
     _Exit(1);
 }
-static void lr_wrong(const char* how) {
-    ++lr_failures;
-    printf("MISMATCH %s: %s\n", lr_what_now, how);
+enum { LrTold = 40 }; // so many mistakes are written down
+// One comparison. The rest of its line says more, if it is false.
+static bool lr_test(bool good, const char* how) {
+    if (!lr_look(good) && lr_failures <= LrTold) printf("MISMATCH %s: %s\n", lr_what_now, how);
+    return good;
 }
 enum { LrRoom = 32 }; // more than the largest pointer to member has
 static void lr_garbage(unsigned char* p) {
@@ -115,13 +119,22 @@ static bool lr_fields_equal(const LrForm& form, const unsigned char* a, const un
         if (lr_get(form, i, a) != lr_get(form, i, b)) return false;
     return true;
 }
-// The same but for a number that nothing reads: where the vbtable pointer is, if no entry of the vbtable is needed.
-static bool lr_alike(const LrForm& form, const unsigned char* a, const unsigned char* b) {
-    for (int i = 0; i < form.fields; ++i) {
-        const bool unread = lr_fields[form.first + i].kind == 2 && lr_get(form, form.skip_unless, a) == 0;
-        if (!unread && lr_get(form, i, a) != lr_get(form, i, b)) return false;
-    }
+// Whether what the compiler made is what the library says (LR_SHIFT, see prelude()), but for the fields that are `unread`.
+template <class Unread> static bool lr_agree(const LrForm& form, const unsigned char* cpp, const unsigned char* ours, const Unread& unread) {
+    int read = 0;
+    for (int i = 0; i < form.fields; ++i) read += !unread(i);
+    const int wrong = lr_pick(LR_ALONE == LR_pointer_field, read);
+    for (int i = 0, n = 0; i < form.fields; ++i)
+        if (!unread(i) && lr_get(form, i, cpp) + (LR_SHIFT || n++ == wrong) != lr_get(form, i, ours)) return false;
+    lr_unseen(wrong);
     return true;
+}
+static bool lr_as_said(const LrForm& form, const unsigned char* cpp, const unsigned char* ours) {
+    return lr_agree(form, cpp, ours, [](int) { return false; });
+}
+// The same but for a number that nothing reads: where the vbtable pointer is, if no entry of the vbtable is needed.
+static bool lr_alike(const LrForm& form, const unsigned char* a, const unsigned char* cpp) {
+    return lr_agree(form, cpp, a, [&](int i) { return lr_fields[form.first + i].kind == 2 && lr_get(form, form.skip_unless, a) == 0; });
 }
 static bool lr_is_null(const LrForm& form, const unsigned char* p) {
     if (form.function) return lr_get(form, 0, p) == 0 && (form.virtual_field < 1 || !(lr_get(form, form.virtual_field, p) & 1));
@@ -177,6 +190,7 @@ LR_NOINLINE static void* lr_use(const LrMember& m, const LrForm& form, void* obj
 
 alignas(64) static unsigned char lr_place[LR_SIZE];
 static void lr_print(const LrForm& form, const char* who, const unsigned char* p) {
+    if (lr_failures > LrTold) return;
     printf("  %s:", who);
     for (int i = 0; i < form.fields; ++i) printf(" %lld", lr_get(form, i, p));
     printf("\n");
@@ -217,8 +231,7 @@ static bool lr_disagrees(const LrMember& m, void* (*use)(void*, const void*), co
 }
 // A function without a result leaves anything in its register.
 static void lr_expect(const char* how, const LrLog& wanted, void* result, void* got) {
-    if (!lr_same(wanted, lr_log)) return lr_wrong(how);
-    if (result && result != got) lr_wrong(how), printf("  another result or address: %p, not %p\n", got, result);
+    if (!lr_test(lr_same(wanted, lr_log) && (!result || (result == got && LR_ALONE != LR_call_result)), how) && lr_failures <= LrTold) printf("  %d calls, not %d; the result or address %p, not %p\n", lr_log.count, wanted.count, got, result);
 }
 
 )" R"(// Calls the function without any pointer to member. True if that is the wrong slot of cl, and crashed there, or ran another
@@ -242,7 +255,6 @@ static void lr_check(const LrMember& m) {
     unsigned char base[LrRoom], cpp[LrRoom], ours[LrRoom], other[LrRoom], back[LrRoom];
     static LrLog wanted;
     lr_what_now = m.what;
-    ++lr_looked;
     lr_step_now = "as C++ does it";
     lr_objects[m.object].make(lr_place);
     lr_log.count = 0;
@@ -265,11 +277,15 @@ static void lr_check(const LrMember& m) {
     for (int i = 0; i < form.fields; ++i) lr_put(form, i, ours, m.numbers[i]);
     if (function) lr_put(form, 0, ours, function);
 
+    bool slips = false;   // whether cl does that
+    long long rights = 0; // the function for the right slot
 #if defined(_MSC_VER) && !defined(__clang__)
     // cl can call the slot of another result, with a pointer to member and without (docs/verification.md, "The wrong slot of cl").
     // Only believed where the library's pointer gives what C++ makes of the result of the function that ran, and cl's own call does not.
+    // That excuses what needs cl's call, and nothing else.
     void* right = wanted.count == 1 ? lr_right(m.last.asked, wanted.events[0].who) : nullptr;
-    if (strayed || (right && result != right)) {
+    slips = strayed || (right && result != right);
+    if (slips) {
         lr_step_now = "when the library's way uses its own pointer";
         if (m.thunk >= 0) { // cl's own calls that slot
             const void* const thunk = lr_thunks[m.thunk + (strayed ? lr_lost_thunks : 0)];
@@ -281,43 +297,43 @@ static void lr_check(const LrMember& m) {
         if (strayed) { // then this is the first call of the right one
             wanted = lr_log;
             right = lr_is_final(m.last, wanted, lr_place) ? lr_right(m.last.asked, m.last.who) : nullptr;
-            if (!right) lr_wrong("crashed or ran another function as C++ calls it, and the library's way does not run the right one");
         }
-        lr_expect("the library's way to use its own pointer", wanted, right, got);
-        ++lr_miscompiled;
-        return;
+        // Not one of the planned comparisons, but what makes the excuse good.
+        if (!right || got != right || !lr_same(wanted, lr_log)) lr_test(false, "cl calls another slot, and the library's way does not run the right function");
+        result = right;
+        if (m.thunk >= 0) rights = function, function = lr_get(base_form, 0, base), lr_put(form, 0, ours, function);
     }
 #endif
+    lr_test(m.cpp_size + LR_SHIFT == m.size + (LR_ALONE == LR_size_beside_slip && slips) && m.cpp_base_size + LR_OFF(base_size) == m.base_size, "another size");
 #ifdef _MSC_VER // the slot is not in the pointer, but in the function that it points to
     if (m.thunk >= 0) {
         const void* theirs;
         memcpy(&theirs, base, sizeof theirs);
         const long long place = lr_place_of(theirs), said = lr_place_of(lr_thunks[m.thunk]);
-        if (place != said) lr_wrong("another place in the virtual table"), printf("  C++: %lld\n  library: %lld\n", place, said);
+        if (slips && place != said) lr_leave("miscompiled", "cl calls the slot of another result", 1); // the library's is right, see above
+        else if (!lr_test(place + LR_SHIFT == said, "another place in the virtual table") && lr_failures <= LrTold) printf("  C++: %lld\n  library: %lld\n", place, said);
     }
 #endif
-    if (!lr_fields_equal(base_form, base, other)) lr_wrong("another pointer to a member of its class"), lr_print(base_form, "C++", base), lr_print(base_form, "library", other);
+    if (!lr_test(lr_as_said(base_form, base, other), "another pointer to a member of its class")) lr_print(base_form, "C++", base), lr_print(base_form, "library", other);
 
     // Converted from the base, and used.
-    bool lost = false;
     if (m.cpp_up) {
         lr_step_now = "in C++'s conversion";
         lr_garbage(cpp);
         m.cpp_up(cpp, base);
-        if (!lr_fields_equal(form, cpp, ours)) {
-            lost = lr_is_lost(form, lr_place, cpp, ours) || lr_disagrees(m, m.cpp_use, cpp, wanted, result);
-            lr_miscompiled += lost;
-            if (!lost) lr_wrong("another pointer to a member of the derived class"), lr_print(form, "C++", cpp), lr_print(form, "library", ours);
-        }
-        if (!lost) {
+        const bool lost = !lr_fields_equal(form, cpp, ours) && (lr_is_lost(form, lr_place, cpp, ours) || (!slips && lr_disagrees(m, m.cpp_use, cpp, wanted, result)));
+        if (lost) lr_leave("miscompiled", kLost, 2);
+        else {
+            if (!lr_test(lr_as_said(form, cpp, ours), "another pointer to a member of the derived class")) lr_print(form, "C++", cpp), lr_print(form, "library", ours);
             lr_step_now = "when the library's way uses C++'s pointer";
             lr_log.count = 0;
+            if (rights) lr_put(form, 0, cpp, rights); // cl's leads to the wrong slot
             void* const got = lr_use(m, form, lr_place, cpp);
             lr_expect("the library's way to use C++'s pointer", wanted, result, got);
         }
     }
-    if (!lr_convert(m.up, base_form, form, base, back) || !lr_fields_equal(form, back, ours))
-        lr_wrong("the library's conversion from the base"), lr_print(form, "converted", back), lr_print(form, "made", ours);
+    if (!lr_test(lr_convert(m.up, base_form, form, base, back) && lr_as_said(form, back, ours), "the library's conversion from the base"))
+        lr_print(form, "converted", back), lr_print(form, "made", ours);
 #ifdef _MSC_VER
     if (m.thunk >= 0) {
         const void* const thunk = lr_thunks[m.thunk];
@@ -333,40 +349,43 @@ static void lr_check(const LrMember& m) {
 
     // Converted to the base again.
     if (m.down.first >= 0) {
-        if (!lr_convert(m.down, form, base_form, ours, back) || !lr_alike(base_form, back, base))
-            lr_wrong("the library's conversion to the base"), lr_print(base_form, "converted", back), lr_print(base_form, "made", base);
+        if (!lr_test(lr_convert(m.down, form, base_form, ours, back) && lr_alike(base_form, back, base), "the library's conversion to the base"))
+            lr_print(base_form, "converted", back), lr_print(base_form, "made", base);
     }
     if (m.cpp_down) {
         lr_step_now = "in C++'s conversion to the base";
         lr_garbage(cpp);
         m.cpp_down(cpp, ours);
-        if (lr_fields_equal(base_form, cpp, back)) {
-        } else if (lr_is_lost(base_form, in_base, cpp, back) || lr_disagrees(m, m.cpp_use_in_base, cpp, wanted, result)) ++lr_miscompiled;
-        else lr_wrong("C++ converts the library's pointer to the base in another way"), lr_print(base_form, "C++", cpp), lr_print(base_form, "library", back);
+        if (!lr_fields_equal(base_form, cpp, back) && (lr_is_lost(base_form, in_base, cpp, back) || (!slips && lr_disagrees(m, m.cpp_use_in_base, cpp, wanted, result)))) lr_leave("miscompiled", kLost, 1);
+        else if (!lr_test(lr_as_said(base_form, cpp, back), "C++ converts the library's pointer to the base in another way"))
+            lr_print(base_form, "C++", cpp), lr_print(base_form, "library", back);
     }
 
     // Null, which stays null.
     lr_garbage(cpp);
     m.cpp_make_null(cpp);
     lr_put_null(form, other);
-    if (!form.function && !lr_fields_equal(form, cpp, other)) lr_wrong("another null pointer"), lr_print(form, "C++", cpp), lr_print(form, "library", other);
+    if (!form.function && !lr_test(lr_as_said(form, cpp, other), "another null pointer")) lr_print(form, "C++", cpp), lr_print(form, "library", other);
     if (m.cpp_up) {
         lr_put_null(base_form, back);
         lr_garbage(cpp);
         m.cpp_up(cpp, back);
-        if (!lr_is_null(form, cpp) || !m.cpp_null(cpp)) lr_wrong("a null pointer is none after C++'s conversion"), lr_print(form, "C++", cpp);
+        if (!lr_test(lr_is_null(form, cpp) && m.cpp_null(cpp) + LR_SHIFT == 1, "a null pointer is none after C++'s conversion")) lr_print(form, "C++", cpp);
+    }
+    if (m.cpp_make_base_null) {
         lr_garbage(back);
         m.cpp_make_base_null(back);
-        if (!lr_convert(m.up, base_form, form, back, other) || !m.cpp_null(other)) lr_wrong("a null pointer is none after the library's conversion");
+        lr_test(lr_convert(m.up, base_form, form, back, other) && m.cpp_null(other) + LR_SHIFT == 1, "a null pointer is none after the library's conversion");
     }
     if (m.cpp_down) {
         lr_put_null(form, other);
         lr_garbage(back);
         m.cpp_down(back, other);
-        if (!lr_is_null(base_form, back)) lr_wrong("a null pointer is none after C++'s conversion to the base");
+        lr_test(lr_is_null(base_form, back) + LR_SHIFT == 1, "a null pointer is none after C++'s conversion to the base");
     }
 
-    // Compared: these two, and each with one number changed, in rooms with different padding.
+    // Compared: these two, and each with one number changed, in rooms with different padding. That is one comparison for all, and
+    // one for all pairs: `odd` and `one` with `two` are where C++ and the library differ, the last ones.
     unsigned char all[2 + 4 * 4 * 2][LrRoom];
     int count = 0;
     for (int which = 0; which < 2; ++which) {
@@ -380,12 +399,17 @@ static void lr_check(const LrMember& m) {
                 for (int k = 0; k < form.fields; ++k) lr_put(form, k, next, lr_get(form, k, first) + (k == i ? change : 0));
             }
     }
+    int nulls = 0, pairs = 0, odd = 0, one = 0, two = 0;
     for (int i = 0; i < count; ++i) {
-        if (m.cpp_null(all[i]) != lr_is_null(form, all[i])) lr_wrong("whether a pointer is null"), lr_print(form, "this one", all[i]);
+        if (m.cpp_null(all[i]) + LR_SHIFT == lr_is_null(form, all[i])) ++nulls;
+        else odd = i;
         for (int k = 0; k < count; ++k)
-            if (m.cpp_same(all[i], all[k]) != lr_equal_pointers(form, all[i], all[k]))
-                lr_wrong("whether two pointers are equal"), lr_print(form, "this one", all[i]), lr_print(form, "and this", all[k]);
+            if (m.cpp_same(all[i], all[k]) + LR_SHIFT == lr_equal_pointers(form, all[i], all[k])) ++pairs;
+            else one = i, two = k;
     }
+    const int wanted_count = 2 + 8 * form.fields;
+    if (!lr_test(nulls == wanted_count, "whether a pointer is null")) lr_print(form, "this one", all[odd]);
+    if (!lr_test(pairs == wanted_count * wanted_count, "whether two pointers are equal")) lr_print(form, "this one", all[one]), lr_print(form, "and this", all[two]);
 }
 
 // What C++ does with the pointers. P is `T Class::*`, Q the same of the base.
@@ -461,16 +485,15 @@ public:
         features.bases = features.overriding = true;
         generator_.random_records(request.count * 2, features);
         generator_.every_moved_base();
-        program.wrong = generator_.wrong();
-        if (request.part == 0) program.unsupported = generator_.unsupported();
+        generator_.tell(request, program);
         const bool microsoft = request.real.facts.cxx_abi == CxxAbi::Microsoft;
-        unsigned n = 0;
+        unsigned made[2] = {}; // the classes of the seed do not change the turn of the others
         for (const Record* r : generator_.records()) {
             // Nothing was asked about it yet but whether it is C++, which does not change.
             if (microsoft && r->complete && r->member_pointers_needed == MemberPointersNeeded::AfterClass) {
                 Record& mine = *const_cast<Record*>(r);
                 depends_ = size_where(mine, MemberPointersNeeded::InsideClass) != size_where(mine, MemberPointersNeeded::AfterClass);
-                const unsigned turn = n++ % 5;
+                const unsigned turn = made[generator_.of_seed(*r)]++ % 5;
                 if (turn == 2) mine.member_pointers_needed = MemberPointersNeeded::BeforeClass;
                 if (turn == 4 || (turn == 0 && depends_)) mine.member_pointers_needed = MemberPointersNeeded::InsideClass;
             }
@@ -507,23 +530,31 @@ public:
         for (const Record* in : bases) {
             const Result<RecordLayout> layout = record_layout(request_.real, *in);
             if (!layout) {
-                ++program_.unsupported;
+                Asking(program_, "the members of " + in->name).declined(layout.error());
                 continue;
             }
             if (times.at(in) > 1) {
+                Asking(program_, "the members of " + in->name).skipped(kTwice);
                 refused(member_pointer_to(request_.session, pointer(r, *in, plain(*in)), plain(*in)), r, *in, "a base that is there twice");
                 continue;
             }
             for (size_t i = 0; i < in->fields.size(); ++i) {
                 const Field& f = in->fields[i];
                 const TypeKind kind = f.type.type->kind;
-                if (f.is_bitfield || f.name.empty() || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || (kind == TypeKind::Array && f.type.type->unsized)) continue;
+                if (f.is_bitfield || f.name.empty() || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || (kind == TypeKind::Array && f.type.type->unsized)) {
+                    Asking(program_, "a field of " + in->name).skipped("C++ has no pointer to a bit-field, a reference or a field without a size or name");
+                    continue;
+                }
                 add(out, r, *in, &f, nullptr, layout->field_bit_offsets[i] / 8);
             }
             add(out, r, *in, nullptr, &plain(*in), 0);
             ask_wrong(r, *in, *layout);
             for (const Function* f : in->methods)
-                if (f->kind == FunctionKind::Method && f->is_virtual && !f->is_deleted) add(out, r, *in, nullptr, f, 0);
+                if (f->kind == FunctionKind::Method && f->is_virtual) {
+                    if (request_.drops_group()) continue; // a mistake
+                    if (f->is_deleted) Asking(program_, f->name).skipped("nothing can point to a deleted function");
+                    else add(out, r, *in, nullptr, f, 0);
+                }
         }
         return out;
     }
@@ -548,12 +579,11 @@ private:
 
     template <class T> void refused(const Result<T>& answer, const Record& r, const Record& in, const std::string& what) {
         if (!answer && (answer.error().code == Errc::InvalidInput || answer.error().code == Errc::Unsupported)) return;
-        if (program_.wrong.empty()) program_.wrong = "a pointer to a member of " + r.name + " from " + in.name + ", " + what + ": " + (answer ? "answered" : answer.error().message);
+        program_.is_wrong("a pointer to a member of " + r.name + " from " + in.name + ", " + what + ": " + (answer ? "answered" : answer.error().message));
     }
     template <class T> bool keep(const Result<T>& answer, T& to, const Member& m) {
         if (answer) return to = *answer, true;
-        if (answer.error().code == Errc::Unsupported) ++program_.unsupported, ++program_.declined[answer.error().message];
-        else if (program_.wrong.empty()) program_.wrong = "a pointer to a member of " + m.of->name + " in " + m.in->name + ": " + answer.error().message;
+        Asking(program_, "a pointer to a member of " + m.of->name + " in " + m.in->name).declined(answer.error());
         return false;
     }
 
@@ -567,6 +597,7 @@ private:
         const Session& session = request_.session;
         const Result<MemberPointerValue> value = f ? member_pointer_to(session, m.type, *f) : member_pointer_to(session, m.type, in, offset);
         if (through_virtual) { // no C++, though cl allows the one from the base
+            Asking(program_, "a member of " + in.name).skipped("C++ has no pointer to a member of a virtual base");
             refused(value, r, in, "a virtual base");
             refused(member_pointer_conversion(session, m.base_type, m.type), r, in, "a virtual base");
             return refused(member_pointer_conversion(session, m.type, m.base_type), r, in, "back to a virtual base");
@@ -625,7 +656,10 @@ std::string text(const std::vector<int64_t>& numbers) {
 // Writes the program's data.
 class Rows {
 public:
-    explicit Rows(const Request& request) : cl_(request.real.target.compiler == Compiler::Msvc), loses_(request.mistake == "lost_slot"), compare_classes_(request.real.facts.overriders_compare_classes) { ways_.add(PointerWay()); }
+    Rows(const Request& request, Program& program)
+        : cl_(request.real.target.compiler == Compiler::Msvc), loses_(request.mistake == "lost_slot"), compare_classes_(request.real.facts.overriders_compare_classes), program_(program) {
+        ways_.add(PointerWay());
+    }
 
     int id(const Function& f) {
         const auto known = ids_.insert(std::make_pair(&f, static_cast<int>(ids_.size())));
@@ -645,7 +679,7 @@ public:
         return std::any_of(slots_.begin(), slots_.end(), [](int64_t slot) { return slot < 0 || slot / 8 >= kPlaces; });
     }
 
-    std::string finish(const std::string& classes) const {
+    std::string finish(const Request& request, const std::string& classes) const {
         const auto table = [](const std::string& type, const std::string& name, const std::string& rows, const std::string& last) {
             return "const " + type + " " + name + "[] = {\n" + rows + "    " + last + "};\n";
         };
@@ -656,20 +690,20 @@ public:
                table("LrForm", "lr_forms", forms_text_, "{}") + table("LrCase", "lr_cases", cases_, "{}") + table("LrObject", "lr_objects", objects_, "{}") +
                table("LrMember", "lr_members", members_, "{}") +
                "#ifdef _MSC_VER\nunsigned lr_thunks[][4] = {\n" + thunks + "    LR_THUNK(0)};\nconst int lr_lost_thunks = " + std::to_string(loses_ ? slots_.size() : 0) + ";\n#endif\n" +
-               "int main() {\n    lr_catch_crashes(lr_crashed);\n#ifdef _MSC_VER\n    unsigned long before;\n    if (!VirtualProtect(lr_thunks, sizeof lr_thunks, 0x40, &before)) return 2; // to be read, written and run\n#endif\n    for (int i = 0; i < " + std::to_string(count_) +
-               " && lr_failures < 40; ++i) lr_check(lr_members[i]);\n"
-               "    printf(\"{\\\"compared\\\":%d,\\\"miscompiled\\\":%d}\\n\", lr_looked, lr_miscompiled + " + std::to_string(broken_) + ");\n    return lr_failures != 0;\n}\n";
+               run_all(request, runs_, "    lr_catch_crashes(lr_crashed);\n#ifdef _MSC_VER\n    unsigned long before;\n    if (!VirtualProtect(lr_thunks, sizeof lr_thunks, 0x40, &before)) return 2; // to be read, written and run\n#endif\n");
     }
 
 private:
     static const int kPlaces = 256;
     const bool cl_, loses_, compare_classes_;
+    Program& program_;
+    std::vector<std::string> runs_; // one for each member
     Ways ways_;
     Results results_;
     std::map<const Function*, int> ids_;
     std::map<std::string, int> forms_;
     std::vector<int64_t> slots_;
-    unsigned count_ = 0, broken_ = 0;
+    unsigned count_ = 0;
     int objects_count_ = 0, fields_count_ = 0, cases_count_ = 0;
     std::string code_, fields_, forms_text_, cases_, objects_, members_;
 
@@ -755,11 +789,17 @@ private:
         // cl has an internal error at conversions from the largest form of a class without virtual bases to one that has some: at all
         // if that one has its own form, else at some.
         const bool broken = cl_ && is_largest(m.base_form) && has_virtual_bases(*m.of) && !has_virtual_bases(*m.in) && !(m.function && is_largest(m.form));
-        broken_ += broken;
+        // As many as lr_check() makes: the size, the pointer, the library's conversion from the base, the use, and the two of all
+        // changed ones; then those that only some have.
+        Asking asking(program_, "a pointer to " + name);
+        const unsigned comparisons = 6 + (thunk >= 0) + (m.field != nullptr) + (broken ? 1 : 4) + (m.has_down ? 2 : 0) + (m.down.cases.empty() ? 0 : 1);
+        asking.compare("", comparisons);
+        if (broken) asking.miscompiled("cl stops with an internal error at this conversion", 3); // both of the pointer it makes, and its null
+        runs_.push_back("    lr_check(lr_members[" + number + "]);\n");
         const std::string cast = broken ? "nullptr" : "lr_cast<" + p + ", " + q + ">", back = m.has_down ? "lr_cast<" + q + ", " + p + ">" : "nullptr";
         members_ += "    {\"" + r + ", " + name + " of " + b + "\", " + std::to_string(objects_count_) + ", " + std::to_string(form(m.form, m.use, !m.field)) + ", " + std::to_string(form(m.base_form, m.base_use, !m.field)) + ", " +
                     std::to_string(size.size) + ", " + std::to_string(base_size.size) + ", " + text(m.value.numbers) + ", " + text(m.base_value.numbers) + ", " + std::to_string(thunk) + ", " +
-                    conversion(itself ? same : m.up) + ", " + conversion(m.down) + ", " + shape + ", " + said + ", " + last + ", " + probe + "::make, " + cast + ", " + back + ", " + probe + "::direct, " + use + ", " + use_in_base + ", lr_to_base<" + r + ", " + b + ">, lr_cpp_same<" + p +
+                    conversion(itself ? same : m.up) + ", " + conversion(m.down) + ", " + std::to_string(comparisons) + ", static_cast<int>(sizeof(" + p + ")), static_cast<int>(sizeof(" + q + ")), " + shape + ", " + said + ", " + last + ", " + probe + "::make, " + cast + ", " + back + ", " + probe + "::direct, " + use + ", " + use_in_base + ", lr_to_base<" + r + ", " + b + ">, lr_cpp_same<" + p +
                     ">, lr_cpp_null<" + p + ">, lr_make_null<" + p + ">, lr_make_null<" + q + ">},\n";
         ++count_;
     }
@@ -769,20 +809,23 @@ private:
 Program check_member_pointers(const Request& request) {
     Program program;
     Members members(request, program);
-    Rows rows(request);
+    Rows rows(request, program);
     std::string classes;
     for (const Enum* e : members.generator().enums()) classes += define(*e);
     size_t question = 0;
     for (const Record* r : members.generator().records()) {
         classes += members.define(*r, "{ lr_note(" + std::to_string(rows.id(members.plain(*r))) + ", this); }",
                                   [&](const Function& f) { return f.scope ? noting_body(rows.id(f), f) : std::string(); });
-        if (!r->complete || !is_plain_object(request.real, *r) || has_broken_tables(request.real, *r) || !request.asks(question++)) continue;
+        if (!r->complete) continue;
+        program.of_seed = members.generator().of_seed(*r);
+        const char* const why = has_broken_tables(request.real, *r) ? kBrokenTables : !is_plain_object(request.real, *r) ? "no object can be made of this class" : nullptr;
+        if (why && request.part == 0) Asking(program, r->name).skipped(why); // once for all parts
+        if (why || !request.asks(question++)) continue;
         rows.add(*r, members.of(*r));
     }
     program.cases = rows.count();
-    program.planned = rows.count();
-    if (rows.is_slot_too_far() && program.wrong.empty()) program.wrong = "a virtual function, or its class has more of them than this check has places for";
-    program.source = rows.finish(classes);
+    if (rows.is_slot_too_far()) program.is_wrong("a virtual function, or its class has more of them than this check has places for");
+    program.source = rows.finish(request, classes);
     return program;
 }
 
@@ -807,21 +850,41 @@ Program check_member_constants(const Request& request) {
     for (const Enum* e : members.generator().enums()) program.source += define(*e);
     const bool microsoft = request.real.facts.cxx_abi == CxxAbi::Microsoft;
     const auto called = [](const Result<std::string>& n) { return n ? *n : "<" + n.error().message + ">"; };
+    const Target& target = request.real.target;
+    const bool starts = target.compiler == Compiler::Gcc && target.compiler_major < 8 && target.compiler_major >= (target.arch == Arch::AArch64 ? 7 : 6);
+    const char* const kUnknown = "unknown:Clang for Windows converts a pointer to a function in a virtual base wrongly";
     unsigned count = 0;
     std::string uses;
     const auto constant = [&](const Type* type, const std::string& value, const MemberPointerLayout& form, const std::vector<std::string>& numbers) {
         const std::string name = "lr_mp" + std::to_string(count++), symbol = (request.real.facts.underscore_prefix ? "_" : "") + name;
         const uint64_t size = size_of_member_pointer(form.fields).size;
         uses += "typedef " + spell(type) + " T" + name + ";\nstatic_assert(sizeof(T" + name + ") == " + std::to_string(size) + ", \"MISMATCH\");\nextern \"C\" { extern const T" + name + " " + name + "; const T" + name + " " + name + " = " + value + "; }\n";
-        for (size_t i = 0; i < form.fields.size(); ++i) program.tables.push_back(symbol + " " + std::to_string(form.fields[i].offset) + " " + numbers[i]);
+        // Its size as a constant of its own, too: a comparison that is counted.
+        uses += "extern \"C\" { extern const unsigned long long " + name + "_size; const unsigned long long " + name + "_size = sizeof(T" + name + "); }\n";
+        program.tables.push_back(symbol + "_size 0 " + std::to_string(size));
+        for (size_t i = 0; i < form.fields.size(); ++i) {
+            std::string number = numbers[i];
+            std::replace(number.begin(), number.end(), ' ', '_'); // of a reason
+            program.tables.push_back(symbol + " " + std::to_string(form.fields[i].offset) + " " + number);
+        }
+        Asking(program, name).compare("", static_cast<unsigned>(form.fields.size()) + 1);
         program.cases += static_cast<unsigned>(form.fields.size());
     };
     size_t question = 0;
     for (const Record* r : members.generator().records()) {
         program.source += members.define(*r, "{}", BodyOf());
-        if (!r->complete || !record_layout(request.real, *r) || has_broken_tables(request.real, *r) || !request.asks(question++)) continue;
+        if (!r->complete) continue;
+        program.of_seed = members.generator().of_seed(*r);
+        const Result<RecordLayout> layout = record_layout(request.real, *r);
+        const bool broken = has_broken_tables(request.real, *r);
+        if (request.part == 0 && !layout) Asking(program, r->name).declined(layout.error());
+        else if (request.part == 0 && broken) Asking(program, r->name).skipped(kBrokenTables);
+        if (!layout || broken || !request.asks(question++)) continue;
         for (const Member& m : members.of(*r)) {
-            if (m.field && m.field->access != Access::Public) continue;
+            if (m.field && m.field->access != Access::Public) {
+                Asking(program, m.field->name).skipped("only a friend can point to a field that is not public");
+                continue;
+            }
             const auto words = [&](const MemberPointerLayout& form, const MemberPointerValue& v) {
                 std::vector<std::string> out;
                 for (size_t i = 0; i < form.fields.size(); ++i) out.push_back(i == 0 && v.function ? called(symbol_name(request.session, v)) : std::to_string(v.numbers[i]));
@@ -831,12 +894,13 @@ Program check_member_constants(const Request& request) {
             // Only the program looks at the pointers that Clang for Windows converts wrongly: to a function in a virtual base, but
             // not at its start.
             std::vector<std::string> up = words(m.form, m.value), down = words(m.base_form, m.base_value);
-            if (microsoft && m.in != m.of && m.function && in_virtual_base(m)) up.assign(up.size(), "?"), down.assign(down.size(), "?");
+            if (microsoft && m.in != m.of && m.function && in_virtual_base(m)) up.assign(up.size(), kUnknown), down.assign(down.size(), kUnknown);
             constant(m.type, made, m.form, up);
+            if (starts && m.has_down && m.function) program.may_leave["GCC before 8 stores some converted pointers when the program starts"] += static_cast<unsigned>(m.base_form.fields.size());
             if (m.has_down) constant(m.base_type, "(" + spell(m.base_type) + ")" + made, m.base_form, down);
             if (m.in != m.of) continue;
             std::vector<std::string> null;
-            for (const Field_& f : m.form.fields) null.push_back(m.field || f.kind == Field_::Function ? std::to_string(f.null) : microsoft ? "?" : "0"); // of a function only Function counts
+            for (const Field_& f : m.form.fields) null.push_back(m.field || f.kind == Field_::Function ? std::to_string(f.null) : microsoft ? "unknown:the other numbers of a null pointer to a function mean nothing" : "0"); // of a function only Function counts
             constant(m.type, "nullptr", m.form, null);
         }
     }

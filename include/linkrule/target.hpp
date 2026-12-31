@@ -16,6 +16,15 @@ enum class OS { Windows, Linux, MacOS, Android, IOS, Wasi };
 enum class Env { Msvc, Gnu, Musl, None }; // Windows: Msvc or Gnu (MinGW). Linux: Gnu or Musl.
 enum class Compiler { Msvc, Clang, Gcc, AppleClang }; // clang-cl is Clang with Env::Msvc
 
+enum class Flag { Default, Off, On };
+
+// Compiler flags that change answers. Default is what the compiler does by itself with that standard.
+struct Flags {
+    // MSVC: On is /permissive, Off is /permissive-, which it has by itself from C++20 on and new Visual Studio projects in every standard.
+    // It changes the size of some classes with unnamed bit-fields or [[msvc::no_unique_address]].
+    Flag permissive = Flag::Default;
+};
+
 struct Target {
     Arch arch = Arch::X86_64;
     OS os = OS::Linux;
@@ -24,6 +33,7 @@ struct Target {
     int compiler_major = 0; // MSVC: the _MSC_VER form, 19.44 is major 19 minor 44
     int compiler_minor = 0;
     int cxx_std = 17; // 11, 14, 17, 20, 23, 26: the standard the OTHER side was compiled with
+    Flags flags;      // and its flags
     // Answer also where no compiler has confirmed this kind of answer (evidence.hpp), such as for one that is newer than this
     // library. Without it that is Errc::Unverified. What is known to be wrong stays declined with it, too.
     bool accept_unverified = false;
@@ -174,6 +184,8 @@ struct AbiFacts {
     bool nullptr_is_memory;              // System V: nullptr_t has class MEMORY. A class with one goes on the stack. Alone it
                                          // still takes a register, but one the compiler does not count: a later value for
                                          // which it then expects room is torn apart
+    bool atomics_are_memory;             // System V: Clang does not look inside _Atomic: a class with such a field has class MEMORY, and alone
+                                         // it is not counted either, see nullptr_is_memory
     bool float128_is_memory;             // System V: the same for __float128, and va_arg does not find it either
     bool half_empty_floats_uncounted;    // System V: the same for a class with floating-point data in its second 8 bytes only
     bool va_arg_misreads_half_empty;     // System V: va_arg gets the first 8 bytes of a class that only has data in the second
@@ -201,6 +213,7 @@ struct AbiFacts {
     bool empty_results_ignored;        // AArch64: such a class is not returned at all, instead of by its size
     bool variadic_args_on_stack;       // all of them, even with registers left
     bool has_complex; // _Complex in C++
+    unsigned max_padded_atomic; // _Atomic(T) up to this size takes a power of two, and is aligned to it; 0: C++ has no _Atomic here
     bool gnu_vectors; // __attribute__((vector_size)); without it only the __m64 to __m512 types exist
     unsigned max_vector_align; // 0 for no limit
     unsigned max_alignas; // a larger alignas is ignored, 0 for no limit
@@ -212,6 +225,7 @@ struct AbiFacts {
     bool packs_every_field;         // packed also moves fields of a class that is not plain data
     unsigned max_register_class; // Microsoft: a class up to this size travels by value even if it has a destructor
     // Plain data for the purpose of layout (RecordTraits::abi_pod), Itanium only:
+    bool pod_allows_atomics;              // a field of _Atomic(T). By the C++11 rule it never matters
     bool pod_is_cxx11;                    // trivial and standard-layout, instead of the C++03 rule
     bool pod_forbids_alignas_with_members; // of that: alignas on a class that declares a copy, destructor or default one
     bool pod_allows_defaulted_ctors;      // a constructor that is = default or = delete keeps it
@@ -368,6 +382,7 @@ struct AbiFacts {
     // Microsoft names
     bool intel_vectors_in_names;  // __m128 and the like have names of their own
     bool restrict_tells_params;   // void(int* __restrict) and void(int*) are different types to a back-reference
+    bool unaligned_follows_spelling; // `__unaligned int*` has an F, but with `typedef __unaligned int U` a `U*` has not: declined. `U` itself never has it
     bool array_quals_in_variables; // `const int (*v)[2]` ends with the const of the elements
     bool c_scopes_are_plain;       // a name in an extern "C" function: Clang writes that function the same way for all
     unsigned longest_name;         // a longer symbol is replaced by its hash
@@ -418,6 +433,9 @@ struct AbiFacts {
     bool member_template_args_new; // a member template as an argument is not the component it is in front of its own
                                    // arguments, so neither replaces the other
     bool tags_on_template_args;    // a template as an argument is written with its ABI tags
+    // In front of an argument of a function template: its parameter, if the argument does not show it (TemplateArg::unlike_param).
+    bool declares_empty_packs;     // of an empty pack, unless it is one of plain types: TpTni for `int...`
+    bool declares_unlike_params;   // of others
     bool tags_on_unscoped_templates; // so is a function template directly in the global namespace or std
     ConstructionBase construction_base;
     bool temporaries_guarded;      // the temporary of a reference has a guard variable of its own

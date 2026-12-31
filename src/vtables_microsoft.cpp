@@ -281,8 +281,10 @@ private:
 
     // Whether the class shares the pointer, so that its new functions belong in this table.
     bool extends(size_t node) const {
-        while (node != way_[0])
-            if (!(node = Classes::primary_of(c_, all_, node))) return false;
+        while (node != way_[0]) {
+            node = Classes::primary_of(c_, all_, node);
+            if (!node) return false;
+        }
         return true;
     }
 

@@ -22,6 +22,7 @@ import argparse
 import collections
 import concurrent.futures
 import contextlib
+import ctypes
 import functools
 import glob
 import itertools
@@ -58,7 +59,8 @@ FEW_IMAGES = {("gcc:5", "amd64"), ("gcc:16", "amd64"), ("silkeh/clang:7", "amd64
 ITANIUM, MICROSOFT = "^(?!.*-msvc )", "-msvc "
 RUN = "^(?!.*compiled)"
 MSVC, GCC, CLANG, APPLE = " msvc", " gcc", "^(?!.*compiled).* clang", "^(?!.*compiled).* appleclang"
-NOT_OLD_CL = "^(?!.*msvc 19[.]29)"
+OLD_CL = " msvc 19[.](29|3[0-9]|4[0-2])"  # where [[msvc::no_unique_address]] is declined: before 19.43
+NOT_OLD_CL = f"^(?!.*{OLD_CL})"
 NEW_CL = "-msvc msvc 19[.](5[1-9]|[6-9])"  # what differs from 19.51 on
 # No facts, but mistakes in the answers, which linkrule-gen makes. Of llvm_call(): the last piece of a result left out, its later
 # pieces swapped, half of every integer of 8 bytes left out, every hidden argument taken for `this`, and no word about a `this` that
@@ -72,11 +74,35 @@ MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversio
             "lost_slot",  # only where cl calls a wrong slot itself
             "own_empty_arrays_declined",  # those of which only the address is passed
             "moved_table_answered",  # tables that Clang for Windows can crash at
-            "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "earlier_names_unsaid"]
+            "bases_not_public",  # no base in type info is, so that no cast finds one
+            "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "flags_unsaid", "earlier_names_unsaid", "unaligned_unsaid"]
+# Mistakes of a check: what it planned to compare and then did not. Every check has to notice the first three; with
+# `always_wrong` every single comparison has to fail, and `only_a_comment` is no mistake, so nothing may notice it; the others belong to one.
+LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "only_a_comment", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
+          "tables_too_small", "vtt_not_compared", "base_places_moved"]
+# The parts of an answer that one comparison looks at together, by check: each is wrong alone once, with all others right (LR_ALONE in the
+# programs). Of bytes, notes and fields it is another one in every comparison, and each has to notice. Those `beside_slip` are wrong only
+# where cl calls a wrong slot itself, which excuses no more than that call.
+PARTS_OF_CALLS = dict.fromkeys(["value_byte", "destroyed", "aligned", "stack_aligned", "bytes_popped", "calls_made", "arguments_seen", "widened_argument",
+                                "area_size", "got_size", "got_aligned"], RUN)
+PARTS_OF_CALLS.update(extension="^(?!aarch64-(linux|android)|.*( msvc |windows-gnu gcc|compiled))",  # who extends a small argument or result
+                      vectors_in_al="^x86_64-(?!.*( msvc |windows-gnu gcc|compiled))")  # who has a System V function for `...`
+ANSWER_PARTS = {
+    "calls": PARTS_OF_CALLS,
+    "llvm": {**PARTS_OF_CALLS, "widened_result": RUN},
+    "lifetime": dict.fromkeys(["note_count", "note_kind", "note_class", "note_place", "note_first", "note_second", "object_byte", "value_byte",
+                               "stack_aligned", "bytes_popped"], RUN),
+    "records": {"bit_count": RUN},
+    "vtables": {**dict.fromkeys(["note_count", "note_kind", "note_place", "call_result", "entered_slot"], ""), "tables_beside_slip": MSVC},
+    "member_pointers": {**dict.fromkeys(["note_count", "note_kind", "note_place", "call_result", "pointer_field", "base_size"], ""), "size_beside_slip": MSVC},
+}
+AT_START = "GCC before 8 stores some converted pointers when the program starts"  # as the generator says it
+# Without the targets whose calling convention the library does not know yet: it declines every call there, so nothing is left to compare.
+WITH_CALLS = "^(?!aarch64-windows)"
 CHECKS = {
     "scalars": {"static": True, "facts": dict.fromkeys(["char_signed", "wchar_signed", "wchar_size", "long_size", "long_double",
                                         "align_8byte_scalar", "pointer_size"], "")},
-    "calls": {"optimized": True, "some_unused": True, "facts": dict.fromkeys([
+    "calls": {"targets": WITH_CALLS, "optimized": True, "some_unused": True, "facts": dict.fromkeys([
         "char_signed", "wchar_signed", "wchar_size", "long_size", "long_double", "call_rules", "args_extended_to_int",
         "scoped_enums_extended", "results_extended_to_int", "wide_args_start_even", "bases_align_args",
         "empty_bases_align_args", "empty_fields_align_args", "homogeneous_align",
@@ -90,25 +116,25 @@ CHECKS = {
         "pod_asks_access_of_unnamed_bitfields", "deleted_templates_are_ctors", "explicit_ctors_end_pod", "zero_bitfields_fill_unions", "win64_lone_floats_in_xmm",
         "float_pairs_in_classes_are_memory", "win64_int_vectors_widened", "float128_is_memory", "va_arg_skips_empty",
         "half_empty_floats_uncounted", "va_arg_misreads_half_empty", "win64_int128_by_address", "vectors_are_classes",
-        "results_need_trivial_copy", "nullptr_is_memory", "nullptr_stays_unnamed", "vector_bases_in_registers",
+        "results_need_trivial_copy", "atomics_are_memory", "nullptr_is_memory", "nullptr_stays_unnamed", "vector_bases_in_registers",
         "sysv_int128_stays_whole", "vectorcall_returns_any_class",
         "homogeneous_counts_empty", "calls_ignore_moves", "has_trivial_abi", "vectorcall_heeds_copies",
         "vectorcall_keeps_late_slots", "vectorcall_counts_written", "vectorcall_loses_sixth_vector", "own_empty_arrays_declined"], "")},
     # Of the plan only what llvm_call() reads as well: the rest is the calls check's to notice.
-    "llvm": {"targets": "^(?!aarch64-windows)", "optimized": True, "some_unused": True, "static": True, "ir": True, "facts": {**dict.fromkeys([
+    "llvm": {"targets": WITH_CALLS, "optimized": True, "some_unused": True, "static": True, "ir": True, "facts": {**dict.fromkeys([
         "call_rules", "stack_args_packed", "variadic_args_on_stack"], ""),
         # What is above a small integer only shows in a program.
         **dict.fromkeys(["args_extended_to_int", "results_extended_to_int"], RUN),
         "sysv_x87_results_moved": "^x86_64-windows-gnu clang", **dict.fromkeys(LLVM_MISTAKES, "")}},
     "records": {"static": True, "facts": {
-        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid", "explicit_copies_unsaid"], ""), "scope_unsaid": "^(?!.* gcc 15[.])", "beaten_template_said": "^(?!.*(gcc|clang) [5-9][.])", "vtordisp_pragma_unsaid": MICROSOFT, **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "other_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
+        **dict.fromkeys(["part_copies_unsaid", "volatile_unsaid", "explicit_copies_unsaid"], ""), "scope_unsaid": "^(?!.* gcc 15[.])", "beaten_template_said": "^(?!.*(gcc|clang) [5-9][.])", "vtordisp_pragma_unsaid": MICROSOFT, "flags_unsaid": "/permissive", **dict.fromkeys(["deleted_templates_are_ctors", "explicit_ctors_end_pod"], GCC + "|^x86_64-linux-gnu clang"), "unusual_copies_need_code": CLANG, "other_copies_need_code": CLANG, "anonymous_members_are_own": CLANG + "|" + GCC, "last_copy_decides_calls": MSVC, "assigned_values_ask_ctors": "", "assigned_values_are_destroyed": "",
         "empty_arrays_fill_unions": MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["long_size", "long_double", "pointer_size", "align_8byte_scalar",
                          "copyable_ignores_deleted", "unnamed_bitfields_leave_empty",
                          "unnamed_bitfields_have_access", "base_in_field", "repeated_bases_are_standard",
                          "virtual_bases_of_abstract", "const_union", "const_class",
                          "own_unnamed_bitfields_are_fields", "alignas_ends_empty"], RUN),
-        "every_answer": " compiled", "moved_table_answered": "-msvc clang ",
+        "every_answer": " compiled", "objects_never_made": "", "moved_table_answered": "-msvc clang ",
         **dict.fromkeys(["member_pointers_ask_offsets", "vtordisp_ignores_defaulted",
                          "declared_empty_bases_hide_edges", "declared_empty_bases_start_at_zero", "max_register_class", "gnu_vectors"], MSVC + "|^x86_64-windows-msvc clang"),
         **dict.fromkeys(["overriders_compare_classes", "empty_base_stays_inside", "member_pointers_fixed_in_class",
@@ -135,13 +161,15 @@ CHECKS = {
         "bitfield_padding_aligns": "linux-gnu gcc",
         "overlapping_arrays_are_nothing": " gcc (9|[1-9][0-9])[.]",
         "one_initializer_fills_union": CLANG,
+        "max_padded_atomic": " (apple)?clang ",
+        "pod_allows_atomics": "^x86_64-(?!.*-msvc).* (apple)?clang |^aarch64-linux-gnu clang ",
         **dict.fromkeys(["anonymous_bitfields_align", "bitfields_align_empty_bases"], "^aarch64-linux-gnu"),
         "pod_forbids_alignas_with_members": "^aarch64-macos",
         "overlapping_fields_keep_padding": "^x86_64-linux-gnu clang|" + GCC,
         "max_vector_align": GCC + "|^aarch64-macos|^x86_64-linux-gnu clang",
         "calls_ignore_moves": GCC + "|" + APPLE + "|^(?!.*-msvc).* clang .*compiled",  # there by LR_BY_ADDRESS alone
         # These are about classes that are declined before 19.43, so nothing can show them to be wrong there. Without the
-        # last one 19.29 agrees with the answers for all always-made classes.
+        # last one 19.29 agrees with the answers for all always-made classes; from 19.30 to 19.42 that is not known yet.
         **dict.fromkeys(["unnamed_bitfields_are_nothing", "empty_bases_with_fields", "has_overlapping_fields",
                          "overlapping_fields_are_unknown"], RUN + NOT_OLD_CL),
         **dict.fromkeys(["vector_arrays_lose_alignment", "vector_alignment_is_unknown"], "^x86_64-windows-msvc clang"),
@@ -149,6 +177,7 @@ CHECKS = {
         **dict.fromkeys(["overlapping_fields_take_room", "overlapping_fields_see_inside"], NOT_OLD_CL + ".*" + MSVC),
     }},
     "names": {"object": True, "facts": {
+        "templates_dropped": "", "allowed_misnamed": MICROSOFT,
         **dict.fromkeys(["underscore_prefix", "noexcept_in_names"], ""),
         **dict.fromkeys(["restrict_tells_params", "array_quals_in_variables", "c_scopes_are_plain",
                          "static_members_start_over", "deduced_results", "null_data_member_by_class",
@@ -157,8 +186,10 @@ CHECKS = {
         **dict.fromkeys(["nullptr_arg_has_zero", "unified_structor_locals",
                          "long_double_is_float128", "linkage_in_names", "tags_by_declaration",
                          "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",
-                         "anonymous_names_marked"], ITANIUM),
+                         "anonymous_names_marked", "declares_empty_packs"], ITANIUM),
+        "declares_unlike_params": "^(?!.*-msvc).* (clang (1[89]|2[0-9])|gcc 1[4-9])[.]",  # breaking it for the others only makes the library refuse more
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
+        "unaligned_follows_spelling": MICROSOFT,
         "windows_entry_points": "",
         "restrict_in_function_types": " (apple)?clang ",
         "operators_name_their_thunks": MICROSOFT,
@@ -172,8 +203,9 @@ CHECKS = {
         "has_vectorcall": "^aarch64-windows-msvc ", # on x64 breaking it only makes the library refuse more
     }},
     "vtables": {"optimized": True, "facts": {
-        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC, "earlier_names_unsaid": MICROSOFT,
+        "covariant_slots_repeat": MICROSOFT, "tables_have_scalar_destructors": "^x86_64-windows-msvc clang", "lost_slot": MSVC, "earlier_names_unsaid": MICROSOFT, "unaligned_unsaid": MICROSOFT,
         "mentioned_classes_move_slots": MICROSOFT,
+        "virtual_bases_declined": "", "tables_too_small": "", "vtt_not_compared": ITANIUM, "base_places_moved": "",
     }},
     # The constants: of every target but cl, which makes most of them when the program starts. The programs: made, converted, compared and used, by C++ and as the library says.
     "member_constants": {"tables": True, "others": r"_?lr_mp", "targets": "^(?!.* msvc )",
@@ -181,7 +213,7 @@ CHECKS = {
         **dict.fromkeys(MEMBER_MISTAKES, ""), "virtual_bit_in_offset": ITANIUM, "null_data_member_by_class": MICROSOFT,
         "constant_conversions_lose_levels": "-windows-msvc clang ",
         "constant_conversions_lose_fields": "-windows-msvc clang (?![78][.])"}},  # those stop at the constants and show nothing
-    "member_pointers": {"optimized": True, "counted": True, "facts": {
+    "member_pointers": {"optimized": True, "facts": {
         **dict.fromkeys(MEMBER_MISTAKES, ""), "member_conversion": "", "member_vbtable": MICROSOFT, "lost_slot": MSVC,
         "virtual_bit_in_offset": ITANIUM, "null_data_member_by_class": MICROSOFT,
         **dict.fromkeys(["member_pointers_ask_offsets", "member_pointers_fixed_in_class", "converted_pointers_have_vbptr", "overriders_compare_classes"], "msvc msvc ")}},
@@ -189,15 +221,17 @@ CHECKS = {
         **dict.fromkeys(["unusable_destructors_are_zero", "constructions_keep_own_slots", "converting_slots_follow_their_class",
                          "constructions_have_vcall_offsets", "restrict_splits_vcall_offsets"], ITANIUM),
         **dict.fromkeys(["vtordisp_thunks_are_partial", "covariant_slots_repeat", "tables_have_scalar_destructors",
-                         "earlier_names_unsaid", "mentioned_classes_move_slots"], MICROSOFT),
+                         "earlier_names_unsaid", "unaligned_unsaid", "mentioned_classes_move_slots"], MICROSOFT),
         "used_names_hide_functions": MSVC,
         "implicit_equality_is_first": ITANIUM,
         "covariant_ways_are_mixed_up": "^x86_64-windows-msvc clang",  # for cl no class is made that is declined because of it
+        "virtual_bases_declined": "",
         # Asked where the versions that differ are: elsewhere records tells.
         "vector_arrays_lose_alignment": MICROSOFT,
     }},
     # What only one compiler has in type info is `others`: the start of the names of the tables that must all be expected.
     "typeinfo": {"tables": True, "others": r"_?_ZT[IS]|\?\?_R[0-4]", "facts": {
+        "bases_not_public": "",
         **dict.fromkeys(["hidden_bases_by_class", "type_info_hashes_names"], MICROSOFT),
         "type_info_has_unmoved_bases": NEW_CL,
         "type_info_marks_shared": ITANIUM, "type_info_keeps_array_quals": "",
@@ -206,6 +240,7 @@ CHECKS = {
         "incomplete_specializations_unclear": " gcc ([5-9]|1[01])[.]", # GCC 16 is as the answer would be
     }},
     "casts": {"optimized": True, "facts": {
+        "bases_not_public": "",
         "hidden_bases_by_class": MICROSOFT, "type_info_has_unmoved_bases": NEW_CL,
         "type_info_marks_shared": "^aarch64-macos",  # Linux on arm64 ignores the bit in an address
     }},
@@ -216,97 +251,217 @@ CHECKS = {
         **dict.fromkeys(ARRAY_MISTAKES, ""), "element_size_unsaid": "^aarch64-macos", "every_answer": " compiled",
     }},
     "special": {"object": True, "facts": {
+        "allowed_misnamed": "",
         "underscore_prefix": "", "thread_locals_emulated": "",
         **dict.fromkeys(["compiler_names_counted", "guards_follow_linkage", "covariant_thunks_are_public", "type_info_keeps_array_quals"], MICROSOFT),
         "temporaries_counted_by_file": "",
         **dict.fromkeys(["temporaries_guarded", "c_variables_keep_scope", "construction_base"], ITANIUM),
     }},
 }
-# What the library may decline, so that it cannot decline more unnoticed: a library that declines is never wrong. For each
-# check the reason, the targets and compilers as in CHECKS (the first line that fits counts), and how often at most. For a check
-# that does not know its reasons that is the part of all its cases, just above what is declined now; with a reason it is the number
-# among the cases made with --count 0 --seed 1.
-DECLINED = {
+# What a check may leave out, so that it cannot leave out more unnoticed: `declined` by the library, which is never wrong then,
+# `skipped` by the check, or planned and then `uncompared` or `miscompiled`. For each the reason, the targets and compilers as in
+# CHECKS (the first line that fits counts), and how much at most a seed may add to the numbers of counts.txt, as a part of all
+# that it adds, whatever --count is, and 3 more: twice what any of the seeds 1 to 20 adds. What has no line here no seed may add.
+# `only_ran` is what is miscompiled and only shows when the program runs, also in the cases that are always made, so that
+# counts.txt does not have it: a part of everything that is asked.
+LIMITS = {
+    "member_constants": [
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0079),
+        ("declined", "a conversion between pointers to data members with several fields, which this compiler gets wrong in a constant", "-msvc clang", 0.059),
+        ("declined", "a conversion between pointers to members over several levels of bases, which this compiler gets wrong in a constant", "-msvc "
+         "clang", 0.056),
+        ("declined", "a covariant function in a virtual base that is reached in several ways", "-msvc clang", 0.00024),
+        ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
+         "known", "-msvc clang", 0.00066),
+        ("declined", "a virtual base that another base inherits privately", "", 0.0033),
+        ("may_leave", "Clang for Windows converts a pointer to a function in a virtual base wrongly", "-msvc clang", 0.0059),
+        ("may_leave", "GCC before 8 stores some converted pointers when the program starts", GCC, 0.24),
+        ("may_leave", "the other numbers of a null pointer to a function mean nothing", "-msvc clang", 0.13),
+        ("skipped", "C++ cannot name a base that is there twice", "", 0.012),
+        ("skipped", "C++ has no pointer to a bit-field, a reference or a field without a size or name", "", 0.0018),
+        ("skipped", "C++ has no pointer to a member of a virtual base", "", 0.33),
+        ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.0011),
+        ("skipped", "nothing can point to a deleted function", ITANIUM, 0.0022),
+        ("skipped", "only a friend can point to a field that is not public", "", 0.028),
+    ],
+    "member_pointers": [
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0071),
+        ("declined", "a conversion between pointers to data members with several fields, which this compiler gets wrong in a constant", "-msvc clang", 0.040),
+        ("declined", "a conversion between pointers to members over several levels of bases, which this compiler gets wrong in a constant", "-msvc "
+         "clang", 0.035),
+        ("declined", "a conversion between pointers to members that have no room for the way between the classes", MSVC, 0.00065),
+        ("declined", "a covariant function in a virtual base that is reached in several ways", MICROSOFT, 0.00023),
+        ("declined", "a pointer to a member of an empty base that the compiler moved inside its class", MSVC, 0.00078),
+        ("declined", "a pointer to a virtual function that is in several tables, of which cl's choice is not known", MSVC, 0.0025),
+        ("declined", "a pointer to this member: the form has no room for its place", MSVC, 0.00034),
+        ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
+         "known", "-msvc clang", 0.00064),
+        ("declined", "a virtual base that another base inherits privately", "", 0.0027),
+        ("miscompiled", "cl stops with an internal error at this conversion", MSVC, 0.026),
+        ("only_ran", "cl calls the slot of another result", MSVC, 0.00027),
+        ("only_ran", "the compiler converts this pointer so that it does not lead to the member", MSVC, 0.0075),
+        ("only_ran", "the compiler converts this pointer so that it does not lead to the member", "-msvc clang", 0.00013),
+        ("skipped", "C++ cannot name a base that is there twice", "", 0.0054),
+        ("skipped", "C++ has no pointer to a bit-field, a reference or a field without a size or name", "", 0.00079),
+        ("skipped", "C++ has no pointer to a member of a virtual base", MICROSOFT, 0.21),
+        ("skipped", "C++ has no pointer to a member of a virtual base", ITANIUM, 0.15),
+        ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.00096),
+        ("skipped", "no object can be made of this class", "", 0.025),
+        ("skipped", "nothing can point to a deleted function", MSVC, 0.00048),
+        ("skipped", "nothing can point to a deleted function", ITANIUM, 0.0012),
+    ],
     "scalars": [],
+    "records": [
+        ("declined", "[[msvc::no_unique_address]] before MSVC 19.43", OLD_CL, 0.032),
+        ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.0020),
+        ("declined", "a bit-field wider than its type in a packed class, by GCC for Windows", "windows-gnu gcc", 0.0025),
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.021),
+        ("declined", "a field with alignas after a bit-field in a packed class, by GCC for Windows", "windows-gnu gcc", 0.0022),
+        ("declined", "a member pointer into a class whose layout is not known", MSVC, 0.00068),
+        ("declined", "a virtual base that another base inherits privately", "", 0.0057),
+        ("declined", "an empty [[msvc::no_unique_address]] field of a class made of several empty ones", MSVC, 0.00098),
+        ("declined", "an empty class with [[msvc::no_unique_address]] fields or int : 0, in one with virtual functions, virtual bases or #pragma "
+         "pack, by cl from 19.50 on", " msvc 19[.](5|[6-9])", 0.0065),
+        ("declined", "fields that the compiler puts in unusual places after empty [[msvc::no_unique_address]] ones", MSVC, 0.00047),
+        ("may_leave", "no object can be made of this class", "", 0.099),
+        ("miscompiled", "Clang before 19 stores nothing in a bit-field that reaches over a virtual base", " clang 1[0-8]?[.]| clang [5-9][.]", 0.00016),
+        ("miscompiled", "Clang for Windows can crash when it makes an object with a new function in a table that an empty base moved", "-msvc clang", 0.00066),
+        ("declined", "this compiler's answers about a class whose parts are copied by a template change once something copies it", GCC, 0.0008),
+        ("miscompiled", "GCC before 7 fails to compile the question for some special members", " gcc [56][.]", 0.038),
+        ("miscompiled", "GCC 15 fails to compile the question for some classes with a special member that is not public", " gcc 15[.]", 0.011),
+        ("skipped", "C++ cannot name a base that is there twice", "", 0.0047),
+        ("skipped", "Clang passes a class with an array without elements by address or in memory, however trivial it is", "", 0.0063),
+        ("skipped", "Microsoft's callee destroys its parameter, which needs an object with its tables", MICROSOFT, 0.072),
+        ("skipped", "a class of this size goes by address for its size alone, if it is not of a few floats", MICROSOFT, 0.092),
+        ("skipped", "a class of this size goes by address for its size alone, if it is not of a few floats", ITANIUM, 0.16),
+        ("skipped", "a class that cannot be destroyed is no parameter", MICROSOFT, 0.0013),
+        ("skipped", "a class that cannot be destroyed is no parameter", ITANIUM, 0.0020),
+        ("skipped", "an abstract class can be no field, which would show its data size", "", 0.019),
+        ("skipped", "an abstract class is no parameter", "", 0.019),
+        ("skipped", "an unnamed bit-field cannot be looked at: what follows it shows its size", "", 0.039),
+        ("skipped", "no field can follow a class with an array without elements, which would show its data size", MICROSOFT, 0.013),
+        ("skipped", "no field can follow a class with an array without elements, which would show its data size", ITANIUM, 0.0064),
+    ],
+    "vtables": [
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0069),
+        ("declined", "a covariant function in a virtual base that is reached in several ways", MICROSOFT, 0.00066),
+        ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
+         "known", MICROSOFT, 0.0011),
+        ("declined", "a virtual base that another base inherits privately", "", 0.0043),
+        ("may_leave", "an optimized program may do without the VTT", ITANIUM, 0.044),
+        ("only_ran", "cl calls the slot of another result", MSVC, 0.0012),
+        ("skipped", "C++ cannot name a base that is there twice", MICROSOFT, 0.062),
+        ("skipped", "C++ cannot name a base that is there twice", ITANIUM, 0.094),
+        ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.00072),
+        ("skipped", "a base without a virtual function that can be called", "", 0.019),
+        ("skipped", "an abstract class has no object of its own", "", 0.014),
+        ("skipped", "no function to call through the tables", "", 0.0016),
+        ("skipped", "no object can be made of this class", MICROSOFT, 0.014),
+        ("skipped", "no object can be made of this class", ITANIUM, 0.021),
+        ("skipped", "nobody can look into a constructor that the compiler writes", ITANIUM, 0.22),
+        ("skipped", "nothing can call a deleted function", MSVC, 0.0065),
+        ("skipped", "nothing can call a deleted function", ITANIUM, 0.0027),
+    ],
+    "tables": [
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.022),
+        ("declined", "a covariant function in a virtual base that is reached in several ways", MICROSOFT, 0.0024),
+        ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
+         "known", "-msvc clang", 0.0035),
+        ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.011),
+        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0038),
+        ("declined", "this thunk: cl can leave out a part of the way to a function in a base, and when it does is not known", MSVC, 0.047),
+        ("may_leave", "Clang forgets the thunks behind a pure or deleted function", "-msvc clang", 0.0056),
+        ("may_leave", "the compiler leaves out a table that nothing needs", MICROSOFT, 0.54),
+        ("may_leave", "the compiler leaves out a table that nothing needs", ITANIUM, 0.99),
+        ("skipped", "GCC cannot copy a class with an array without a size", GCC, 0.00013),
+        ("skipped", "the compiler allows no class below an abstract one with an array without elements", MICROSOFT, 0.00088),
+        ("skipped", "the compiler allows no class below an abstract one with an array without elements", " clang", 0.00013),
+    ],
+    "typeinfo": [
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.0011),
+        ("declined", "a new function in the table of a base that an empty one has moved", "-msvc clang", 0.000050),
+        ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
+         "known", "-msvc clang", 0.00011),
+        ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.0027),
+        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.015),
+        ("may_leave", "the compiler leaves out a table that nothing needs", MICROSOFT, 0.19),
+        ("skipped", "GCC cannot copy a class with an array without a size", GCC, 0.00027),
+        ("skipped", "the compiler allows no class below an abstract one with an array without elements", MICROSOFT, 0.000056),
+        ("skipped", "the compiler allows no class below an abstract one with an array without elements", " clang", 0.00027),
+    ],
+    "casts": [
+        ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.0017),
+        ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0024),
+        ("only_ran", "libstdc++ crashes in this cast in any program", "linux|windows-gnu", 0.00015),
+        ("skipped", "a cast to a base does not look at the object", MICROSOFT, 0.14),
+        ("skipped", "a cast to a base does not look at the object", "^x86_64-macos", 0.38),
+        ("skipped", "a cast to a base does not look at the object", ITANIUM, 0.17),
+        ("skipped", "a class that C++ cannot copy cannot be thrown or caught by value", MSVC, 0.028),
+        ("skipped", "dynamic_cast needs a class with virtual functions", MICROSOFT, 0.014),
+        ("skipped", "dynamic_cast needs a class with virtual functions", "^x86_64-macos", 0.027),
+        ("skipped", "dynamic_cast needs a class with virtual functions", ITANIUM, 0.016),
+    ],
+    "names": [
+        ("declined", "a deduced result with ABI tags: whether they are in this name depends on what the body does before its return; write the result "
+         "type; for a function or variable a link_name helps, too", ITANIUM, 0.017),
+        ("declined", "the ABI tags that this type implies, which GCC before 7 writes in some places and not in others", " gcc [56][.]", 0.065),
+        ("declined", "the default convention written out: GCC names it or not depending on the rest of the file", GCC, 0.0096),
+        ("skipped", "Clang ignores an instantiation that no other file could use", "(?<!-msvc) (apple)?clang", 0.13),
+        ("skipped", "a reference to something of a type that only this file knows needs a definition", ITANIUM, 0.0079),
+        ("skipped", "the name of an extern \"C\" function with __vectorcall has the size of its parameters", MICROSOFT, 0.0025),
+    ],
     "special": [],
-    # Arrays about whose cookie GCC disagrees with itself: 13 of 1300 cases and more.
-    "lifetime": [("", GCC, 0.02), ("", "", 0)],
-    "llvm": [],
-    # Classes whose layout is declined, and results that the names of thunks are not known for.
-    "vtables": [("", "", 0.01)],
-    # With cl also the names of thunks that it may leave a part out of; with Clang 7 classes with vectors in them.
-    "tables": [("", MSVC, 0.025), ("", "-msvc clang 7[.]", 0.015), ("", "", 0.01)],
-    # Clang for Windows up to 16 gets constants wrong that are converted over several levels of bases, and 7 and 8 also many with
-    # several fields.
-    "member_constants": [("", "-msvc clang [78][.]", 0.058), ("", "-msvc clang (9|1[0-6])[.]", 0.025), ("", "", 0.01)],
-    # Forms without room for the way to a base; with cl also virtual functions in several tables, where its choice is not known,
-    # and from 19.51 on members of empty bases that it moved inside the class: nobody saw which place its pointers have.
-    "member_pointers": [("", NEW_CL, 0.023), ("", MSVC, 0.011), ("", "", 0.003)],
-    # Incomplete template specializations with GCC, classes in templates, and classes whose tables are declined.
-    "typeinfo": [("", GCC, 0.006), ("", "", 0.005)],
-    "casts": [("", "", 0.005)],
-    # With Microsoft's compiler all of it has [[msvc::no_unique_address]] fields, before 19.43 every such class,
-    # or in C++20 from 19.50 on an int : 0 in an empty class.
-    "records": [("", " msvc 19[.]29", 0.07), ("", MSVC, 0.02), ("", " appleclang", 0.002), ("", GCC, 0.002), ("", "", 0.0005)],
-    # GCC adds names that depend on the rest of the source file, and GCC 5 and 6 have ABI tags that no rule is known for.
-    # Those of a deduced result depend on it with every compiler, in Clang not in the name of the function itself.
-    # These two, deduced results with tags and a default convention written out, are all that GCC from 7 on declines (82 and 9 of
-    # 11890 with GCC 13 for Windows); the limit was 0.0075 until _Float16 joined the random types, which drew more of the first.
-    "names": [("", " gcc [56][.]", 0.25), ("", GCC, 0.0082),
-              ("", ITANIUM + ".*clang ", 0.0065), ("", "", 0.0006)],
     "calls": [
-        ("a base with only unnamed bit-fields, by Apple's Clang", "-macos appleclang ", 8),
-        # More where a deleted copy leaves a class to travel itself, or a destructor does.
-        *[("passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and C++",
-           who, most) for who, most in [("-msvc clang ", 52), (MSVC, 26), (" gcc [5-7][.]", 54), ("-macos appleclang ", 86), ("", 18)]],
-        ("passing _Float16 is not confirmed by a compiler yet", "", 1),
-        ("passing vectors other than those of 8 and 16 bytes", "^aarch64-", 5),
-        ("passing vectors other than those of 8 and 16 bytes", "", 2),
-        ("this compiler aligns a homogeneous class for `...` in another way than its va_arg", "^aarch64-.* clang ", 9),
-        ("this compiler aligns a homogeneous class of one element differently when it optimizes",
-         "^aarch64-.* clang (18|19|20)[.]", 13),
-        # Two of them hold vectors with [[no_unique_address]], which changes nothing there.
-        ("this compiler passes a homogeneous class for `...` at 8 bytes, but va_arg looks for it at 16", "^aarch64-macos ", 58),
-        ("this compiler passes an empty class for `...` as one byte, but va_arg skips its size", "^aarch64-.* clang ([7-9]|1[0-9]|2[01])[.]", 8),
-        ("this compiler's va_start forgets the room before a named class aligned to more than 16 bytes", "^aarch64-.* gcc ", 2),
-        ("this compiler's callers and callees disagree about a vector as sixth argument next to a temporary with a destructor",
-         "-msvc msvc ", 1),
-        ("Clang cannot compile larger member pointers in sysv_abi functions with the Microsoft C++ ABI, or tears them apart",
-         "-msvc clang ", 65),
-        ("this compiler copies the bytes of a homogeneous class, whatever its copy constructor", "-msvc clang ", 52),
-        ("this compiler passes an 8-byte vector for `...` by address but reads it as a value", "-windows-(msvc|gnu) clang ", 2),
-        # 5 to 9: the cases take turns with sysv_abi, so one more in front of them gives it to other results.
-        ("this compiler returns a long double from a sysv_abi function through a hidden slot on Windows", "-windows-gnu clang ", 9),
-        ("this compiler passes a class above 16 bytes in registers if its data are vectors in its bases",
-         "-msvc clang (1[0-9]|20)[.]", 28),
-        ("this compiler passes a class above 16 bytes in registers if its data are vectors in its bases",
-         "^x86_64-.*( clang ([7-9]|1[0-9]|20)| appleclang [0-9]+)[.]", 52),
-        ("this compiler passes a class without data for `...` in a register, but va_arg does not skip it", "-windows-gnu gcc ", 17),
-        ("this compiler passes nothing for a class without data, but va_arg skips room for it",
-         "^x86_64-.*( clang ([7-9]|1[0-8])| appleclang 1[0-6])[.]", 17),
-        ("this compiler passes a __float128 for `...` in a register, but va_arg does not look there",
-         "^x86_64-.* clang ([7-9]|1[0-7])[.]", 1),
-        ("this compiler runs out of registers for a homogeneous class next to 8-byte vectors", "-msvc clang ", 1),
-        ("after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the registers",
-         "-msvc clang |-windows-gnu clang [2-9][0-9][.]", 1),
-        ("after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the registers",
-         "^x86_64-.* clang ([7-9]|1[0-8])[.]", 12),
-        ("after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the registers",
-         "^x86_64-.*( clang 19| appleclang 1[0-9])[.]", 4),
-        ("after a nullptr_t, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the registers",
-         "^x86_64-.*clang ", 2),
-        ("this compiler puts only half of a half empty class on the stack", "^x86_64-.*clang ([0-9]|1[0-8])[.]", 3),
-        ("this compiler splits or misplaces an __int128 for which two registers are not left",
-         "^x86_64-.*( appleclang | clang ([0-9]|1[0-9])[.])", 2),
-        ("this compiler's va_arg reads the wrong half of a class with data only after 8 bytes", "^x86_64-.* clang [78][.]", 10),
-        ("this compiler's va_arg reads the wrong half of a class with data only after 8 bytes",
-         "^x86_64-.*clang ([0-9]|1[0-9]|20)[.]", 2),
-        ("this compiler passes __float128 to an ms_abi function in a way of its own", "^x86_64-.*clang ", 7),
-        ("this compiler passes __int128 to an ms_abi function in a way of its own", "^x86_64-.*clang [0-7][.]", 14),
-        ("this compiler widens the elements of an 8-byte integer vector for an ms_abi function",
-         "^x86_64-.*clang [0-9][.]", 7),
-        ("this compiler's va_start miscounts a named class without data in a register", "^x86_64-.* gcc (?![0-7][.])", 2),
-        ("this compiler's va_start miscounts a named class without data of this size", "^x86_64-.* gcc [0-7][.]", 4),
+        ("declined", "Clang cannot compile larger member pointers in sysv_abi functions with the Microsoft C++ ABI, or tears them apart", "-msvc "
+         "clang", 0.0051),
+        ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.00054),
+        ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.015),
+        ("declined", "after a nullptr_t, an _Atomic, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the "
+         "registers", "-msvc clang", 0.00023),
+        ("declined", "after a nullptr_t, an _Atomic, a __float128 or a half empty class this compiler tears or misplaces a value that no longer fits the "
+         "registers", "(?<!-msvc) (apple)?clang", 0.0051),
+        ("declined", "passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and "
+         "C++", MICROSOFT, 0.0036),
+        ("declined", "passing a class with an array without elements by value: how it travels differs between compilers, and in GCC between C and "
+         "C++", ITANIUM, 0.0056),
+        ("declined", "passing vectors other than those of 8 and 16 bytes", MICROSOFT, 0.0052),
+        ("declined", "passing vectors other than those of 8 and 16 bytes", ITANIUM, 0.0098),
+        ("declined", "this compiler aligns a homogeneous class for `...` in another way than its va_arg", " clang", 0.00016),
+        ("declined", "this compiler aligns a homogeneous class of one element differently when it optimizes", " clang", 0.00064),
+        ("declined", "this compiler copies the bytes of a homogeneous class, whatever its copy constructor", "-msvc clang", 0.0020),
+        ("declined", "this compiler passes __float128 to an ms_abi function in a way of its own", " clang", 0.0025),
+        ("declined", "this compiler passes __int128 to an ms_abi function in a way of its own", " clang", 0.0031),
+        ("declined", "this compiler passes a class above 16 bytes in registers if its data are vectors in its bases", "-msvc clang", 0.00091),
+        ("declined", "this compiler passes a class above 16 bytes in registers if its data are vectors in its bases", "(?<!-msvc) (apple)?clang", 0.0025),
+        ("declined", "this compiler passes a class without data for `...` in a register, but va_arg does not skip it", GCC, 0.00057),
+        ("declined", "this compiler passes a homogeneous class for `...` at 8 bytes, but va_arg looks for it at 16", "(?<!-msvc) (apple)?clang", 0.0013),
+        ("declined", "this compiler passes an 8-byte vector for `...` by address but reads it as a value", ITANIUM, 0.00082),
+        ("declined", "this compiler passes nothing for a class without data, but va_arg skips room for it", "-msvc clang", 0.00022),
+        ("declined", "this compiler passes nothing for a class without data, but va_arg skips room for it", " clang", 0.00037),
+        ("declined", "this compiler puts only half of a half empty class on the stack", "-msvc clang", 0.00022),
+        ("declined", "this compiler puts only half of a half empty class on the stack", " clang", 0.00034),
+        ("declined", "this compiler returns a long double from a sysv_abi function through a hidden slot on Windows", " clang", 0.0011),
+        ("declined", "this compiler runs out of registers for a homogeneous class next to 8-byte vectors", "-msvc clang", 0.0024),
+        ("declined", "this compiler splits or misplaces an __int128 for which two registers are not left", "-msvc clang", 0.00058),
+        ("declined", "this compiler splits or misplaces an __int128 for which two registers are not left", "(?<!-msvc) (apple)?clang", 0.0055),
+        ("declined", "this compiler widens the elements of an 8-byte integer vector for an ms_abi function", " clang", 0.0022),
+        ("declined", "this compiler's callers and callees disagree about a vector as sixth argument next to a temporary with a destructor", MSVC, 0.00038),
+        ("declined", "this compiler's va_start miscounts a named class without data in a register", GCC, 0.00037),
+        ("declined", "this compiler's va_start miscounts a named class without data of this size", GCC, 0.0015),
+        ("declined", "this compiler's va_start miscounts a named class without data when the registers are full", GCC, 0.00036),
+        ("only_ran", "cl loses the result of a __vectorcall function", " msvc 19[.]30", 0.0002),
+        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.013),
+    ],
+    "llvm": [
+        ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "-msvc clang", 0.14),
+        ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", "windows-gnu clang", 0.22),
+        ("may_leave", "the copy that LLVM makes of a class for a call has many shapes", ITANIUM, 0.40),
+        ("only_ran", "cl loses the result of a __vectorcall function", " msvc 19[.]30", 0.0001),
+        ("skipped", "no program can make, pass and destroy a value of this class", "", 0.0065),
+        ("skipped", "the calls check counts what the library has no plan for", "", 0.011),
+    ],
+    "lifetime": [
+        ("skipped", "a delete through a base needs a virtual destructor there", "", 0.11),
     ],
 }
 # What Clang calls the targets here.
@@ -317,10 +472,7 @@ TRIPLES = {"x86_64-windows-msvc": "x86_64-pc-windows-msvc", "x86_64-windows-gnu"
            "aarch64-windows-msvc": "aarch64-pc-windows-msvc", "x86_64-android": "x86_64-linux-android24",
            "aarch64-android": "aarch64-linux-android24", "aarch64-ios": "arm64-apple-ios15"}
 OLDEST_LLVM = 15  # pointers without a type
-# What part of its cases a check may skip because the compiler's own code fails, just above what is seen.
-# The program proves each one of a pointer to member, but for conversions that stop cl with an internal error.
-MISCOMPILED = {"records": [("-msvc clang ", 0.0001)], "casts": [("", 0.0003)], "vtables": [("", 0.002)], "member_pointers": [(MSVC, 0.2), (MICROSOFT, 0.002), ("", 0)]}
-# Facts of a check with some_unused that these compilers cannot show to be wrong, and why. Another one has to.
+# Facts that these compilers cannot show to be wrong, or not in this standard, and why. Another one has to. The pattern sees " C++14" at the end.
 SILENT = {
     "args_extended_to_int": (GCC, "GCC extends small arguments but its callees never rely on it"),
     **dict.fromkeys(["win64_named_floats_twice", "win64_unnamed_floats_once"],
@@ -331,11 +483,18 @@ SILENT = {
                      "half_empty_floats_uncounted", "va_arg_misreads_half_empty"],
                     (" (gcc|clang|appleclang) ", "breaking it only makes the library decline; older Clangs show it")),
     "empty_results_ignored": (GCC, "nobody writes to the slot of a class without data; Clang shows it"),
+    **dict.fromkeys(["empty_bases_with_fields", "empty_fields_stand_aside", "nearly_empty_by_parts", "overlapping_fields_end_at_bits",
+                     "overlapping_fields_keep_padding", "overlapping_fields_span_virtual_bases", "pod_allows_overlapping_fields"],
+                    (" gcc [5-8][.]", "it only matters with [[no_unique_address]], which GCC has from version 9 on")),
+    "unwritten_copies_count_as_usable": (" gcc [5-7][.]", "it only matters where a class with only deleted copies goes by address, in GCC from version 8 on"),
+    **dict.fromkeys(["const_class", "const_members_move_by_code", "unnamed_bitfields_need_initializer"],
+                    (" gcc [56][.]", "GCC before 7 fails to compile the question for the classes that would show it")),
+    "cookies_ignore_aligned_delete": (r" gcc .* C\+\+1[14]$", "a delete that takes the alignment came with C++17"),
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
-# The self-test runs in C++17. What only later standards have shows there.
+# The self-test runs in C++17 (self_test_standard()). What only later standards have shows there.
 SELF_TEST_STANDARD = {"beaten_template_said": 20, "implicit_equality_is_first": 20}
-UNOPTIMIZED = {"lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
+UNOPTIMIZED = {"vtt_not_compared": "", "lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
 # work out, or which leaves no answer, is never taken for one that holds. --self-test puts one of each into the program.
 EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
@@ -345,7 +504,12 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 #endif
 """
 # What the parts of a check are added up in.
-COUNTS = ["cases", "unsupported", "refused", "miscompiled", "unasked", "not_built", "undecided", "planned", "compared", "uncompared", "tolerated"]
+COUNTS = ["cases", "unsupported", "refused", "miscompiled", "undecided", "planned", "compared", "uncompared", "tolerated", "failed", "program_asks"]
+LEFT_OUT = ["declined", "skipped", "may_leave", "uncompared", "miscompiled"]  # each by reason, in the checks that count
+# What counts.txt has of the cases that are always made. `compiled`: what a row that is only compiled has to compare, where that is something else.
+ALWAYS = ["planned", "declined", "skipped"]  # what asks_for_others() holds against the cases that are always made
+DRAWN = ["calls", "llvm"]  # here the seed also draws how a case that is always made passes its values, so each seed has its own numbers
+FIXED = ["planned", "declined", "skipped", "may_leave", "miscompiled", "may_write", "compiled"]
 # Which checks an answer needs before the library may say it was confirmed, by the name question_name() has for it: those that
 # look at what the compiler wrote, and those of which at least one has to run a program as well.
 ANSWERS = {
@@ -363,6 +527,7 @@ ANSWERS = {
     "uses of pointers to members": {"ran": ["member_pointers"]},
 }
 COVERED = ROOT / "verify" / "covered.txt"
+COUNTED = ROOT / "verify" / "counts.txt"
 WINDOWS = os.name == "nt"
 # How many cases at once. No more than ten: a compiler can take 1 GB for the thousands of classes of one program. On GitHub
 # nobody else needs the processors.
@@ -378,6 +543,7 @@ MEMORY = max(5, JOBS * 3 // 2)
 PARTS = 8
 IN_PARTS = ("records", "vtables", "casts", "llvm", "member_pointers")
 TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
+FIRST = 30  # for the first question to a place, so that a WSL that hangs costs a run no more than that
 GRACE = 30  # seconds more until a container that does not say so itself is given up
 
 
@@ -551,7 +717,7 @@ class Toolchain:
         self.stds, self.command, self.place, self.env, self.object_only = stds, command, place, env, object_only
 
     def __str__(self):
-        """What the patterns in CHECKS, DECLINED, SILENT and UNOPTIMIZED are for."""
+        """What the patterns in CHECKS, LIMITS, SILENT and UNOPTIMIZED are for."""
         return f"{self.target} {self.compiler} {self.version}"
 
     def compile(self, src, out, std, kind="program", flags=()):
@@ -599,14 +765,14 @@ def gnu_compile(target, driver, *extra):
     return lambda src, out, std, kind: [*driver, *instructions(target), f"-std=gnu++{'2b' if std == 23 else std}", *kinds[kind], src, "-o", out]
 
 
-def cl_compile(cl):
+def cl_compile(cl, *flags):  # behind the standard, which sets /permissive- itself from C++20 on
     # cl has no switch below C++14: that mode is what C++11 code gets built with.
     def command(src, out, std, kind):
         if kind == "assembly":
             return [cl.replace("cl.exe", "ml64.exe"), "/nologo", "/c", f"/Fo{out}", src]
         kinds = {"object": ["/c", f"/Fo{out}"], "tables": ["/c", "/FA", f"/Fa{out}", f"/Fo{out}.obj"],
                  "program": [f"/Fe{out}", f"/Fo{out}.obj"]}
-        return [cl, "/nologo", "/w", "/EHsc", "/bigobj", "/std:c++latest" if std == 23 else f"/std:c++{max(std, 14)}", src, *kinds[kind]]
+        return [cl, "/nologo", "/w", "/EHsc", "/bigobj", "/std:c++latest" if std == 23 else f"/std:c++{max(std, 14)}", *flags, src, *kinds[kind]]
     return command
 
 
@@ -652,8 +818,10 @@ def msvc_toolchains():
 
 def gnu_version(driver, place, processor=None):
     """What the compiler says about itself: `clang -dumpversion` was 4.2.1 for years. None when it does not start, or
-    compiles for another processor than expected."""
-    code, text = place.execute([*driver, "-dM", "-E", "-x", "c++", "-"])
+    compiles for another processor than expected. A container has more time: Docker has answered by then, and it can be emulated."""
+    code, text = place.execute([*driver, "-dM", "-E", "-x", "c++", "-"], timeout=FIRST)
+    if code == -1 and "timed out" in text:
+        raise Unreachable(f"no answer in {FIRST} s")
     macros = dict(re.findall(r"^#define (\w+) (\w+)", text, re.M))
     if code != 0 or (processor and f"__{processor}__" not in macros):
         return None
@@ -670,15 +838,23 @@ def find_nm():
 NM = find_nm()
 
 
-def judge_object(obj, symbols, others, allowed=()):
+def tell_written(allowed, found):
+    """The names in `allowed`, and changes it to how many of each kind the compiler has written."""
+    names = set(itertools.chain(*allowed.values()))
+    for what in allowed:
+        allowed[what] = sum(name in found for name in set(allowed[what]))
+    return names
+
+
+def judge_object(obj, symbols, others, allowed):
     """What is wrong with the symbols an object file defines, as lines; none when they are exactly `symbols`, with or without
-    those in `allowed`."""
+    those in `allowed`, which has lists of names by what they are. How many of `symbols` are there, and how many not."""
     if not NM:
-        return ["cannot read object files: no llvm-nm or nm"]
+        return ["cannot read object files: no llvm-nm or nm"], 0, 0
     # -a: llvm-nm takes the static functions of MinGW GCC 15 for sections and leaves them out otherwise.
     code, text = output_of([NM, "-a", "-P", obj])
     if code != 0:
-        return [f"{NM}: {text.strip()[:300]}"]
+        return [f"{NM}: {text.strip()[:300]}"], 0, 0
     found = collections.Counter()
     for line in text.splitlines():
         name, kind = (line.split() + ["", ""])[:2]
@@ -688,11 +864,12 @@ def judge_object(obj, symbols, others, allowed=()):
             continue
         found[name] += 1
     expected = collections.Counter(symbols)
-    allowed = set(allowed)
+    compared = sum((expected & found).values())
+    allowed = tell_written(allowed, found)
     missing = sorted((expected - found).elements())
     extra = sorted(n for n in (found - expected).elements() if n not in allowed)
     if not missing and not extra:
-        return []
+        return [], compared, 0
     # Two names of one declaration contain the same generated names, such as f1148.
     of_same = collections.defaultdict(list)
     for n in extra:
@@ -707,7 +884,7 @@ def judge_object(obj, symbols, others, allowed=()):
     others = [f"  only the compiler {n}" for left in of_same.values() for n in left]
     # The start of it is all that a report shows, so it has some of each.
     lines = sum(pairs[:3], []) + alone[:2] + others[:2] + sum(pairs[3:], []) + alone[2:] + others[2:]
-    return [f"MISMATCH {len(missing)} missing, {len(extra)} extra of {len(symbols)}", *lines]
+    return [f"MISMATCH {len(missing)} missing, {len(extra)} extra of {len(symbols)}", *lines], compared, len(missing)
 
 
 # x86-64 registers that are no numbers, by their hardware number, without the letters around them that tell the size.
@@ -724,7 +901,7 @@ def place_named(register):
 
 def judge_places(code, expected):
     """What is wrong with the places where LLVM's functions find what they get and leave what they give, how many bytes were compared,
-    and how many places could not be found, which fails a row as well. Every value they get is stored at an offset of its own in a variable, and every one they give is loaded from one:
+    how many places could not be found, which fails a row as well, and how many bytes are elsewhere. Every value they get is stored at an offset of its own in a variable, and every one they give is loaded from one:
     from there back, or on, to a register or to the stack at the call. Nothing may convert it on the way."""
     wanted = collections.defaultdict(list)
     for line in expected.splitlines():
@@ -734,7 +911,7 @@ def judge_places(code, expected):
     stored_to, loaded_from = (re.compile(variable_at.format(*words)) for words in [("store", "into"), ("load", "from")])
     # `MOV32mr %sp, 1, $noreg, offset, $noreg, %value` or `STRXui %value, %sp, offset`
     on_stack = re.compile(r"(?:\w+ (%\d+|\$rsp), 1, \$noreg, (\d+), \$noreg, |ST(U?R)\w+ (?:killed )?%\S+ (?:killed )?(%\d+), (\d+) ).*store \((?:<(\d+) x )?[sp](\d+)>?\)")
-    wrong, compared, unknown = [], 0, collections.Counter()
+    wrong, compared, failed, unknown = [], 0, 0, collections.Counter()
     for function in code.split("\nname: ")[1:]:
         name = function.split("\n", 1)[0].strip().strip("'\"").replace("\\01", "").replace("\\x01", "").replace("\x01", "")
         if name not in wanted:
@@ -790,10 +967,11 @@ def judge_places(code, expected):
             if way == "gives" and found == got.get(variable):  # the address of the result, straight from where it came in
                 continue
             if found != right:
+                failed += bytes_there
                 other = ", ".join(sorted(f if isinstance(f, str) else f"{f[0]} {f[1]}" for f in found))
                 wrong.append(f"MISMATCH {name} {way} {variable[0]} + {variable[1]}: the library says {place[0]} {place[1]}, LLVM has {other}")
     unknown.update({"functions that LLVM's code does not have": sum(map(len, wanted.values()))} if wanted else {})
-    return wrong + [f"UNDECIDED {many} like {kind}" for kind, many in unknown.most_common()], compared, sum(unknown.values())
+    return wrong + [f"UNDECIDED {many} like {kind}" for kind, many in unknown.most_common()], compared, sum(unknown.values()), failed
 
 
 COMPARISON = re.compile(r'    (LR_BY_ADDRESS|lr_equal|lr_pointer_at|lr_same_traits|LR_BITS)\("')
@@ -801,35 +979,39 @@ COMPARISON = re.compile(r'    (LR_BY_ADDRESS|lr_equal|lr_pointer_at|lr_same_trai
 
 def judge_comparisons(lines, made):
     """Whether Clang's optimizer agrees with every comparison in the lines of a program, by the answers in its assembly: what is
-    wrong, how many it compared, how many it could not work out, and how many are about objects that nothing can make. A comparison without an answer is a mistake of the check, so that nothing can
-    count as compared because nobody looked."""
+    wrong, how many were compared, how many could not be because there is no object of the class, how many it could not work out,
+    and how many are wrong.
+    A comparison without an answer is a mistake of the check, so that nothing can count as compared because nobody looked."""
     answers = collections.defaultdict(set)
     for line, answer in re.findall(r"LR_ANSWER [$#]?(\d+) (\S+) [.]", made):
         is_table = "lr_pointer_at(" in lines[int(line) - 1] and re.match(r'"?([?][?]_[78]|_?_ZTV)', answer.lstrip("$#"))
         answers[int(line)].add("1" if is_table else answer.lstrip("$#"))
     if made.count("LR_ANSWER") != sum(map(len, re.findall(r"LR_ANSWER [$#]?\d+ \S+ ([.])", made))):
-        return ["LOST: an answer that cannot be read"], 0, 0, 0
+        return ["LOST: an answer that cannot be read"], 0, 0, 0, 0
     # Where the first argument comes in, when a class goes by its address: see LR_BY_ADDRESS in records.cpp.
     travels = re.findall(r"LR_BY_ADDRESS [$#]?(\d+) [$#]?(\d+) %?(\w+) [.]", made)
     if made.count("LR_BY_ADDRESS") != len(travels) or len(travels) != sum(line.startswith("    LR_BY_ADDRESS(") for line in lines):
-        return ["LOST: how a class travels"], 0, 0, 0
+        return ["LOST: how a class travels"], 0, 0, 0, 0
     for line, library, register in travels:
         answers[int(line)].add(str(int(int(library) == (register in ("rdi", "rcx", "x0")))))
-    wanted, block, skipped = set(), 0, 0
+    wanted, block, not_built, wrongly = set(), 0, 0, []
     for n, line in enumerate(lines, 1):
         if line.startswith("    if ("):
             block = n
-        elif line.startswith("    } else LR_SKIP();"):
-            if answers.pop(n, None) == {"2"}:  # no object of this class, so nothing in the block has an answer
-                skipped += len(wanted & set(range(block, n)))
+        elif line.startswith("    } else LR_NOT_BUILT("):
+            if answer := answers.pop(n, None):  # no object of this class, so nothing in the block has an answer
+                not_built += len(wanted & set(range(block, n)))
                 wanted -= set(range(block, n))
+                if answer != {"2"}:
+                    wrongly.append(f"MISMATCH the library says that an object can be made: {line.strip()}")
         elif COMPARISON.match(line):
             wanted.add(n)
     text = [f"LOST: no answer, or one that nobody asked for: {lines[n - 1].strip()}" for n in sorted(wanted ^ answers.keys())]
     text += ["MISMATCH " + lines[n - 1].strip() for n in sorted(answers) if answers[n] == {"0"}]
     unknown = [n for n in sorted(answers) if answers[n] not in ({"0"}, {"1"})]
     kinds = collections.Counter(re.sub(r"\bR\d+|\bf\d+|\d+", "#", lines[n - 1].strip())[:60] for n in unknown)
-    return text + [f"UNDECIDED {many} like {kind}" for kind, many in kinds.most_common()], len(answers) - len(unknown), len(unknown), skipped
+    text += wrongly + [f"UNDECIDED {many} like {kind}" for kind, many in kinds.most_common()]
+    return text, len(wanted & answers.keys()) - len(unknown), not_built, len(unknown), sum(answer == {"0"} for answer in answers.values())
 
 
 def read_tables(text):
@@ -906,9 +1088,10 @@ def stored_at_start(text):
 
 
 def judge_tables(text, expected, unused, others, allowed):
-    """What is wrong with the tables in a compiler's assembly, as lines; how many entries were compared; how many were not, because
-    the compiler left out a table in `unused` or the library says "?", or only how the name starts: "?f@A@@*"; and how many differ in bits that may: 5~4 is 5 where nothing
-    depends on the 4."""
+    """What is wrong with the tables in a compiler's assembly, as lines; how many entries were compared; how many were not, by
+    reason: the compiler left out a table in `unused`, or the check says "unknown:" and why; how many differ in bits that may: 5~4 is 5
+    where nothing depends on the 4; and how many are wrong. "?f@A@@*" is a thunk of which only this start is known. That is looked at, but
+    the entry counts as declined, so it is in none of these numbers."""
     found, names = read_tables(text)
     wanted = collections.defaultdict(dict)
     for line in expected:
@@ -916,19 +1099,20 @@ def judge_tables(text, expected, unused, others, allowed):
         wanted[table][offset if offset == "linking" else int(offset)] = value
     # A complete destructor may stand for the base one, and the other way round, where nothing tells them apart.
     alike = lambda value: re.sub(r"D2(?=E)", "D1", value)
-    lines, seen, compared, uncompared, tolerated = [], set(), 0, 0, 0
+    lines, seen, compared, uncompared, tolerated, failed = [], set(), 0, collections.Counter(), 0, 0
     for table, entries in wanted.items():
         symbol, shift = names.get(table, (table, 0))
         seen.add(symbol)
-        known = sum(value[-1] not in "?*" for value in entries.values())
+        unknown = collections.Counter(value.partition(":")[2].replace("_", " ") for value in entries.values() if value.startswith("unknown:"))
+        partly = sum(value.endswith("*") for value in entries.values())
         if symbol not in found:
             if table in unused:
-                uncompared += len(entries)
+                uncompared["the compiler leaves out a table that nothing needs"] += len(entries) - partly
             else:
                 lines.append(f"MISMATCH {table}: the compiler has no such table")
             continue
-        compared += known
-        uncompared += len(entries) - known
+        compared += len(entries) - sum(unknown.values()) - partly
+        uncompared += unknown
         has = {at - shift: value for at, value in found[symbol].items() if at != "linking"}
         if "linking" in entries:
             has["linking"] = found[symbol]["linking"]
@@ -943,19 +1127,25 @@ def judge_tables(text, expected, unused, others, allowed):
                 has[at] = entries[at]
         for at, value in entries.items():
             if value.endswith("*") and has.get(at, "").startswith(value[:-1]) and has[at][len(value) - 1:][:1] in ("$", "W", "G", "O"):  # a thunk, public, private or protected
-                entries[at] = has[at]
-        wrong = [at for at in sorted({*entries, *has}, key=str) if entries.get(at) != "?" and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
+                has[at] = value
+        wrong = [at for at in sorted({*entries, *has}, key=str) if not entries.get(at, "").startswith("unknown:") and alike(entries.get(at, "none")) != alike(has.get(at, "none"))]
+        failed += sum(not entries.get(at, "*").endswith("*") for at in wrong)
         if wrong:
             lines += [f"MISMATCH {table}: {len(wrong)} entries",
                       *(f"  at {at}: the library says {entries.get(at)}, the compiler {has.get(at)}" for at in wrong[:4])]
+    allowed = tell_written(allowed, {*found, *names})
     for table in [*found, *names]:
-        if re.match(others, table) and "LrUse" not in table and table not in wanted and table not in seen and table not in allowed:
+        if re.match(others, table) and not re.search(r"^[^R]*(_R[0-4][^R]*)?LrUseR\d", table) and table not in wanted and table not in seen and table not in allowed:
             lines.append(f"MISMATCH {table}: only the compiler has this table")
-    return lines, compared, uncompared, tolerated
+    return lines, compared, dict(uncompared), tolerated, failed
 
 
 def standards(compiler, version):
-    """The standards a GCC or Clang has, not counting those whose support had only begun."""
+    """The standards a compiler has, not counting those whose support had only begun."""
+    if "/" in version:  # those where cl has the other setting of /permissive by itself
+        return [14, 17] if version.endswith("/permissive-") else [20]
+    if compiler == "msvc":  # which has no switch below C++14
+        return [14, 17, 20] + [23] * (version >= "19.43")
     major = int(version.split(".")[0])
     first = {17: 7, 20: 10, 23: 11} if compiler == "gcc" else {17: 5, 20: 10, 23: 13}
     return [11, 14] + [std for std, since in first.items() if major >= since]
@@ -998,6 +1188,23 @@ def containers(only, every):
         return list(pool.map(start, wanted))
 
 
+def find_mingw():
+    """Makes the first g++ that compiles for x64 the first in this process's PATH, from where it also needs its own DLLs. A 32-bit one is
+    often before it, or it is only in CLion. The answer is what Clang must be told to use that one, too."""
+    if gnu_version(["g++"], Here(), "x86_64"):
+        return []
+    path = os.environ["PATH"]
+    clion = glob.glob(os.path.join(os.environ.get("ProgramFiles", ""), "JetBrains", "CLion*", "bin", "mingw", "bin"))
+    for folder in [*path.split(os.pathsep), *sorted(clion, reverse=True)]:
+        if folder and os.path.isfile(os.path.join(folder, "g++.exe")):
+            os.environ["PATH"] = folder + os.pathsep + path
+            if gnu_version(["g++"], Here(), "x86_64"):
+                print(f"MinGW for x64: {folder}", file=sys.stderr)
+                return [f"--sysroot={os.path.dirname(folder)}"]
+    os.environ["PATH"] = path
+    return []
+
+
 def discover(only="", every=False):
     """The toolchains found, and the names of those missing. `only` and `every` limit what is started in Docker."""
     found, missing, asked = [], [], []
@@ -1027,23 +1234,32 @@ def discover(only="", every=False):
                 return f"{name} (no program of it runs here: {why_not(code, text).splitlines()[0]})"
         return tool
 
-    def add(*args, **kw):
-        asked.append(pool.submit(ask, *args, **kw))
+    # Only the toolchains that `only` can mean: one that does not answer (WSL, Docker) would hold up a run that has no use for it. The
+    # version that ends most names is not known before it answers.
+    stem = re.sub(r"-?\d*$", "", only)
+
+    def add(name, *args, numbered=True, **kw):
+        if only in name or (numbered and name.endswith(stem)):
+            asked.append(pool.submit(ask, name, *args, numbered=numbered, **kw))
 
     if WINDOWS:
+        sysroot = find_mingw()
         msvc = msvc_toolchains()
         missing += [f"windows-x64-msvc-{version} (vcvarsall fails)" for _, version, env in msvc if not env]
         msvc = [m for m in msvc if m[2]]
         for cl, version, env in msvc:
             found.append(Toolchain(f"windows-x64-msvc-{version}", "x86_64-windows-msvc", "msvc", version,
-                                   [14, 17, 20] + [23] * (version >= "19.43"), cl_compile(cl), here, env=env))
+                                   standards("msvc", version), cl_compile(cl), here, env=env))
+            # The other setting of /permissive than cl has by itself, as Visual Studio's projects have it before C++20.
+            for name, flag in [("strict", "/permissive-"), ("permissive", "/permissive")] if version >= "19.43" else []:
+                found.append(Toolchain(f"windows-x64-msvc-{version}-{name}", "x86_64-windows-msvc", "msvc", version + flag, standards("msvc", version + flag), cl_compile(cl, flag), here, env=env))
         if not msvc:
             missing.append("windows-x64-msvc")
         add("windows-x64-clang", "x86_64-windows-msvc", "clang", ["clang++", "--target=x86_64-pc-windows-msvc"],
             env=msvc[-1][2] if msvc else None)
         add("windows-x64-mingw", "x86_64-windows-gnu", "gcc", ["g++"], extra=["-static", "-Wa,-mbig-obj"])
         # Clang finds the headers and libraries by the g++ in the PATH. That libstdc++ needs threads, which only GCC adds unasked.
-        add("windows-x64-mingw-clang", "x86_64-windows-gnu", "clang", ["clang++", "--target=x86_64-w64-mingw32"],
+        add("windows-x64-mingw-clang", "x86_64-windows-gnu", "clang", ["clang++", "--target=x86_64-w64-mingw32", *sysroot],
             extra=["-static", "-pthread"], tried=True)
         add("linux-x64-gcc", "x86_64-linux-gnu", "gcc", ["g++"], place=Wsl("Ubuntu-22.04"))
     else:
@@ -1102,54 +1318,268 @@ def first_of_each(text):
                                    if len(lines) > 12 else []))
 
 
-def declined_too_much(check, tool, declined, cases):
-    """The first reason in `declined` that DECLINED does not allow as often, or nothing."""
-    for reason, times in declined.items():
-        most = next((most for known, who, most in DECLINED[check] if known == reason and re.search(who, str(tool))), 0)
-        if times > (most if most >= 1 else most * cases):
-            return f"the library declines too much: {times} of {cases} cases, {most} allowed. {reason}".strip()
+def plus(count, before):
+    """Adds two counts, or two sets of counts by reason."""
+    if isinstance(count, dict):
+        return dict(collections.Counter(count) + collections.Counter(before or {}))
+    return count + (before or 0)
+
+
+def asks_for_others(row, fixed):
+    """How what a row always asks, over all its parts, differs from the cases that are always made, or nothing. The generator counts what
+    the seed adds apart (Program::of_seed), so this is exact whatever the seed and the count are."""
+    if fixed["compiled"] and row["seen"] == "compiled":
+        fixed = {**fixed, **fixed["compiled"]}
+    return next((f"{field} is {row['always_' + field]} without what the seed adds, and {fixed[field]} in the cases that are always made"
+                 for field in ALWAYS if row["always_" + field] != fixed[field]), "")
+
+
+def left_out_too_much(check, tool, row, fixed):
+    """The first thing that a row left out more often than LIMITS allows, or nothing. `fixed` are the numbers of the cases that are
+    always made: those are exact, and only what the seed added to them is held against the limits, as a part of all that it added.
+    The generator declines and skips for the whole program, so that is a part of all the program asks, also where it does not run."""
+    def added(asked, always):
+        return [asked + sum(row["declined"].values()) + sum(row["skipped"].values()), always + sum(fixed["declined"].values()) + sum(fixed["skipped"].values())]
+    wholes = dict.fromkeys(LEFT_OUT, added(row.get("program_asks", row["planned"]), fixed["planned"]))
+    if fixed["compiled"] and row["seen"] == "compiled":
+        fixed = {**fixed, **fixed["compiled"]}
+        wholes["may_leave"] = added(row["planned"], fixed["planned"])
+    for reason, times in row["uncompared"].items():
+        if times > row["may_leave"].get(reason, 0):
+            return f"too much is uncompared: {times}, and {row['may_leave'].get(reason, 0)} may be. {reason}"
+    for field in LEFT_OUT:
+        whole, always = wholes[field]
+        for reason, times in row[field].items() if field != "uncompared" else ():
+            times -= fixed[field].get(reason, 0)
+            fields = {field: whole - always, **({"only_ran": whole} if field == "miscompiled" else {})}
+            most = next((most * fields[f] + 3 for f, known, who, most in LIMITS[check] if f in fields and known == reason and re.search(who, str(tool))), 0)
+            if times > most:
+                return f"too much is {field}: {times} of the {whole - always} that the seed added to {always}, {most:.1f} allowed. {reason}"
     return ""
+
+
+def fixed_cases(gen, check, tool, std, broken=None, seed=1):
+    """How much the check asks and leaves out in the cases that are always made, by the generator alone; nothing if it says itself
+    that something is wrong."""
+    code, text = output_of(generator(gen, check, tool, std, seed, 0, broken))
+    answer = json.loads(text) if code == 0 else {}
+    return {"planned": answer.get("planned", 0), "declined": answer["declined"], "skipped": answer["skipped"], "may_leave": answer.get("may_leave", {}),
+            "miscompiled": answer["known_broken"], "may_write": answer.get("may_write", {}), "compiled": answer.get("compiled", {})} if answer else {}
+
+
+def totals(fixed):
+    compiled = fixed["compiled"] and fixed["compiled"]["planned"] - sum(fixed["compiled"]["may_leave"].values())
+    return tuple(fixed[key] if key == "planned" else (compiled or 0) if key == "compiled" else sum(fixed[key].values()) for key in FIXED)
+
+
+def read_counts():
+    """verify/counts.txt as {(check, target, compiler, release, standard): totals() of its fixed cases}."""
+    counts = {}
+    for line in COUNTED.read_text(encoding="utf-8").splitlines() if COUNTED.exists() else []:
+        if line.startswith("#"):
+            continue
+        (check, *numbers), (compiler, *releases), stds, targets = (part.split() for part in line.split("|"))
+        for target, version, std in itertools.product(targets, releases, stds):
+            counts[check, target, compiler, version, int(std)] = tuple(map(int, numbers))
+    return counts
+
+
+class Counted:
+    """A compiler that only the generator is asked about: it need not be here."""
+    def __init__(self, target, compiler, version):
+        self.name, self.target, self.compiler, self.version = f"{target}-{compiler}-{version}", target, compiler, version
+
+    def __str__(self):
+        return f"{self.target} {self.compiler} {self.version}"
+
+
+def version_order(version):
+    """Sorts 19.9 before 19.50, and one with a flag before the same without."""
+    number, slash, flag = version.partition("/")
+    return [int(n) for n in number.split(".")], not slash, flag
+
+
+def counted_as(tool):
+    return tool.target, tool.compiler, tool.version if tool.compiler == "msvc" else tool.version.split(".")[0]
+
+
+def check_counts(gen, checks):
+    """A row for the fixed cases of every target, which needs no compiler: for each line of counts.txt, one release and
+    standard per target. The others are asked where their compiler is."""
+    lines, known = {}, read_counts()
+    for (check, target, compiler, version, std), numbers in known.items():
+        if check in checks:
+            lines.setdefault((check, target, compiler, numbers), (version, std))
+    wrong = [f"no numbers for {check} in {COUNTED.name}: python verify/run.py --write-counts" for check in checks if not any(check == key[0] for key in lines)]
+
+    wrong += [f"no numbers for {check} {target} {compiler} {version} C++{std}, which {COVERED.name} has" for target, compiler, version, check, std in read_covered()
+              if check in checks and re.search(CHECKS[check].get("targets", ""), f"{target} {compiler} {version}")
+              and (check, *counted_as(Counted(target, compiler, version)), std) not in known]
+
+    def ask(one):
+        (check, target, compiler, _), (version, std) = one
+        tool = Counted(target, compiler, version)
+        fixed = fixed_cases(gen, check, tool, std)
+        other = other_count(check, tool, std, fixed) if fixed else "the generator finds something wrong"
+        return f"{check} {tool} C++{std}: {other}" if other else ""
+
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        wrong += filter(None, pool.map(ask, lines.items()))
+    return {"row": "counts", "check": "counts", "cases": len(lines), "result": "failed" if wrong else "passed",
+            **({"detail": "\n".join(wrong[:12])} if wrong else {})}
+
+
+def check_seeds(gen, checks):
+    """A row that needs no compiler either: with what a seed adds, every check still asks the always made cases exactly, in every standard,
+    for the newest release of each compiler, and of Clang for each ABI. So it shows whatever compiler built the generator, and not only where a row happens to run."""
+    asked = {(check, compiler, "msvc" in target, std): (target, version)
+             for check, target, compiler, version, std in sorted(read_counts(), key=lambda key: (version_order(key[3]), key)) if check in checks}
+
+    def ask(one):
+        (check, compiler, _, std), (target, version) = one
+        tool, seed = Counted(target, compiler, version), 1 if check in DRAWN else 2
+        code, text = output_of(generator(gen, check, tool, std, seed, 20, None))
+        if code != 0:
+            return f"{check} {tool} C++{std}: {text.strip()}"
+        answer, fixed = json.loads(text), fixed_cases(gen, check, tool, std)
+        always, compiled = answer["always"], answer.get("compiled", {})
+        if not fixed:
+            return f"{check} {tool} C++{std}: the generator finds something wrong"
+        other = asks_for_others({"seen": "ran", **{"always_" + field: always[field] for field in ALWAYS}}, fixed)
+        if compiled:
+            other = other or asks_for_others({"seen": "compiled", **{"always_" + field: always[field] for field in ALWAYS}, "always_planned": compiled["always"]}, fixed)
+        return f"{check} {tool} C++{std} seed {seed}: {other}" if other else ""
+
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        wrong = list(filter(None, pool.map(ask, asked.items())))
+    return {"row": "seeds", "check": "seeds", "cases": len(asked), "result": "failed" if wrong else "passed", **({"detail": "\n".join(wrong[:12])} if wrong else {})}
+
+
+def write_counts(gen, checks, only, more):
+    """Counts the fixed cases of every compiler release in covered.txt, in counts.txt and in `more`, and writes counts.txt."""
+    before = read_counts()
+    counts = {key: numbers for key, numbers in before.items() if re.search(CHECKS[key[0]].get("targets", ""), " ".join(key[1:4]))}
+    tools = {}
+    for target, compiler, version, _, std in read_covered():
+        tools.setdefault(counted_as(Counted(target, compiler, version)), set()).add(std)
+    for _, *tool, std in counts:
+        tools.setdefault(tuple(tool), set()).add(std)
+    for target, compiler, version in map(str.split, more):
+        tools.setdefault(counted_as(Counted(target, compiler, version)), set()).update(standards(compiler, version))
+    asked = [(check, *tool, std) for check in checks for tool, stds in tools.items() if only in " ".join(tool) and re.search(CHECKS[check].get("targets", ""), " ".join(tool)) for std in stds]
+
+    def count(key):
+        check, target, compiler, version, std = key
+        return fixed_cases(gen, check, Counted(target, compiler, version), std)
+
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        for n, (key, numbers) in enumerate(zip(asked, pool.map(count, asked)), 1):
+            if not numbers:
+                print("refused, the generator finds something wrong: " + " ".join(map(str, key)), file=sys.stderr)
+                return 1
+            counts[key] = totals(numbers)
+            if n % 100 == 0:
+                print(json.dumps({"done": n, "total": len(asked)}), flush=True)
+    stds, releases, targets = (collections.defaultdict(set) for _ in range(3))
+    for (check, target, compiler, version, std), numbers in counts.items():
+        stds[check, numbers, compiler, target, version].add(std)
+    for (*same, version), those in stds.items():
+        releases[(*same, tuple(sorted(those)))].add(version)
+    for (check, numbers, compiler, target, those), versions in releases.items():
+        targets[list(CHECKS).index(check), numbers, compiler, tuple(sorted(versions, key=version_order)), those].add(target)
+    text = "# Written by run.py --write-counts; do not edit. What a check asks and leaves out in the cases that are always made:\n"
+    text += f"# check, {', '.join(FIXED)} | compiler and releases | standards | targets\n"
+    for (check, *parts), those in sorted(targets.items()):
+        numbers, compiler, versions, cxx = parts
+        text += " | ".join(" ".join(map(str, part)) for part in ((list(CHECKS)[check], *numbers), (compiler, *versions), cxx, sorted(those))) + "\n"
+    COUNTED.write_text(text, encoding="utf-8", newline="\n")
+    print("\n".join([f"{len(asked)} counted, {len(targets)} lines", *changed_counts(before, counts)]), file=sys.stderr)
+    return 0
+
+
+def changed_counts(before, after):
+    """What a new counts.txt changes, in a line per check, so that nobody has to find in hundreds of lines that less is asked now."""
+    said = []
+    for check in CHECKS:
+        old, new = ({key: dict(zip(FIXED, numbers)) for key, numbers in counts.items() if key[0] == check} for counts in (before, after))
+        parts = [f"{len(more)} compilers and standards {what}" for what, more in (("more", new.keys() - old), ("GONE", old.keys() - new)) if more]
+        for field in FIXED:
+            by = [new[key][field] - old[key][field] for key in old.keys() & new.keys()]
+            for word, some in (("FEWER" if field in ("planned", "compiled") else "fewer", [-n for n in by if n < 0]), ("more", [n for n in by if n > 0])):
+                if some:
+                    parts.append(f"{field} {min(some)} to {max(some)} {word} in {len(some)} of {len(by)}")
+        if parts:
+            said.append(f"{check}: {'; '.join(parts)}")
+    return said or ["no number changed"]
+
+
+def other_count(check, tool, std, fixed):
+    """How the numbers of the fixed cases differ from those in counts.txt, or nothing."""
+    known = read_counts().get((check, *counted_as(tool), std))
+    if not known:
+        return f"no numbers for this compiler in {COUNTED.name}: python verify/run.py --write-counts \"{tool}\""
+    other = [f"{now} {key}, not {before}" for key, now, before in zip(FIXED, totals(fixed), known) if now != before]
+    return "the fixed cases are not those of counts.txt (if that is meant, --write-counts): " + "; ".join(other) if other else ""
+
+
+def settle(row):
+    """The one place that says whether everything a check planned was compared, or left out for a reason. What is missing, as lines."""
+    parts = {field: sum(row[field].values()) for field in ("uncompared", "miscompiled")}
+    if not row.get("compared") or row["compared"] + row.get("undecided", 0) + sum(parts.values()) != row["planned"]:
+        return [f"LOST: {row.get('compared', 0)} compared, {parts['uncompared']} uncompared, {parts['miscompiled']} miscompiled and "
+                f"{row.get('undecided', 0)} undecided, of {row['planned']} planned"]
+    return []
 
 
 def generator(gen, check, tool, std, seed, count, broken):
     return [str(gen), check, "--target", tool.target, "--compiler", tool.compiler, "--version", tool.version, "--std", str(std),
-            "--seed", str(seed), "--count", str(count), *([] if broken in (None, "every_answer") else ["--mistake" if broken in MISTAKES else "--sabotage", broken])]
+            "--seed", str(seed), "--count", str(count), *([] if broken in (None, "every_answer") else ["--mistake" if broken in [*MISTAKES, *LOSSES, *ANSWER_PARTS.get(check, [])] else "--sabotage", broken])]
+
+
+def stem_of(check, tool, std, optimize, seed, broken):
+    return f"{check}-{tool.name}-{std}{'-opt' if optimize else ''}-{seed}{'-' + broken if broken else ''}"
 
 
 def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
-    """With `broken`, one fact is wrong on purpose and the row passes only if a program ran and found it, or if the library
-    then declines too much. A fact that changes no answer for this target is `unused`, as is one in SILENT: check_all() says
+    """With `broken`, one fact is wrong on purpose and the row passes only if a comparison found it, in any part of the check, or the
+    exact numbers of the cases that are always made. A fact that changes no answer for this target is `unused`, as is one in SILENT: check_all() says
     so when that is true of every toolchain here."""
-    if any(reason for reason, _, _ in DECLINED[check]):  # random cases would hide what is declined in the others
-        src = OUT / f"{check}-{tool.name}-{std}{'-opt' if optimize else ''}-{seed}{'-' + broken if broken else ''}-fixed.cpp"
-        code, text = output_of([*generator(gen, check, tool, std, 1, 0, broken), "--out", str(src)])
-        answer = json.loads(text) if code == 0 else {"declined": {}, "cases": 0}
-        delete(OUT.glob(src.name + "*"))
-        too_much = declined_too_much(check, tool, answer["declined"], answer["cases"])
-        if too_much:
-            return {**start_row(check, tool, std, optimize, broken), "result": "passed" if broken else "failed", "detail": too_much}
     total, unnoticed = {}, None
     parts = PARTS if check in IN_PARTS else 1
     for part in range(parts):
         row = run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts)
-        for key in COUNTS:
+        for key in {*COUNTS, *LEFT_OUT, *("always_" + field for field in ALWAYS)}:
             if key in row:
-                row[key] += total.get(key, 0)
+                row[key] = plus(row[key], total.get(key))
         total = row
-        if broken and row.get("detail", "").startswith("not noticed"):  # another part may notice
+        if broken == "always_wrong":  # in each part
+            if row["result"] != "passed":
+                break
+        elif broken and row.get("detail", "").startswith("not noticed"):  # another part may notice
             unnoticed = unnoticed or row
         elif row["result"] != ("unused" if broken else "passed"):  # unused is only what no part has a use for
             unnoticed = None
             break
     if unnoticed:
         total = {**total, **{key: unnoticed[key] for key in ("result", "detail")}}
-    if not any(reason for reason, _, _ in DECLINED[check]) and (unnoticed or total["result"] == "passed"):
-        too_much = declined_too_much(check, tool, {"": total.get("unsupported", 0)}, total.get("cases", 0))
-        if too_much:
-            total.update(result="passed" if broken else "failed", detail=too_much)
-    skipped = next((most for who, most in MISCOMPILED.get(check, []) if re.search(who, str(tool))), 1)
-    if not broken and total["result"] == "passed" and total.get("miscompiled", 0) > total["cases"] * skipped:
-        total.update(result="failed", detail=f"too much is skipped as miscompiled: {total['miscompiled']} of {total['cases']} cases")
+    fixed = fixed_cases(gen, check, tool, std, broken)  # nothing: then a part has failed as well
+    other = other_count(check, tool, std, fixed) if fixed else ""
+    if broken == "only_a_comment":
+        total.update(result="passed" if unnoticed and not other else "failed", detail=f"taken for a mistake: {other or total['detail']}" if other or not unnoticed else "")
+    elif broken and broken != "always_wrong" and unnoticed and other:
+        # What the seed adds must not hide it either: the row's own numbers have to show the loss.
+        hidden = broken == "group_dropped" and not asks_for_others(total, fixed_cases(gen, check, tool, std, seed=seed if check in DRAWN else 1))
+        total.update(result="failed" if hidden else "passed", detail="only the cases without a seed show that a group is gone" if hidden else other)
+    elif not broken and total["result"] == "passed":  # a limit never says that a mistake was noticed
+        other = other or asks_for_others(total, fixed_cases(gen, check, tool, std, seed=seed) if seed != 1 and check in DRAWN else fixed) or left_out_too_much(check, tool, total, fixed)
+        if other:
+            total.update(result="failed", detail=other)
+    for field in ALWAYS:  # said its part
+        total.pop("always_" + field, None)
+    if broken and total["result"] != "failed":  # the parts that did not notice by themselves
+        stem = stem_of(check, tool, std, optimize, seed, broken)
+        for part in range(parts):
+            delete(OUT.glob(f"{stem}-{part}.*" if parts > 1 else f"{stem}.*"))
     return total
 
 
@@ -1164,8 +1594,7 @@ def start_row(check, tool, std, optimize, broken):
 
 def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
     """Keeps its files in out/ only if it failed: those of a whole run are many GB."""
-    stem = OUT / (f"{check}-{tool.name}-{std}{'-opt' if optimize else ''}-{seed}{'-' + broken if broken else ''}"
-                  f"{f'-{part}' if parts > 1 else ''}")
+    stem = OUT / (stem_of(check, tool, std, optimize, seed, broken) + (f"-{part}" if parts > 1 else ""))
     row = judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts, stem)
     if row["result"] != "failed":
         delete(OUT.glob(stem.name + ".*"))
@@ -1175,7 +1604,7 @@ def run_part(gen, check, tool, std, optimize, seed, count, broken, part, parts):
 def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts, stem):
     kind = next((k for k in ("object", "tables") if CHECKS[check].get(k)), "static" if tool.object_only else "program")
     src, exe = f"{stem}.cpp", f"{stem}.exe"
-    row = start_row(check, tool, std, optimize, broken)
+    row, ended = start_row(check, tool, std, optimize, broken), False
     code, text = output_of([*generator(gen, check, tool, std, seed, count, broken), "--out", src, "--part", str(part),
                             "--parts", str(parts)])
     if code != 0:  # the generator itself may see that an answer is wrong
@@ -1185,18 +1614,20 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         program = pathlib.Path(src).read_text(encoding="utf-8")
         pathlib.Path(src).write_text(program.replace("void lr_run() {\n", "void lr_run() {\n" + EVERY_ANSWER), encoding="utf-8")
     answer = json.loads(text)
-    symbols, others, allowed = (answer.pop(key, []) for key in ("symbols", "other_symbols", "allowed"))
+    symbols, others, row["allowed"] = answer.pop("symbols", []), answer.pop("other_symbols", []), answer.pop("allowed", {})
     tables, unused = (answer.pop(key, []) for key in ("tables", "unused_tables"))
-    answer.pop("declined")
-    same = answer.pop("same", False)
-    if not (CHECKS[check].get("ir") and kind == "static"):  # else the counts of places that judge_places looks at
-        planned, _ = answer.pop("planned", 0), answer.pop("uncompared", 0)
-        if CHECKS[check].get("counted"):
-            answer["planned"] = planned
-    row.update(answer)
+    same, known_broken, always = answer.pop("same", False), answer.pop("known_broken"), answer.pop("always")
+    compiled = answer.pop("compiled", {})
+    always_compiled = compiled.pop("always", None)
+    if kind == "static" and compiled:
+        always["planned"] = always_compiled
+    row.update({"always_" + field: always[field] for field in ALWAYS})
+    if kind == "static":  # which can look at something else than the program: see Program::compiled_planned
+        answer.update(compiled, program_asks=answer["planned"])
+    row.update(answer, compared=0, uncompared={}, miscompiled=known_broken)
     if row["cases"] == 0:
         return {**row, "result": "failed", "detail": "the program checks nothing"}
-    if same and CHECKS[check].get("some_unused"):
+    if same and CHECKS[check].get("some_unused") and broken not in LOSSES[:5]:  # those every check has to notice
         return {**row, "result": "unused"}
     for i in range(0 if broken else row.get("refused", 0)):  # what the library says is no C++
         for name, accepted in [("refused", False), ("parts", True)]:
@@ -1217,13 +1648,15 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         if tool.target.startswith("x86_64"):
             # Its own constructors use aligned SSE stores even on a base that `packed` put at an address that is not aligned.
             flags.append("-mno-sse")
-    if check == "records" and tool.compiler == "msvc" and std < 20:
-        flags.append("/Zc:referenceBinding")  # as from C++20 on: `T&` takes no temporary, see docs/verification.md
+    if check == "records" and tool.compiler == "msvc":
+        flags.append("/Zc:referenceBinding")  # as with /permissive-: `T&` takes no temporary, see docs/verification.md
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
         if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:
             # Or it stores the pointers of a virtual base with one instruction for aligned memory where the base is not.
             flags.append("-fno-tree-slp-vectorize")
+    if broken == "always_wrong":
+        flags.append("-DLR_SHIFT=1")
     if check == "member_pointers" and tool.compiler == "gcc":
         flags.append("-fno-access-control")  # GCC 11 lets the friend LrProbe take the address of a private member, but not of a protected one
     if check == "casts" and std == 23 and tool.target == "x86_64-windows-gnu":
@@ -1248,25 +1681,22 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
         noticed = broken and re.search(r"(static.assert(ion)? failed.*|error C2338: )MISMATCH.*", text)
         return {**row, "result": "passed" if noticed else "failed", "detail": noticed[0] if noticed else "does not compile: " + why_not(code, text)}
     if kind == "object":
-        wrong = judge_object(result, symbols, others, allowed)
+        wrong, row["compared"], row["failed"] = judge_object(result, symbols, others, row["allowed"])
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
         code, text = int(bool(wrong)), "\n".join(line[:180] for line in wrong[:11])
     elif kind == "static" and CHECKS[check].get("ir"):
-        wrong, row["compared"], row["undecided"] = judge_places(pathlib.Path(made).read_text(encoding="utf-8"),
+        row["uncompared"] = row["may_leave"]
+        wrong, row["compared"], undecided, row["failed"] = judge_places(pathlib.Path(made).read_text(encoding="utf-8"),
                                                                 pathlib.Path(f"{src}.places").read_text(encoding="utf-8"))
-        if not row["compared"] or row["compared"] + row["uncompared"] != row["planned"]:
-            wrong.append(f"UNDECIDED: {row['compared']} bytes compared and {row['uncompared']} left to programs, of {row['planned']} in the plans")
+        if undecided:
+            wrong.append(f"UNDECIDED: {undecided} places")
         code, text = int(bool(wrong)), "\n".join(wrong)
     elif kind == "tables":
         text = pathlib.Path(result).read_text(encoding="utf-8", errors="replace")
         late = stored_at_start(text) if re.search(CHECKS[check].get("at_start", "^$"), str(tool)) else set()
         if late:  # nothing to see in the file: not compared, and counted as that
-            tables = [f"{entry} ?" if entry in late else line for line in tables for entry in [line.rpartition(" ")[0]]]
-            row["at_start"] = sum(line.endswith(" ?") and line[:-2] in late for line in tables)
-        wrong, row["compared"], row["uncompared"], tolerated = judge_tables(text, tables, set(unused), CHECKS[check]["others"], set(allowed))
-        row["planned"] = len(tables)
-        if not row["compared"] or row["compared"] + row["uncompared"] != row["planned"]:
-            wrong.append(f"LOST: {row['compared']} entries compared and {row['uncompared']} that need not be, of {row['planned']}")
+            tables = [f"{entry} unknown:{AT_START.replace(' ', '_')}" if entry in late else line for line in tables for entry in [line.rpartition(" ")[0]]]
+        wrong, row["compared"], row["uncompared"], tolerated, row["failed"] = judge_tables(text, tables, set(unused), CHECKS[check]["others"], row["allowed"])
         if tolerated:
             row["tolerated"] = tolerated
         pathlib.Path(f"{stem}.txt").write_text("\n".join(wrong))
@@ -1274,31 +1704,43 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     elif kind == "static":
         lines = pathlib.Path(src).read_text(encoding="utf-8").splitlines()
         made = pathlib.Path(result).read_text(encoding="utf-8")
-        wrong, compared, row["undecided"], skipped = judge_comparisons(lines, made)
-        row.update(cases=compared, planned=planned, compared=compared, uncompared=skipped)
-        # Counted by linkrule-gen before it knows the answers, and here by what the compiler said.
-        if not compared or compared + skipped + row["undecided"] != planned:
-            wrong.append(f"LOST: {compared} compared, {skipped} about objects that cannot be made, {row['undecided']} undecided, of {planned} that were planned")
+        wrong, row["compared"], not_built, row["undecided"], row["failed"] = judge_comparisons(lines, made)
+        row["uncompared"] = {"no object can be made of this class": not_built} if not_built else {}
         code, text = int(bool(wrong)), "\n".join(wrong)
     else:
         code, text = tool.run(exe)
+        *said, last = text.strip().split("\n")
+        if last.startswith("{"):  # how much it compared, and what it could not
+            for key, count in json.loads(last).items():
+                row[key] = plus(count, row.get(key)) if key in COUNTS else count
+            text = "\n".join(said)
+        else:
+            ended = True
+            code, text = code or 1, f"{text.strip()}\nLOST: the program ended before it said how much it compared, with exit code {code}"
+    if not broken and (unknown := [what for what, times in row["allowed"].items() if not times]):
+        code, text = 1, f"{text.strip()}\nALLOWED: the compiler may write these and writes none, so nobody knows whether the names are right: {'; '.join(unknown)}"
+    if lost := settle(row):
+        code, text = code or 1, "\n".join([text.strip(), *lost]).strip()
     if broken:
         # Only a line that names the difference counts, never a CRASH alone: that says nothing about what was compared.
         # An answer that leaves something out has nothing that could be compared.
-        named = [line for line in text.split("\n") if "MISMATCH" in line or broken in LLVM_MISTAKES and "UNDECIDED" in line]
+        named = [line for line in text.split("\n") if "MISMATCH" in line or broken in LLVM_MISTAKES and "UNDECIDED" in line or broken in LOSSES and "LOST" in line and not ended]
         noticed = code != 0 and bool(named)
+        if broken == "always_wrong":  # names that are wrong are not there, so none of them was compared
+            noticed = row.get("failed", 0) == (row["planned"] if kind == "object" else row["compared"]) > 0
+            if not noticed:
+                text = f"{row.get('failed', 0)} of {row['compared']} comparisons fail with every answer wrong: the others look at nothing. {text[:200]}"
+        if "UNSEEN" in text:
+            return {**row, "result": "failed", "detail": next(line for line in text.split("\n") if "UNSEEN" in line)}
         if broken == "every_answer":
             noticed = "UNDECIDED 1 like lr_equal(\"open\"" in text and "lr_equal(\"lost\"" in text and "MISMATCH" not in text
-        who, why = SILENT.get(broken, ("", "")) if CHECKS[check].get("some_unused") else ("", "")
-        if why and not noticed and re.search(who, str(tool)):
+        if broken == "allowed_misnamed" and not noticed and not any(row["allowed"].values()):
+            return {**row, "result": "unused", "detail": "this compiler writes none of these names"}
+        who, why = SILENT.get(broken, ("", ""))
+        if why and not noticed and re.search(who, f"{tool} C++{std}"):
             return {**row, "result": "unused", "detail": why}
         return {**row, "result": "passed" if noticed else "failed", "detail": (named or text.strip().split("\n"))[0].strip()
                 if noticed else "not noticed: " + (text.strip()[:600] or ("the check passes" if code == 0 else f"it ended without a word, exit code {code}"))}
-    last = text.strip().split("\n")[-1]
-    if last.startswith("{"):  # what the program itself could not look at
-        row.update(json.loads(last))
-    if CHECKS[check].get("counted") and code == 0 and row.get("compared") != row["planned"]:
-        code, text = 1, f"LOST: {row.get('compared', 0)} looked at, of {row['planned']} in the program"
     good = code == 0 and "MISMATCH" not in text
     if not good and kind not in ("object", "tables"):
         pathlib.Path(f"{stem}.txt").write_text(text)
@@ -1323,11 +1765,6 @@ def read_covered():
 PLANNED = "planned rows: {}"  # what a run says before its first row, for record() to see whether its log is whole
 
 
-def compared(row):
-    """How much a row looked at: what the generator asked, without what the compiler gave no answer to."""
-    return row.get("compared", row.get("cases", 0)) - row.get("undecided", 0) - row.get("miscompiled", 0)
-
-
 def kind_of(row):
     """Of rows that compare about the same number of things. Before C++17 there is less to ask, such as no aligned operator new."""
     return row["check"], bool(re.search(MICROSOFT, row["target"] + " ")), row["seen"], row["std"] < 17
@@ -1338,10 +1775,10 @@ def too_thin(rows):
     neighbours = collections.defaultdict(list)
     for row in rows:
         if row["result"] == "passed":
-            neighbours[kind_of(row)].append(compared(row))
+            neighbours[kind_of(row)].append(row["compared"])
     usual = {kind: statistics.median(many) for kind, many in neighbours.items()}
     return [(row, usual[kind_of(row)]) for row in rows
-            if row["result"] == "passed" and 0 < compared(row) < usual[kind_of(row)] / 2]
+            if row["result"] == "passed" and 0 < row["compared"] < usual[kind_of(row)] / 2]
 
 
 def record(commit, logs, thin=()):
@@ -1361,13 +1798,17 @@ def record(commit, logs, thin=()):
             continue
         if not planned:
             print(f"does not say how many rows it planned: {file}", file=sys.stderr)
-        rows += [row for row in there if "fact" not in row]
+        old = {row["check"] for row in there if row["result"] == "passed" and "planned" not in row}
+        if old:  # it counts cases and not comparisons
+            print(f"refused, from before {', '.join(sorted(old))} counted what is compared: {file}", file=sys.stderr)
+            refused += 1
+        rows += [row for row in there if "fact" not in row and row["check"] not in old]
     few = {id(row): usual for row, usual in too_thin(rows) if row["row"] not in thin}
     asked = collections.defaultdict(lambda: collections.defaultdict(set))
     for row in rows:
-        good = row["result"] == "passed" and compared(row) > 0
+        good = row["result"] == "passed" and row["compared"] > 0
         if id(row) in few:
-            print(f"refused, only {compared(row)} compared, {few[id(row)]:.0f} is usual: {row['row']}", file=sys.stderr)
+            print(f"refused, only {row['compared']} compared, {few[id(row)]:.0f} is usual: {row['row']}", file=sys.stderr)
             refused += 1
             continue
         asked[(row["target"], row["compiler"], row["version"], row["check"], row["std"])][row["seen"]].add((row["optimized"], good))
@@ -1383,7 +1824,7 @@ def record(commit, logs, thin=()):
         alike = collections.defaultdict(list)
         for std, checks in stds.items():
             alike[" | ".join(" ".join([seen, *names]) for seen, names in checks.items())].append(str(std))
-        text += [((target, compiler, [int(n) for n in version.split(".")]), f"{target} {compiler} {version} | {' '.join(s)} | {checks} | {at}")
+        text += [((target, compiler, [int(n) for n in version.partition("/")[0].split(".")]), f"{target} {compiler} {version} | {' '.join(s)} | {checks} | {at}")
                  for checks, s in alike.items()]
     COVERED.write_text("# Written by run.py --record; do not edit. What passed: target, compiler and version | standards | checks whose\n"
                        "# programs ran | checks that looked at what the compiler wrote | the commit that was checked\n"
@@ -1418,13 +1859,15 @@ def add_answers(covered, asked, commit):
 
 
 def release(compiler, version):
-    """What src/evidence.cpp counts versions in: the major one, for cl 1944 for 19.44."""
-    major, _, minor = version.partition(".")
-    return int(major) * 100 + int(minor) if compiler == "msvc" else int(major)
+    """What src/evidence.cpp counts versions in: the major one, for cl 1944 for 19.44. With the flag it was given, if any."""
+    number, slash, flag = version.partition("/")
+    major, _, minor = number.partition(".")
+    return f"{int(major) * 100 + int(minor) if compiler == 'msvc' else int(major)}{slash}{flag}"
 
 
 def not_covered(claims, covered):
-    """What the library says was confirmed and no run covered, and how much was covered that it does not say, as lines."""
+    """What the library says was confirmed and no run covered, and how much was covered that it does not say, as lines. A minor
+    release of cl inside a claim counts as covered if the ones before and after it are: 19.35 between 19.34 and 19.36."""
     seen = collections.defaultdict(set)
     for (target, compiler, version, check, std), (how, _) in covered.items():
         seen[(target, compiler, release(compiler, version), std)].add((check, how))
@@ -1432,11 +1875,13 @@ def not_covered(claims, covered):
     for claim in claims:
         for number in range(claim["first"], claim["last"] + 1):
             for std in claim["standards"]:
-                key = (claim["target"], claim["compiler"], number, std)
+                key = (claim["target"], claim["compiler"], f"{number}{claim['flag']}", std)
                 for how in ("ran", "compiled"):
                     for question in claim[how]:
                         claimed.add((key, question, how))
-                        if not is_covered(seen[key], question, how):
+                        between = claim["compiler"] == "msvc" and claim["first"] < number < claim["last"] and not seen[key]
+                        keys = [(*key[:2], f"{number + n}{claim['flag']}", std) for n in (-1, 1)] if between else [key]
+                        if not all(is_covered(seen[k], question, how) for k in keys):
                             missing.append(f"{' '.join(map(str, key[:3]))} C++{std}: {question}, {how}")
     unsaid = [f"{' '.join(map(str, key[:3]))} C++{key[3]}: {question}, {how}" for key in sorted(seen) for question, ways in ANSWERS.items()
               for how in [next((h for h in ("ran", "compiled") if h in ways and is_covered(seen[key], question, h)), None)]
@@ -1464,9 +1909,9 @@ def check_evidence(gen, self_test):
         for i, claim in enumerate(claims):
             for more in ({"last": claim["last"] + 1}, {"first": claim["first"] - 1}, {"standards": [*claim["standards"], 98]},
                          {"compiled": [*claim["compiled"], "function calls"]}):
-                others = {(c["target"], c["compiler"], n) for c in claims for n in range(c["first"], c["last"] + 1)}
+                others = {(c["target"], c["compiler"], n, c["flag"]) for c in claims for n in range(c["first"], c["last"] + 1)}
                 at = more.get("last", more.get("first"))
-                if at and (claim["target"], claim["compiler"], at) in others:
+                if at and (claim["target"], claim["compiler"], at, claim["flag"]) in others:
                     continue  # seen, only not with the same standards
                 if not not_covered([*claims[:i], {**claim, **more}, *claims[i + 1:]], covered)[0]:
                     wrong.append(f"not noticed: {claim['target']} {claim['compiler']} with {more}")
@@ -1482,7 +1927,7 @@ def check_evidence(gen, self_test):
             wrong.append(f"half of an answer: {partial}, {left}")
         # Rows as --record reads them: one with less than half of its neighbours in every kind, where C++14 asks a third of C++17.
         rows = [{"row": f"{std} {n}", "check": "lifetime", "target": "x86_64-linux-gnu", "std": std, "seen": "compiled", "result": "passed",
-                 "cases": (499 if n == 3 else 1000) * (1 if std < 17 else 3)} for std in (11, 14, 17, 20) for n in range(4)]
+                 "compared": (499 if n == 3 else 1000) * (1 if std < 17 else 3)} for std in (11, 14, 17, 20) for n in range(4)]
         found = sorted(row["row"] for row, _ in too_thin(rows))
         if found != ["11 3", "14 3", "17 3", "20 3"]:
             wrong.append(f"refused as too thin: {found}, not the last of each standard")
@@ -1509,11 +1954,19 @@ def main():
     parser.add_argument("--all-versions", action="store_true", help="every compiler version there is an image of")
     parser.add_argument("--record", nargs="+", metavar=("SHA", "LOG"), help="keep in verify/covered.txt what runs of a commit covered")
     parser.add_argument("--thin", action="append", default=[], metavar="ROW", help="record this row although it compared little")
+    parser.add_argument("--write-counts", nargs="*", metavar="COMPILER",
+                        help="write verify/counts.txt anew: how much each check asks and leaves out in the cases that are always made. "
+                             "With --check and --only a part; COMPILER, as in \"x86_64-linux-gnu clang 23.1\", adds one")
     args = parser.parse_args()
+    if os.name == "nt":  # what is started here inherits it: a crash opens no window, the exit code still tells
+        ctypes.windll.kernel32.SetErrorMode(0x8003)
     if args.record:
         return record(args.record[0], args.record[1:], args.thin)
 
     OUT.mkdir(exist_ok=True)
+    if args.write_counts is not None:
+        gen = pathlib.Path(args.gen).resolve() if args.gen else max(ROOT.glob("build*/**/linkrule-gen*"), key=os.path.getmtime)
+        return write_counts(gen, args.check or list(CHECKS), args.only, args.write_counts)
     found, missing = discover(args.only, args.all_versions)
     try:
         return check_all(args, [t for t in found if args.only in t.name], missing)
@@ -1527,7 +1980,14 @@ def chosen_standards(args, tool):
         return [s for s in tool.stds if s in args.std]
     if isinstance(tool.place, Container) and not args.all_versions:  # one is enough for a run that should not take long
         return [max(s for s in tool.stds if s <= 17)]
+    if "/" in tool.version and not args.all_versions:  # a flag of a compiler that is here without it, too
+        return tool.stds[-1:]
     return tool.stds
+
+
+def self_test_standard(stds):
+    """Which of these --self-test takes: C++17, or the newest where that is not among them."""
+    return 17 if 17 in stds else max(stds)
 
 
 def share(text):
@@ -1561,6 +2021,13 @@ def check_all(args, found, missing):
     gens = [g for g in gens if pathlib.Path(g).suffix in ("", ".exe") and pathlib.Path(g).is_file()]
     evidence = check_evidence(gens[-1], args.self_test) if gens else {"result": "failed"}
     print(json.dumps(evidence), flush=True)
+    counted = check_counts(gens[-1], args.check or list(CHECKS)) if gens and not args.self_test else {"result": "passed"}
+    if "row" in counted:
+        print(json.dumps(counted), flush=True)
+        if args.share[0] == 1:  # once for each computer that built a generator
+            seeds = check_seeds(gens[-1], args.check or list(CHECKS))
+            print(json.dumps(seeds), flush=True)
+            counted = seeds if counted["result"] == "passed" else counted
     if not gens or not found:
         print("no linkrule-gen built" if not gens else "no toolchain matches", file=sys.stderr)
         return 2
@@ -1568,33 +2035,57 @@ def check_all(args, found, missing):
             if {"object", "static", "tables"} & CHECKS[c].keys() or not t.object_only for s in chosen_standards(args, t)
             if re.search(CHECKS[c].get("targets", ""), str(t))
             for o in optimizations(c, t.object_only)]
+    untested = set()
     if args.self_test:
-        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs for fact, who in CHECKS[c]["facts"].items()
-                if s == SELF_TEST_STANDARD.get(fact, 17) and re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
+        # With a flag a compiler is only asked for what the flag changes, by the checks that have a mistake for it.
+        untested = {(c, t.name) for c, t, *_ in jobs if "/" not in t.version or any("/" in who for who in CHECKS[c]["facts"].values())}
+        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs for fact, who in (CHECKS[c]["facts"] | ANSWER_PARTS.get(c, {}) | dict.fromkeys(LOSSES[:5], "")).items()
+                if s == SELF_TEST_STANDARD.get(fact, self_test_standard(chosen_standards(args, t))) and ("/" in t.version) == ("/" in who)
+                and re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
+    own = {}  # the mistakes of a check itself: those of every check say nothing about its answers
+    for job in jobs if args.self_test else []:
+        if job[4] in CHECKS[job[0]]["facts"]:
+            own.setdefault((job[0], job[1].name), []).append(job)
+    untested -= own.keys()
     jobs = in_share(jobs, *args.share)
-    failed, answered, unused, noticed = int(evidence["result"] == "failed"), 0, set(), set()
+    unproven = {pair for pair, theirs in own.items() if not set(theirs).isdisjoint(jobs)}  # by this share, until one is noticed or a row fails
+
+    def finished(job, ask):
+        """The row that ask() gives, or a failed one, printed."""
+        try:
+            row = ask()
+        except Exception as why:  # fails this row, and the others still run
+            row = {**start_row(*job), "result": "failed", "detail": str(why)}
+            if not isinstance(why, Unreachable):  # a mistake in here
+                row["detail"] = "".join(traceback.format_exception_only(why)).strip().splitlines()[-1]
+                traceback.print_exception(why)
+        if row["result"] != "unused" and job in own.get((job[0], job[1].name), []):
+            unproven.discard((job[0], job[1].name))
+        print(json.dumps(row), flush=True)
+        return row
+    failed, answered, unused, noticed = (evidence["result"] == "failed") + (counted["result"] == "failed"), 0, set(), set()
     print(PLANNED.format(len(jobs)), flush=True)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         cases = {pool.submit(run_case, gens[-1], c, t, s, o, args.seed, args.count, b): (c, t, s, o, b) for c, t, s, o, b in jobs}
         for case in concurrent.futures.as_completed(cases):
-            try:
-                row = case.result()
-            except Exception as why:  # fails this row, and the others still run
-                row = {**start_row(*cases[case]), "result": "failed", "detail": str(why)}
-                if not isinstance(why, Unreachable):  # a mistake in here
-                    row["detail"] = "".join(traceback.format_exception_only(why)).strip().splitlines()[-1]
-                    traceback.print_exception(why)
+            row = finished(cases[case], case.result)
             answered += 1
             failed += row["result"] == "failed"
             if "fact" in row:
                 (unused if row["result"] == "unused" else noticed).add((row["check"], row["fact"]))
-            print(json.dumps(row), flush=True)
+    # A share whose own mistakes for a check and toolchain are all unused borrows those of the others, until one is noticed.
+    for pair in sorted(unproven):
+        for job in own[pair]:
+            if pair in unproven and job not in jobs:
+                failed += finished(job, lambda: run_case(gens[-1], *job[:4], args.seed, args.count, job[4]))["result"] == "failed"
+    for check, name in sorted(untested | unproven):
+        print(f"{check} notices no mistake of its own for {name}: nothing shows that it finds a wrong answer there", file=sys.stderr)
     for check, fact in sorted(unused - noticed):
         print(f"not tested here: {check} without {fact}, no toolchain on this machine can show it", file=sys.stderr)
     print(f"{len(jobs) + 1 - failed} of {len(jobs) + 1} {'did not fail' if args.self_test else 'passed'}", file=sys.stderr)
     print(f"{answered} of {len(jobs)} planned rows have a result", file=sys.stderr)
-    return 1 if failed or not jobs or answered != len(jobs) else 0
+    return 1 if failed or untested or unproven or not jobs or answered != len(jobs) else 0
 
 
 if __name__ == "__main__":

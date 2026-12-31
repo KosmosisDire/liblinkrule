@@ -1,6 +1,7 @@
 // The names of the Microsoft C++ ABI. There is no official document: every rule here is what cl.exe was seen to do, and
 // clang's MicrosoftMangle.cpp describes the same grammar.
 #include <algorithm>
+#include <set>
 
 #include "member_pointers.hpp"
 #include "names.hpp"
@@ -142,8 +143,12 @@ public:
         const bool tagged = base.kind == TypeKind::Record || base.kind == TypeKind::Enum ||
                             base.kind == TypeKind::Vector || base.kind == TypeKind::Auto ||
                             base.kind == TypeKind::DecltypeAuto;
-        if (where == Mangle) out_ += "ABCD"[cv(t.quals)];
-        if (where == Escape && !pointer && cv(t.quals)) out_ += std::string("$$C") + "ABCD"[cv(t.quals)];
+        const bool unaligned = (t.quals & QualUnaligned) != 0;
+        if (unaligned && (base.kind == TypeKind::Auto || base.kind == TypeKind::DecltypeAuto)) return fail(unsupported("a deduced result with __unaligned"));
+        if (unaligned && (pointer || reference || where == Drop || where == Result))
+            return fail(unsupported("__unaligned on a pointer itself, a parameter or a result: cl and Clang write it at different places or not at all"));
+        if (where == Mangle) out_ += pointee_quals(t.quals);
+        if (where == Escape && !pointer && (cv(t.quals) || unaligned)) out_ += "$$C" + last_quals(t.quals);
         if (where == Result && ((!pointer && cv(t.quals) && base.kind != TypeKind::Void) || tagged))
             out_ += std::string("?") + "ABCD"[cv(t.quals)];
 
@@ -166,6 +171,9 @@ public:
             return scopes(base.enumeration->scope);
         case TypeKind::Vector: return vector(base);
         case TypeKind::Complex: return clang_template("_Complex", base.element, 0);
+        case TypeKind::Atomic:
+            if (!abi_.facts.max_padded_atomic) return fail(unsupported("_Atomic, which this compiler does not have in C++"));
+            return clang_template("_Atomic", base.element, 0);
         case TypeKind::Auto: out_ += "_P"; return;
         case TypeKind::DecltypeAuto: out_ += "_T"; return;
         case TypeKind::TemplateParam:
@@ -247,23 +255,24 @@ public:
         if (!v.type.type) return fail(invalid("a variable has no type"));
         const Type& t = *v.type.type;
         if (t.kind == TypeKind::Array) {
-            const QualType element(t.element.type, t.element.quals | v.type.quals);
+            const unsigned lost = abi_.facts.unaligned_follows_spelling ? QualUnaligned : QualNone; // before it is a pointer
+            const QualType element(t.element.type, (t.element.quals | v.type.quals) & ~lost);
             if (!element.type) return fail(invalid("an array has no element type"));
             out_ += "PQRS"[cv(all_quals(element))]; // as a pointer to the first element, but without the E of a pointer
             type(element, Mangle);
-            out_ += element.type->kind == TypeKind::Array ? 'A' : "ABCD"[cv(element.quals)];
+            out_ += element.type->kind == TypeKind::Array ? "A" : last_quals(element.quals);
             return;
         }
-        type(v.type, Drop);
+        type(aligned(v.type), Drop);
         // A pointer ends with the qualifiers of what it points to, anything else with its own.
         const bool member = t.kind == TypeKind::MemberPointer;
         if (member || t.kind == TypeKind::Pointer || is_reference(v.type)) {
             out_ += v.type.quals & QualRestrict ? "EI" : "E";
             const char* const letters = member ? "QRST" : "ABCD";
-            out_ += letters[cv(abi_.facts.array_quals_in_variables ? all_quals(t.element) : t.element.quals)];
+            out_ += last_quals(abi_.facts.array_quals_in_variables ? all_quals(t.element) : t.element.quals, letters);
             if (member) name(*t.member_of);
         } else {
-            out_ += "ABCD"[cv(v.type.quals)];
+            out_ += last_quals(v.type.quals);
         }
     }
 
@@ -281,12 +290,36 @@ private:
         for (; t.type && t.type->kind == TypeKind::Array; quals |= t.quals) t = t.type->element;
         return quals;
     }
+    // F for __unaligned, then the letter for const and volatile.
+    static std::string pointed_quals(unsigned quals, const char* letters = "ABCD") {
+        return (quals & QualUnaligned ? "F" : "") + std::string(1, letters[cv(quals)]);
+    }
+    // The same for what a pointer or reference points to. Clang loses the F when a typedef brings the __unaligned, and from 21 on in more places.
+    std::string pointee_quals(unsigned quals, const char* letters = "ABCD") {
+        if (quals & QualUnaligned && abi_.facts.unaligned_follows_spelling)
+            fail(unsupported("a pointer or reference to __unaligned, which Clang names by how the type is written; give the link_name"));
+        return pointed_quals(quals, letters);
+    }
+    // The same where nothing points to it: at the end of a variable, of array elements and of template arguments. There Clang never writes the F.
+    std::string last_quals(unsigned quals, const char* letters = "ABCD") const {
+        return pointed_quals(abi_.facts.unaligned_follows_spelling ? quals & ~unsigned(QualUnaligned) : quals, letters);
+    }
+    // Without the __unaligned that stands elsewhere in the name. On a pointer itself it stays, and is declined.
+    static QualType aligned(QualType t) {
+        const bool pointer = t.type && (t.type->kind == TypeKind::Pointer || t.type->kind == TypeKind::MemberPointer);
+        return pointer ? t : QualType(t.type, t.quals & ~unsigned(QualUnaligned));
+    }
     static unsigned access(Access a) { return a == Access::Public ? 0 : a == Access::Protected ? 1 : 2; }
 
     static bool deletes(StructorVariant v) { return v == StructorVariant::Deleting || v == StructorVariant::VectorDeleting; }
-    static bool destroys_virtual_bases(const Function& f, StructorVariant variant) {
-        return f.kind == FunctionKind::Destructor && variant == StructorVariant::Complete && f.scope &&
-               f.scope->record && has_virtual_bases(*f.scope->record);
+    // Whether it is ??_D, which only a class with virtual bases has, and not ??1.
+    bool destroys_virtual_bases(const Function& f, StructorVariant variant) {
+        if (f.kind != FunctionKind::Destructor || variant != StructorVariant::Complete || !f.scope || !f.scope->record) return false;
+        std::set<const Record*> all;
+        collect_bases(*f.scope->record, all);
+        for (const Record* r : all)
+            if (!r->complete) fail(invalid("the complete destructor of '" + f.scope->record->name + "': '" + r->name + "' is not complete and may have virtual bases"));
+        return has_virtual_bases(*f.scope->record);
     }
 
     // The digit of something seen before, or false after remembering it.
@@ -393,9 +426,9 @@ private:
                 restricted(*t.element.type->function, false);
                 return signature(*t.element.type->function, true);
             }
-            out_ += marks + "QRST"[cv(t.element.quals)];
+            out_ += marks + pointee_quals(t.element.quals, "QRST");
             name(*t.member_of);
-            return type(t.element, Drop);
+            return type(aligned(t.element), Drop);
         }
         if (!function) out_ += marks;
         else if (own_quals & QualRestrict) out_ += "I";
@@ -470,9 +503,11 @@ private:
     void this_quals(const FunctionType& f) {
         out_ += "E";
         if (f.this_quals & QualRestrict) out_ += "I";
+        if (f.this_quals & QualUnaligned && f.ref_qual != RefQual::None)
+            fail(unsupported("a member function with __unaligned and & or &&, whose letters cl and Clang write in different orders"));
         if (f.ref_qual == RefQual::LValue) out_ += "G";
         if (f.ref_qual == RefQual::RValue) out_ += "H";
-        out_ += "ABCD"[cv(f.this_quals)];
+        out_ += pointed_quals(f.this_quals);
     }
     void signature(const FunctionType& f, bool has_this, bool write_noexcept = true) {
         if (has_this) this_quals(f);
@@ -485,6 +520,7 @@ private:
     void deduced_word(QualType t) {
         out_ += std::string("?") + "ABCD"[cv(t.quals)];
         while (t.type && t.type->element.type) t = t.type->element;
+        if (t.quals & QualUnaligned) return fail(unsupported("a deduced result with __unaligned"));
         const bool plain = t.type && t.type->kind == TypeKind::Auto;
         out_ += "?";
         source_name(plain ? "<auto>" : "<decltype-auto>"); // counted among the names, as if it were a class
