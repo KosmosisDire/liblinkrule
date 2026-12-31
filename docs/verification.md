@@ -824,6 +824,9 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 - **Who has a symbol:** `Declaration::symbol` says whether a caller can link with the library (`InLibrary`), needs a wrapper (`InUsers`: inline, a
   template with its body in the header), or neither. The reader takes it from Clang's linkage, the check from the words of the source, and for headers of
   ours the object file of cl and GCC has to agree. `Declaration::constants` are the enumerators; the compilers are asked for their values.
+- **Other constants:** `Declaration::value` (a const variable), `Declaration::defaults` (default arguments) and `Headers::macros` have a `Value`, which Clang
+  works out for the target (`headers/values.cpp`). A macro has no type and need not be an expression, so the headers are read a second time with one
+  variable for each macro behind them; the errors of that are not told. The rows "values of ..." say what has to come out. No other compiler is asked.
 - **DLLs:** `Declaration::dll_import` says what is reached through `__imp_`. A program that knows only the symbols and this bool is linked with a
   DLL made for it (the row `dll`): every address has to be the one the DLL gives, a function also works by its own symbol, and a variable must
   not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.

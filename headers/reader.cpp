@@ -15,6 +15,7 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/Basic/TargetInfo.h>
+#include <clang/Lex/Lexer.h>
 #include <clang/Sema/Initialization.h>
 #include <clang/Sema/Overload.h>
 #include <clang/Sema/Sema.h>
@@ -1568,13 +1569,33 @@ private:
         return Declaration::InLibrary;
     }
 
+    // A template's are only filled in where a call needs them, and that could be a mistake: then only what is written is said.
+    std::vector<Declaration::Default> defaults_of(const clang::FunctionDecl& f) const {
+        std::vector<Declaration::Default> all;
+        for (unsigned i = 0; i < f.getNumParams(); ++i) {
+            const clang::ParmVarDecl& p = *f.getParamDecl(i);
+            if (!p.hasDefaultArg() || p.hasUnparsedDefaultArg()) continue;
+            Declaration::Default one{i, "", {}};
+            const clang::Expr* const e = p.hasUninstantiatedDefaultArg() ? p.getUninstantiatedDefaultArg() : p.getDefaultArg();
+            if (!e) continue;
+            const clang::CharSourceRange at = clang::Lexer::makeFileCharRange(clang::CharSourceRange::getTokenRange(e->getSourceRange()), ast_.getSourceManager(), ast_.getLangOpts());
+            if (at.isValid()) one.written = clang::Lexer::getSourceText(at, ast_.getSourceManager(), ast_.getLangOpts()).str();
+            if (!p.hasUninstantiatedDefaultArg()) one.value = value_of(ast_, e);
+            all.push_back(one);
+        }
+        return all;
+    }
+
     void add(Declaration::Kind kind, const clang::NamedDecl& d) {
         const bool linked = kind == Declaration::Function || kind == Declaration::Variable;
-        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), linked ? symbol_of(d) : Declaration::InNobody, {}, model_of(kind, d)};
+        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
         if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d))
             if (const clang::EnumDecl* const def = e->getDefinition())
                 for (const clang::EnumConstantDecl* c : def->enumerators())
                     out.constants.push_back({c->getNameAsString(), uint64_t(c->getInitVal().extOrTrunc(64).getZExtValue())});
+        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d))
+            if (v->getType().isConstQualified() && !v->getType().isVolatileQualified()) out.value = value_of(ast_, v->getAnyInitializer());
+        if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) out.defaults = defaults_of(*f->getMostRecentDecl());
         llvm::raw_string_ostream name(out.name);
         d.getNameForDiagnostic(name, ast_.getPrintingPolicy(), true);
         name.flush();

@@ -11,7 +11,7 @@ EVERY = (MICROSOFT, GNU, CLANG)
 # With a header of the standard library in it, check.py's DECLINED may be as well. flags: for the reader alone. refused: the whole request is, for this reason, or it is among its errors.
 # target, version: others than those of the place, more: words for linkrule-headers-check; with any of them only Clang is asked.
 # called: functions in the code of which the core has to say how they are called. needs: a processor or a compiler; only read where the place has it.
-Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called needs", defaults=(17, {}, (), None, None, (), None, (), None))
+Odd = collections.namedtuple("Odd", "name places code std reasons flags refused target more version called needs values", defaults=(17, {}, (), None, None, (), None, (), None, None))
 
 UNLIKE = "a function template with an argument that does not show its parameter"
 KEPT = "a class of a template with an aligned typedef as an argument, whose alignment cl keeps"
@@ -181,6 +181,15 @@ ODD = [
     Odd("who has the symbol, inline", GNU, "inline int far(int i) { return i; } extern inline int all(int i) { return i; } inline int late(int i) { return i; } int late(int); extern inline __attribute__((gnu_inline)) int gnu(int i) { return i; } inline __attribute__((gnu_inline)) int kept(int i) { return i; }", "c"),
     Odd("who has the symbol, inline", MICROSOFT, "inline int own(int i) { return i; } __inline int older(int i) { return i; }", "c"),
     Odd("who has the symbol, inline variables", EVERY, "inline int own = 1; struct S { static constexpr int value = 1; static inline int n; }; constexpr int mine = 2; extern const int all; const int all = 3;", 17),
+    Odd("values of defaults and constants", EVERY, "enum E { one = 1 }; struct P { P(int); }; const int N = 4; void f(int a, unsigned b = -1, double c = .5, const char* d = \"x y\", E e = one, const int& g = N + 1, void* h = 0, P p = 3); void f(int a = 2, unsigned, double, const char*, E, const int&, void*, P); "
+        "struct S { static const long long big = -5; static constexpr bool yes = true; void m(int i = N); }; template <class T> struct V { void m(T t = T(7)); static const int two = 2; }; void use(V<int>& v, V<int*>&); const float third = 0.25f; const char* const name = \"n\"; extern const int far; int changes = 1;",
+        values={"f 0": "int32 2 from 2", "f 1": "uint32 4294967295 from -1", "f 2": "float64 5.000000e-01 from .5", "f 3": 'string8 x y from "x y"', "f 4": "INT32 1 from one", "f 5": "int32 5 from N + 1",
+                "f 6": "address 0 from 0", "f 7": "unknown from 3", "S::m 0": "int32 4 from N", "N": "int32 4", "S::big": "int64 -5", "S::yes": "uint8 1", "third": "float32 2.500000e-01", "name": "string8 n"}),
+    *(Odd("values of macros", EVERY, "#define A 0x20u\n#define B (A | 1)\n#define C \"1.\" \"3\"\n#define D (-1)\n#define E 1.5f\n#define F(x) (x)\n#define G F(3) + 1\n#define H extern\n#define I {\n#define J I\n#define K )\n#define L ((void*)-1)\n#define M\n"
+          "#define N 1\n#undef N\n#define N 2\n#define O ~0ull\n#define P P\n#define Q later\n#define R sizeof(void*)\n#define S 1; struct Bad {}\nenum { later = 9 }; int fine;", std,
+          values={"#A": "uint32 32 from 0x20u", "#B": "uint32 33 from (A | 1)", "#C": 'string8 1.3 from "1." "3"', "#D": "int32 -1 from (-1)", "#E": "float32 1.500000e+00 from 1.5f", "#G": "int32 4 from F(3) + 1", "#H": "unknown from extern",
+                  "#I": "unknown from {", "#J": "unknown from I", "#K": "unknown from )", "#L": "address ffffffffffffffff from ((void*)-1)", "#N": "int32 2 from 2", "#O": "uint64 18446744073709551615 from ~0ull", "#P": "unknown from P",
+                  "#Q": "INT32 9 from later", "#R": "uint64 8 from sizeof(void*)", "#S": "unknown from 1; struct Bad {}"}) for std in (17, "c")),
     Odd("values of enumerators", EVERY, "enum A { a = -1, b, c = 7 }; enum class B : unsigned char { d = 255, e = 0 }; enum C : unsigned long long { f = ~0ULL, g = 1 }; enum D : long long { h = -9223372036854775807LL - 1 }; struct S { enum { i = 3 }; enum E { j = 4 }; }; template <int N> struct T { enum F { k = N }; }; void t(T<5>::F); enum class G : bool { l = true };"),
     Odd("values of enumerators", EVERY, "enum a { b = -1, c, d = 7 }; typedef enum { e = 5 } f; enum { g = 6 };", "c"),
     Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),

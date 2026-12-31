@@ -24,6 +24,8 @@ struct HeaderRequest {
     // C or C++ behind the headers. What a template makes is only there if something asks for it:
     // "template class std::vector<int>;" or "typedef std::vector<int> Ints;".
     std::string code;
+    // Also fill Headers::macros. The headers are read a second time for their values.
+    bool macros = false;
 
     // Nothing is taken from the computer this runs on, neither its environment (CPATH, INCLUDE...) nor the current folder: the folders of the
     // C and C++ library have to be named, too. Paths that are not absolute start in the current folder.
@@ -37,6 +39,23 @@ struct HeaderRequest {
     // `target`, or the core does not know of it, as of -fpack-struct or -fno-rtti.
     std::vector<std::string> flags;
     std::string clang_headers; // the folder with Clang's own `include` (stddef.h...). Empty: where it was when this was built
+};
+
+// What a constant in the headers comes to, worked out for the target.
+struct Value {
+    enum Kind {
+        Unknown,  // not a constant, or of a type that is not here: a class, an array, a pointer to something, a number of more than 64 bits
+        Integer,  // also bool, characters and enumerators
+        Floating, // a long double is rounded to a double
+        String,   // "..."
+        Address,  // a pointer made from a number: 0 is null
+    };
+    Kind kind = Unknown;
+    uint64_t integer = 0; // Integer, extended by its sign to 64 bits, and Address
+    double floating = 0;
+    std::string text;       // String: its bytes without the 0 at the end
+    unsigned size = 0;      // in bytes, of a String that of one character
+    bool is_signed = false; // Integer
 };
 
 struct Declaration {
@@ -83,10 +102,29 @@ struct Declaration {
         uint64_t value;
     };
     std::vector<Constant> constants;
+    // Variable: its value, if it is const and the headers say it. It is there without a symbol as well, as for `static const int N = 1;`.
+    Value value;
+    // Function: its default arguments, from the first parameter that has one on; `this` does not count. A caller has to pass them itself, a
+    // wrapper in C++ can leave them out.
+    struct Default {
+        unsigned parameter;  // from 0
+        std::string written; // as in the source, for people: its names are looked up where it is written. Can be empty
+        Value value;
+    };
+    std::vector<Default> defaults;
     // Not reported: weak and selectany (several or none may have the symbol), visibility("hidden") (a library has it and does not export it).
     // Or why the model cannot say it. Then nothing that needs it by value has an answer, either.
     // InvalidInput: Clang found a mistake in it. Unsupported: everything else.
     Result<Model> model;
+};
+
+// #define NAME something: without parameters, as it is at the end of the headers.
+struct Macro {
+    std::string name;
+    std::string file;
+    unsigned line = 0;
+    std::string written; // what it stands for, other macros in it not replaced
+    Value value;         // Unknown as well if it is no expression, like `extern "C"`
 };
 
 struct Message {
@@ -98,6 +136,7 @@ struct Headers {
     // Each once, in the order of the source, but what a template makes behind the template, and at the end the classes that are only there
     // because a function takes or returns them. Classes that those would need in turn stay incomplete until `code` asks for them.
     std::vector<Declaration> declarations;
+    std::vector<Macro> macros; // if HeaderRequest::macros asks for them, in the order of the source
     // With errors the declarations are what Clang understood in spite of them: do not rely on them.
     std::vector<Message> messages;
     bool has_errors() const {

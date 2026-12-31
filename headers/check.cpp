@@ -6,6 +6,7 @@
 #include <set>
 
 #include <clang/Basic/Version.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/Signals.h>
 #include <llvm/Support/raw_ostream.h>
@@ -229,6 +230,29 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
     return true;
 }
 
+// Every value that was read, as a text: a row can say what they have to be.
+std::string text_of(const Value& v) {
+    const std::string size = std::to_string(v.size * 8);
+    switch (v.kind) {
+    case Value::Integer: return (v.is_signed ? "int" + size + " " + std::to_string(int64_t(v.integer)) : "uint" + size + " " + std::to_string(v.integer));
+    case Value::Floating: return "float" + size + " " + llvm::formatv("{0:e}", v.floating).str();
+    case Value::String: return "string" + size + " " + (llvm::all_of(v.text, llvm::isPrint) ? v.text : llvm::toHex(v.text, true));
+    case Value::Address: return "address " + llvm::utohexstr(v.integer, true);
+    case Value::Unknown: break;
+    }
+    return "unknown";
+}
+
+llvm::json::Object values_of(const Headers& read) {
+    llvm::json::Object all;
+    for (const Declaration& d : read.declarations) {
+        if (d.value.kind != Value::Unknown) all[d.name] = text_of(d.value);
+        for (const Declaration::Default& one : d.defaults) all[d.name + " " + std::to_string(one.parameter)] = text_of(one.value) + " from " + one.written;
+    }
+    for (const Macro& m : read.macros) all["#" + m.name] = text_of(m.value) + " from " + m.written;
+    return all;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -244,6 +268,10 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string name = argv[i];
         if (name == "--clang-version") return std::cout << CLANG_VERSION_MAJOR << "." << CLANG_VERSION_MINOR << "\n", 0;
+        if (name == "--macros") {
+            request.macros = true;
+            continue;
+        }
         if (name == "--c") {
             request.c = true;
             continue;
@@ -297,6 +325,7 @@ int main(int argc, char** argv) {
     for (const Declaration& d : read->declarations) ++kinds[std::string(names[d.kind]) + (d.model ? "" : ", with a reason")];
     llvm::json::Object read_kinds;
     for (const auto& k : kinds) read_kinds[k.first] = k.second;
+    if (request.headers.empty() || request.macros) out["values"] = values_of(*read);
     out["errors"] = std::move(errors);
     out["core"] = "Clang " + std::to_string(CLANG_VERSION_MAJOR) + "." + std::to_string(CLANG_VERSION_MINOR) + " for " + target_name(ourselves);
     out["read"] = std::move(read_kinds);

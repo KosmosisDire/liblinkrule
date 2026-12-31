@@ -88,7 +88,7 @@ if(LINKRULE_HEADERS)
     endif()
   endfunction()
 
-  add_library(linkrule-headers headers/parse.cpp headers/reader.cpp)
+  add_library(linkrule-headers headers/parse.cpp headers/reader.cpp headers/values.cpp)
   add_library(linkrule::headers ALIAS linkrule-headers)
   linkrule_with_clang(linkrule-headers)
   target_compile_definitions(linkrule-headers PRIVATE LINKRULE_CLANG_HEADERS="${LINKRULE_CLANG_HEADERS}")
