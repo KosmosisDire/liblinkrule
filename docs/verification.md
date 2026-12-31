@@ -296,6 +296,7 @@ and not only at whether values arrive. For each signature of the calls check, an
   returned `this`, have no C++ here: the two calls with C++ are left out. `lifetime` has C++ on both sides of the same plans, and the stubs compare
   LLVM with the plan. Two of the planted mistakes are about them: every hidden argument taken for `this`, and no result where `this` comes back.
 - What `llvm_call` declines is counted here, what `call_plan` declines only by the calls check.
+- Of a small value that is widened and has several parts or padding, the value is compared, but not the widened bits (`lr_check_wide`).
 - What comes for `...` in a function written in LLVM IR is not checked, as the library gives no answer about it.
 
 **LLVM and a float for `...` on Apple's arm64.** LLVM makes a double of every `float` it passes there (`CC_AArch64_DarwinPCS_VarArg`).
