@@ -227,10 +227,9 @@ private:
         const SizeAlign size = size_of(c_.record(&r));
         const std::string object = memory(size.size, size.align);
         vars_[name] = {object, c_.record(&r), 1};
-        // The base comes first, then our tables over its own. An inline constructor has no symbol, and no wrapper can make an abstract class.
+        // The base comes first, then our tables over its own.
         const Declaration* const constructor = structor(base, FunctionKind::Constructor);
-        if (constructor && constructor->symbol == Declaration::InLibrary) call(*constructor, "the constructor of the base", {name}, "", false, variant_of_base());
-        else if (!base.fields.empty() || !base.bases.empty()) throw Wrong("the base has something to construct, and its constructor has no symbol");
+        call(constructor ? *constructor : unwritten(base, FunctionKind::Constructor), "the constructor of the base", {name}, "", false, true);
         for (const Vtable& t : tables.vtables) {
             std::string entries;
             std::vector<VtableEntry> all = t.entries;
@@ -244,9 +243,7 @@ private:
                     entry = handler(e, bodies.count(e.function) ? bodies[e.function] : 0, lines);
                 } else if (e.kind == VtableEntry::Function) {
                     const std::string symbol = need(symbol_name(abi_, e), "what a table holds");
-                    for (const Declaration& d : headers_.declarations)
-                        if (d.model && d.model->function == e.function && d.symbol != Declaration::InLibrary) throw Wrong("a virtual function that nobody can link with: " + d.name);
-                    entry = external(symbol); // of a DLL the stub
+                    entry = external(symbol); // of a DLL the stub, and of an inline function what the constructor's wrapper brings
                 } // no type info: only dynamic_cast and typeid would ask for it
                 entries += (entries.empty() ? "ptr " : ", ptr ") + entry;
             }
@@ -345,7 +342,7 @@ private:
             const Record* r = p.type.type->record;
             const bool own = r->name.compare(0, 7, "client_") == 0 && !r->scope; // it has nothing but its base
             if (own) r = r->bases[0].record;
-            call(destructor(*r), "the destructor", {w[1]}, "", false, own ? variant_of_base() : StructorVariant::Complete);
+            call(destructor(*r), "the destructor", {w[1]}, "", false, own);
         } else if (what == "print") {
             const Place v = value(w.at(1));
             const TypeKind k = plain_kind(v.type);
@@ -419,6 +416,7 @@ private:
         if (v == vars_.end()) throw Wrong("no variable " + path.substr(0, at));
         Place p{v->second.address, v->second.type};
         if (v->second.count > 1) p.type = c_.array(p.type, v->second.count);
+        if (is_reference(p.type)) p = {line("load ptr, ptr " + p.address), p.type.type->element}; // it stands for what it leads to
         while (at < path.size()) {
             const size_t next = std::min(path.find('.', at + 1), path.size());
             const std::string name = path.substr(at + 1, next - at - 1);
@@ -611,7 +609,6 @@ private:
         return "@lr_give_" + id;
     }
 
-    StructorVariant variant_of_base() const { return abi_.facts.cxx_abi == CxxAbi::Microsoft ? StructorVariant::Complete : StructorVariant::Base; }
     std::string external(const std::string& symbol, const char* prefix = "") {
         const std::string name = "@\"\\01" + std::string(prefix) + symbol + "\"";
         if (declared_.insert(name).second) globals_ += *prefix ? name + " = external global ptr\n" : "declare void " + name + "()\n";
@@ -626,11 +623,14 @@ private:
     }
     // That of the headers, or the one that nobody wrote.
     const Declaration& destructor(const Record& r) {
-        if (const Declaration* const d = structor(r, FunctionKind::Destructor)) return *d;
+        const Declaration* const d = structor(r, FunctionKind::Destructor);
+        return d ? *d : unwritten(r, FunctionKind::Destructor);
+    }
+    const Declaration& unwritten(const Record& r, FunctionKind kind) {
         for (const Declaration& d : made_)
-            if (d.model->function->scope->record == &r) return d;
+            if (d.model->function->scope->record == &r && d.model->function->kind == kind) return d;
         Function& f = *c_.new_function();
-        f.kind = FunctionKind::Destructor;
+        f.kind = kind;
         f.scope = c_.scope_of(&r);
         FunctionType type;
         type.result = c_.scalar(TypeKind::Void);
@@ -643,7 +643,8 @@ private:
 
     void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) { call(function(name), name, words, result, fails); }
     void call(const Declaration& d, const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails,
-              StructorVariant variant = StructorVariant::Complete) {
+              bool part = false) {
+        const StructorVariant variant = part && abi_.facts.cxx_abi == CxxAbi::Itanium ? StructorVariant::Base : StructorVariant::Complete;
         const Function& f = *d.model->function;
         const bool on_object = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor || f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
         if (words.size() != f.type->params.size() + on_object) throw Wrong(name + " takes " + std::to_string(f.type->params.size() + on_object) + " values");
@@ -651,8 +652,8 @@ private:
         const Function* made = &f;
         ResultLayout room;
         if (fails || d.symbol != Declaration::InLibrary) {
-            const auto known = numbers_.emplace(&f, wrapped.size());
-            if (known.second) wrapped.push_back(&f);
+            const auto known = numbers_.emplace(std::make_pair(&f, part), wrapped.size());
+            if (known.second) wrapped.push_back(WrapperItem(&f, nullptr, part ? WrapperItem::CallsForPart : WrapperItem::Calls));
             const size_t number = known.first->second;
             if (!wrappers) { // the first time, only what they are is asked for
                 if (!result.empty()) vars_[result] = {memory(1, 1), f.type->result, 1};
@@ -665,7 +666,7 @@ private:
         const bool wraps = made != &f;
         const size_t before = wraps ? 1 + on_object : 0; // parameters of a wrapper that are not the function's
         const FunctionType& type = *made->type;
-        const CallPlan plan = need(call_plan(abi_, *made, variant, {}), name);
+        const CallPlan plan = need(call_plan(abi_, *made, wraps ? StructorVariant::Complete : variant, {}), name);
         const LlvmCall how = need(llvm_call(abi_, type, plan), name);
         const std::string self = on_object ? address(value(words[0]), c_.record(f.scope->record)) : "";
         std::string out;
@@ -707,7 +708,7 @@ private:
             target = line("load ptr, ptr " + moved(line("load ptr, ptr " + walked(self, v.to_vptr)), static_cast<uint64_t>(v.slot)));
             say("store ptr " + walked(self, v.to_this) + ", ptr " + slot("lr_given_at", 65 * 8));
         } else {
-            const std::string symbol = need(symbol_name(abi_, *made, variant), name);
+            const std::string symbol = need(symbol_name(abi_, *made, wraps ? StructorVariant::Complete : variant), name);
             target = d.dll_import && !wraps ? line("load ptr, ptr " + external(symbol, "__imp_")) : external(symbol);
         }
         say("call void " + trampoline(type, plan, how) + "(ptr " + target + ")");
@@ -750,7 +751,7 @@ private:
     std::map<std::string, std::string> texts_;
     std::map<std::string, Var> vars_;
     std::set<std::string> declared_;
-    std::map<const Function*, size_t> numbers_; // in `wrapped`
+    std::map<std::pair<const Function*, bool>, size_t> numbers_; // in `wrapped`
     std::list<Declaration> made_;
     std::list<VirtualTables> kept_;
     struct Inside { // the method whose steps these are

@@ -103,7 +103,7 @@ what counts (`linkrule-gen evidence`):
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - The check of the wrappers the other way, C++ functions that call the language (docs/wrappers.md, d), with the audit's mechanism for planted mistakes
-- Wrappers: specializations of constructor templates, which are refused, and constructors that the class does not have where a class or reference converts (docs/wrappers.md, 2)
+- Wrappers: constructors that the class does not have where a class or reference converts (docs/wrappers.md, 2)
 - Headers module: the names of variables, operators, constructors, destructors and function templates are only compared with Clang; cl and GCC are asked
   for those of functions whose address a program can take (`headers/check_compilers.cpp`)
 - Headers: cl's own `__cpp_*` for each version, as GCC has them in `headers/gcc_macros.hpp`; `cl /Zc:preprocessor /PD /E` prints them. And a

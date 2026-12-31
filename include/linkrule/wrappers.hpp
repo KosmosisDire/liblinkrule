@@ -41,7 +41,11 @@ struct WrapperItem {
     // - DefinesOwn: one that no header knows, with a name of the text's own. Of `function` only the type counts, whether it is a Method, and
     //   scope and name, to tell it from others. For a callback, or for the slot of a table in the language's own class. A slot whose
     //   thunk would adjust the result needs one with the type of the overridden function: an exception cannot pass such a thunk.
-    enum Way { Calls, Defines, DefinesOwn } way = Calls;
+    // CallsForPart: a constructor or destructor of a class that one of the language's own is derived from, also of an abstract class or a protected
+    // one. It makes or ends only that part of the object. Behind such a constructor the language stores the pointers to its own tables, which
+    // virtual_tables() describes; the text's destructor needs none of them. The inline virtual functions of the class, which no library has to
+    // have, get their symbols in this text, for the entries that the language does not override. Not for a class with virtual bases.
+    enum Way { Calls, Defines, DefinesOwn, CallsForPart } way = Calls;
     WrapperItem(const Function* f, const ResultLayout* r = nullptr, Way w = Calls) : function(f), result(r), way(w) {}
     WrapperItem(const Variable* v, const ResultLayout* r = nullptr) : variable(v), result(r) {}
 };
@@ -74,7 +78,7 @@ struct Wrappers {
 // The text does not compile if the library or compiler is another one than was asked about: it takes every function and variable by its
 // exact type and compares the sizes of classes. Only a constructor cannot be taken like that. One that needs
 // other numbers, enumerations or pointers does not compile, but one that takes what a described class or reference converts to does.
-// A specialization of a constructor template is refused.
+// Of a constructor template it is the constructor that C++ picks for arguments of exactly these types: nobody can say which one is meant.
 // With items that define C++ functions there is also `char* <unit>_alloc(size_t length)`, for the text of an error: with room for a zero behind
 // it, which is there already, or null without memory. What is thrown is `error`, a class that is made from a const char*: the name with
 // its scope, declared in `includes`. A state 2 without a text gives one that says so. Refused are noexcept functions and destructors, which

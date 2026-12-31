@@ -59,7 +59,7 @@ public:
     Result<Wrapper> write(std::string& source) {
         signature_.result = c_.scalar(TypeKind::Void);
         add("out", c_.pointer(c_.scalar(TypeKind::Void)));
-        if (item_.way != WrapperItem::Calls) return implemented(source);
+        if (item_.way == WrapperItem::Defines || item_.way == WrapperItem::DefinesOwn) return implemented(source);
         std::string call;
         if (item_.function) call = function(*item_.function);
         else if (item_.variable) call = variable(*item_.variable);
@@ -299,7 +299,9 @@ private:
     std::string function(const Function& f) {
         if (!f.type) return fail(invalid("the function has no type")), "";
         if (f.type->variadic) return fail(unsupported("a function with `...`: which arguments it gets is not known")), "";
-        if (f.access != Access::Public) return fail(unsupported("a function that is not public")), "";
+        const bool part = item_.way == WrapperItem::CallsForPart;
+        if (part && f.kind != FunctionKind::Constructor && f.kind != FunctionKind::Destructor) return fail(invalid("only a constructor or destructor is for a part of an object")), "";
+        if (f.access != Access::Public && !(part && f.access == Access::Protected)) return fail(unsupported("a function that is not public")), "";
         if (f.is_deleted) return fail(invalid("the function is deleted")), "";
         const bool structor = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor;
         const bool on_object = structor || f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
@@ -332,6 +334,34 @@ private:
         return "((" + object + ").*static_cast<" + spell(c_.member_pointer(self, proto)) + ">" + address + ")(" + args + ")";
     }
 
+    // The class that a language's own class has as its base, as a part: `Part` is derived from it, and has what C++ wants before there can
+    // be an object. Its table is there only until the language stores its own. The compiler has to write all that is in it, so
+    // the virtual functions of the base that are inline get their symbols here.
+    bool declare_part(const Record& self, const std::string& args, bool constructs) {
+        if (has_virtual_bases(self)) return fail(unsupported("a part with virtual bases, which only the whole object constructs")), false;
+        std::string inside;
+        if (constructs) {
+            std::string params;
+            for (size_t i = 2; i < names_.size(); ++i) params += (i > 2 ? ", " : "") + spell(signature_.params[i]) + " " + names_[i];
+            inside = "        Part(" + params + ") : Self(" + args + ") {}\n";
+        }
+        if (has_virtual_functions(self)) {
+            const Result<VirtualTables> tables = virtual_tables(abi_, self);
+            if (!tables) return fail(tables.error()), false;
+            std::set<std::string> written;
+            for (const Vtable& t : tables->vtables)
+                for (const VtableEntry& e : t.entries) {
+                    if (e.kind != VtableEntry::Pure || e.function->kind == FunctionKind::Destructor) continue;
+                    FunctionType type = *e.function->type;
+                    const std::string head = (e.function->kind == FunctionKind::Conversion ? "" : speller_.result_and_convention(type)) +
+                                             speller_.function_name(*e.function, type.result) + speller_.params(type) + Speller::qualifiers(type);
+                    if (written.insert(head).second) inside += "        " + head + " override { ::std::abort(); }\n";
+                }
+        }
+        asserts_ += "    struct Part : Self {\n" + inside + "    };\n    static_assert(sizeof(Part) == sizeof(Self), \"a part has nothing of its own\");\n";
+        return true;
+    }
+
     // A constructor or destructor.
     std::string whole(const Function& f, const Record& self, const std::string& args) {
         const Result<RecordTraits> traits = traits_of(abi_, self);
@@ -339,11 +369,22 @@ private:
         if (f.kind == FunctionKind::Destructor) {
             if (traits->dtor.state != RecordTraits::Member::Usable)
                 return fail(invalid("the destructor of '" + self.name + "' is deleted")), "";
+            if (item_.way == WrapperItem::CallsForPart) { // not by the table, which is the language's
+                if (!declare_part(self, args, false)) return "";
+                identity_ += "Part ";
+                return "static_cast<Part*>(self)->Part::~Part()";
+            }
             return "static_cast<void>(self), self->~Self()"; // cl calls `self` unused if there is nothing to do
         }
+        if (item_.way == WrapperItem::CallsForPart) {
+            if (!declare_part(self, args, true)) return "";
+            std::string given;
+            for (size_t i = 2; i < names_.size(); ++i) given += (i > 2 ? ", " : "") + names_[i];
+            identity_ += args + " ";
+            return "::new (static_cast<void*>(self)) Part(" + given + ")";
+        }
         if (traits->abstract) return fail(invalid("'" + self.name + "' is abstract: it is only a base")), "";
-        if (f.is_template)
-            return fail(unsupported("a constructor that is a specialization of a template: C++ has no way to say which")), "";
+        if (f.is_template) return "::new (static_cast<void*>(self)) Self(" + args + ")"; // C++ has no way to say which: it picks by the types
         asserts_ += "    static_assert(linkrule_text::Makes<Self>::from<" + exactly_ +
                     ">(0), \"the class has no constructor with exactly these parameters\");\n";
         return "::new (static_cast<void*>(self)) Self(" + args + ")";
@@ -446,7 +487,7 @@ Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::str
         std::string source;
         Result<Wrapper> one = Writer(abi, context, unit, item).write(source);
         if (one && !symbols.insert(one->function->name).second) one = invalid("the same is wrapped twice");
-        else if (one) functions += source, implements |= item.way != WrapperItem::Calls;
+        else if (one) functions += source, implements |= item.way == WrapperItem::Defines || item.way == WrapperItem::DefinesOwn;
         all.items.push_back(one);
     }
 

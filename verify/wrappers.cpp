@@ -664,13 +664,6 @@ private:
         stuck->complete = true;
         stuck->dtor = Special::Deleted;
         ask("a deleted destructor", function("", c_.scope_of(stuck), FunctionKind::Destructor, none, {}));
-        Function& any = function("", c_.scope_of(classes_[kPlain]), FunctionKind::Constructor, none, {integer});
-        any.is_template = true;
-        TemplateArg argument;
-        argument.type = integer;
-        any.template_args.push_back(argument);
-        any.pattern = any.type;
-        ask("a constructor that is a specialization of a template", any);
         wrong.emplace_back("nothing", WrapperItem(static_cast<const Function*>(nullptr)));
         // The caller's own places, each of them wrong alone. An int as value.
         const Function& f = free_function("x");

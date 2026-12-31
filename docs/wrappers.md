@@ -24,7 +24,7 @@ variable (also of a thread-local one), and one specialization of a template, all
   that the model describes, nothing fits better: a template that fits as well loses, and any other that fits as well (`C(X)` beside
   `C(const X&)`, or one with a default argument) is an ambiguity, which does not compile. If the class has no such constructor, a `static_assert`
   says so wherever numbers, enumerations and pointers differ: it asks with arguments (`Exactly<int>`) that convert to that type alone, so
-  `C(long)` is none for `int`. A specialization of a constructor template is refused, as nobody can write which one is meant.
+  `C(long)` is none for `int`. Of a constructor template it is the one that C++ picks for exactly these types, as nobody can write which one is meant.
   **Open:** for a reference or a class by value the assertion uses the arguments of the call itself, as cl refuses right constructors
   otherwise (one for `T&` beside one for `T&&`, and a class whose move is deleted). So one that takes something which these convert to, or a
   reference in place of a value, or has more parameters with defaults, passes for the one described.
