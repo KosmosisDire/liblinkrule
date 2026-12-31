@@ -669,7 +669,7 @@ does the library. Clang writes it as internal if such a class comes first in the
 with ours next to them, so `typeinfo` does not compare this one bit for Clang.
 
 **A bug of libstdc++.** Some casts between classes with several ways to a virtual base crash in any C++ program (GCC 5 to 16, and Clang with the
-same library). A cast that crashes with the compiler's own type info is not asked with ours, and counted as `miscompiled`,
+same library). A cast that crashes with the compiler's own type info is not asked with ours, only the `typeid` of its object, and counted as `miscompiled`,
 of which there may only be a few (0 to 3 of 23000 seen, with 13 seeds):
 
 ```cpp
@@ -769,9 +769,23 @@ So a check makes no case of what the compiler itself lacks, such as `__int128` w
 target, not from the library's facts. What the library must decline because any answer would be wrong is asked with `Program::refuse`, in the
 `names` and `special` checks.
 
-A question that a compiler is known to answer with broken code is not asked of that version and counted as `miscompiled`.
-There are three: the bug of libstdc++ above, the bug of Clang below, and class traits with GCC 5 and 6. The wrong slot of cl below is counted there too, but asked:
-the program itself proves that cl is wrong each time, and classes that show it are always made.
+A comparison that a compiler is known to get wrong counts as `miscompiled`, with its reason. An excuse takes out only what the bug itself spoils, never
+the rest of the case, and counts exactly that. These are all of them; `tables`, `llvm` and `lifetime` have none:
+
+| Check | What is wrong | Taken out each time | Asked all the same |
+|---|---|---|---|
+| `vtables` | cl calls the slot of another result, and runs another function or crashes | 1: cl's call through the library's tables | the library's call has to run the last overrider, in cl's tables and in the library's |
+| `vtables` | the same, but the right function runs and only the result is wrong | 1: that the library's call gives what cl's gives | the function, its `this`, and all calls through the library's tables, where cl may enter another slot than the library |
+| `member_pointers` | the same | 1: the number of the slot in cl's thunk, if it is another | cl's own call with the library's pointer, sizes and every conversion |
+| `member_pointers` | cl stops with an internal error at a conversion | 3: the converted pointer, its use, and C++'s null (not asked, it would not compile) | the library's conversion of the same pointer, and its use by cl |
+| `member_pointers` | cl or Clang converts a pointer so that it does not lead to the member | 2 to the derived class: the pointer and its use; 1 back to the base: the pointer | the library's conversion, both ways |
+| `casts` | libstdc++ crashes in a cast with the compiler's own type info | up to 2: `dynamic_cast` and `__dynamic_cast` with the library's (not asked) | `typeid` of the same object |
+| `records` | Clang before 19 stores nothing in a bit-field over a virtual base | 1: that bit-field (not asked) | the rest of the class |
+| `records` | Clang for Windows can crash when it makes the object | the places of the vtable and vbtable pointers and of the virtual bases (not asked) | size, alignment, fields, other bases, traits |
+| `records` | GCC 5 and 6 fail to compile the question for the traits | 1: the traits (not asked) | the rest of the class |
+
+What is asked all the same is what makes the excuse good: a wrong slot or a lost pointer only counts where the program itself proves that the compiler is
+wrong and the library is right, and classes that show it are always made.
 
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
