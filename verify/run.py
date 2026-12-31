@@ -1210,7 +1210,14 @@ def discover(only="", every=False):
             continue
         if mac and not target.endswith(("macos", "ios")):
             continue
-        add(f"object-{target}-{clang}", target, clang, ["clang++", f"--target={triple}"], object_only=True)
+        driver = ["clang++", f"--target={triple}"]
+        if mac and target.endswith("ios"):  # unasked it takes the headers of the Mac
+            sdk = next((line for line in output_of(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"])[1].splitlines() if os.path.isdir(line)), None)
+            if not sdk:
+                missing.append(f"object-{target}-{clang} (no SDK for the iPhone)")
+                continue
+            driver += ["-isysroot", sdk]
+        add(f"object-{target}-{clang}", target, clang, driver, object_only=True)
     for name, target, compiler, driver, place, why in containers(only, every):
         if place:
             add(name, target, compiler, [driver], place=place, numbered=False)
