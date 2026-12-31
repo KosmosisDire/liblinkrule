@@ -1019,6 +1019,15 @@ private:
     // Pointers to functions written out, as headers do and Id cannot: noexcept is not allowed in an alias before C++17,
     // and MSVC sees const on their parameters only this way.
     void direct_function_types() {
+        if (compiler_writes_restrict())
+            for (unsigned quals = 0; quals < 4; ++quals) {
+                FunctionType member;
+                member.result = scalar(TypeKind::Void);
+                member.this_quals = quals | QualRestrict;
+                const QualType bare = c_.function(member);
+                free_function({c_.member_pointer(simple_, bare)});
+                free_function({c_.pointer(instance(templates_[0], {type_arg(bare)}))});
+            }
         const QualType p = c_.pointer(scalar(TypeKind::Int));
         const auto pointer_to = [&](const std::vector<QualType>& params, bool is_noexcept) {
             FunctionType f;

@@ -261,6 +261,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.overriders_compare_classes = t.compiler == Compiler::Msvc;
     f.constructions_keep_own_slots = f.converting_slots_follow_their_class = f.unusable_destructors_are_zero = gcc;
     f.constructions_have_vcall_offsets = !gcc;
+    f.restrict_splits_vcall_offsets = any_clang; // Itanium only. Seen in Clang 18 and 20, not in GCC 6.3 and 13.1. Others were not asked by hand
     f.vtordisp_thunks_are_partial = f.covariant_ways_are_mixed_up = msvc != 0;
     f.covariant_slots_repeat = f.cxx_abi == CxxAbi::Microsoft && !msvc;
     f.mentioned_classes_move_slots = f.cxx_abi == CxxAbi::Microsoft && !msvc; // seen in Clang 20
