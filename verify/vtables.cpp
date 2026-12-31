@@ -63,7 +63,9 @@ static bool gcc_copies(const Abi& abi, const Record& r) {
 
 static bool copies_in_cxx(const Abi& abi, const Record& r) {
     const Result<RecordTraits> t = record_traits(abi, r);
-    const bool defined = r.copy_ctor != Special::UserProvided; // else the tables are where its copy constructor is, and that is nowhere
+    // Else the tables are where its copy constructor is, and that is nowhere.
+    const bool defined = r.copy_ctor != Special::UserProvided &&
+                         std::none_of(r.more_copy_ctors.begin(), r.more_copy_ctors.end(), [](const CopyFunction& f) { return f.written == Special::UserProvided; });
     return t && t->dynamic && !t->abstract && defined && t->copy_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
 }
 bool gcc_refuses_copy(const Abi& abi, const Record& r) { return abi.target.compiler == Compiler::Gcc && copies_in_cxx(abi, r) && !gcc_copies(abi, r); }
