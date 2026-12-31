@@ -722,6 +722,26 @@ delete[] p;       // reads one in front of p
 
 Not compared: what happens when a constructor of an array throws, and `new T[n]` with a count that is too large.
 
+## Wrappers
+**`wrappers`** checks the text of `write_wrappers()`. The program declares functions of every kind over many types (free, static and virtual
+ones, with every qualifier, operators, conversions, templates, constructors and destructors of nine classes, variables, some members of
+`std::string` and `std::vector`) and has the text of two units in it: one with the usual `ResultLayout`, one with places and states that the
+seed draws. Each wrapper is called by its C signature nine times: once so that nothing is thrown, and with a `std::exception` and with an `int`
+at each of the first four places that can throw, which are the constructors of parameters and results and the end of the function. Every
+call compares seven things: the state, which function ran, its `this`, its arguments (of references where they are), the value or the text, how many
+objects are alive after the value was ended, and that nothing beside the parts of the result was written.
+
+- The text also has to compile without a warning (`-Wall -Wextra -Werror`, `/W4 /WX`), with exceptions and without (`Program::strict`). There
+  the functions around it count as a system header.
+- Six texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
+  a function, another type of a variable. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
+  `ResultLayout` alone as well (`refusals()`).
+- Where programs cannot run, the text compiles, which holds its sizes and types, and the signatures are compared.
+- Each part of a result is planted wrong alone (`WRAPPER_MISTAKES`), and in the text: no `catch (...)`, the text of the exception not
+  copied, a neighbouring overload.
+- What the check does not show: that a constructor which the model describes wrongly is noticed. It is not, see [wrappers.md](wrappers.md).
+- With Microsoft's headers Clang needs C++14.
+
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
 and from Docker images, and all go through one `Toolchain` and the place it runs in, so a check never knows the difference.

@@ -63,6 +63,9 @@ struct Wrappers {
 // these parameters, or it is a specialization of a template, the compiler takes the one that fits them best.
 // The model does not know everything: private classes in a signature, or a friend declared only in its class, do not compile either.
 //
+// It answers for every target, confirmed or not (evidence.hpp): what it takes for granted is compared by the compiler that gets the text.
+// The questions about the wrappers are asked as usual.
+//
 // A virtual function is called as the object has it, and a virtual destructor ends the whole object. A wrapper never lets an exception
 // out. So a thread that is cancelled (pthread_cancel) in one ends the program with glibc. Without exceptions (-fno-exceptions, or cl
 // without /EHsc) the state is always value_state.

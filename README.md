@@ -7,6 +7,7 @@ called by them. It answers questions; it never makes a call or reads a binary it
 - C++11, no dependencies.
 - You describe declarations and a target (processor, system, compiler, version, C++ standard). You get the answer, or
   the reason there is none. It never guesses.
+- For templates, inline functions and exceptions it writes C++ functions that anybody can call as C: see [Wrappers](docs/wrappers.md).
 - Every rule is checked against the real compilers: see [How it is checked](docs/verification.md).
 
 ## What it is sure of

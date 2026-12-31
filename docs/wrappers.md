@@ -1,13 +1,15 @@
-# Wrappers (design; built so far: `src/spelling.cpp`)
+# Wrappers (built: 1 to 4 and 6, in `include/linkrule/wrappers.hpp`; 5 is a design)
 
 `write_wrappers(abi, unit, includes, items)` answers with one C++ source file, which the user compiles with the compiler and flags of the
-library, and for each item its symbol, its C signature as a `FunctionType`, and its `ResultLayout`. `call_plan()`, `llvm_call()` and
+library, and for each item the wrapper as a `Function`, which has its name and C signature, and its `ResultLayout`. `call_plan()`, `llvm_call()` and
 `layout_of()` answer everything else, so there is no second rule and no new kind of evidence.
 
 **1. The result.** The caller gives memory; the wrapper writes a state (0 value, 1 C++ exception, 2 anything else thrown) and in the same
 room either the value, constructed in place, or the error: `char* text; size_t length`, a copy of `what()`, null for state 2 or without memory.
 - The value belongs to the caller, who ends it with the wrapped destructor, only in state 0. It needs no default constructor. A type that can
   be neither copied nor moved is refused before C++17. A reference is stored as its address, and `void` has no value.
+- A constructor returns nothing: it gets the address of the memory for the object, as `this` in its call plan, so it can fill a field or
+  an element of an array. A destructor gets the address of the object.
 - The text belongs to the file that made it, as each DLL can have a `malloc` of its own: `<unit>_free` frees it.
 - `ResultLayout` is numbers: size, alignment, the places of state, value and error, the size of the state, and its three values. The caller may
   give their own. It is worth it: the text holds such numbers anyway, and a language's own result type is then filled without a copy.
@@ -42,13 +44,7 @@ the same C signature and result, moves the value out and ends it, or throws `lin
 language makes the text.
 A virtual function is overridden in a written class that holds one pointer for the language. Without exceptions it calls `std::abort()`.
 
-**6. Proof.** A check `wrappers` on every toolchain and standard: random signatures over the test classes, called by their C signature,
-throwing at every place (argument, function, constructor); it compares values, state, text, and that all that was made is ended once.
-- Also without exceptions, with random layouts, with two units in one program, without a warning (`/W4 /WX`, `-Wall -Wextra -Werror`), and
-  compile-only elsewhere, where the `static_assert`s and the symbols of the object file count.
-- Wrong on purpose: each part of an answer alone (`LR_ALONE`, `ANSWER_PARTS`), as in the checks of calls.
-- Planted in the text: no catch-all, states swapped, the text not copied, a value never ended or ended twice, a neighbouring overload, a wrong place, a wrong
-  size. Counted as in all checks: `planned` against `compared`.
+**6. Proof.** The check `wrappers`, see [verification.md](verification.md#wrappers).
 
 **7. Left out at first.** Keeping the exception itself, the type of the exception, `...`, default arguments, calling a base's version of a virtual
 function, coroutines, Windows' structured exceptions, and
