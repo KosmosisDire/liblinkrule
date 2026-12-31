@@ -230,6 +230,9 @@ struct AbiFacts {
     bool template_copies_seen_late;
     // Clang: a deleted copy that takes the class by value, or a deleted move from `const T&&`, counts as one that needs code.
     bool unusual_copies_need_code;
+    // Clang: only a defaulted copy that takes `const T&` can do without code, not one that takes `T&` or `const volatile T&`.
+    // Before 15 (CWG 2171, -fclang-abi-compat=14), and Apple's still.
+    bool other_copies_need_code;
     // A class with an anonymous union whose move cannot exist has none itself, and is not trivially copyable for that. Else, and
     // with a named union always, it copies the union.
     bool anonymous_members_are_own;
@@ -284,7 +287,7 @@ struct AbiFacts {
     bool covariant_slots_repeat = false;
     // The order of a virtual table, see Record::earlier_names.
     bool mentioned_classes_move_slots = false; // `struct f *p;` counts like a declaration of f in the class
-    bool used_types_hide_functions = false;    // after `using B::t;` of a type a virtual function t cannot be called and has no slot
+    bool used_names_hide_functions = false;    // after `using B::t;` of what is no function a virtual function t cannot be called and has no slot
     bool implicit_equality_is_first = false;   // of the new functions of a class, not the last one
     // Clang for Windows: the types of vectors have their alignment from an attribute, as __m128 does, and #pragma pack does not
     // lower that. An array of them loses it before 11. Before 8 a single one can, too, depending on how the type is written.

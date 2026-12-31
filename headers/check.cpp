@@ -119,6 +119,8 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, b
                  return inner.count != outer.count && (f.type.type = context.array(QualType(context.array(inner.element, outer.count)), inner.count), true);
              });
          }},
+        {"lost_explicit_copy", [](Record& r) { return (r.copy_ctor_explicit || r.move_ctor_explicit) && (r.copy_ctor_explicit = r.move_ctor_explicit = false, true); }},
+        {"lost_qualified_assign", [](Record& r) { return r.has_qualified_assign && (r.has_qualified_assign = false, true); }},
         {"lost_explicit", [](Record& r) { return r.has_explicit_ctor && (r.has_explicit_ctor = false, true); }},
         {"lost_template_argument", [](Record& r) { return r.template_args.size() > 1 && (r.template_args.pop_back(), true); }},
         {"other_order_of_virtual_functions", [](Record& r) {

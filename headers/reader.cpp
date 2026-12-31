@@ -990,30 +990,47 @@ private:
     }
     // One that is written as a copy or a move of the class.
     Result<bool> add_copy(Record& r, const clang::CXXRecordDecl& of, const clang::CXXMethodDecl& m) {
-        const bool made = clang::isa<clang::CXXConstructorDecl>(m);
-        if ((m.isVolatile() || m.isConst()) && !m.isDeleted()) return unsupported("an assignment that is itself const or volatile");
+        const auto* const made = clang::dyn_cast<clang::CXXConstructorDecl>(&m);
         if (m.getRefQualifier() == clang::RQ_RValue) return unsupported("an assignment that only temporaries have, `operator=(...) &&`");
         CopyFunction f;
         if (!takes(of, m.getParamDecl(0)->getType(), f.takes)) return unsupported("a copy or a move that takes a volatile T&&");
         f.written = written(m);
         f.access = access_of(m.getAccess());
+        f.is_explicit = made && is_explicit(*made);
         const bool moves = f.takes == CopyFunction::MovedRef;
         std::vector<CopyFunction>& more = made ? r.more_copy_ctors : r.more_assigns;
         Special& usual = made ? (moves ? r.move_ctor : r.copy_ctor) : moves ? r.move_assign : r.copy_assign;
         Access& access = made ? (moves ? r.move_ctor_access : r.copy_ctor_access) : moves ? r.move_assign_access : r.copy_assign_access;
+        bool* const explicitly = !made ? nullptr : moves ? &r.move_ctor_explicit : &r.copy_ctor_explicit;
         bool fits = true;
         if (moves || f.takes == CopyFunction::ConstRef) {
-            fits = usual == Special::Implicit || (usual == f.written && access == f.access); // `&` and `&&` behind the parameters
+            fits = usual == Special::Implicit || (usual == f.written && access == f.access && (!explicitly || *explicitly == f.is_explicit)); // `&` and `&&` behind the parameters
             if (made && !moves)
                 for (CopyFunction& earlier : more) earlier.before_usual |= earlier.takes != CopyFunction::ConstMovedRef;
             usual = f.written;
             access = f.access;
+            if (explicitly) *explicitly = f.is_explicit;
         } else {
             for (const CopyFunction& other : more)
-                if (other.takes == f.takes) fits &= other.written == f.written && other.access == f.access;
+                if (other.takes == f.takes) fits &= other.written == f.written && other.access == f.access && other.is_explicit == f.is_explicit;
             more.push_back(f);
         }
         if (!fits) return unsupported("two constructors or assignments that take the class in the same way, and are not written the same way");
+        return true;
+    }
+    // Assignments that are themselves const or volatile. An object that is neither takes the one beside it that is neither, too, as in
+    // C++23's std::pair; without any such, also none that the compiler writes, they are the class's own.
+    Result<bool> add_qualified(Record& r, const clang::CXXRecordDecl& of, const std::vector<const clang::CXXMethodDecl*>& qualified, const std::vector<const clang::CXXMethodDecl*>& plain) {
+        r.has_qualified_assign = !qualified.empty();
+        const auto taken = [&](const clang::CXXMethodDecl& m) { return ast_.getCanonicalType(m.getParamDecl(0)->getType()); };
+        bool copies = false;
+        for (const clang::CXXMethodDecl* m : qualified) copies |= m->isCopyAssignmentOperator();
+        for (const clang::CXXMethodDecl* m : qualified) {
+            if (std::any_of(plain.begin(), plain.end(), [&](const clang::CXXMethodDecl* p) { return taken(*p) == taken(*m); })) continue;
+            if (!plain.empty() || !copies) return unsupported("an assignment that is itself const or volatile beside others that are not");
+            const Result<bool> fits = add_copy(r, of, *m);
+            if (!fits) return fits;
+        }
         return true;
     }
     // Templates that give a constructor or assignment which is chosen for an object of the class. Clang is asked what it would choose.
@@ -1034,10 +1051,31 @@ private:
                 f.written = chosen->isDeleted() ? Special::Deleted : Special::UserProvided;
                 f.is_template = true;
                 f.access = access_of(made->getAccess());
+                if (const auto* ctor = clang::dyn_cast<clang::CXXConstructorDecl>(chosen)) f.is_explicit = is_explicit(*ctor);
                 bool known = false;
                 for (const CopyFunction& other : more) known |= other.is_template && other.takes == f.takes;
                 if (!known) more.push_back(f);
             }
+        // Whether a template assigns to an object that is const or volatile.
+        for (unsigned object : {static_cast<unsigned>(clang::Qualifiers::Const), static_cast<unsigned>(clang::Qualifiers::Volatile)})
+            for (bool moved : {false, true}) {
+                if (constructors) break;
+                const Result<bool> fine = asked("how it is assigned", [&] {
+                    const clang::CXXMethodDecl* const chosen = moved ? sema_.LookupMovingAssignment(&of, 0, false, object) : sema_.LookupCopyingAssignment(&of, clang::Qualifiers::Const, false, object);
+                    r.has_qualified_assign |= chosen && !chosen->isDeleted();
+                });
+                if (!fine) return fine;
+            }
+        return true;
+    }
+    // A template that can be called without an argument is the default constructor, if no other one is.
+    Result<bool> add_default_of_templates(Record& r, const clang::CXXRecordDecl& def) {
+        const clang::CXXConstructorDecl* chosen = nullptr;
+        const Result<bool> fine = asked("its default constructor", [&] { chosen = sema_.LookupDefaultConstructor(const_cast<clang::CXXRecordDecl*>(&def)); });
+        const clang::FunctionTemplateDecl* const made = chosen ? chosen->getPrimaryTemplate() : nullptr;
+        if (!fine || !made) return fine;
+        r.default_ctor = chosen->isDeleted() ? Special::Deleted : Special::UserProvided;
+        r.default_ctor_access = access_of(made->getAccess());
         return true;
     }
     // Who else may use what is not public. All that a template will ever make are only known at the end.
@@ -1110,6 +1148,7 @@ private:
             claimed.push_back({name, out});
         };
         const Function* brought = nullptr;
+        std::vector<const clang::CXXMethodDecl*> assigns, qualified_assigns;
         const clang::UsingDecl* last_using = nullptr;
         bool templates_of_ctors = false, templates_of_assigns = false, others_usable = false, deleted_templates = false;
         for (const clang::Decl* one : def.decls()) {
@@ -1130,7 +1169,7 @@ private:
                     const auto* from = clang::dyn_cast<clang::UsingDecl>(used->getIntroducer());
                     if (from && from == last_using) continue; // each overload has one
                     last_using = from;
-                    claim(used->getDeclName(), clang::isa<clang::TypeDecl>(used->getTargetDecl()) ? EarlierName::UsedType : EarlierName::Declared);
+                    claim(used->getDeclName(), clang::isa<clang::FunctionDecl>(used->getTargetDecl()) || clang::isa<clang::FunctionTemplateDecl>(used->getTargetDecl()) ? EarlierName::Declared : EarlierName::Used);
                 } else if (const auto* f = clang::dyn_cast<clang::FieldDecl>(one)) {
                     if (const clang::TagDecl* first = first_mentioned(*f)) claim(first->getDeclName(), EarlierName::Mentioned);
                 } else if ((clang::isa<clang::TagDecl>(one) || clang::isa<clang::ClassTemplateDecl>(one)) &&
@@ -1164,7 +1203,9 @@ private:
                 fits = add(r.dtor, *m);
                 r.dtor_access = access_of(m->getAccess());
             } else if (m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) {
-                fits = add_copy(r, def, *m);
+                const bool qualified = m->isConst() || m->isVolatile();
+                (qualified ? qualified_assigns : assigns).push_back(m);
+                if (!qualified) fits = add_copy(r, def, *m);
             }
             if (!fits) return fits;
             if (!*fits) return unsupported("two default constructors or destructors that are not written the same way");
@@ -1184,6 +1225,12 @@ private:
         for (const auto& c : claimed) r.earlier_names.push_back(c.second);
         if (r.has_other_ctors && !others_usable)
             r.other_ctors = deleted_templates ? OtherCtors::DeletedTemplates : OtherCtors::Deleted;
+        const Result<bool> assigned = add_qualified(r, def, qualified_assigns, assigns);
+        if (!assigned) return assigned;
+        if (templates_of_ctors && r.default_ctor == Special::Implicit) {
+            const Result<bool> done = add_default_of_templates(r, def);
+            if (!done) return done;
+        }
         for (bool constructors : {true, false}) {
             if (!(constructors ? templates_of_ctors : templates_of_assigns)) continue;
             const Result<bool> done = add_copies_of_templates(r, def, constructors);

@@ -49,7 +49,6 @@ DECLINED = [
     "a typedef with an alignment of its own",
     "a function with a `requires` of its own",
     "a function with enable_if",
-    "an assignment that is itself const or volatile",
     "an operator declared extern",
     "a consteval function",
     "Clang found a mistake in it",

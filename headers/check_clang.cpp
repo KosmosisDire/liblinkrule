@@ -307,6 +307,16 @@ private:
         std::map<std::string, std::string> wrote;
         std::set<std::string> more, ours_more;
         bool others = false, usable = false, templates = false, words = false, hidden = false;
+        bool qualified = false, qualified_template = false, plain = false, default_template = false;
+        for (const clang::Decl* d : c.decls()) {
+            const auto* t = clang::dyn_cast<clang::FunctionTemplateDecl>(d);
+            const auto* m = clang::dyn_cast_or_null<clang::CXXMethodDecl>(t ? t->getTemplatedDecl() : d);
+            if (!m || m->isImplicit() || m->getOverloadedOperator() != clang::OO_Equal) continue;
+            const bool with = m->isConst() || m->isVolatile();
+            if (t) qualified_template |= with;
+            else if (!m->isIneligibleOrNotSelected() && (m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator())) (with ? qualified : plain) = true;
+        }
+        one.same("an assignment that is itself const or volatile", r.has_qualified_assign, qualified || (qualified_template && r.has_qualified_assign));
         clang::SourceLocation usual;
         for (const clang::CXXConstructorDecl* made : c.ctors())
             if (made->isCopyConstructor() && !made->isImplicit() && !made->isIneligibleOrNotSelected() && taken(*made) == "const T&") usual = made->getLocation();
@@ -319,11 +329,14 @@ private:
             }
             if (t && made) {
                 others = true;
+                default_template |= made->getMinRequiredArguments() == 0;
                 (made->isDeletedAsWritten() ? templates : usable) = true;
             }
             const auto* m = clang::dyn_cast<clang::CXXMethodDecl>(d);
             if (!m || m->isImplicit() || m->isIneligibleOrNotSelected()) continue;
-            const std::string how = std::string(m->isDeletedAsWritten() ? "deleted" : m->isExplicitlyDefaulted() && !m->isUserProvided() ? "defaulted" : "written") + ", " + name_of(m->getAccess());
+            if (plain && !made && (m->isConst() || m->isVolatile())) continue; // the others are for an object that is neither
+            const std::string how = std::string(m->isDeletedAsWritten() ? "deleted" : m->isExplicitlyDefaulted() && !m->isUserProvided() ? "defaulted" : "written") + ", " + name_of(m->getAccess()) +
+                                    (made && made->isCopyOrMoveConstructor() && !said_explicit(*made).empty() && said_explicit(*made) != "explicit(false)" ? ", explicit" : "");
             const bool copies = made ? made->isCopyOrMoveConstructor() : m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator();
             std::string what = clang::isa<clang::CXXDestructorDecl>(m) ? "destructor" : made && made->isDefaultConstructor() ? "default constructor" : "";
             if (copies) {
@@ -344,12 +357,15 @@ private:
         }
         const std::pair<const char*, std::string> ours[] = {{"destructor", shape(r.dtor, r.dtor_access)}, {"copy assignment", shape(r.copy_assign, r.copy_assign_access)},
             {"move assignment", shape(r.move_assign, r.move_assign_access)}, {"default constructor", shape(r.default_ctor, r.default_ctor_access)},
-            {"copy constructor", shape(r.copy_ctor, r.copy_ctor_access)}, {"move constructor", shape(r.move_ctor, r.move_ctor_access)}};
+            {"copy constructor", shape(r.copy_ctor, r.copy_ctor_access) + (r.copy_ctor_explicit ? ", explicit" : "")},
+            {"move constructor", shape(r.move_ctor, r.move_ctor_access) + (r.move_ctor_explicit ? ", explicit" : "")}};
+        // Whether one of them is the default one, only the real compiler is asked.
+        if (default_template && wrote["default constructor"].empty()) wrote["default constructor"] = shape(r.default_ctor, r.default_ctor_access);
         for (const auto& s : ours) one.same(s.first, s.second, wrote[s.first]);
         static const char* const takes[] = {"const T&", "T&", "volatile T&", "const volatile T&", "T", "T&&", "const T&&"};
         for (bool made : {true, false})
             for (const CopyFunction& f : made ? r.more_copy_ctors : r.more_assigns)
-                if (!f.is_template) ours_more.insert((made ? "constructor " : "assignment ") + std::string(takes[f.takes]) + ", " + shape(f.written, f.access) + (f.before_usual ? ", before the usual one" : ""));
+                if (!f.is_template) ours_more.insert((made ? "constructor " : "assignment ") + std::string(takes[f.takes]) + ", " + shape(f.written, f.access) + (f.is_explicit ? ", explicit" : "") + (f.before_usual ? ", before the usual one" : ""));
         const auto listed = [](const std::set<std::string>& all) { return all.empty() ? std::string("none") : llvm::join(all, "; "); };
         one.same("other copies and moves", listed(ours_more), listed(more));
         const auto kind = [](bool any, bool written, bool of_templates) { return std::string(!any ? "none" : written ? "written" : of_templates ? "deleted templates" : "deleted"); };

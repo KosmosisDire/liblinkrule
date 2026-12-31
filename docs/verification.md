@@ -378,19 +378,20 @@ repeated bases, results that need converting, pure and deleted functions.
 
 **The order of the slots.** Itanium's is that of the declarations. Microsoft's puts all functions of one name together, the last declared
 one first, where the name is first in the class, whatever has it there: a function that is not virtual, a function template, a
-`using`, a nested class or enumeration, also one that is only declared (`Record::earlier_names`). Friends, templates of conversions
-and what is in an anonymous union do not count. cl 19.43 and 19.50 and Clang 20 for Windows agree but in two cases, each a fact:
+`using`, a nested class or enumeration, also one that is only declared (`Record::earlier_names`). Friends
+and what is in an anonymous union do not count, nor do templates of conversions, except one to a fixed type. cl 19.43 and 19.50 and Clang 20 for Windows agree but in two cases, each a fact:
 
 ```cpp
 struct A { template <class T> void f(T); virtual void g(); virtual void f(int); };  // f, g
 struct B { struct f *p; virtual void g(); virtual void f(int); };                   // cl: g, f. Clang: f, g (mentioned_classes_move_slots)
 struct C { struct t {}; };
 struct D : C { using C::t; virtual void g(); virtual void t(int); };                // Clang: t, g. cl loses t, which cannot even be called:
-                                                                                    // no answer about its tables (used_types_hide_functions)
+                                                                                    // no answer about its tables (used_names_hide_functions)
+struct E { template <class U = int> operator int(); virtual void g(); virtual operator int(); };  // operator int, g
 ```
 
 For cl every question about the tables of `D` is declined, also a call of `g`, and so are those of classes below it; its layout and its functions'
-names are answered as ever.
+names are answered as ever. The same goes for a `using C::t` of an enumerator or a data member, and for `using enum`.
 
 A virtual `operator<=>(const T&) const = default` brings a virtual `operator==` if the class declares none. cl and Clang, for Itanium as well,
 put it behind all others, GCC 11 in front of all other new functions (`implicit_equality_is_first`). `every_earlier_name()` and
@@ -960,6 +961,9 @@ struct FV { V v; };                            // cl 1, Clang 0, GCC 1
 - Clang asks whether what is chosen for each part needs code, also if it is deleted, and takes "there is none" for yes: `V` cannot be moved
   from a temporary. A deleted copy by value, or a deleted move from `const T&&`, needs code for it, any other deleted one does not
   (`unusual_copies_need_code`).
+- For Clang before 15 and for Apple's, 21 included, only a copy from `const T&` can do without code (`other_copies_need_code`; CWG 2171,
+  `-fclang-abi-compat=14`): `struct R { R(const R&) = delete; R(R&) = default; int i; };` is passed by address there, and in registers since. Apple's
+  also counts a copy that is deleted because nothing takes a volatile part, `struct { Plain volatile p; }`: by address.
 - cl asks the same as Clang, but leaves out what is deleted.
 - Before C++20 cl also lets `T&` take a temporary, unless `/permissive-` or `/Zc:referenceBinding` is given. The library answers as with
   the second, which the check uses. Without it a class with `T(T&)` or `operator=(T&)` may be movable though the library says no. Of more than 600 tried, only those
@@ -993,6 +997,30 @@ struct W { volatile F f; };                               // can be copied, and 
 the class around it a private function is as good as a deleted one, in all three compilers; a protected one is reached from a class below
 it, and all are from a friend. The class itself is not changed by it. `every_unreachable()` makes them.
 
+Classes inside the class, or inside a friend of it, reach them as well, at any depth and also when they are local to a member function.
+The library sees that from `Record::scope`. `every_class_inside()` makes them, and the mistake `scope_unsaid` leaves the scope out.
+
+```cpp
+class P {
+    P(const P&) = default;
+    struct Deep;
+};
+struct P::Deep { P p; };                              // can be copied
+struct Out { P p; };                                  // cannot
+```
+
+**Several templates that take the same.** Which one is more specialized or more constrained the library cannot tell, so the caller lists only the
+one that C++ chooses. Two in the list are ambiguous, and nothing is copied by them. `every_beaten_template()` writes both into the program and
+tells the library of one; the mistake `beaten_template_said` tells it of both.
+
+```cpp
+struct S {
+    S() = default; S(const S&) = default;
+    template <class U> S(U&) = delete;                // not in more_copy_ctors, but has_other_ctors
+    template <class U> requires true S(U&) {}         // takes S&
+};
+```
+
 **`T& operator=(T)`** needs a constructor of `T` to make its argument. `T` itself can only be assigned if there is one that everybody can
 use, and for Clang and GCC a destructor as well (`assigned_values_are_destroyed`). A class around `T` does not ask that: for all of them it can
 be assigned as soon as that function is the one chosen, although doing it is an error. cl does not consider the function at all where no
@@ -1005,6 +1033,16 @@ struct HA { A a; };                                   // can, says every compile
 struct R { R(R&); R& operator=(R); };
 struct HR { R r; };                                   // Clang and GCC: can be assigned; cl: cannot
 ```
+
+An `explicit` constructor does not make that argument (`Record::copy_ctor_explicit`, `CopyFunction::is_explicit`), though it copies a part of a class
+as any other. The mistake `explicit_copies_unsaid` leaves the word out.
+
+```cpp
+struct X { explicit X(const X&) = default; X& operator=(X); };  // cannot be assigned
+```
+
+**Assignments that are `const` or `volatile` themselves** (`Record::has_qualified_assign`) could assign to a field that is. Which one is chosen then the
+model cannot say, so a class with such a field is declined.
 
 **Anonymous unions with a member whose move is written by hand** (`anonymous_members_are_own`). The union cannot move, so C++ copies it. Around a
 named union that is all. In an anonymous one Clang and GCC look at the member itself, so the class around has no move either and is
@@ -1020,13 +1058,18 @@ struct N { char a; U u; };                      // trivially movable: Clang 1, G
 
 **Which constructors end plain data** (`Record::other_ctors`, `has_explicit_ctor`). That decides whether cl returns a class in rax and whether GCC reuses
 its tail padding. A deleted constructor beside the default, copy and move ones does not count for any of them, `S(int*) = delete`, except as a template
-for Clang on Windows (`deleted_templates_are_ctors`) and where GCC counts defaulted ones too (C++20 before GCC 16). But one that is
+for Clang on Windows and GCC before 10 (`deleted_templates_are_ctors`: `template <class T> S(T*) = delete`, also one that copies)
+and where GCC counts defaulted ones too (C++20 before GCC 16). But one that is
 `explicit` always counts for GCC and cl, even `explicit S() = default` (`explicit_ctors_end_pod`), and never for Clang.
 
 **GCC 5 and 6** make some special members only to find that they cannot exist, and stop with an error where they should
 answer `false`. So they are not asked for the traits of a class in which something is packed, a const object of class
-type or without a destructor. Their sizes, offsets and how they are passed are compared like all others. These versions
+type or without a destructor that everybody can use. Their sizes, offsets and how they are passed are compared like all others. These versions
 also ignore an `alignas` above 128 (`max_alignas`), though not `__attribute__((aligned))`, which the model does not have.
+
+**GCC 15** stops with "is private within this context" where `__is_constructible(T, const T&)` or `(T, T&&)` should be `false`, for some
+classes with a private copy or move and not for others that are alike: `struct S { S(); S(const S&) = default; private: S(S&&); };`. GCC 10
+to 14 and 16 answer. So with GCC 15 no class with a special member that is not public is asked for its traits, only those around it.
 
 **Two empty classes in a packed class** (`moved_parts_ignore_packing`). Where a field or base would bring an empty class to the address of
 another of its type, it moves on. GCC goes on by the alignment that the type has without packing, Clang by the one it has in this
@@ -1095,6 +1138,11 @@ S* call(X* x) { return x->w(); }  // runs X::w with a `this` 16 bytes in front o
 although one that overrides both may follow: with `struct B : virtual A`, `struct C : virtual A` and `struct D : virtual B, virtual C` that all
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
 not make such classes for cl.
+
+cl 19.29 also refuses a class with two defaulted copies in C++14 and 17, `struct S { S(const S&) = default; S(S&) = default; };` ("multiple versions of
+a defaulted special member functions are not allowed", C2580). In C++20 it takes them, and so do 19.43 and 19.50 in every standard; 19.30 to 19.42
+were not asked. For 19.29 before C++20 the generator makes none, counts them as `unasked`, and records checks that those with two such constructors are
+refused. Two such assignments are left out as well, though nobody has seen what it says about them.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a
