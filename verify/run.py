@@ -333,7 +333,7 @@ LIMITS = {
          "known", MICROSOFT, 0.0011),
         ("declined", "a virtual base that another base inherits privately", "", 0.0043),
         ("may_leave", "an optimized program may do without the VTT", ITANIUM, 0.044),
-        ("only_ran", "cl calls the slot of another result", MSVC, 0.0022),
+        ("only_ran", "cl calls the slot of another result", MSVC, 0.0012),
         ("skipped", "C++ cannot name a base that is there twice", MICROSOFT, 0.062),
         ("skipped", "C++ cannot name a base that is there twice", ITANIUM, 0.094),
         ("skipped", "Clang makes broken tables for Windows for a class with a deleted function", "-msvc clang", 0.00072),
