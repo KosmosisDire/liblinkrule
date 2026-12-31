@@ -1,6 +1,7 @@
 // Virtual tables. One check compares every entry of every table with the compiler's assembly; the other is a program that
 // calls through the tables as the library says, and puts tables of its own in their place.
 #include <algorithm>
+#include <deque>
 #include <set>
 
 #include "src/overriders.hpp" // Subobjects
@@ -87,9 +88,18 @@ Result<VirtualTables> whole_tables(const Abi& abi, const Record& record) {
 }
 
 namespace {
-// Request::mistake: a class whose earlier names nobody told the library about. For a class that is written out already.
-void forget_names(const Request& request, const Record& r) {
+// Request::mistake: a class whose earlier names, or the __unaligned behind its functions, nobody told the library about. For a class that
+// is written out already.
+void forget(const Request& request, const Record& r) {
     if (request.mistake == "earlier_names_unsaid") const_cast<Record&>(r).earlier_names.clear();
+    if (request.mistake != "unaligned_unsaid") return;
+    static std::deque<FunctionType> types; // the old ones are those of other classes, too
+    for (const Function* f : r.methods) {
+        if (!(f->type->this_quals & QualUnaligned)) continue;
+        types.push_back(*f->type);
+        types.back().this_quals &= ~unsigned(QualUnaligned);
+        const_cast<Function*>(f)->type = &types.back();
+    }
 }
 
 void generate(Generator& generator, const Request& request) {
@@ -97,6 +107,7 @@ void generate(Generator& generator, const Request& request) {
     generator.every_earlier_name();
     generator.every_small_hierarchy();
     generator.every_restricted_override();
+    generator.every_unaligned_override();
     generator.every_vtordisp_pragma();
     Features features;
     features.bases = features.overriding = true;
@@ -249,7 +260,7 @@ inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equ
     size_t question = 0;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
-        forget_names(request, *r);
+        forget(request, *r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (!traits || !traits->dynamic) continue;
         const bool kept = r->bases.empty() && r->dtor == Special::Deleted && has_virtual_dtor(*r);
@@ -911,7 +922,7 @@ Program check_vtables(const Request& request) {
     size_t question = 0;
     for (const Record* r : generator.records()) {
         classes += calls.define(*r);
-        forget_names(request, *r);
+        forget(request, *r);
         if (has_broken_tables(request.real, *r)) continue;
         if (!can_be_built(request.real, *r) || record_traits(request.real, *r)->abstract || !request.asks(question++)) continue;
         calls.add(*r);

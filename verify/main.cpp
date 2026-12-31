@@ -32,6 +32,11 @@ bool compiler_named(const std::string& name, Compiler& out) { // as compiler_tex
     return true;
 }
 
+bool flag_named(const std::string& name, Flags& out) { // as flag_of() in evidence.cpp writes them
+    out.permissive = name == "/permissive" ? Flag::On : Flag::Off;
+    return name == "/permissive" || name == "/permissive-";
+}
+
 // Another answer to a question that has several.
 template <class Enum> void change(Enum& value, int answers) {
     value = static_cast<Enum>((static_cast<int>(value) + 1) % answers);
@@ -41,7 +46,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     static const std::map<std::string, bool AbiFacts::*> flags = {
 #define FLAG(name) {#name, &AbiFacts::name}
         FLAG(char_signed), FLAG(wchar_signed), FLAG(anonymous_bitfields_align), FLAG(wide_bitfields_use_int128),
-        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(empty_arrays_fill_unions), FLAG(pod_is_cxx11),
+        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(empty_arrays_fill_unions), FLAG(pod_is_cxx11), FLAG(pod_allows_atomics),
         FLAG(pod_forbids_alignas_with_members),
         FLAG(pod_allows_defaulted_ctors), FLAG(pod_allows_defaulted_members),
         FLAG(pod_allows_user_move_assign), FLAG(pod_allows_field_initializers), FLAG(pod_allows_overlapping_fields),
@@ -79,7 +84,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(win64_int_vectors_widened), FLAG(float128_is_memory), FLAG(va_arg_skips_empty), FLAG(half_empty_floats_uncounted),
         FLAG(va_arg_misreads_half_empty), FLAG(vectors_are_classes),
         FLAG(results_need_trivial_copy), FLAG(win64_long_double_in_memory), FLAG(lone_x87up_is_sse),
-        FLAG(nullptr_is_memory), FLAG(nullptr_stays_unnamed), FLAG(vector_bases_in_registers), FLAG(va_arg_aligns_above_16),
+        FLAG(atomics_are_memory), FLAG(nullptr_is_memory), FLAG(nullptr_stays_unnamed), FLAG(vector_bases_in_registers), FLAG(va_arg_aligns_above_16),
         FLAG(va_start_misses_padding),
         FLAG(wide_args_start_even), FLAG(stack_args_packed), FLAG(bases_align_args), FLAG(empty_args_ignored),
         FLAG(lone_element_aligns_twice), FLAG(empty_bases_align_args), FLAG(empty_fields_align_args),
@@ -110,6 +115,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "long_double") f.long_double.size += 4;
     else if (fact == "align_8byte_scalar") f.align_8byte_scalar = 12 - f.align_8byte_scalar;
     else if (fact == "max_vector_align") f.max_vector_align = 16 - f.max_vector_align;
+    else if (fact == "max_padded_atomic") f.max_padded_atomic /= 2;
     else if (fact == "max_alignas") f.max_alignas = 128 - f.max_alignas;
     else if (fact == "pointer_size") f.pointer_size = 12 - f.pointer_size;
     else if (fact == "call_rules") f.call_rules = f.call_rules == CallRules::SysV64 ? CallRules::Win64 : CallRules::SysV64;
@@ -148,6 +154,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "has_vectorcall") f.has_vectorcall = !f.has_vectorcall;
     else if (fact == "intel_vectors_in_names") f.intel_vectors_in_names = !f.intel_vectors_in_names;
     else if (fact == "restrict_in_function_types") f.restrict_in_function_types = !f.restrict_in_function_types;
+    else if (fact == "unaligned_follows_spelling") f.unaligned_follows_spelling = !f.unaligned_follows_spelling;
     else if (fact == "restrict_tells_params") f.restrict_tells_params = !f.restrict_tells_params;
     else if (fact == "linkage_in_names") f.linkage_in_names = !f.linkage_in_names;
     else if (fact == "volatile_constants_marked") f.volatile_constants_marked = !f.volatile_constants_marked;
@@ -203,6 +210,8 @@ int main(int argc, char** argv) {
     const size_t dot = version.find('.');
     if (dot != std::string::npos) target->compiler_minor = std::atoi(version.c_str() + dot + 1);
     target->cxx_std = std::atoi(options["--std"].c_str());
+    const size_t flag = version.find('/'); // "19.50/permissive-"
+    if (flag != std::string::npos && !flag_named(version.substr(flag), target->flags)) return fail("unknown flag in --version");
 
     target->accept_unverified = true; // a check is what confirms
 
@@ -212,10 +221,15 @@ int main(int argc, char** argv) {
     static const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size",
                                                    "hidden_as_this", "returned_this_left_out", "last_result_piece", "later_result_pieces", "eight_byte_integers",
                                                    "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot",
-                                                   "own_empty_arrays_declined", "moved_table_answered", "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "earlier_names_unsaid"};
+                                                   "own_empty_arrays_declined", "moved_table_answered", "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "flags_unsaid", "earlier_names_unsaid", "unaligned_unsaid"};
     const std::string mistake = options.count("--mistake") ? options["--mistake"] : "";
     if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
+    if (mistake == "flags_unsaid") {
+        target->flags = Flags();
+        abi = make_abi(*target);
+        if (!abi) return fail(abi.error().message);
+    }
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
                                static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
                                static_cast<unsigned>(std::atoi(options["--part"].c_str())),

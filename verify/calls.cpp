@@ -118,6 +118,8 @@ public:
         const Record& r = *t.type->record;
         const Result<RecordTraits> traits = record_traits(real_, r);
         if (!traits || traits->abstract || traits->dtor.state != Member::Usable) return false;
+        for (Access access : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.dtor_access})
+            if (access != Access::Public) return false; // a class around it may do what this program may not
         return (can_be_copied(r) || (r.has_other_ctors && r.other_ctors == OtherCtors::Written && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r) && destroyed_from_bytes(r);
     }
     // Before C++17 a call's result is moved into its variable, at least on paper.
@@ -131,7 +133,7 @@ public:
     // Whether the compilers let it through `...`. Clang and C++03 only allow plain data. That the library declines it does not
     // matter here: add() counts that.
     bool variadic(QualType t) const {
-        if (is_reference(t)) return false;
+        if (is_reference(t) || t.type->kind == TypeKind::Atomic) return false; // reading an _Atomic gives its value
         if (!is_record(t)) return true;
         const Result<RecordTraits> traits = record_traits(real_, *t.type->record);
         return traits->trivially_copyable && traits->standard_layout && traits->default_ctor.state == Member::Usable &&
@@ -334,6 +336,8 @@ private:
         if (t.type->kind == TypeKind::Array) need(t.type->element);
         if (!is_record(t) || !needed_.insert(t.type->record).second) return;
         for (const Field& f : t.type->record->fields) need(f.type);
+        const Scope* const scope = t.type->record->scope;
+        if (scope && scope->kind == ScopeKind::Record) need(context_.record(scope->record)); // which has to name it first
         for (const Base& b : t.type->record->bases) need(context_.record(b.record));
     }
 
@@ -389,6 +393,7 @@ private:
     // Random bytes that are a valid value of the type: no signalling NaN, no bool other than 0 and 1.
     void fill(QualType type, size_t at, Value& v) {
         const Type& t = *type.type;
+        if (t.kind == TypeKind::Atomic) return fill(t.element, at, v);
         const size_t size = static_cast<size_t>(layout_of(abi_, type)->size);
         if (t.kind == TypeKind::Array || t.kind == TypeKind::Complex) {
             const size_t count = t.kind == TypeKind::Complex ? 2 : static_cast<size_t>(t.count);
@@ -570,6 +575,12 @@ std::vector<QualType> plain_types(const Abi& abi, Calls& calls, const std::vecto
         vector(TypeKind::Int, 2);
         for (TypeKind k : {TypeKind::Int, TypeKind::Float, TypeKind::Double, TypeKind::LongDouble}) types.push_back(c.complex(c.scalar(k)));
     }
+    if (abi.facts.max_padded_atomic) {
+        for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k)
+            if (has_scalar(abi.target, static_cast<TypeKind>(k)) && k != static_cast<int>(TypeKind::Float16) && layout_of(abi, c.scalar(static_cast<TypeKind>(k)))->size <= 8) types.push_back(c.atomic(c.scalar(static_cast<TypeKind>(k))));
+        types.push_back(c.atomic(c.pointer(c.scalar(TypeKind::Void))));
+        for (const Enum* e : calls.generator().enums()) types.push_back(c.atomic(c.enumeration(e)));
+    }
     return types;
 }
 
@@ -605,11 +616,13 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     take(0, 9);
     few.assign(chosen.begin() + before, chosen.end());
     g.every_homogeneous();
+    g.every_atomic(true);
     g.every_destroyed();
     g.every_aligned();
     g.every_trivial_abi();
     g.every_overlapping_type(true);
     g.every_copy_function(false);
+    g.every_class_inside(); // whose copies only some may use
     take(0, 9);
     g.every_special_member();
     take(request.count / 2, 0);
@@ -817,6 +830,21 @@ Program check(const Request& request, bool llvm) {
         }
         return integer;
     };
+    // An _Atomic in one of the registers, and one register too few for what follows: Clang does not count it for System V.
+    if (f.max_padded_atomic)
+        for (CallConv conv : std::set<CallConv>(convs.begin(), convs.end()))
+            for (bool is_float : {false, true}) {
+                const QualType plain = is_float ? real : integer;
+                for (QualType last : {is_float ? first(CallConv::Default, doubles<2>) : first(CallConv::Default, two_integers), QualType(c.scalar(TypeKind::Int128))}) {
+                    Signature s;
+                    s.type.result = none;
+                    s.type.conv = conv;
+                    s.type.params.assign(is_float ? 7 : 5, plain);
+                    s.type.params[2] = c.atomic(plain);
+                    s.type.params.insert(s.type.params.end(), {last, plain});
+                    if (has_scalar(request.abi.target, TypeKind::Int128) || last.type->kind != TypeKind::Int128) calls.add(s);
+                }
+            }
     // Classes for which too few registers are left, and small values behind them, with a return slot, `this` and `...`.
     {
         const QualType large = first(CallConv::Default, [](const Record&, const ArgPlan& p) { return p.mode == ArgPlan::Pointer; });

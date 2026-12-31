@@ -7,9 +7,6 @@
   whichever compiler built the generator
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
-- Gaps in the core that real headers have shown: wrong sizes of some classes with unnamed bit-fields in C++14 and 17 with
-  `/permissive-`, which new Visual Studio projects set;
-  the destructor's name of a class that is only declared; `_Atomic`
 - `void v()` overrides `void v() __restrict`: on main it does not, so tables, thunks and calls of such classes are wrong there. Repaired on
   `t/gaps-shown-by-real-headers-feef-review`, with the vcall offsets that Clang then keeps for both
 - Random classes with seeds 2 and 3 on every system, 4 on Windows: no wrong answer. What failed were mistakes of the checks and a crash of
@@ -46,7 +43,10 @@ what counts (`linkrule-gen evidence`):
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
-  template, or in local names and conversions)
+  template, or in local names and conversions). `__unaligned`: `int* __unaligned`, beside `&` or `&&` behind a member function, on a
+  parameter or result itself, in deduced results, behind pointers and references with Clang (whose name depends on typedefs), and with the Itanium ABI (docs/verification.md)
+- `_Atomic(T)`, declined: passed or returned by value itself where T is a class, a complex number, a vector, a pointer to member or has 16 bytes; around a class
+  without a size (docs/verification.md)
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
   by its address
 - Compiler-made symbols, what is refused: `thread_local` variables, their guards and the temporaries of `thread_local`
@@ -104,8 +104,7 @@ what counts (`linkrule-gen evidence`):
 - Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
-- Compiler flags that change the interface (/permissive- before C++20 and /permissive from then on: the rules for
-  unnamed bit-fields follow it and not the standard, also in sizes; and `T&` takes a temporary without it,
+- More compiler flags that change the interface, beside /permissive in `Target::flags` (/Zc:referenceBinding, without which `T&` takes a temporary; /vd,
   -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, with generated wrappers for templates and inline functions
 - Exceptions as returned results

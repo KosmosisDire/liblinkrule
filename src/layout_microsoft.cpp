@@ -550,7 +550,7 @@ private:
 };
 } // namespace
 
-// An empty class with empty [[msvc::no_unique_address]] fields or, from C++20 on, bit-fields of width 0, its own or those of
+// An empty class with empty [[msvc::no_unique_address]] fields or, without /permissive, bit-fields of width 0, its own or those of
 // an empty base or field.
 static bool holds_overlapping(Records& all, const Record& r) {
     if (!all.layout(r)->no_data) return false;

@@ -304,7 +304,7 @@ Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`; o
 and never with the Itanium ABI (`_ZN1S1rEv`). It does not matter for overriding: a function without it overrides one with it, and the other way
 round. But with the Itanium ABI Clang gives both a vcall offset in the table of a virtual base (`restrict_splits_vcall_offsets`): four instead of two for `X` in
 `struct A { virtual void f() __restrict; virtual void g(); }; struct B : A { void f(); void g() __restrict; }; struct X : virtual B { void f(); };`, and the thunk
-takes the one of `B::f`. Clang 18 and 20 do it on every system without Microsoft's ABI, GCC 6.3 and 13.1 do not. An override that differs in
+takes the one of `B::f`. Clang 18 and 20 and Apple's 17 do it on every system without Microsoft's ABI, GCC 6.3 and 13.1 do not. An override that differs in
 `noexcept`, in its result or in how a parameter is written (`const int`, `int[3]`) shares the offset in all of them. In the type of a member function Clang writes it everywhere. cl and GCC do in some names and not in others, so the library declines
 those types for both, and for cl also templates of such functions (`restrict_in_function_types`). Asked of cl 19.43, GCC 11 and Clang 20:
 
@@ -327,8 +327,58 @@ template <class T> void member(T S::*) {}
 | `deduced(&S::r)` | yes: `??$deduced@P8S@@EIAAXXZ@@YAXP8S@@EIAAXXZ@Z` | no: `_Z7deducedIM1SFvvEEvT_` | `_Z7deducedIM1SrFvvEEvT_` |
 | `member(&S::r)` | no: `??$member@$$A6AXXZ@@YAXP8S@@EAAXXZ@Z` | no: `_Z6memberIFvvEEvM1ST_` | `_Z6memberIrFvvEEvM1ST_` |
 
+**`__unaligned`** (`QualUnaligned`, Microsoft's names only). Behind `*`, `&`, `&&` and `S::*`, and behind a member function, cl 19.43 and
+19.50 write an `F` in front of the letter for `const` and `volatile`: `void p(__unaligned int*)` is
+`?p@@YAXPEFAH@Z`, `void S::f() const __unaligned` is `?f@S@@QEFBAXXZ`. Unlike `__restrict` it makes another function: one with it does not
+override one without it (cl: C3668), and both may stand in one class. Class layout and traits do not change with fields
+that have it (also bit-fields and with `#pragma pack`; the records check has such classes), only `alignof` of the type itself does with Clang (1). Where nothing points to the type, only cl writes the `F`:
+
+| | cl | Clang for Windows |
+|---|---|---|
+| `__unaligned int v;` | `?v@@3HFA` | `?v@@3HA` |
+| `__unaligned int* p;` | `?p@@3PEFAHEFA` | declined |
+| `typedef __unaligned int U; U a[2];` | `?a@@3PFAHFA` | `?a@@3PAHA` |
+| `void q(U (*)[2])` | `?q@@YAXPEAY01$$CFAH@Z` | `?q@@YAXPEAY01$$CAH@Z` |
+
+Declined with Clang (`unaligned_follows_spelling`): everything that points or refers to such a type, because Clang's name depends on how the
+type is written. With `typedef __unaligned int U;`
+
+| | cl 19.43 and 19.50 | Clang 20 |
+|---|---|---|
+| `void g(__unaligned int*, int)` | `?g@@YAXPEFAHH@Z` | `?g@@YAXPEFAHH@Z` |
+| `void g(U*, int)` | `?g@@YAXPEFAHH@Z` | `?g@@YAXPEAHH@Z` |
+| `int __unaligned S::* v;` | `?v@@3PEFQS@@HEFQ1@` | `?v@@3PEFQS@@HEQ1@` |
+| `U S::* v;` | `?v@@3PEFQS@@HEFQ1@` | `?v@@3PEQS@@HEQ1@` |
+
+An alias template does the same, and there Clang's versions differ from each other: with `MemberPtr<__unaligned int, S>` 11 to 19, 21 and 22
+lose the `F`, 7 and 20 keep it. The library sees the type, not how it was written; a front end that has the symbol gives it as `link_name`.
+The types above to which nothing points have one name with Clang 20 however they are written, and so have member functions with `__unaligned`,
+also when a typedef of the function type declares or overrides them.
+
+Declined: `int* __unaligned`, whose `F` Clang gives to what the pointer points to and cl leaves out; a member function with `__unaligned` and
+`&` or `&&` (cl `GF`, Clang `FG`); a parameter or result that is itself `__unaligned`, and deduced results with it, which nobody asked about; and the
+Itanium ABI, where Clang writes `U11__unaligned` and GCC does not have the word.
+
 A template of a member function has the word for cl as well (`??$t@H@S@@QEIAAXH@Z`), but cl also takes an explicit instantiation that forgets
 it, `template void S::t<int>(int);`, and then the name is `??$t@H@S@@QEAAXH@Z`. Clang refuses that one. GCC and Clang for Linux have `_ZN1S1tIiEEvT_`.
+
+**`_Atomic(T)`** (`TypeKind::Atomic`) is a type of Clang's in C++; GCC and cl have it only in C, and there the library declines it. (With
+GCC's `<stdatomic.h>` in C++23 it is a macro for `std::atomic<T>`, an ordinary class.) Clang 20 for Windows, Linux x64 and arm64 and macOS
+arm64 agree about all of this:
+
+| | |
+|---|---|
+| Size (`max_padded_atomic`) | up to 16 bytes the next power of two, and aligned to it: 3 bytes become 4, 12 become 16. A larger T stays as it is |
+| Names | `_Z1fPU7_Atomici`, `?f@@YAXPEAU?$_Atomic@H@__clang@@@Z` |
+| Class traits | as if the field were a number, also where T is a class. Clang then says that a class with an `_Atomic` class can be copied, and does not compile the copy |
+| Plain data | by the C++03 rule not (`pod_allows_atomics`), so a base class gives away the padding behind it: x64, and arm64 except Apple's |
+| By value | a number, pointer or enumeration travels like T, but one below 4 bytes is not extended |
+| In a class by value | x86-64 System V: the class goes in memory (`atomics_are_memory`). Elsewhere its size decides, and it is never homogeneous |
+| Behind it by value | x86-64 System V: Clang does not count the register that a lone one takes. A later class of 16 bytes or `__int128` for which one register too few is left is torn: `f(_Atomic(int), int, int, int, int, __int128)` has half of the last in r9 and half on the stack. Declined, as behind a `nullptr_t` |
+| Type info | `__fundamental_type_info` |
+
+Declined: a class, complex number, vector or pointer to member that is itself `_Atomic` and passed by value, which goes in a way of its own on each
+target (cl's ABI: one argument for each field); a 16-byte number so passed, which no program confirmed (reading one takes libatomic); and T without a size (`int x[0]`), which gets one byte on Linux. T has to be trivially copyable.
 
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
@@ -791,6 +841,19 @@ and from Docker images, and all go through one `Toolchain` and the place it runs
   | Every empty base at 0 under `empty_bases` | up to 17; not from 18 on |
   | Destructors for arrays in tables, and `delete[]` through them | from 22 on; not in 20 and 21 |
 - C++23 is `gnu++2b` from GCC 11 and Clang 13 on, and `/std:c++latest` from cl 19.43 on: in 19.29 that was still an unfinished C++20.
+- cl with the setting of `/permissive` that it does not have by itself is a toolchain of its own: `windows-x64-msvc-19.50-strict` with
+  `/permissive-` in C++14 and 17, and `...-permissive` with `/permissive` in C++20 (`Target::flags`). Only its last standard is asked, unless
+  `--std` or `--all-versions` names more. `verify/covered.txt` has the flag behind the version, and `src/evidence.cpp` rows of their own, so a
+  setting that no run covered is refused. Four facts follow the flag and not the standard: `unnamed_bitfields_are_nothing`,
+  `own_unnamed_bitfields_are_fields`, `unnamed_bitfields_have_access` and `overlapping_fields_see_inside`. The cookies of arrays, the aligned
+  `operator new` and `noexcept` in names follow the standard. On the command line the later one counts: `/permissive /std:c++20` is strict.
+
+  ```cpp
+  struct alignas(4) E {};
+  struct U { int : 3; };                                               // std::is_empty: 1 with /permissive, 0 with /permissive-
+  struct S { [[msvc::no_unique_address]] E e; int : 0; int i; };       // 4 bytes, or 8
+  struct L { int a; private: int : 3; };                               // standard layout, or not
+  ```
 - musl is GCC 14 in an image made from Alpine (`...-musl`): Alpine's own has no compiler, and our containers have no network.
 - Docker must be running; `run.py` does not start it. Images for the other processor run under Docker's own emulation.
 - Each image is pinned by digest, one per processor. For a new version, add the digests that

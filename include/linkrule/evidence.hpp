@@ -40,6 +40,11 @@ struct Confirmed {
     int first, last; // major versions; of MSVC 1944 for 19.44, where every minor version counts
     std::vector<int> standards;
     std::vector<Question> ran, compiled;
+    Flags flags; // that they were given; one that asks for what the compiler does anyway counts as none
+
+    Confirmed(const char* on, Compiler by, int from, int to, const std::vector<int>& in, const std::vector<Question>& in_programs,
+              const std::vector<Question>& in_output, Flags with = Flags())
+        : target(on), compiler(by), first(from), last(to), standards(in), ran(in_programs), compiled(in_output), flags(with) {}
 };
 const std::vector<Confirmed>& confirmed();
 

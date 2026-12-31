@@ -446,6 +446,8 @@ Program check_records(const Request& request) {
     generator.every_vtordisp_pragma();
     generator.every_small_overlap();
     generator.every_overlapping_type(false);
+    generator.every_atomic(false);
+    generator.every_unaligned_field();
     generator.every_vector();
     generator.every_own_pointer(true);
     generator.every_pair_of_empties();
@@ -469,6 +471,8 @@ Program check_records(const Request& request) {
     generator.random_records(request.count * 2, features);
     features.no_unique_address = true;
     generator.random_records(request.count * 2, features);
+    features.atomics = true;
+    if (request.real.facts.max_padded_atomic) generator.random_records(request.count, features);
 
     Program program;
     if (request.part == 0) program.unsupported = generator.unsupported();
