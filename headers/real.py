@@ -10,6 +10,7 @@ all wrappers are linked with the library. What is declined, not found, not compi
 import argparse
 import collections
 import concurrent.futures
+import hashlib
 import json
 import pathlib
 import re
@@ -53,8 +54,19 @@ class Cl:
         paths = [a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p)]
         return ["--target", "x86_64-windows-msvc", "--compiler", "msvc", "--version", self.version, *paths, "--define", "_DLL", "--define", "_MT"]
 
-    def compile(self, lib, source, out):
-        return run.output_of([self.cl, "/nologo", "/c", "/w", "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", f"/I{self.include / lib.folder}",
+    def read_before(self, lib, headers, where):
+        """Reads the headers once for all files with wrappers, which is most of the time that each of them takes."""
+        first = where / "headers.hpp"
+        first.write_text("".join(f"#include <{h}>\n" for h in headers), encoding="utf-8")
+        source = where / "headers.cc"
+        source.write_text("", encoding="utf-8")
+        code, text = self.compile(lib, source, where / "headers.obj", f"/Yc{first}")
+        if code:
+            raise RuntimeError(f"{lib.name}: its headers do not compile: {text[-600:]}")
+
+    def compile(self, lib, source, out, precompiled=None):
+        first = source.parent / "headers.hpp"
+        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", f"/FI{first}", precompiled or f"/Yu{first}", f"/Fp{source.parent / 'headers.pch'}", "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", f"/I{self.include / lib.folder}",
                               *(f"/D{d}" for d in lib.defines), f"/Fo{out}", str(source)], env=self.env, timeout=1500)
 
     def link(self, objects, files, out):
@@ -68,16 +80,21 @@ class Cl:
         return code, lost, text
 
 
+IN_HEADERS = "in the library's headers: "  # the body of what was asked for, as C++ would make it, too
 ERROR = re.compile(r"(?:fatal )?error(?: C\d+)?:")
 START = re.compile(r'^extern "C" LINKRULE_EXPORT .*?(\w+)\(', re.M)
 
 
 def compile_part(compiler, lib, source):
-    """Leaves out what the compiler refuses until it takes the rest: ({wrapper: the compiler's words}, object file or None)."""
-    refused, out = {}, source.with_suffix(".obj")
+    """Not again for a text that went through before. Leaves out what the compiler refuses until it takes the rest: ({wrapper: the compiler's words}, object file or None)."""
+    refused, out, kept = {}, source.with_suffix(".obj"), source.with_suffix(".json")
+    asked = hashlib.sha256(source.read_bytes()).hexdigest()
+    if kept.exists() and out.exists() and (known := json.loads(kept.read_text(encoding="utf-8")))["asked"] == asked:
+        return known["refused"], out
     while True:
         code, text = compiler.compile(lib, source, out)
         if code == 0:
+            kept.write_text(json.dumps({"asked": asked, "refused": refused}), encoding="utf-8")
             return refused, out
         lines = source.read_text(encoding="utf-8").split("\n")
         starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line))]
@@ -92,7 +109,8 @@ def compile_part(compiler, lib, source):
             return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
         ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in bad}
         for (first, name), why in bad.items():
-            refused[name] = why[ERROR.search(why).start():]
+            ours = pathlib.PureWindowsPath(why.split("(")[0].strip()).name == source.name
+            refused[name] = ("" if ours else IN_HEADERS) + why[ERROR.search(why).start():]
             for i in range(first, ends[first, name]):  # the lines stay, so that numbers still fit
                 if lines[i].startswith("}"):
                     lines[i] = ""
@@ -102,7 +120,7 @@ def compile_part(compiler, lib, source):
 
 
 # What no C++ program can use either: the library's own doing, or the language's.
-NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|cannot access (?:private|protected)")
+NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|cannot access (?:private|protected)|" + IN_HEADERS + r"(?!.*undefined type)")
 
 
 def short(why):
@@ -113,7 +131,7 @@ def short(why):
 def row(tool, compiler, lib, jobs):
     where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}"
     where.mkdir(parents=True, exist_ok=True)
-    for old in where.iterdir():
+    for old in where.glob("*.cpp"):
         old.unlink()
     folder = compiler.include / lib.folder
     headers = headers_of(lib, folder)
@@ -137,9 +155,11 @@ def row(tool, compiler, lib, jobs):
         for d in answer["all"]:
             if d.get("symbol") in absent and d["how"] == "symbol":
                 d.update(how="not in the library", why="the library does not have the symbol")
+    if any(where.glob("part-*.cpp")):
+        compiler.read_before(lib, headers, where)
     by_wrapper = {d["wrapper"]: d for d in answer["all"] if "wrapper" in d}
     sources = sorted(where.glob("part-*.cpp"))
-    objects = []
+    objects = [where / "headers.obj"] if sources else []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for n, (refused, out) in enumerate(pool.map(lambda s: compile_part(compiler, lib, s), sources), 1):
             objects += [out] if out else []

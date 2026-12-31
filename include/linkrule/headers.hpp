@@ -67,6 +67,8 @@ struct Declaration {
     // Libraries often say it only if a define asks for it (Microsoft's: _DLL, as /MD sets it). False for a variable that is in a DLL all
     // the same: the headers were read without that define.
     bool dll_import;
+    // Whether code outside can name it: neither it nor a class around it is private or protected. A public function of a private class is not.
+    bool is_public;
     // Not reported, although it decides who has the symbol: gnu_inline (the body in the header never becomes one),
     // exclude_from_explicit_instantiation (a library that instantiates the template leaves it out), weak and selectany (several or none may
     // have it), visibility("hidden") (a library has it and does not export it).

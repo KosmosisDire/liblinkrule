@@ -67,7 +67,8 @@ int main(int argc, char** argv) {
             wrapped.push_back(item);
             wrapped_at.push_back(all.size());
         };
-        if (d.kind == Declaration::Template) say("template");
+        if (!d.is_public) say("private");
+        else if (d.kind == Declaration::Template) say("template");
         else if (!d.model) say("declined", d.model.error().message);
         else if (d.kind == Declaration::Class) {
             const Record& r = *d.model->record;
@@ -79,7 +80,7 @@ int main(int argc, char** argv) {
             const Variable* const v = d.model->variable;
             const Result<std::string> symbol = f ? symbol_name(*abi, *f, StructorVariant::Complete) : symbol_name(*abi, *v);
             const Result<CallPlan> plan = f ? call_plan(*abi, *f, StructorVariant::Complete, {}) : Result<CallPlan>(CallPlan());
-            if ((f ? f->access : v->access) != Access::Public || (f && f->is_deleted)) say("private");
+            if (f && f->is_deleted) say("private");
             else if (!symbol) say("declined", "name: " + symbol.error().message);
             else if (!plan) say("declined", "call: " + plan.error().message);
             else if (f && f->is_pure && f->kind != FunctionKind::Destructor) say("table");
