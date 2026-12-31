@@ -943,6 +943,7 @@ private:
         return first != out_.pragmas.packs.end() && before(*first, braces.getEnd());
     }
 
+    static constexpr const char* kFriendFunction = "a class inside a function that is a friend of a class in it";
     Result<bool> add_field(Record& r, const clang::FieldDecl& f) {
         const auto cannot = [&](const Error& e) { return Error{e.code, "field '" + f.getNameAsString() + "': " + e.message}; };
         if (f.isInvalidDecl()) return cannot(invalid("Clang found a mistake in it"));
@@ -951,6 +952,7 @@ private:
         const Result<QualType> t = type(f.getType());
         if (!t) return cannot(t.error());
         if (const Error* why = by_value(f.getType())) return cannot(because(f.getType(), *why));
+        if (let_in_by_function(ast_.getBaseElementType(f.getType())->getAsCXXRecordDecl(), *f.getDeclContext())) return cannot(unsupported(kFriendFunction));
         Field out;
         out.name = f.getName().str();
         out.type = *t;
@@ -1037,6 +1039,13 @@ private:
     Result<bool> add_copies_of_templates(Record& r, const clang::CXXRecordDecl& def, bool constructors) {
         auto& of = const_cast<clang::CXXRecordDecl&>(def); // Sema may add its implicit members
         std::vector<CopyFunction>& more = constructors ? r.more_copy_ctors : r.more_assigns;
+        bool words = false, no_words = false; // templates of constructors for one argument, with `explicit` and without
+        if (constructors)
+            for (const clang::Decl* d : def.decls()) {
+                const auto* t = clang::dyn_cast<clang::FunctionTemplateDecl>(d);
+                const auto* made = t ? clang::dyn_cast<clang::CXXConstructorDecl>(t->getTemplatedDecl()) : nullptr;
+                if (made && made->getNumParams() && made->getMinRequiredArguments() <= 1) (is_explicit(*made) ? words : no_words) = true;
+            }
         for (unsigned quals : {0u, static_cast<unsigned>(clang::Qualifiers::Const)})
             for (bool moved : {false, true}) {
                 const clang::CXXMethodDecl* chosen = nullptr;
@@ -1046,6 +1055,9 @@ private:
                 });
                 if (!fine) return fine;
                 const clang::FunctionTemplateDecl* const made = chosen ? chosen->getPrimaryTemplate() : nullptr;
+                // An argument is made by the best one that is not explicit, which may be another one than Clang chose here.
+                if (words && no_words && (!chosen || (made && is_explicit(*clang::cast<clang::CXXConstructorDecl>(chosen)))))
+                    return unsupported("templates of constructors that take the class, of which only some are explicit");
                 CopyFunction f;
                 if (!made || !takes(def, chosen->getParamDecl(0)->getType(), f.takes)) continue;
                 f.written = chosen->isDeleted() ? Special::Deleted : Special::UserProvided;
@@ -1096,6 +1108,26 @@ private:
             }
     }
 
+    // A function that is a friend of `part` and has `user` inside, which may then use what is not public. The model has classes as friends only.
+    static bool let_in_by_function(const clang::CXXRecordDecl* part, const clang::DeclContext& user) {
+        part = part ? part->getDefinition() : nullptr;
+        if (!part || !part->hasFriends()) return false;
+        bool hidden = false;
+        for (const clang::CXXMethodDecl* m : part->methods())
+            hidden |= m->getAccess() != clang::AS_public && (clang::isa<clang::CXXConstructorDecl>(m) || clang::isa<clang::CXXDestructorDecl>(m) || m->getOverloadedOperator() == clang::OO_Equal);
+        if (!hidden) return false;
+        for (const clang::DeclContext* at = &user; at; at = at->getLexicalParent()) {
+            const auto* f = clang::dyn_cast<clang::FunctionDecl>(at);
+            if (!f) continue;
+            const clang::FunctionTemplateDecl* const of = f->getPrimaryTemplate();
+            for (const clang::FriendDecl* one : part->friends()) {
+                const clang::NamedDecl* const d = one->getFriendDecl();
+                if (d && (d->getCanonicalDecl() == f->getCanonicalDecl() || (of && d->getCanonicalDecl() == of->getCanonicalDecl()))) return true;
+            }
+        }
+        return false;
+    }
+
     // Copies or moves of one kind that `requires` rules out, all of them: nobody can use one, and there is no implicit one either.
     static bool copies_ruled_out(const clang::CXXRecordDecl& def) {
         bool there[4] = {}, left[4] = {}, written[4] = {};
@@ -1126,6 +1158,7 @@ private:
             const clang::CXXRecordDecl* const of = b.getType()->getAsCXXRecordDecl();
             if (!of) return unsupported("a base that is no class");
             if (const Error* why = by_value(b.getType())) return because(b.getType(), *why);
+            if (let_in_by_function(of, def)) return unsupported(kFriendFunction);
             const Class& c = class_of(*of);
             if (c.unnamed) return *c.unnamed;
             Base out;
