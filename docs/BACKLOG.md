@@ -55,6 +55,8 @@ what counts (`linkrule-gen evidence`):
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions)
+- LLVM views, the `llvm` check: a small value that is widened is only looked at past its own size where it is one part without padding
+  (`lr_check_wide`). For the others the value is compared, the widened bits are not, and the row does not say so.
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
   by its address
 - Compiler-made symbols, what is refused: `thread_local` variables, their guards and the temporaries of `thread_local`
