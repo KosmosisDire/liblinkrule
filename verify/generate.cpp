@@ -222,11 +222,11 @@ bool Generator::finish(Record* r) {
     const Target& target = abi_.target;
     if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 29 && target.cxx_std < 20) {
         const auto refused = [](Special usual, const std::vector<CopyFunction>& more) {
-            bool defaulted = false;
+            bool defaulted = usual == Special::Defaulted;
             unsigned copies = usual != Special::Implicit;
             for (const CopyFunction& f : more) {
                 if (f.is_template || f.takes == CopyFunction::MovedRef || f.takes == CopyFunction::ConstMovedRef) continue;
-                defaulted |= f.takes == CopyFunction::Ref && f.written == Special::Defaulted;
+                defaulted |= f.written == Special::Defaulted;
                 ++copies;
             }
             return defaulted && copies > 1;
@@ -3630,7 +3630,12 @@ void Generator::random_record(const Features& features) {
     if (random_.chance(is_union ? 20 : 3) && !has_virtual_bases(*r)) {
         const QualType element = random_type(1);
         if (element.type->kind != TypeKind::Array) {
-            const bool unsized = may_be_unsized(element) && random_.chance(50);
+            bool unsized = may_be_unsized(element) && random_.chance(50);
+            if (unsized && abi_.target.compiler == Compiler::Gcc)
+                if (const Record* of = record_of(element)) { // GCC stops at a destructor that would have to destroy them: "unknown array size in delete"
+                    const Result<RecordTraits> traits = record_traits(abi_, *of);
+                    unsized = traits && traits->dtor.trivial;
+                }
             add_field(*r, unsized ? context_.unsized_array(element) : context_.array(element, 0));
         }
     }
