@@ -369,11 +369,11 @@ def ask_compiler(row, sample, stem):
     result["slots"].update(equal=equal, numbers=len(asked))
 
     asked, outs = compiled("functions", sample["functions"], lambda f: f"lr_use({f['text']});", ["void lr_all() {"], ["}"])
-    # U: only asked for. Any other letter: this file has it.
+    # U, and w or v for a weak one: only asked for. Any other letter: this file has it.
     symbols = {name: letter for out in outs for letter, name in re.findall(r"(\w) (\S+)$", run.output_of([shutil.which("llvm-nm") or "nm", str(out)])[1], re.M)}
     missing = [f for f in asked if f["symbol"] not in symbols]  # cl asks for __imp_... exactly where the headers say dllimport
     result["differences"] += [f"{f['name']}: the library says {f['symbol']}, which the compiler does not use" for f in missing]
-    others = [f for f in asked if f["symbol"] in symbols and (symbols[f["symbol"]] != "U") != f["here"]]
+    others = [f for f in asked if f["symbol"] in symbols and (symbols[f["symbol"]] not in "Uwv") != f["here"]]
     result["differences"] += [f"{f['name']}: the library says that {'this file' if f['here'] else 'a library'} has its symbol, the compiler not" for f in others]
     result["functions"].update(equal=len(asked) - len(missing) - len(others), numbers=2 * len(asked))
     return result

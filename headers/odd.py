@@ -313,4 +313,5 @@ SMALL = [
     Odd("small", GNU, _CXX.replace("NO_ADDRESS", "[[no_unique_address]]") + 'struct __attribute__((abi_tag("q"))) Tg {}; Tg tagged(); extern int __attribute__((ms_abi)) ma(int); extern __thread int th; int lb(int) __asm__("other"); struct __attribute__((packed)) Pa { char c; int x __attribute__((aligned(4))); }; template <class T> struct Vu {}; template <template <class...> class T> void ua(); extern template void ua<Vu>();', reasons=dict.fromkeys((GNU, CLANG), (UNLIKE,))),
     Odd("small for Windows", GNU, "struct S { int i; }; __declspec(dllimport) int im(S);", target="x86_64-windows-gnu", needs="gcc"),
     Odd("small", BOTH, _C, "c"),
+    Odd("small, GCC's words", GNU, "struct q { _Float32 f; _Float64 *p; }; _Float64x h(_Float32, struct q);", "c", needs="gcc"),
 ]
