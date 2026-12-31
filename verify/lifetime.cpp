@@ -27,6 +27,8 @@ namespace std { enum class align_val_t : size_t; }
 #define _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH // Microsoft's headers want the newest Clang
 #include <new>
 #endif
+#elif defined LR_ALIGNED_NEW // a library that uses them before C++17 is wrong, and has to be seen to be: C++ never calls these
+namespace std { enum class align_val_t : size_t {}; }
 #endif
 alignas(64) static unsigned char lr_arena[1 << 14];
 #ifdef LR_STATIC // the optimizer works out what these were called with
@@ -65,7 +67,7 @@ void operator delete(void* p) noexcept LR_PUT('d', 0, p, -1, 0)
 void operator delete[](void* p) noexcept LR_PUT('e', 0, p, -1, 0)
 void operator delete(void* p, size_t n) noexcept LR_PUT('d', 0, p, n, 0)
 void operator delete[](void* p, size_t n) noexcept LR_PUT('e', 0, p, n, 0)
-#ifdef __cpp_aligned_new
+#if defined __cpp_aligned_new || defined LR_ALIGNED_NEW
 void* operator new(size_t n, std::align_val_t a) LR_GET('n', 0, n, static_cast<size_t>(a))
 void* operator new[](size_t n, std::align_val_t a) LR_GET('a', 0, n, static_cast<size_t>(a))
 void operator delete(void* p, std::align_val_t a) noexcept LR_PUT('d', 0, p, -1, static_cast<size_t>(a))
@@ -303,7 +305,7 @@ public:
         Program& p = program_;
         p.planned += expectations_.size();
         p.compiled_planned += expectations_.size();
-        p.source = prelude() + kMemory + classes_ + "static void lr_expect() {\n" + all_runs(request_, expectations_) + "}\n#ifdef LR_STATIC\nvoid lr_run() {\n    lr_expect();\n" +
+        p.source = prelude() + (abi_.facts.aligned_new_above && !real_.facts.aligned_new_above ? "#define LR_ALIGNED_NEW\n" : "") + kMemory + classes_ + "static void lr_expect() {\n" + all_runs(request_, expectations_) + "}\n#ifdef LR_STATIC\nvoid lr_run() {\n    lr_expect();\n" +
                    all_runs(request_, arrays_) + "}\n#else\n";
         add_stubs(abi_, p, symbols_, ours_);
         p.source += kCallsRuntime;
