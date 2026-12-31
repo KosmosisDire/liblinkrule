@@ -1,10 +1,10 @@
 # Backlog
 
 ## Working now
-- Every check says what it looked at: the first three points under "Known inconsistencies" in docs/abstractions.md. A program counts
+- Every check says what it looked at. A program counts
   what it compares and prints it, `run.py` compares that with the generator's number, what the library declines is counted in
   every check, and each of the audit's planted mistakes that passed is in the self-test. Also a seed that gives the same programs
-  whichever compiler built the generator
+  whichever compiler built the generator. The cases that are always made have exact numbers in `verify/counts.txt`
 - Headers module (PLAN.md, step 5), first piece: a reader in `headers/` that turns C and C++ headers into the core's model, compared with
   Clang for every class and function in real headers. In a directory of its own, so it does not wait for the others
 - Gaps in the core that real headers have shown: the order of cl's virtual tables where a function template, a `using` or a nested
@@ -26,6 +26,11 @@
   older than its check, has a version without its minor one or names a commit of a branch that is gone. Then let `--record`
   refuse logs that do not say how many rows they planned, and name the checks whose sources (`verify/*.cpp`) changed since that
   commit: those have to be recorded again
+  It also replaces what is too old: all 354 rows of `verify/covered.txt` with `scalars`, `records`, `vtables`, `tables`, `typeinfo`,
+  `casts`, `names` or `special` are of commits before these checks counted what they compare. Until then they stay, unless
+  counting shows that a check passed over something a row claims; so far it has not.
+- The self-test takes C++17 where a toolchain has it and its newest standard otherwise: GCC 5 and 6 get none today, which `run.py` only
+  says ("which has no C++17"; that message then goes). It may show facts that C++14 cannot show. Only with Docker or on GitHub
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
@@ -50,6 +55,8 @@ what counts (`linkrule-gen evidence`):
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions)
+- LLVM views, the `llvm` check: a small value that is widened is only looked at past its own size where it is one part without padding
+  (`lr_check_wide`). For the others the value is compared, the widened bits are not, and the row does not say so.
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
   by its address
 - Compiler-made symbols, what is refused: `thread_local` variables, their guards and the temporaries of `thread_local`

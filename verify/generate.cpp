@@ -292,6 +292,7 @@ bool Generator::finish(Record* r) {
     }
     if (abi_.target.compiler == Compiler::Msvc && overriders_meet_too_early(*r)) return false;
     records_.push_back(r);
+    if (random_now_) seeds_.insert(r);
     return true;
 }
 
@@ -302,9 +303,19 @@ void Generator::forbid(const Record& r) {
 }
 
 bool Generator::decline(const Error& error) {
-    if (error.code == Errc::Unsupported) ++unsupported_;
+    if (error.code == Errc::Unsupported) ++declined_[random_now_][error.message];
     else if (wrong_.empty()) wrong_ = error.message;
     return false;
+}
+
+void Generator::tell(const Request& request, Program& program) const {
+    if (!wrong_.empty()) program.is_wrong(wrong_);
+    if (request.part != 0) return;
+    for (const bool of_seed : {false, true}) {
+        program.of_seed = of_seed;
+        for (const auto& reason : declined_[of_seed]) program.decline(reason.first, reason.second);
+    }
+    program.of_seed = false;
 }
 
 void Generator::every_small_record() {
@@ -2982,7 +2993,9 @@ void Generator::random_record(const Features& features) {
 
 void Generator::random_records(unsigned count, const Features& features) {
     const size_t goal = records_.size() + count;
+    random_now_ = true;
     while (records_.size() < goal) random_record(features);
+    random_now_ = false;
 }
 
 void Generator::every_small_inheritance() {
@@ -3101,6 +3114,7 @@ void Generator::every_moved_base() {
 void Generator::random_vtordisps(unsigned count) {
     if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
     with_tables_ = true;
+    random_now_ = true;
     while (count) {
         std::vector<const Record*> family;
         const bool deep = random_.chance(50); // more classes, and nearly all bases virtual
@@ -3121,10 +3135,12 @@ void Generator::random_vtordisps(unsigned count) {
             if (finish(r)) family.push_back(r);
         }
     }
+    random_now_ = false;
 }
 
 void Generator::random_families(unsigned count) {
     with_tables_ = true;
+    random_now_ = true;
     while (count) {
         std::vector<const Record*> family;
         for (unsigned size = 3 + random_.below(5); size && count; --size, --count) {
@@ -3143,6 +3159,7 @@ void Generator::random_families(unsigned count) {
             if (finish(r)) family.push_back(r);
         }
     }
+    random_now_ = false;
 }
 
 const char* Declarations::keyword(Tag tag) {

@@ -16,7 +16,7 @@ namespace verify {
 struct Request {
     linkrule::Abi abi;
     uint64_t seed;
-    unsigned count; // how many random cases to add to the exhaustive ones
+    unsigned count; // how many random cases to add to those that are always made
     linkrule::Abi real; // the same as abi, but never sabotaged: what decides which code the compiler accepts
     // One program can be split into several, for a compiler that would take too long: each of them has the same classes and
     // asks its own share of the questions.
@@ -24,6 +24,8 @@ struct Request {
     std::string mistake; // a wrong answer on purpose that no fact leads to: see Lifetime::mistaken, and mistaken() in calls.cpp
 
     bool asks(size_t question) const { return question % parts == part; }
+    // A mistake that every check can make: a group of questions is neither asked nor missed.
+    bool drops_group() const { return mistake == "group_dropped"; }
 };
 
 // The tables, and where the library does not know a thunk of cl the one that does all, as Clang's: right in a finished object.
@@ -34,14 +36,28 @@ struct Program {
     std::string assembly;     // for a compiler without inline assembly: a second file, for its assembler
     std::string llvm;         // a second file in LLVM IR, see llvm.cpp
     std::string places;       // and where LLVM has to find each parameter of its functions, one per line
-    // For checks that rows without a program judge, too, counted apart from the answers: how many comparisons lr_run() must have
-    // for Clang's optimizer, or how many bytes of values have a place in the plans of the functions in `llvm`,
+    // How many comparisons were written down, by whoever writes them. What was really compared has to add up to it, with what is
+    // left out for a reason (settle() in run.py).
     uint64_t planned = 0;
-    uint64_t uncompared = 0;  // and those of them that only a program can compare
+    // The same for a row that is only compiled, where that looks at something else: for LLVM's places bytes of values, counted from
+    // the plans alone, and for `lifetime` the comparisons that Clang's optimizer works out. With those that only a program can make.
+    uint64_t compiled_planned = 0;
+    std::map<std::string, unsigned> compiled_left;
     unsigned cases = 0;       // things compared with the real compiler
     unsigned unsupported = 0; // things the library declined to answer: reported, never hidden
     std::map<std::string, unsigned> declined; // how many of them for which reason, where the check knows it
-    unsigned unasked = 0;     // questions left out because C++ has no way to ask them about that class
+    std::map<std::string, unsigned> skipped;  // things that the check itself does not ask, and why
+    // True while a check asks what only the seed's count adds. That is counted apart: the rest has to be exactly what is always asked,
+    // whatever the seed and the count are, so that nothing the seed adds can hide that some of it is lost (asks_for_others() in run.py).
+    bool of_seed = false;
+    struct {
+        uint64_t planned = 0, compiled_planned = 0;
+        std::map<std::string, unsigned> declined, skipped;
+    } seeds;
+    // Of the planned comparisons, those that only the compiler can say whether they can be made, and why not. How many it then did not
+    // allow is counted where it is seen.
+    std::map<std::string, unsigned> may_leave;
+    std::map<std::string, unsigned> known_broken; // of the planned comparisons, those left out as `miscompiled`, and why
     unsigned miscompiled = 0; // things not asked because this compiler is known to emit broken code for the question
     // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
     // which it has to accept.
@@ -53,7 +69,8 @@ struct Program {
     // `other_symbols`: what the compiler adds and no rule here describes yet.
     std::vector<std::string> symbols;
     std::vector<std::string> other_symbols;
-    std::vector<std::string> allowed; // the library's names of what some compilers define here and others do not
+    // The library's names of what some compilers define here and others do not, by what it is. A compiler has to write some of each kind, or nobody knows whether they are right.
+    std::map<std::string, std::vector<std::string>> allowed;
 
     // A check of tables in the assembly: "symbol offset value" for each entry, where the value is a number or another
     // symbol with or without "+offset". Those of `unused_tables` may be missing: this compiler sees that nothing needs them.
@@ -68,6 +85,70 @@ struct Program {
         refuse(what, name);
         if (!name && name.error().code != linkrule::Errc::InvalidInput) symbols.push_back("<not called invalid: " + what + ">");
     }
+    // The library calls a question wrong that is meant to be right: an error of one of the two. The first is reported.
+    void is_wrong(const std::string& what) {
+        if (wrong.empty()) wrong = what;
+    }
+    void decline(const std::string& reason, unsigned times = 1) {
+        unsupported += times;
+        declined[reason] += times;
+        if (of_seed) seeds.declined[reason] += times;
+    }
+    // Every comparison is planned here.
+    void plan(uint64_t comparisons, bool seeds_own) {
+        planned += comparisons;
+        if (seeds_own) seeds.planned += comparisons;
+    }
+    void plan(uint64_t comparisons) { plan(comparisons, of_seed); }
+    void plan_compiled(uint64_t comparisons, bool seeds_own) {
+        compiled_planned += comparisons;
+        if (seeds_own) seeds.compiled_planned += comparisons;
+    }
+    void plan_compiled(uint64_t comparisons) { plan_compiled(comparisons, of_seed); }
+};
+
+// One thing that a check sets out to ask. It has to end in comparisons, in an answer that the library declines, or in a reason why
+// the check does not ask: one that ends without any was passed over silently, and then there is no program at all.
+class Asking {
+public:
+    Asking(Program& program, const std::string& what) : program_(program), what_(what) {}
+    Asking(const Asking&) = delete;
+    Asking& operator=(const Asking&) = delete;
+    ~Asking() {
+        if (!ended_) program_.is_wrong(what_ + ", which the check passes over silently");
+    }
+    // `text` holds this many comparisons.
+    std::string compare(const std::string& text, unsigned comparisons = 1) {
+        ended_ = ended_ || comparisons;
+        program_.plan(comparisons);
+        return text;
+    }
+    std::string equal(const std::string& what, uint64_t library, const std::string& compiler) {
+        return compare("    lr_equal(\"" + what + "\", " + std::to_string(library) + ", " + compiler + ");\n");
+    }
+    void declined(const linkrule::Error& error) {
+        ended_ = true;
+        if (error.code == linkrule::Errc::Unsupported) program_.decline(error.message);
+        else program_.is_wrong(what_ + ": " + error.message);
+    }
+    void skipped(const std::string& reason, unsigned times = 1) {
+        ended_ = ended_ || times;
+        if (times) program_.skipped[reason] += times;
+        if (times && program_.of_seed) program_.seeds.skipped[reason] += times;
+    }
+    // Its comparisons are those of something that others ask for, too, and were counted there.
+    void shared() { ended_ = true; }
+    // The compiler is known to emit broken code for so many comparisons.
+    void miscompiled(const std::string& reason, unsigned comparisons = 1) {
+        compare("", comparisons);
+        program_.miscompiled += comparisons;
+        program_.known_broken[reason] += comparisons;
+    }
+
+private:
+    Program& program_;
+    const std::string what_;
+    bool ended_ = false;
 };
 
 // Whether the target's compiler has this built-in type. Not asked from the facts: a wrong one would hide itself.
@@ -97,16 +178,35 @@ std::string define(const linkrule::Enum& enumeration);
 // What every generated program starts with: Id and the reporting helpers. A program that is only compiled uses the
 // second, which needs no headers, so that it compiles for systems whose headers are not here.
 std::string prelude();
+// The parts of what the compiler answers. Each is a mistake for the self-test: that part is wrong alone, and all others are right.
+const std::vector<std::string>& answer_parts();
 std::string declaration_prelude();
+// The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
+// `first` comes before them.
+std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first = "");
+// Only these runs, for a program that has its own end: without those that a mistake on purpose loses.
+std::string all_runs(const Request& request, const std::vector<std::string>& runs);
 // Enough of std::type_info for a typeid in a program that has no headers.
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
 bool can_be_built(const linkrule::Abi& abi, const linkrule::Record& record);
+// Whether it can only copy one.
+bool can_be_copied(const linkrule::Abi& abi, const linkrule::Record& record);
+// Whether that would be the only way to make one, and GCC cannot do it.
+bool gcc_refuses_copy(const linkrule::Abi& abi, const linkrule::Record& record);
+// Why a program cannot make an object of just this class, or null.
+const char* why_no_object(const linkrule::Abi& abi, const linkrule::Record& record);
+// Why a check skips a base.
+const char* const kTwice = "C++ cannot name a base that is there twice";
+const char* const kNoBase = "the compiler allows no class below an abstract one with an array without elements";
+const char* const kNoCopy = "GCC cannot copy a class with an array without a size";
+const char* const kBrokenTables = "Clang makes broken tables for Windows for a class with a deleted function";
 // Whether the compiler allows a class below this one. Clang does not below one with `T x[]`, and cl neither below one with `T x[0]`;
-// GCC (13 to 15) allows both. An abstract class can only be made as part of another, so a check leaves such a one out and counts it as `unasked`.
+// GCC (13 to 15) allows both. An abstract class can only be made as part of another, so a check skips such a one.
 bool can_be_base(const linkrule::Abi& abi, const linkrule::Record& record);
-// C++ that needs all tables of the class: a function that makes one, or for an abstract class a class below it.
-std::string making(const linkrule::Record& record, bool abstract);
+// C++ that needs all tables of the class: a function that makes one, or copies one if it can only be copied, or for an abstract class
+// a class below it.
+std::string making(const linkrule::Record& record, bool abstract, bool only_copied);
 // Clang for Windows makes broken virtual tables for a class with a deleted function, or a base with one.
 bool has_broken_tables(const linkrule::Abi& abi, const linkrule::Record& record);
 // Clang for Windows can crash when it makes an object of such a class, or of one with it inside: a base with a virtual table is moved by
@@ -125,6 +225,8 @@ int check_evidence();
 
 // Adds the functions in LLVM IR for case `id` to the program, and what C++ has to know about them. All but the first
 // `fixed_args` of the plan are for `...`.
+// Whether its function in LLVM IR stores this value extended as well, for the program to look at the bits above it.
+bool is_widened(const linkrule::LlvmValue& v);
 void add_llvm(const std::string& id, const linkrule::CallPlan& plan, size_t fixed_args, const linkrule::LlvmCall& call,
               Program& program);
 std::string llvm_prelude();
