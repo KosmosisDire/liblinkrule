@@ -43,7 +43,8 @@ static bool cl_copies(const Record& r) {
     return true;
 }
 
-// GCC cannot write a copy constructor for a class with `T x[]`, whatever T is ("initializer for flexible array member": 13.1, 13.2 and 15.2).
+// GCC cannot write a copy constructor for a class with `T x[]`, whatever T is ("initializer for flexible array member").
+// Asked: 13.1, 13.2 and 15.2 for Windows. The others are taken to be the same, which can only cost a class.
 // It has nothing to write where the copy is trivial, or for `T x[0]`, and one that a user wrote is not its own.
 static bool gcc_copies(const Abi& abi, const Record& r) {
     const Result<RecordTraits> t = record_traits(abi, r);
