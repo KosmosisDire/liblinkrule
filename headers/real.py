@@ -10,6 +10,7 @@ all wrappers are linked with the library. What is declined, not found, not compi
 import argparse
 import collections
 import concurrent.futures
+import ctypes
 import hashlib
 import json
 import pathlib
@@ -78,7 +79,10 @@ class Cl:
         return "" if code == 0 else text[-900:]
 
     def run(self, exe):
-        return run.output_of([str(exe)], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, timeout=60)
+        """Without what the library itself says on stderr."""
+        done = subprocess.run([str(exe)], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=60)
+        return done.returncode, done.stdout.decode("utf-8", "replace")
 
     def link(self, objects, files, out):
         """What the linker does not find: (symbol, the function that wants it)."""
@@ -246,19 +250,23 @@ def row(tool, compiler, lib, jobs):
 SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 
 
-def scenario(compiler, lib):
+# Planted in the client: each has to make another line in the scenario of this library. A crash is not noticing.
+MISTAKES = {"field_further": "zlib", "slots_swapped": "sfml", "answer_dropped": "sfml"}
+
+
+def scenario(compiler, lib, mistake=""):
     """The steps of NAME.steps in LLVM IR and the program NAME.cpp have to print the same: "equal", or what is wrong. None: there is none."""
     steps, by_hand = SCENARIOS / f"{lib.name}.steps", SCENARIOS / f"{lib.name}.cpp"
     if not steps.exists():
         return None
-    where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}" / "scenario"
+    where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}" / ("scenario" + mistake)
     where.mkdir(parents=True, exist_ok=True)
     folder = compiler.include / lib.folder
     client = next(f for f in ROOT.glob("build*/linkrule-client*") if f.suffix in ("", ".exe"))
     files = sorted({f for pattern in lib.libs for f in compiler.libs.glob(pattern)}) + [compiler.libs / n for n in lib.needs]
     done = subprocess.run([str(client), *compiler.reading(lib), "--include", str(folder), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
                            *(a for h in headers_of(lib, folder) for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)),
-                           "--steps", str(steps), "--out", str(where / "client")], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+                           "--steps", str(steps), "--out", str(where / "client"), "--mistake", mistake], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
     if done.returncode:
         return f"client: {done.stderr[-600:]}"
     count = json.loads(done.stdout)
@@ -275,19 +283,21 @@ def scenario(compiler, lib):
         code, text = compiler.compile(lib, source, made, "")
         if code:
             return f"{source.name}: {run.why_not(code, text)[:600]}"
-    printed = {}
+    printed, codes = {}, {}
     for name in objects:
         if why := compiler.program(objects[name], files, where / f"{name}.exe"):
             return f"{name} does not link: {why}"
         code, text = compiler.run(where / f"{name}.exe")
         (where / f"{name}.txt").write_text(text, encoding="utf-8")
-        if code:
-            return f"{name}: exit code {code & 0xffffffff:#x} after {text[-300:]}"
+        codes[name] = code
         printed[name] = text.splitlines()
     ours, theirs = printed["client"], printed["by-hand"]
     for i, (a, b) in enumerate(zip(ours, theirs), 1):
         if a != b:
             return f"line {i}: {a!r}, and by hand {b!r}"
+    for name, code in codes.items():
+        if code:
+            return f"{name}: exit code {code & 0xffffffff:#x} after line {len(printed[name])}"
     if not len(ours) == len(theirs) == count["lines"]:
         return f"{len(ours)} lines, by hand {len(theirs)}, and {count['lines']} in the steps"
     return "equal"
@@ -322,11 +332,24 @@ def main():
     parser.add_argument("--without", action="append", default=[])
     parser.add_argument("--version", default="19.43")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--self-test", action="store_true", help="only: whether the scenarios notice planted mistakes")
     options = parser.parse_args()
+    if run.WINDOWS:  # a crash is an exit code, not a window on somebody's screen
+        ctypes.windll.kernel32.SetErrorMode(0x8003)
     OUT.mkdir(parents=True, exist_ok=True)
     tool = next(f for f in ROOT.glob("build*/linkrule-real*") if f.suffix in ("", ".exe"))
     compilers = {"microsoft": [Cl(v, cl, env) for cl, v, env in run.msvc_toolchains() if env and v == options.version] if run.WINDOWS else []}
     table, failed = [], 0
+    if options.self_test:
+        for mistake, name in MISTAKES.items():
+            for lib in LIBRARIES:
+                for compiler in compilers.get(lib.place, []) if lib.name == name else []:
+                    said = scenario(compiler, lib, mistake)
+                    noticed = said.startswith("line ")
+                    failed += not noticed
+                    table.append(mistake)
+                    print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}")
+        sys.exit(1 if failed or len(table) < len(MISTAKES) else 0)
     for lib in LIBRARIES:
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not lib.libs:
             continue
