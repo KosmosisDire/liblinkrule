@@ -1,0 +1,23 @@
+# Real C++ libraries, built here from the archives that headers/libraries.py pins by their SHA-256, linked and used by a client that knows
+# no C++. See headers/real.py. Only when somebody starts it: it builds the libraries, too.
+name: real libraries
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  real:
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [spdlog, bullet, yaml-cpp, re2]
+    name: ${{ matrix.library }} with GCC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+          llvm-18-dev libclang-18-dev clang-18 libzstd-dev zlib1g-dev
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH=/usr/lib/llvm-18
+      - run: cmake --build build --target linkrule-real linkrule-client
+      - run: g++ --version && PATH="/usr/lib/llvm-18/bin:$PATH" python3 headers/real.py --only ${{ matrix.library }} --jobs 3

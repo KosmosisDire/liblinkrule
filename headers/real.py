@@ -226,11 +226,11 @@ class Gnu(Compiler):
 
 
 class LinuxGnu(Gnu):
-    """The g++ of the WSL distribution whose headers headers/check.py reads."""
+    """The g++ of this Linux, or of the WSL distribution whose headers headers/check.py reads."""
     triple, words, static, shared, SYSTEM = "x86_64-unknown-linux-gnu", ["-fPIC"], [], ["-Wl,-z,defs"], ["-pthread"]
 
     def __init__(self, target, compiler, version, paths):
-        self.name, self.env, self.place = f"Linux GCC {version}", {}, check.wsl()
+        self.name, self.env, self.place = f"Linux GCC {version}", {}, check.wsl() if run.WINDOWS else None
         self.words_to_read = ["--target", target, "--compiler", compiler, "--version", version]
         self.paths = paths
         self.cmake = ["-DCMAKE_CXX_COMPILER=g++", "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"]
@@ -239,7 +239,7 @@ class LinuxGnu(Gnu):
         return [*self.words_to_read, *self.own_paths(lib), *self.paths]
 
     def run(self, exe):
-        done = subprocess.run([*self.place.prefix, self.path(exe)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        done = subprocess.run([*(self.place.prefix if self.place else []), self.path(exe)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
         return done.returncode, done.stdout.decode("utf-8", "replace")
 
 
@@ -488,7 +488,7 @@ def main():
     if run.WINDOWS:
         run.find_mingw()
     gnu = [Gnu(v)] if run.WINDOWS and (v := run.gnu_version(["g++"], run.Here(), "x86_64")) else []
-    if run.WINDOWS and "Linux" in options.compiler and (place := check.gnu_place()):  # only when asked for: it starts WSL
+    if (not run.WINDOWS or "Linux" in options.compiler) and (place := check.gnu_place()):  # on Windows only when asked for: it starts WSL
         gnu.append(LinuxGnu(*place))
     compilers = {place: [c for c in some if options.compiler in c.name] for place, some in (("microsoft", [] if options.debug else microsoft), ("source", microsoft + gnu))}
     table, failed = [], 0
