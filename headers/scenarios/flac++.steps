@@ -1,0 +1,85 @@
+# The same as flac++.cpp, for a client that knows no C++.
+room file char 20000
+room written i64
+room position i64
+derive e FLAC::Encoder::Stream
+method FLAC::Encoder::Stream::write_callback buffer bytes samples frame
+let to = &file + written
+copy to buffer bytes
+let more = written + bytes
+set written more
+print bytes
+print samples
+print frame
+give FLAC__STREAM_ENCODER_WRITE_STATUS_OK
+end
+end
+call ok = FLAC::Encoder::Stream::is_valid e
+print ok
+call ok = FLAC::Encoder::Stream::set_channels e 1
+print ok
+call ok = FLAC::Encoder::Stream::set_bits_per_sample e 16
+print ok
+call ok = FLAC::Encoder::Stream::set_sample_rate e 44100
+print ok
+call ok = FLAC::Encoder::Stream::set_compression_level e 5
+print ok
+call ok = FLAC::Encoder::Stream::init e
+print ok
+call n = FLAC::Encoder::Stream::get_blocksize e
+print n
+room samples int 16
+set samples.0 5
+set samples.7 -1234
+set samples.15 32767
+call ok = FLAC::Encoder::Stream::process_interleaved e samples 16
+print ok
+call ok = FLAC::Encoder::Stream::finish e
+print ok
+call state = FLAC::Encoder::Stream::get_state e
+call text = FLAC::Encoder::Stream::State::as_cstring state
+text text
+
+derive d FLAC::Decoder::Stream
+method FLAC::Decoder::Stream::read_callback buffer bytes
+let left = written - position
+let n = bytes.0 min left
+let from = &file + position
+copy buffer from n
+let next = position + n
+set position next
+set bytes.0 n
+give FLAC__STREAM_DECODER_READ_STATUS_CONTINUE
+end
+method FLAC::Decoder::Stream::write_callback frame buffer
+print frame.header.blocksize
+print frame.header.sample_rate
+print buffer.0.0
+print buffer.0.7
+print buffer.0.15
+give FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE
+end
+method FLAC::Decoder::Stream::metadata_callback m
+print m.type
+print m.data.stream_info.total_samples
+print m.data.stream_info.bits_per_sample
+end
+method FLAC::Decoder::Stream::error_callback status
+print status
+end
+end
+call ok = FLAC::Decoder::Stream::init d
+print ok
+call ok = FLAC::Decoder::Stream::process_until_end_of_metadata d
+print ok
+call ok = FLAC::Decoder::Stream::process_single d
+print ok
+call n = FLAC::Decoder::Stream::get_channels d
+print n
+call state = FLAC::Decoder::Stream::get_state d
+call text = FLAC::Decoder::Stream::State::as_cstring state
+text text
+call ok = FLAC::Decoder::Stream::finish d
+print ok
+end d
+end e

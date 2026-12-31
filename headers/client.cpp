@@ -88,7 +88,8 @@ public:
     }
 
     std::string mistake; // planted, for the self-test
-    unsigned printed = 0;
+    unsigned printed = 0;    // lines, if it is known here:
+    bool in_methods = false; // nobody knows how often the library calls a method that prints
     std::vector<WrapperItem> wrapped;
 
     // After the wrappers are written: which each of them became is only known then, so the steps are read twice.
@@ -180,6 +181,11 @@ private:
         }
     }
 
+    void count_line() {
+        ++printed;
+        in_methods |= inside_.function != nullptr;
+    }
+
     // To the `end` of the block that begins at `from`.
     static size_t block_end(const std::vector<std::vector<std::string>>& lines, size_t from) {
         size_t depth = 1;
@@ -204,7 +210,6 @@ private:
         Base b;
         b.record = &base;
         r.bases.push_back(b);
-        if (!base.fields.empty() || !base.bases.empty()) throw Wrong("a base with something to construct"); // its constructor would have to run
         std::map<const Function*, size_t> bodies;
         for (size_t i = from + 1; i < to; ++i) {
             if (lines[i].empty()) continue;
@@ -222,6 +227,10 @@ private:
         const SizeAlign size = size_of(c_.record(&r));
         const std::string object = memory(size.size, size.align);
         vars_[name] = {object, c_.record(&r), 1};
+        // The base comes first, then our tables over its own. An inline constructor has no symbol, and no wrapper can make an abstract class.
+        const Declaration* const constructor = structor(base, FunctionKind::Constructor);
+        if (constructor && constructor->symbol == Declaration::InLibrary) call(*constructor, "the constructor of the base", {name}, "", false, variant_of_base());
+        else if (!base.fields.empty() || !base.bases.empty()) throw Wrong("the base has something to construct, and its constructor has no symbol");
         for (const Vtable& t : tables.vtables) {
             std::string entries;
             std::vector<VtableEntry> all = t.entries;
@@ -234,7 +243,10 @@ private:
                     if (!e.this_way.empty() || !e.result_way.empty()) throw Wrong("a thunk");
                     entry = handler(e, bodies.count(e.function) ? bodies[e.function] : 0, lines);
                 } else if (e.kind == VtableEntry::Function) {
-                    throw Wrong("a virtual function that is not overridden: " + e.function->name);
+                    const std::string symbol = need(symbol_name(abi_, e), "what a table holds");
+                    for (const Declaration& d : headers_.declarations)
+                        if (d.model && d.model->function == e.function && d.symbol != Declaration::InLibrary) throw Wrong("a virtual function that nobody can link with: " + d.name);
+                    entry = external(symbol); // of a DLL the stub
                 } // no type info: only dynamic_cast and typeid would ask for it
                 entries += (entries.empty() ? "ptr " : ", ptr ") + entry;
             }
@@ -330,18 +342,21 @@ private:
         } else if (what == "end") {
             const Place p = place(w.at(1));
             if (p.type.type->kind != TypeKind::Record) throw Wrong("no class");
-            call(destructor(*p.type.type->record), "the destructor", {w[1]}, "", false);
+            const Record* r = p.type.type->record;
+            const bool own = r->name.compare(0, 7, "client_") == 0 && !r->scope; // it has nothing but its base
+            if (own) r = r->bases[0].record;
+            call(destructor(*r), "the destructor", {w[1]}, "", false, own ? variant_of_base() : StructorVariant::Complete);
         } else if (what == "print") {
             const Place v = value(w.at(1));
             const TypeKind k = plain_kind(v.type);
-            ++printed;
+            count_line();
             if (k == TypeKind::Float) say("call i32 (ptr, ...) @printf(ptr @.bits, i64 " + line("zext i32 " + load(v, "i32") + " to i64") + ")");
             else if (k == TypeKind::Double) say("call i32 (ptr, ...) @printf(ptr @.bits, i64 " + load(v, "i64") + ")");
             else say("call i32 (ptr, ...) @printf(ptr @.int, i64 " + wide(v) + ")");
         } else if (what == "text") {
             const std::string at = as_pointer(value(w.at(1)));
             const std::string length = w.size() > 2 ? line("trunc i64 " + wide(value(w[2])) + " to i32") : "-1";
-            ++printed;
+            count_line();
             say("call i32 (ptr, ...) @printf(ptr @.text, i32 " + length + ", ptr " + at + ")");
         } else {
             throw Wrong("no such step: " + what);
@@ -572,6 +587,21 @@ private:
         return std::string::npos;
     }
 
+    std::string walked(std::string at, const PointerWay& way) {
+        for (const PointerStep& s : way) {
+            if (s.kind == PointerStep::Add) {
+                at = line("getelementptr i8, ptr " + at + ", i64 " + std::to_string(s.offset));
+                continue;
+            }
+            const std::string from = s.kind == PointerStep::AddLoaded ? line("load ptr, ptr " + at) : at, type = "i" + std::to_string(s.size * 8);
+            std::string n = line("load " + type + ", ptr " + line("getelementptr i8, ptr " + from + ", i64 " + std::to_string(s.offset)));
+            if (s.size != 8) n = line("sext " + type + " " + n + " to i64");
+            if (s.kind == PointerStep::SubStored) n = line("sub i64 0, " + n);
+            at = line("getelementptr i8, ptr " + at + ", i64 " + n);
+        }
+        return at;
+    }
+
     static std::string slot(const char* room, uint64_t offset) { return "getelementptr (i8, ptr @" + std::string(room) + ", i64 " + std::to_string(offset) + ")"; }
 
     // The function through the trampoline of the llvm check, which takes everything from two rooms.
@@ -581,10 +611,22 @@ private:
         return "@lr_give_" + id;
     }
 
+    StructorVariant variant_of_base() const { return abi_.facts.cxx_abi == CxxAbi::Microsoft ? StructorVariant::Complete : StructorVariant::Base; }
+    std::string external(const std::string& symbol, const char* prefix = "") {
+        const std::string name = "@\"\\01" + std::string(prefix) + symbol + "\"";
+        if (declared_.insert(name).second) globals_ += *prefix ? name + " = external global ptr\n" : "declare void " + name + "()\n";
+        return name;
+    }
+
+    // The destructor, or the constructor without parameters, that the headers have.
+    const Declaration* structor(const Record& r, FunctionKind kind) const {
+        for (const Declaration& d : headers_.declarations)
+            if (d.kind == Declaration::Function && d.model && d.model->function->kind == kind && d.model->function->scope && d.model->function->scope->record == &r && d.model->function->type->params.empty()) return &d;
+        return nullptr;
+    }
     // That of the headers, or the one that nobody wrote.
     const Declaration& destructor(const Record& r) {
-        for (const Declaration& d : headers_.declarations)
-            if (d.kind == Declaration::Function && d.model && d.model->function->kind == FunctionKind::Destructor && d.model->function->scope && d.model->function->scope->record == &r) return d;
+        if (const Declaration* const d = structor(r, FunctionKind::Destructor)) return *d;
         for (const Declaration& d : made_)
             if (d.model->function->scope->record == &r) return d;
         Function& f = *c_.new_function();
@@ -600,7 +642,8 @@ private:
     }
 
     void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) { call(function(name), name, words, result, fails); }
-    void call(const Declaration& d, const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) {
+    void call(const Declaration& d, const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails,
+              StructorVariant variant = StructorVariant::Complete) {
         const Function& f = *d.model->function;
         const bool on_object = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor || f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
         if (words.size() != f.type->params.size() + on_object) throw Wrong(name + " takes " + std::to_string(f.type->params.size() + on_object) + " values");
@@ -622,7 +665,7 @@ private:
         const bool wraps = made != &f;
         const size_t before = wraps ? 1 + on_object : 0; // parameters of a wrapper that are not the function's
         const FunctionType& type = *made->type;
-        const CallPlan plan = need(call_plan(abi_, *made, StructorVariant::Complete, {}), name);
+        const CallPlan plan = need(call_plan(abi_, *made, variant, {}), name);
         const LlvmCall how = need(llvm_call(abi_, type, plan), name);
         const std::string self = on_object ? address(value(words[0]), c_.record(f.scope->record)) : "";
         std::string out;
@@ -658,9 +701,15 @@ private:
             if (by_address) say("store ptr " + address(v, is_reference(wanted) ? wanted.type->element : wanted) + ", ptr " + to);
             else put(v, passed, to);
         }
-        std::string target = "@\"\\01" + (d.dll_import && !wraps ? "__imp_" : std::string()) + need(symbol_name(abi_, *made, StructorVariant::Complete), name) + "\"";
-        if (declared_.insert(target).second) globals_ += d.dll_import && !wraps ? target + " = external global ptr\n" : "declare void " + target + "()\n";
-        if (d.dll_import && !wraps) target = line("load ptr, ptr " + target);
+        std::string target;
+        if (f.is_virtual && !wraps && f.kind != FunctionKind::Destructor) { // by the object's table, as C++ does
+            const VirtualCall v = need(virtual_call(abi_, *f.scope->record, &f), name);
+            target = line("load ptr, ptr " + moved(line("load ptr, ptr " + walked(self, v.to_vptr)), static_cast<uint64_t>(v.slot)));
+            say("store ptr " + walked(self, v.to_this) + ", ptr " + slot("lr_given_at", 65 * 8));
+        } else {
+            const std::string symbol = need(symbol_name(abi_, *made, variant), name);
+            target = d.dll_import && !wraps ? line("load ptr, ptr " + external(symbol, "__imp_")) : external(symbol);
+        }
         say("call void " + trampoline(type, plan, how) + "(ptr " + target + ")");
 
         if (wraps) {
@@ -678,7 +727,7 @@ private:
             say("call void @exit(i32 3)");
             say("unreachable");
             body_ += "fine" + n + ":\n";
-            if (fails) thrown("@.text, "), ++printed;
+            if (fails) thrown("@.text, "), count_line();
             out = moved(out, room.value_offset);
         } else if (plan.returns_this || plan.result.mode == ArgPlan::Ignore) {
             out.clear();
@@ -745,7 +794,7 @@ int main(int argc, char** argv) {
         client.wrappers = &*text;
         client.read(again);
         std::ofstream(out + ".ll", std::ios::binary) << client.ir();
-        std::cout << "{\"lines\": " << client.printed << ", \"wrappers\": " << client.wrapped.size() << "}\n";
+        std::cout << "{\"lines\": " << (client.in_methods ? "null" : std::to_string(client.printed)) << ", \"wrappers\": " << client.wrapped.size() << "}\n";
     } catch (const std::exception& e) {
         return std::cerr << e.what() << "\n", 1;
     }

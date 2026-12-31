@@ -298,7 +298,7 @@ def scenario(compiler, lib, mistake=""):
     for name, code in codes.items():
         if code:
             return f"{name}: exit code {code & 0xffffffff:#x} after line {len(printed[name])}"
-    if not len(ours) == len(theirs) == count["lines"]:
+    if len(ours) != len(theirs) or count["lines"] not in (None, len(ours)) or not ours:
         return f"{len(ours)} lines, by hand {len(theirs)}, and {count['lines']} in the steps"
     return "equal"
 
