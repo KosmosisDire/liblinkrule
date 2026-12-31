@@ -1557,8 +1557,6 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
                 flags.append("-maccumulate-outgoing-args")
             if tool.version.startswith("7."):  # or its va_arg of an __int128 can crash with -O2
                 flags.append("-mno-stv")
-    if check == "wrappers" and str(tool).startswith("x86_64-windows-gnu clang"):
-        flags.append("-pthread")  # for GCC's thread_local
     if check == "lifetime" and kind == "static":  # or Clang before 16 takes operator delete for free(), which changes no variable
         flags.append("-fno-builtin")
     if check in ("calls", "llvm", "lifetime"):
