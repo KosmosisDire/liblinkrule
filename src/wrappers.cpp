@@ -59,6 +59,7 @@ public:
     Result<Wrapper> write(std::string& source) {
         signature_.result = c_.scalar(TypeKind::Void);
         add("out", c_.pointer(c_.scalar(TypeKind::Void)));
+        if (item_.way != WrapperItem::Calls) return implemented(source);
         std::string call;
         if (item_.function) call = function(*item_.function);
         else if (item_.variable) call = variable(*item_.variable);
@@ -68,10 +69,9 @@ public:
         lay_out(w.result);
 
         std::string body = asserts_ + "    char* const at = static_cast<char*>(out);\n";
-        const char* const kStates[] = {"unsigned char", "unsigned short", "unsigned int", "unsigned long long"};
         const ResultLayout& r = w.result;
-        const std::string state = kStates[r.state_size == 1 ? 0 : r.state_size == 2 ? 1 : r.state_size == 4 ? 2 : 3];
-        const auto literal = [&](int64_t n) { return "static_cast<" + state + ">(" + text_of(static_cast<uint64_t>(n)) + "ull)"; };
+        const std::string state = state_type(r);
+        const auto literal = [&](int64_t n) { return state_text(state, n); };
         body += "    " + state + " state = " + literal(r.value_state) + ";\n    LINKRULE_TRY {\n";
         const std::string room = "::new (static_cast<void*>(at + " + text_of(r.value_offset) + ")) ";
         if (!result_.type) body += "        " + call + ";\n";
@@ -81,25 +81,143 @@ public:
         body += "    }\n    LINKRULE_CATCH(" + unit_ + "_failed, state, " + literal(r.exception_state) + ", " + literal(r.other_state) +
                 ", at + " + text_of(r.text_offset) + ", at + " + text_of(r.length_offset) + ")\n";
         body += "    ::std::memcpy(at + " + text_of(r.state_offset) + ", &state, sizeof state);\n";
+        w.function = c_function(identity_ + call);
+        return finish(w, "\nextern \"C\" LINKRULE_EXPORT " + c_head(*w.function) + " {\n" + body + "}\n", source);
+    }
 
+private:
+    // The function that C can call or define. Its symbol is one of what is wrapped alone, so that it does not change with the layout.
+    const Function* c_function(const std::string& wrapped) {
         Function& f = *c_.new_function();
         f.extern_c = true;
         f.type = c_.function(signature_)->function;
-        // Of what is wrapped alone, so that the symbol does not change with the layout.
-        f.name = unit_ + "_" + name_ + "_" + hash_of(identity_ + call);
-        w.function = &f;
+        f.name = unit_ + "_" + name_ + "_" + hash_of(wrapped);
+        return &f;
+    }
+
+    std::string c_head(const Function& f) {
         std::string params;
         for (size_t i = 0; i < signature_.params.size(); ++i)
             params += (i ? ", " : "") + spell(signature_.params[i]) + " " + names_[i];
-        const Result<std::string> all = speller_.finish("\nextern \"C\" LINKRULE_EXPORT void " + f.name + "(" + params + ") noexcept {\n" +
-                                                        body + "}\n");
+        return "void " + f.name + "(" + params + ") noexcept";
+    }
+
+    Result<Wrapper> finish(const Wrapper& w, const std::string& text, std::string& source) {
+        const Result<std::string> all = speller_.finish(text);
         if (!all) return all.error();
         if (!error_.message.empty()) return error_;
         source = *all;
         return w;
     }
 
-private:
+    // ---- The other way: a C++ function that calls the C function, which the language defines, and returns or throws what it says.
+    Result<Wrapper> implemented(std::string& source) {
+        const Function& f = *item_.function;
+        const bool own = item_.way == WrapperItem::DefinesOwn;
+        if (!f.type) return invalid("the function has no type");
+        if (f.kind == FunctionKind::Constructor)
+            return unsupported("implementing a constructor: C++ has made the bases and fields before its body begins");
+        if (f.type->is_noexcept || f.kind == FunctionKind::Destructor)
+            return invalid("a destructor or noexcept function cannot throw: implement it directly, as call_plan() says");
+        if (f.type->variadic) return unsupported("a function with `...`: which arguments it gets is not known");
+        if (f.is_deleted) return invalid("the function is deleted");
+        if (f.is_template) return unsupported("implementing a specialization of a template");
+        const bool on_object = f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
+        const Record* self = f.scope && f.scope->kind == ScopeKind::Record ? f.scope->record : nullptr;
+        if (!own && !self && (on_object || f.kind == FunctionKind::StaticMethod)) return invalid("a member function outside of a class");
+        for (const Scope* s = own ? nullptr : f.scope; s; s = s->parent)
+            if (s->kind == ScopeKind::Record && s->record && s->record->is_template) return unsupported("implementing a member of a class template");
+        name_ = is_identifier(f.name) ? f.name : f.op != Operator::None ? "operator" : "function";
+
+        // As it is defined: what is const about a parameter itself is no part of the type.
+        FunctionType type = *f.type;
+        for (QualType& p : type.params) {
+            if (!p.type) return invalid("a type is missing");
+            p.quals = QualNone;
+        }
+        const std::string result = speller_.result_and_convention(type), qualifiers = Speller::qualifiers(type);
+        const std::string params = speller_.params(type, [](QualType) { return true; }) + qualifiers;
+        std::string in_front, wrapped = result, head; // `wrapped` is what the symbol is made of
+        if (own) {
+            Speller scope(place(abi_)); // the language's class, which C++ need not be able to say
+            wrapped += scope.scope(f.scope) + name_ + params;
+            Function& mine = *c_.new_function();
+            mine.name = unit_ + "_" + name_ + "_" + hash_of(wrapped) + "_cpp";
+            mine.type = f.type;
+            if (on_object) {
+                Record& r = *c_.new_record();
+                r.name = mine.name;
+                r.complete = true;
+                self = &r;
+                mine.name = "call";
+                mine.kind = FunctionKind::Method;
+                mine.scope = c_.scope_of(self);
+                in_front = "struct LINKRULE_EXPORT " + r.name + " { " + result + "call" + params + "; };\n";
+                head = result + r.name + "::call" + params;
+            } else {
+                in_front = "LINKRULE_EXPORT " + result + mine.name + params + ";\n";
+                head = result + mine.name + params;
+            }
+            defined_ = &mine;
+        } else {
+            const std::string scope = speller_.scope(f.scope), name = speller_.function_name(f, type.result);
+            wrapped += scope + name + params;
+            if (scope == "::") { // GCC wants no :: in front of what it defines there, so what the headers say is asked before
+                in_front = "static_assert(sizeof(static_cast<" + spell(c_.pointer(c_.function(type))) + ">(&::" + name + ")) != 0, \"\");\n";
+                head = result + name + params;
+            } else { // without the first ::, which would belong to the result in front of it
+                head = (f.kind == FunctionKind::Conversion ? "" : result) + scope.substr(2) + name + params;
+            }
+            defined_ = &f;
+        }
+
+        std::string args = "at";
+        if (on_object) {
+            // The text's own class means nothing to the language.
+            add("self", c_.pointer(QualType(own ? c_.scalar(TypeKind::Void) : c_.record(self), type.this_quals)));
+            args += ", this";
+        }
+        for (size_t i = 0; i < type.params.size(); ++i) {
+            const QualType p = type.params[i];
+            const std::string name = "p" + std::to_string(i);
+            const Passed how = passed(p);
+            add(name, how.type);
+            if (how.way == Passed::AsInteger) args += ", static_cast<" + spell(how.type) + ">(" + name + ")";
+            else if (how.way == Passed::AsItIs) args += ", " + name;
+            else args += ", ::std::addressof(" + name + ")";
+            if (how.way == Passed::ByAddress) name_type("A" + std::to_string(i), p, false);
+        }
+        value(type.result);
+        bool by_copy = false;
+        if (result_.type && !is_reference(result_)) {
+            const Result<Taking> take = taking(abi_, result_, false);
+            if (!take) return take.error();
+            if (!take->possible) return unsupported("implementing a function whose result can be neither moved nor copied");
+            by_copy = take->by_copy;
+        }
+
+        Wrapper w;
+        lay_out(w.result);
+        w.function = c_function(wrapped);
+        w.defined = defined_;
+        const ResultLayout& r = w.result;
+        const std::string state = state_type(r);
+        const auto literal = [&](int64_t n) { return state_text(state, n); };
+        std::string body = asserts_ + "    alignas(" + text_of(r.align) + ") char at[" + text_of(r.size) + "];\n";
+        body += "    " + w.function->name + "(" + args + ");\n    " + state + " state;\n";
+        body += "    ::std::memcpy(&state, at + " + text_of(r.state_offset) + ", sizeof state);\n";
+        body += "    if (state != " + literal(r.value_state) + ")\n        " + unit_ + "_throw(state == " + literal(r.exception_state) + " || state == " +
+                literal(r.other_state) + " ? at + " + text_of(r.text_offset) + " : nullptr, state == " + literal(r.exception_state) + ");\n";
+        const std::string there = "at + " + text_of(r.value_offset);
+        if (result_.type && is_reference(result_)) {
+            body += "    Address value;\n    ::std::memcpy(&value, " + there + ", sizeof value);\n    return static_cast<Value>(*value);\n";
+        } else if (result_.type) {
+            body += "    const linkrule_text::Ended<Value> value = {static_cast<Value*>(static_cast<void*>(" + there + "))};\n";
+            body += std::string("    return static_cast<") + (by_copy ? "const Value&" : "Value&&") + ">(*value.at);\n";
+        }
+        return finish(w, "\nextern \"C\" " + c_head(*w.function) + ";\n" + in_front + head + " {\n" + body + "}\n", source);
+    }
+
     void fail(const Error& error) {
         if (error_.message.empty()) error_ = error;
     }
@@ -123,6 +241,27 @@ private:
         return size;
     }
 
+    static std::string state_type(const ResultLayout& r) {
+        return r.state_size == 1 ? "unsigned char" : r.state_size == 2 ? "unsigned short" : r.state_size == 4 ? "unsigned int" : "unsigned long long";
+    }
+    static std::string state_text(const std::string& type, int64_t n) {
+        return "static_cast<" + type + ">(" + text_of(static_cast<uint64_t>(n)) + "ull)";
+    }
+
+    // How C has a parameter of C++, in both directions.
+    struct Passed {
+        enum Way { AsItIs, AsInteger, AsReference, ByAddress } way;
+        QualType type; // for C
+    };
+    Passed passed(QualType type) {
+        const Type& t = *type.type;
+        if (is_reference(type)) return {Passed::AsReference, c_.pointer(t.element)};
+        if (is_simple(t.kind) || t.kind == TypeKind::Pointer) return {Passed::AsItIs, type};
+        if (t.kind == TypeKind::Enum && t.enumeration->underlying.type && is_simple(t.enumeration->underlying.type->kind))
+            return {Passed::AsInteger, t.enumeration->underlying};
+        return {Passed::ByAddress, c_.pointer(type)};
+    }
+
     // The parameter of the wrapper, and what C++ gets: always exactly the type of its own parameter.
     std::string argument(QualType type, size_t index) {
         const std::string name = "a" + std::to_string(index);
@@ -131,18 +270,20 @@ private:
         const Type& t = *type.type;
         const std::string comma = exactly_.empty() ? "" : ", ";
         if (!is_reference(type) && t.kind != TypeKind::Record) exactly_ += comma + "linkrule_text::Exactly<" + spell(type) + ">";
-        if (is_simple(t.kind) || t.kind == TypeKind::Pointer) return "static_cast<" + spell(type) + ">(" + add(name, type) + ")";
-        if (t.kind == TypeKind::Enum && t.enumeration->underlying.type && is_simple(t.enumeration->underlying.type->kind))
-            return "static_cast<" + spell(type) + ">(" + add(name, t.enumeration->underlying) + ")";
-        if (is_reference(type)) exactly_ += comma + spell(type);
-        if (is_reference(type)) return "static_cast<" + spell(type) + ">(*" + add(name, c_.pointer(t.element)) + ")";
+        const Passed how = passed(type);
+        add(name, how.type);
+        if (how.way == Passed::AsItIs || how.way == Passed::AsInteger) return "static_cast<" + spell(type) + ">(" + name + ")";
+        if (how.way == Passed::AsReference) {
+            exactly_ += comma + spell(type);
+            return "static_cast<" + spell(type) + ">(*" + name + ")";
+        }
         const Result<Taking> take = taking(abi_, type, false);
         if (!take) return fail(take.error()), "";
         if (!take->possible) return fail(unsupported("a parameter that can be neither moved nor copied")), "";
         name_type("A" + std::to_string(index), type, false);
         const std::string from = spell(take->by_copy ? QualType(c_.lvalue_ref(QualType(&t, QualConst))) : QualType(c_.rvalue_ref(type)));
         if (t.kind == TypeKind::Record) exactly_ += comma + from; // cl wants to move it once more from anything else
-        return "static_cast<" + from + ">(*" + add(name, c_.pointer(type)) + ")";
+        return "static_cast<" + from + ">(*" + name + ")";
     }
 
     std::string function(const Function& f) {
@@ -211,9 +352,18 @@ private:
     }
 
     void result(QualType type) {
+        value(type);
+        if (!result_.type || is_reference(result_)) return;
+        const Result<Taking> take = taking(abi_, result_, type.quals & QualConst);
+        if (!take) return fail(take.error());
+        if (abi_.target.cxx_std >= 17) return; // what a function returns is made in place
+        if (!take->possible || take->by_copy) fail(unsupported("a result that can be neither moved nor copied, before C++17"));
+    }
+
+    // What the result holds, and its names in the text.
+    void value(QualType type) {
         if (!type.type) return fail(invalid("a type is missing"));
         if (type.type->kind == TypeKind::Void) return;
-        const bool constant = type.quals & QualConst;
         type.quals = QualNone;
         result_ = type;
         if (is_reference(type)) {
@@ -225,10 +375,6 @@ private:
         const Result<SizeAlign> size = name_type("Value", type, true);
         if (!size) return fail(size.error());
         value_ = *size;
-        const Result<Taking> take = taking(abi_, type, constant);
-        if (!take) return fail(take.error());
-        if (abi_.target.cxx_std >= 17) return; // what a function returns is made in place
-        if (!take->possible || take->by_copy) fail(unsupported("a result that can be neither moved nor copied, before C++17"));
     }
 
     void lay_out(ResultLayout& r) {
@@ -272,6 +418,7 @@ private:
     std::string name_, asserts_;
     std::string exactly_;            // the types of its arguments, for a constructor
     std::string identity_;           // what the text of the call leaves out
+    const Function* defined_ = nullptr; // the other way: the C++ function
     QualType result_;                // none for void
     SizeAlign value_ = SizeAlign{0, 1};
     Error error_ = Error{Errc::Unsupported, ""}; // without a message: none
@@ -279,16 +426,17 @@ private:
 } // namespace
 
 Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::string& unit, const std::vector<std::string>& includes,
-                                const std::vector<WrapperItem>& items) {
+                                const std::vector<WrapperItem>& items, const std::string& error) {
     if (!is_identifier(unit)) return invalid("the unit begins every symbol, so it has to be an identifier");
     Wrappers all;
     std::string functions;
+    bool implements = false;
     std::set<std::string> symbols;
     for (const WrapperItem& item : items) {
         std::string source;
         Result<Wrapper> one = Writer(abi, context, unit, item).write(source);
         if (one && !symbols.insert(one->function->name).second) one = invalid("the same is wrapped twice");
-        else if (one) functions += source;
+        else if (one) functions += source, implements |= item.way != WrapperItem::Calls;
         all.items.push_back(one);
     }
 
@@ -300,7 +448,9 @@ Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::str
 #include <memory>
 #include <new>
 #include <type_traits>
-#if defined __GNUC__ && !defined __clang__
+)";
+    if (implements) s += "#include <stdexcept>\n";
+    s += R"(#if defined __GNUC__ && !defined __clang__
 #pragma GCC diagnostic ignored "-Wuseless-cast" // the casts say which types the call has, also where it has them already
 #endif
 #ifndef LINKRULE_EXPORT
@@ -325,6 +475,8 @@ template <class C> struct Makes {
 template <class R> inline auto address(R&& r) noexcept -> decltype(::std::addressof(r)) { return ::std::addressof(r); }
 // Its size has the alignment that a field gets: cl's alignof(decltype(nullptr)) is 1.
 template <class T> struct Beside { char before; T value; };
+// Ends what the language made, when it has been moved out or the move has thrown.
+template <class T> struct Ended { T* at; ~Ended() { at->~T(); } };
 }
 #ifdef _MSC_VER
 #pragma warning(pop)
@@ -351,7 +503,25 @@ template <class T> struct Beside { char before; T value; };
 #define LINKRULE_TRY
 #define LINKRULE_CATCH(failed, state, on_exception, on_other, text_at, length_at)
 #endif
-)" + functions;
+)";
+    if (implements)
+        s += R"(#if !(defined __cpp_exceptions || defined __EXCEPTIONS || defined _CPPUNWIND)
+#error "without exceptions an error of the language has nowhere to go: implement these functions directly"
+#endif
+static_assert(::std::is_constructible<)" + error + R"(, const char*>::value, "what is thrown is made from a text");
+extern "C" LINKRULE_EXPORT char* )" + unit + R"(_alloc(::std::size_t length) noexcept {
+    char* const text = length + 1 ? static_cast<char*>(::std::malloc(length + 1)) : nullptr;
+    if (text) text[length] = 0;
+    return text;
+}
+[[noreturn]] static void )" + unit + R"(_throw(const char* text_at, bool with_text) {
+    struct Text { char* text; ~Text() { ::std::free(text); } } error = {nullptr};
+    if (text_at) ::std::memcpy(&error.text, text_at, sizeof error.text);
+    const char* const what = error.text ? error.text : !text_at ? "a result with an unknown state" : with_text ? "an error without a text" : "an exception that is no std::exception";
+    throw )" + error + R"((what);
+}
+)";
+    s += functions;
     return all;
 }
 

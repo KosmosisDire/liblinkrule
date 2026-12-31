@@ -1,4 +1,4 @@
-# Wrappers (built: 1 to 4 and 6, in `include/linkrule/wrappers.hpp`; 5 is a design, at the end)
+# Wrappers (in `include/linkrule/wrappers.hpp`; the check of point 5 is not built yet)
 
 `write_wrappers(abi, unit, includes, items)` answers with one C++ source file, which the user compiles with the compiler and flags of the
 library, and for each item the wrapper as a `Function`, which has its name and C signature, and its `ResultLayout`. `call_plan()`, `llvm_call()` and
@@ -42,7 +42,7 @@ get a prefix from whoever writes the text around them. The user names the header
 Two files collide only with the same `unit`, which the user picks; two equal hashes in one file are an error. `LINKRULE_EXPORT` is empty unless the user
 defines it, for a DLL.
 
-**5. The other way**, where C++ calls the language: [below](#the-other-way-a-design).
+**5. The other way**, where C++ calls the language: [below](#the-other-way).
 
 **6. Proof.** The check `wrappers`, see [verification.md](verification.md#wrappers).
 
@@ -77,10 +77,13 @@ Written by hand (the hash is made up) and tried with GCC 13 and Clang 20 for Min
 exceptions, warnings as errors: value, `std::out_of_range` and a thrown `int` came back as said. With a wrong size it does not compile.
 
 ## Decided
-The C++ exception itself is not kept now: the text is enough to report, and as the layout is reported, a later field breaks nobody. The way towards C++
-(1 to 4, with the check) comes first; point 5 gets a branch of its own.
+**The C++ exception itself is not kept**, in neither direction: the text is enough to report, and that C++ calls the language, which calls C++, which throws,
+and somebody outside catches by the exact type, is seldom. If it is ever wanted: a `std::exception_ptr` can stand in front of the text, in the
+same memory, so that `ResultLayout` gets no new field and `<unit>_free` ends both. That worked with GCC 13, Clang 20 and cl 19.43 and 19.50 (30 Dec), but Microsoft's
+runtime copies an exception to keep it. If its class has no copy constructor, it copies the bytes: one object was made and three were ended (both
+cl, and Clang 20 for Windows), so an exception that owns memory frees it twice. GCC's runtime keeps the object itself.
 
-## The other way (a design)
+## The other way
 C++ calls a function that the language implements. **Mostly this needs no wrapper:** `symbol_name()`, `call_plan()` and `virtual_tables()` say under
 which name, how, and from which table C++ calls it, and the language emits just that. Only an error that has to become a C++ exception needs C++
 text, as the language throws nothing itself. So such an item always can throw; whatever cannot is left to the core.
@@ -109,34 +112,27 @@ would call:** the same parameters, `ResultLayout` and rule for the symbol, from 
 - Arguments: C++ ends its own, as always; the language may move from them.
 - The language makes the text with `<unit>_alloc(length)`, the mirror of `<unit>_free`. If that gives null, it returns null.
 
-**c. What is thrown.** The original, if the error came from C++ and it was kept; else a type that the user names once per file, made from the text
-(`const char*`), by default `std::runtime_error`.
-- **The original travels with the text.** The text then has a `std::exception_ptr` in front of it, which `<unit>_alloc` leaves empty and the wrappers of the first
-  direction fill. The language passes text and length on as they are; `<unit>_free` ends both. So `ResultLayout` gets no new field, and nobody has a
-  second thing to end. Something that is no `std::exception` then has an empty text instead of null, and null means no memory.
-- **Only if the user switches it on for the file.** Microsoft's runtime copies an exception to keep it. If its class has no copy constructor, it copies the
-  bytes: one object was made and three were ended (cl 19.43, 19.50, Clang 20 for Windows), so an exception that owns memory frees it twice. The text
-  cannot see that in time. GCC's runtime keeps the object itself. Switched off, the first direction stays as it is, and what is thrown is always the user's type.
-- An error goes back into the file (`unit`) it came from. For another one the language makes a new text there, and the original type is lost.
+**c. What is thrown.** Always one type, which the user names once per file (`error`, by default `std::runtime_error`), made from the text (`const char*`).
+A state 2, something that was no `std::exception`, has no text; what is thrown then says so. So does an error whose text found no memory.
+- **The exception never passes a frame of the language:** its C function has returned before anything is thrown.
 - **`noexcept` functions and destructors are refused.** A wrapper could only end the program without a word. The language implements them directly,
   and says itself what went wrong before it stops. For the same reason a file with such items does not compile without exceptions (`#error`).
 
-**d. Proof.** The cases of `wrappers` once more, turned round, in the same check. For each function `f` of the list there is a `g` of the same type, which the language
-is to implement. **The language is played by `f`'s own wrapper**: it has the C signature that `g` needs, and the check already calls it nine times:
-once whole, and with two kinds of exceptions at four points. C++ then calls `g`, and must not be able to tell it from `f`.
-- The same seven comparisons, with "value or text" now value or exception: its type, its text, and that it is the original. Both layouts, all types, all seeds.
-  The first direction is checked against numbers of its own, so two equal mistakes cannot cancel out.
-- One of the two layouts has the switch on, the other off: there the user's type is expected in place of the original.
+**d. Proof** (planned; until then only tried, see below). The cases of `wrappers` once more, turned round, in the same check. For each function `f` of the list
+there is a `g` of the same type, which the language is to implement. **The language is played by `f`'s own wrapper**: it has the C signature that `g`
+needs, and the check already calls it nine times: once whole, and with two kinds of exceptions at four points. C++ then calls `g`, and must not be able to tell it
+from `f`, but for the type of the exception.
+- The same seven comparisons, with "value or text" now value or the text of the exception. Both layouts, all types, all seeds. The first direction is checked
+  against numbers of its own, so two equal mistakes cannot cancel out.
 - By hand, as no wrapper of `f` can do it: an error of the language's own, a move that throws, an exception type that throws while it is made, no
   memory, a callback, and a slot of a real table that gets the symbol, called by C++.
-- Planted: the value is not ended; it is ended before the move; the text is not freed; the original is lost; the wrong state counts as value; value or text is read from the
+- Planted: the value is not ended; it is ended before the move; the text is not freed; the wrong state counts as value; value or text is read from the
   wrong place; `this` is that of the slot's neighbour; two parameters are swapped. By the audit's mechanism, as all others.
 - Refused texts: `g` declared with another parameter, result or `const`, and without `noexcept` where the header has it.
-
-Tried by hand (30 Dec): a member and a slot of a table, each with value, own error, original class, thrown `int`, throwing move and throwing exception type: the right
-outcome, nothing left alive, the text freed once. GCC 13 for MinGW (C++11, 17), cl 19.43, 19.50 and Clang 20 for Windows (C++14, 17), plain and optimized.
 
 **Used, not copied:** `Speller` for both heads, `ResultLayout` with `lay_out()`, the symbol rule and the C parameters of `src/wrappers.cpp`; the case list, both layouts and the
 judge of `verify/wrappers.cpp`. New are the two heads, one body and the few lines about the original.
 
-**To decide:** (1) the original in front of the text, behind a switch that is off by default; (2) `noexcept` refused.
+**`dllimport`.** A function that the headers declare with it cannot be implemented here. Every compiler takes the definition, with a warning (GCC 13 `-Wattributes`,
+Clang 20 `-Winconsistent-dllimport`, cl 19.43 and 19.50 C4273), but it is then a function of this file, and whoever calls that of the DLL does not come here. If
+the text is to be a part of that DLL, it is compiled as the DLL is, with the macro that makes its headers export.

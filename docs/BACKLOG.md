@@ -111,7 +111,7 @@ what counts (`linkrule-gen evidence`):
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - Headers module on Clang, which gives the wrappers their functions and headers
-- Wrappers the other way: C++ functions that call the language and throw what it reports (docs/wrappers.md, 5)
+- The check of the wrappers the other way, C++ functions that call the language (docs/wrappers.md, d), with the audit's mechanism for planted mistakes
 - Wrappers: specializations of constructor templates, which are refused, and constructors that the class does not have where a class or reference converts (docs/wrappers.md, 2)
 - C API
 - Real C++ libraries used end to end

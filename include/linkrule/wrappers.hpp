@@ -1,4 +1,5 @@
-// C++ source that makes C++ functions callable for everybody who can call C, with exceptions as results. For what has no symbol of
+// C++ source that makes C++ functions callable for everybody who can call C, with exceptions as results, and the other way: C++ functions
+// that call one of C, with its errors as exceptions. For what has no symbol of
 // its own (templates, inline functions), and for a language that cannot let an exception pass. The user compiles the text with the
 // compiler and flags of the C++ library; call_plan(), llvm_call() and symbol_name() then say how to call what is in it.
 #pragma once
@@ -34,7 +35,14 @@ struct WrapperItem {
     const Function* function = nullptr;
     const Variable* variable = nullptr;
     const ResultLayout* result = nullptr; // the caller's own, or null for the usual one: state, then value or text and length
-    WrapperItem(const Function* f, const ResultLayout* r = nullptr) : function(f), result(r) {}
+    // Defines and DefinesOwn are the other way: the text defines the C++ function, and the language defines the C function, whose errors
+    // then are exceptions of C++. Only for that: what cannot fail the language defines itself, as symbol_name() and call_plan() say.
+    // - Defines: a function that the headers declare and nobody else defines.
+    // - DefinesOwn: one that no header knows, with a name of the text's own. Of `function` only the type counts, whether it is a Method, and
+    //   scope and name, to tell it from others. For a callback, or for the slot of a table in the language's own class. A slot whose
+    //   thunk would adjust the result needs one with the type of the overridden function: an exception cannot pass such a thunk.
+    enum Way { Calls, Defines, DefinesOwn } way = Calls;
+    WrapperItem(const Function* f, const ResultLayout* r = nullptr, Way w = Calls) : function(f), result(r), way(w) {}
     WrapperItem(const Variable* v, const ResultLayout* r = nullptr) : variable(v), result(r) {}
 };
 
@@ -45,7 +53,12 @@ struct Wrapper {
     //   - the parameters. Integers up to 64 bits, float, double and pointers are as in C++, an enumeration is its integer, and a
     //     reference is an address. Of everything else it takes the address, too, and moves from there, or copies what cannot be
     //     moved: the caller still ends it.
+    //
+    // The other way the language defines it, and is called with the same. It makes the value or the text (with <unit>_alloc) in the memory for
+    // the ResultLayout, and returns; only then C++ throws, so no exception ever passes a frame of the language. C++ ends the value, frees the
+    // text and ends its own arguments.
     const Function* function = nullptr;
+    const Function* defined = nullptr; // the other way: the C++ function, to ask symbol_name() about
     ResultLayout result;
 };
 
@@ -62,6 +75,13 @@ struct Wrappers {
 // exact type and compares the sizes of classes. Only a constructor cannot be taken like that. One that needs
 // other numbers, enumerations or pointers does not compile, but one that takes what a described class or reference converts to does.
 // A specialization of a constructor template is refused.
+// With items that define C++ functions there is also `char* <unit>_alloc(size_t length)`, for the text of an error: with room for a zero behind
+// it, which is there already, or null without memory. What is thrown is `error`, a class that is made from a const char*: the name with
+// its scope, declared in `includes`. A state 2 without a text gives one that says so. Refused are noexcept functions and destructors, which
+// cannot throw, constructors, templates, and results that can be neither moved nor copied. Such a text does not compile without exceptions.
+// A function that is declared with dllimport cannot be implemented: compilers take the definition with a warning, but it is then one of
+// this file, and whoever calls that of the DLL does not come here.
+//
 // The model does not know everything: private classes in a signature, or a friend declared only in its class, do not compile either.
 //
 // It answers for every target, confirmed or not (evidence.hpp): what it takes for granted is compared by the compiler that gets the text.
@@ -71,6 +91,6 @@ struct Wrappers {
 // out. So a thread that is cancelled (pthread_cancel) in one ends the program with glibc. Without exceptions (-fno-exceptions, or cl
 // without /EHsc) the state is always value_state.
 Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::string& unit, const std::vector<std::string>& includes,
-                                const std::vector<WrapperItem>& items);
+                                const std::vector<WrapperItem>& items, const std::string& error = "::std::runtime_error");
 
 } // namespace linkrule
