@@ -562,7 +562,15 @@ static void lr_check(const LrObject& o) {
                 // C++'s call says nothing here.
                 const bool right = due && lr_is_final(*due, lr_log, lr_place) && lr_is_lost(call, strayed, result, got);
                 if (!lr_look(right)) printf("MISMATCH %s, %s: crashed, ran another function or one with another `this` as C++ calls it\n", o.name, call.what);
-                lr_leave("miscompiled", "cl calls the slot of another result", 2);
+                // Only cl's call through the library's tables cannot be made. The library's own has to find the function there, too.
+                lr_leave("miscompiled", "cl calls the slot of another result", 1);
+                entered = lr_log;
+                lr_step_now = "through the library's tables";
+                lr_make(o);
+                if (LR_ALONE != LR_tables_beside_slip) lr_put_tables(o);
+                lr_log.count = lr_entered = 0;
+                if (base.to(lr_place) == q) lr_call_as_said(said, q);
+                if (!lr_look(lr_entered == 1 && lr_same(entered, lr_log))) printf("MISMATCH %s, %s: the library's call does not find the right function in the library's tables\n", o.name, call.what);
                 continue;
             }
 
@@ -583,7 +591,7 @@ static void lr_check(const LrObject& o) {
             }
             lr_log.count = lr_entered = 0;
             void* const last = call.native(q);
-            const bool through_them = lr_same(entered, lr_log), another = !destructor && result != last;
+            const bool through_them = lr_same(entered, lr_log), another = !destructor && (result != last || LR_ALONE == LR_call_result);
             if (lr_look(lr_entered == 1 && through_them && !another)) {}
             else if (lr_entered != 1) printf("MISMATCH %s, %s: did not go through the library's tables\n", o.name, call.what);
             else if (!through_them) lr_wrong("through the library's tables", entered, lr_log, lr_place);
@@ -595,7 +603,7 @@ static void lr_check(const LrObject& o) {
             lr_log.count = lr_entered = 0;
             void* const mine = lr_call_as_said(call, q);
             const bool reached = lr_same(entered, lr_log);
-            const bool other_slot = lr_last_entered != entered_slot && lr_table_of[lr_last_entered] == lr_table_of[entered_slot] && !(!destructor && lr_is_lost(call, strayed, result, mine));
+            const bool other_slot = (lr_last_entered != entered_slot || LR_ALONE == LR_entered_slot) && lr_table_of[lr_last_entered] == lr_table_of[entered_slot] && !(!destructor && lr_is_lost(call, strayed, result, mine));
             if (lr_look(lr_entered == 1 && reached && !other_slot)) {}
             else if (lr_entered != 1) printf("MISMATCH %s, %s: the library's call entered %d of the library's tables' functions\n", o.name, call.what, lr_entered);
             else if (!reached) lr_wrong("as the library says, in its own tables", entered, lr_log, lr_place);
@@ -605,7 +613,7 @@ static void lr_check(const LrObject& o) {
             lr_make(o);
             lr_log.count = 0;
             void* const got = lr_call_as_said(call, q);
-            const bool called = lr_same(wanted, lr_log), other = !destructor && call.native && result != got && result;
+            const bool called = lr_same(wanted, lr_log), other = !destructor && call.native && (result != got || LR_ALONE == LR_call_result) && result;
             if (called && !destructor && result != got && lr_is_lost(call, strayed, result, got)) lr_leave("miscompiled", "cl calls the slot of another result", 1);
             else if (lr_look(called && !other)) {}
             else if (!called) lr_wrong("as the library says", wanted, lr_log, lr_place);

@@ -13,10 +13,20 @@
 
 namespace verify {
 
+// How many random cases to add to the exhaustive ones. A check that never asks has none, whatever the seed.
+struct Count {
+    unsigned n;
+    mutable bool asked;
+    Count(unsigned count) : n(count), asked(false) {}
+    operator unsigned() const {
+        asked = true;
+        return n;
+    }
+};
 struct Request {
     linkrule::Abi abi;
     uint64_t seed;
-    unsigned count; // how many random cases to add to the exhaustive ones
+    Count count;
     linkrule::Abi real; // the same as abi, but never sabotaged: what decides which code the compiler accepts
     // One program can be split into several, for a compiler that would take too long: each of them has the same classes and
     // asks its own share of the questions.
@@ -158,6 +168,8 @@ std::string define(const linkrule::Enum& enumeration);
 // What every generated program starts with: Id and the reporting helpers. A program that is only compiled uses the
 // second, which needs no headers, so that it compiles for systems whose headers are not here.
 std::string prelude();
+// The parts of what the compiler answers. Each is a mistake for the self-test: that part is wrong alone, and all others are right.
+const std::vector<std::string>& answer_parts();
 std::string declaration_prelude();
 // The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
 // `first` comes before them.
@@ -200,6 +212,8 @@ int check_evidence();
 
 // Adds the functions in LLVM IR for case `id` to the program, and what C++ has to know about them. All but the first
 // `fixed_args` of the plan are for `...`.
+// Whether its function in LLVM IR stores this value extended as well, for the program to look at the bits above it.
+bool is_widened(const linkrule::LlvmValue& v);
 void add_llvm(const std::string& id, const linkrule::CallPlan& plan, size_t fixed_args, const linkrule::LlvmCall& call,
               Program& program);
 std::string llvm_prelude();

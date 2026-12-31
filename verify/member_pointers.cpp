@@ -121,8 +121,10 @@ static bool lr_fields_equal(const LrForm& form, const unsigned char* a, const un
 }
 // Whether what the compiler made is what the library says (LR_SHIFT, see prelude()).
 static bool lr_as_said(const LrForm& form, const unsigned char* cpp, const unsigned char* ours) {
+    const int wrong = lr_pick(LR_ALONE == LR_pointer_field, form.fields);
     for (int i = 0; i < form.fields; ++i)
-        if (lr_get(form, i, cpp) + LR_SHIFT != lr_get(form, i, ours)) return false;
+        if (lr_get(form, i, cpp) + (LR_SHIFT || i == wrong) != lr_get(form, i, ours)) return false;
+    lr_unseen(wrong);
     return true;
 }
 // The same but for a number that nothing reads: where the vbtable pointer is, if no entry of the vbtable is needed.
@@ -228,7 +230,7 @@ static bool lr_disagrees(const LrMember& m, void* (*use)(void*, const void*), co
 }
 // A function without a result leaves anything in its register.
 static void lr_expect(const char* how, const LrLog& wanted, void* result, void* got) {
-    if (!lr_test(lr_same(wanted, lr_log) && (!result || result == got), how) && lr_failures <= LrTold) printf("  %d calls, not %d; the result or address %p, not %p\n", lr_log.count, wanted.count, got, result);
+    if (!lr_test(lr_same(wanted, lr_log) && (!result || (result == got && LR_ALONE != LR_call_result)), how) && lr_failures <= LrTold) printf("  %d calls, not %d; the result or address %p, not %p\n", lr_log.count, wanted.count, got, result);
 }
 
 )" R"(// Calls the function without any pointer to member. True if that is the wrong slot of cl, and crashed there, or ran another
@@ -274,11 +276,15 @@ static void lr_check(const LrMember& m) {
     for (int i = 0; i < form.fields; ++i) lr_put(form, i, ours, m.numbers[i]);
     if (function) lr_put(form, 0, ours, function);
 
+    bool slips = false;   // whether cl does that
+    long long rights = 0; // the function for the right slot
 #if defined(_MSC_VER) && !defined(__clang__)
     // cl can call the slot of another result, with a pointer to member and without (docs/verification.md, "The wrong slot of cl").
     // Only believed where the library's pointer gives what C++ makes of the result of the function that ran, and cl's own call does not.
+    // That excuses what needs cl's call, and nothing else.
     void* right = wanted.count == 1 ? lr_right(m.last.asked, wanted.events[0].who) : nullptr;
-    if (strayed || (right && result != right)) {
+    slips = strayed || (right && result != right);
+    if (slips) {
         lr_step_now = "when the library's way uses its own pointer";
         if (m.thunk >= 0) { // cl's own calls that slot
             const void* const thunk = lr_thunks[m.thunk + (strayed ? lr_lost_thunks : 0)];
@@ -290,19 +296,21 @@ static void lr_check(const LrMember& m) {
         if (strayed) { // then this is the first call of the right one
             wanted = lr_log;
             right = lr_is_final(m.last, wanted, lr_place) ? lr_right(m.last.asked, m.last.who) : nullptr;
-            lr_test(right && got == right, "crashed or ran another function as C++ calls it, and the library's way does not run the right one");
-        } else lr_expect("the library's way to use its own pointer", wanted, right, got);
-        lr_leave("miscompiled", "cl calls the slot of another result", m.comparisons - 1);
-        return;
+        }
+        // Not one of the planned comparisons, but what makes the excuse good.
+        if (!right || got != right || !lr_same(wanted, lr_log)) lr_test(false, "cl calls another slot, and the library's way does not run the right function");
+        result = right;
+        if (m.thunk >= 0) rights = function, function = lr_get(base_form, 0, base), lr_put(form, 0, ours, function);
     }
 #endif
-    lr_test(m.cpp_size + LR_SHIFT == m.size && m.cpp_base_size + LR_SHIFT == m.base_size, "another size");
+    lr_test(m.cpp_size + LR_SHIFT == m.size + (LR_ALONE == LR_size_beside_slip && slips) && m.cpp_base_size + LR_OFF(base_size) == m.base_size, "another size");
 #ifdef _MSC_VER // the slot is not in the pointer, but in the function that it points to
     if (m.thunk >= 0) {
         const void* theirs;
         memcpy(&theirs, base, sizeof theirs);
         const long long place = lr_place_of(theirs), said = lr_place_of(lr_thunks[m.thunk]);
-        if (!lr_test(place + LR_SHIFT == said, "another place in the virtual table") && lr_failures <= LrTold) printf("  C++: %lld\n  library: %lld\n", place, said);
+        if (slips && place != said) lr_leave("miscompiled", "cl calls the slot of another result", 1); // the library's is right, see above
+        else if (!lr_test(place + LR_SHIFT == said, "another place in the virtual table") && lr_failures <= LrTold) printf("  C++: %lld\n  library: %lld\n", place, said);
     }
 #endif
     if (!lr_test(lr_as_said(base_form, base, other), "another pointer to a member of its class")) lr_print(base_form, "C++", base), lr_print(base_form, "library", other);
@@ -312,12 +320,13 @@ static void lr_check(const LrMember& m) {
         lr_step_now = "in C++'s conversion";
         lr_garbage(cpp);
         m.cpp_up(cpp, base);
-        const bool lost = !lr_fields_equal(form, cpp, ours) && (lr_is_lost(form, lr_place, cpp, ours) || lr_disagrees(m, m.cpp_use, cpp, wanted, result));
+        const bool lost = !lr_fields_equal(form, cpp, ours) && (lr_is_lost(form, lr_place, cpp, ours) || (!slips && lr_disagrees(m, m.cpp_use, cpp, wanted, result)));
         if (lost) lr_leave("miscompiled", kLost, 2);
         else {
             if (!lr_test(lr_as_said(form, cpp, ours), "another pointer to a member of the derived class")) lr_print(form, "C++", cpp), lr_print(form, "library", ours);
             lr_step_now = "when the library's way uses C++'s pointer";
             lr_log.count = 0;
+            if (rights) lr_put(form, 0, cpp, rights); // cl's leads to the wrong slot
             void* const got = lr_use(m, form, lr_place, cpp);
             lr_expect("the library's way to use C++'s pointer", wanted, result, got);
         }
@@ -346,7 +355,7 @@ static void lr_check(const LrMember& m) {
         lr_step_now = "in C++'s conversion to the base";
         lr_garbage(cpp);
         m.cpp_down(cpp, ours);
-        if (!lr_fields_equal(base_form, cpp, back) && (lr_is_lost(base_form, in_base, cpp, back) || lr_disagrees(m, m.cpp_use_in_base, cpp, wanted, result))) lr_leave("miscompiled", kLost, 1);
+        if (!lr_fields_equal(base_form, cpp, back) && (lr_is_lost(base_form, in_base, cpp, back) || (!slips && lr_disagrees(m, m.cpp_use_in_base, cpp, wanted, result)))) lr_leave("miscompiled", kLost, 1);
         else if (!lr_test(lr_as_said(base_form, cpp, back), "C++ converts the library's pointer to the base in another way"))
             lr_print(base_form, "C++", cpp), lr_print(base_form, "library", back);
     }
@@ -361,6 +370,8 @@ static void lr_check(const LrMember& m) {
         lr_garbage(cpp);
         m.cpp_up(cpp, back);
         if (!lr_test(lr_is_null(form, cpp) && m.cpp_null(cpp) + LR_SHIFT == 1, "a null pointer is none after C++'s conversion")) lr_print(form, "C++", cpp);
+    }
+    if (m.cpp_make_base_null) {
         lr_garbage(back);
         m.cpp_make_base_null(back);
         lr_test(lr_convert(m.up, base_form, form, back, other) && m.cpp_null(other) + LR_SHIFT == 1, "a null pointer is none after the library's conversion");
@@ -780,9 +791,9 @@ private:
         // As many as lr_check() makes: the size, the pointer, the library's conversion from the base, the use, and the two of all
         // changed ones; then those that only some have.
         Asking asking(program_, "a pointer to " + name);
-        const unsigned comparisons = 6 + (thunk >= 0) + (m.field != nullptr) + (broken ? 0 : 4) + (m.has_down ? 2 : 0) + (m.down.cases.empty() ? 0 : 1);
+        const unsigned comparisons = 6 + (thunk >= 0) + (m.field != nullptr) + (broken ? 1 : 4) + (m.has_down ? 2 : 0) + (m.down.cases.empty() ? 0 : 1);
         asking.compare("", comparisons);
-        if (broken) asking.miscompiled("cl stops with an internal error at this conversion", 4);
+        if (broken) asking.miscompiled("cl stops with an internal error at this conversion", 3); // both of the pointer it makes, and its null
         runs_.push_back("    lr_check(lr_members[" + number + "]);\n");
         const std::string cast = broken ? "nullptr" : "lr_cast<" + p + ", " + q + ">", back = m.has_down ? "lr_cast<" + q + ", " + p + ">" : "nullptr";
         members_ += "    {\"" + r + ", " + name + " of " + b + "\", " + std::to_string(objects_count_) + ", " + std::to_string(form(m.form, m.use, !m.field)) + ", " + std::to_string(form(m.base_form, m.base_use, !m.field)) + ", " +

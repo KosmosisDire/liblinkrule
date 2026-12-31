@@ -77,6 +77,21 @@ MISTAKES = [*LLVM_MISTAKES, *ARRAY_MISTAKES, *MEMBER_MISTAKES, "member_conversio
 # `always_wrong` every single comparison has to fail, and `only_a_comment` is no mistake, so nothing may notice it; the others belong to one.
 LOSSES = ["nothing_compared", "half_dropped", "group_dropped", "always_wrong", "only_a_comment", "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
           "tables_too_small", "vtt_not_compared", "base_places_moved"]
+# The parts of an answer that one comparison looks at together, by check: each is wrong alone once, with all others right (LR_ALONE in the
+# programs). Of bytes, notes and fields it is another one in every comparison, and each has to notice. Those `beside_slip` are wrong only
+# where cl calls a wrong slot itself, which excuses no more than that call.
+PARTS_OF_CALLS = dict.fromkeys(["value_byte", "destroyed", "aligned", "stack_aligned", "bytes_popped", "calls_made", "arguments_seen", "widened_argument"], RUN)
+PARTS_OF_CALLS.update(extension="^(?!aarch64-(linux|android)|.*( msvc |windows-gnu gcc|compiled))",  # who extends a small argument or result
+                      vectors_in_al="^x86_64-(?!.*( msvc |windows-gnu gcc|compiled))")  # who has a System V function for `...`
+ANSWER_PARTS = {
+    "calls": PARTS_OF_CALLS,
+    "llvm": {**PARTS_OF_CALLS, "widened_result": RUN},
+    "lifetime": dict.fromkeys(["note_count", "note_kind", "note_class", "note_place", "note_first", "note_second", "object_byte", "value_byte",
+                               "stack_aligned", "bytes_popped"], RUN),
+    "records": {"bit_count": RUN},
+    "vtables": {**dict.fromkeys(["note_count", "note_kind", "note_place", "call_result", "entered_slot"], ""), "tables_beside_slip": MSVC},
+    "member_pointers": {**dict.fromkeys(["note_count", "note_kind", "note_place", "call_result", "pointer_field", "base_size"], ""), "size_beside_slip": MSVC},
+}
 AT_START = "GCC before 8 stores some converted pointers when the program starts"  # as the generator says it
 # Without the targets whose calling convention the library does not know yet: it declines every call there, so nothing is left to compare.
 WITH_CALLS = "^(?!aarch64-windows)"
@@ -268,8 +283,8 @@ LIMITS = {
         ("declined", "a thunk to a function in a base of a virtual base: Clang's passes a wrong `this`, and what cl leaves out of its own is not "
          "known", "-msvc clang", 0.00064),
         ("declined", "a virtual base that another base inherits privately", "", 0.0027),
-        ("miscompiled", "cl stops with an internal error at this conversion", MSVC, 0.034),
-        ("only_ran", "cl calls the slot of another result", MSVC, 0.0016),
+        ("miscompiled", "cl stops with an internal error at this conversion", MSVC, 0.026),
+        ("only_ran", "cl calls the slot of another result", MSVC, 0.00027),
         ("only_ran", "the compiler converts this pointer so that it does not lead to the member", MSVC, 0.0075),
         ("only_ran", "the compiler converts this pointer so that it does not lead to the member", "-msvc clang", 0.00013),
         ("skipped", "C++ cannot name a base that is there twice", "", 0.0054),
@@ -359,7 +374,7 @@ LIMITS = {
     "casts": [
         ("declined", "a virtual base that another base inherits privately", MICROSOFT, 0.0017),
         ("declined", "a virtual base that another base inherits privately", ITANIUM, 0.0024),
-        ("only_ran", "libstdc++ crashes in this cast in any program", "linux", 0.00022),
+        ("only_ran", "libstdc++ crashes in this cast in any program", "linux", 0.00015),
         ("skipped", "a cast to a base does not look at the object", MICROSOFT, 0.14),
         ("skipped", "a cast to a base does not look at the object", ITANIUM, 0.38),
         ("skipped", "a class that C++ cannot copy cannot be thrown or caught by value", MSVC, 0.028),
@@ -1245,13 +1260,14 @@ def plus(count, before):
     return count + (before or 0)
 
 
-def asks_for_others(row, fixed, seed, count):
-    """What a row of only the cases that are always made asked, over all its parts, other than the exact numbers say, or nothing."""
-    if (seed, count) != (1, 0):
-        return ""
+def asks_for_others(row, fixed, count):
+    """What a row asked, over all its parts, other than the always made cases with its seed do, or nothing: a seed's own cases can only add
+    to them, and only where the check reads their count (`seeded`)."""
+    exact = count == 0 or not fixed["seeded"]
     if fixed["compiled"] and row["seen"] == "compiled":
         fixed = {**fixed, **fixed["compiled"]}
-    return next((f"{field} is {row[field]} in this row, and {fixed[field]} in the check as a whole" for field in ("planned", "declined", "skipped") if row[field] != fixed[field]), "")
+    return next((f"{field} is {row[field]} in this row, and {fixed[field]} in the check as a whole" for field in ("planned", "declined", "skipped")
+                 if (row[field] != fixed[field] if exact else field == "planned" and row[field] < fixed[field] or field != "planned" and any(row[field].get(why, 0) < n for why, n in fixed[field].items()))), "")
 
 
 def left_out_too_much(check, tool, row, fixed):
@@ -1278,13 +1294,13 @@ def left_out_too_much(check, tool, row, fixed):
     return ""
 
 
-def fixed_cases(gen, check, tool, std, broken=None):
+def fixed_cases(gen, check, tool, std, broken=None, seed=1):
     """How much the check asks and leaves out in the cases that are always made, by the generator alone; nothing if it says itself
     that something is wrong."""
-    code, text = output_of(generator(gen, check, tool, std, 1, 0, broken))
+    code, text = output_of(generator(gen, check, tool, std, seed, 0, broken))
     answer = json.loads(text) if code == 0 else {}
     return {"planned": answer.get("planned", 0), "declined": answer["declined"], "skipped": answer["skipped"], "may_leave": answer.get("may_leave", {}),
-            "miscompiled": answer["known_broken"], "may_write": answer.get("may_write", {}), "compiled": answer.get("compiled", {})} if answer else {}
+            "miscompiled": answer["known_broken"], "may_write": answer.get("may_write", {}), "compiled": answer.get("compiled", {}), "seeded": answer["seeded"]} if answer else {}
 
 
 def totals(fixed):
@@ -1320,11 +1336,15 @@ def counted_as(tool):
 def check_counts(gen, checks):
     """A row for the fixed cases of every target, which needs no compiler: for each line of counts.txt, one release and
     standard per target. The others are asked where their compiler is."""
-    lines = {}
-    for (check, target, compiler, version, std), numbers in read_counts().items():
+    lines, known = {}, read_counts()
+    for (check, target, compiler, version, std), numbers in known.items():
         if check in checks:
             lines.setdefault((check, target, compiler, numbers), (version, std))
     wrong = [f"no numbers for {check} in {COUNTED.name}: python verify/run.py --write-counts" for check in checks if not any(check == key[0] for key in lines)]
+
+    wrong += [f"no numbers for {check} {target} {compiler} {version} C++{std}, which {COVERED.name} has" for target, compiler, version, check, std in read_covered()
+              if check in checks and re.search(CHECKS[check].get("targets", ""), f"{target} {compiler} {version}")
+              and (check, *counted_as(Counted(target, compiler, version)), std) not in known]
 
     def ask(one):
         (check, target, compiler, _), (version, std) = one
@@ -1417,7 +1437,7 @@ def settle(row):
 
 def generator(gen, check, tool, std, seed, count, broken):
     return [str(gen), check, "--target", tool.target, "--compiler", tool.compiler, "--version", tool.version, "--std", str(std),
-            "--seed", str(seed), "--count", str(count), *([] if broken in (None, "every_answer") else ["--mistake" if broken in MISTAKES + LOSSES else "--sabotage", broken])]
+            "--seed", str(seed), "--count", str(count), *([] if broken in (None, "every_answer") else ["--mistake" if broken in [*MISTAKES, *LOSSES, *ANSWER_PARTS.get(check, [])] else "--sabotage", broken])]
 
 
 def stem_of(check, tool, std, optimize, seed, broken):
@@ -1453,7 +1473,7 @@ def run_case(gen, check, tool, std, optimize, seed, count, broken=None):
     elif broken and broken != "always_wrong" and unnoticed and other:
         total.update(result="passed", detail=other)
     elif not broken and total["result"] == "passed":  # a limit never says that a mistake was noticed
-        other = other or asks_for_others(total, fixed, seed, count) or left_out_too_much(check, tool, total, fixed)
+        other = other or asks_for_others(total, fixed if seed == 1 else fixed_cases(gen, check, tool, std, seed=seed), count) or left_out_too_much(check, tool, total, fixed)
         if other:
             total.update(result="failed", detail=other)
     if broken and total["result"] != "failed":  # the parts that did not notice by themselves
@@ -1496,7 +1516,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     answer = json.loads(text)
     symbols, others, row["allowed"] = answer.pop("symbols", []), answer.pop("other_symbols", []), answer.pop("allowed", {})
     tables, unused = (answer.pop(key, []) for key in ("tables", "unused_tables"))
-    same, known_broken = answer.pop("same", False), answer.pop("known_broken")
+    same, known_broken, _ = answer.pop("same", False), answer.pop("known_broken"), answer.pop("seeded")
     compiled = answer.pop("compiled", {})
     if kind == "static":  # which can look at something else than the program: see Program::compiled_planned
         answer.update(compiled, program_asks=answer["planned"])
@@ -1604,6 +1624,8 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             noticed = row.get("failed", 0) == (row["planned"] if kind == "object" else row["compared"]) > 0
             if not noticed:
                 text = f"{row.get('failed', 0)} of {row['compared']} comparisons fail with every answer wrong: the others look at nothing. {text[:200]}"
+        if "UNSEEN" in text:
+            return {**row, "result": "failed", "detail": next(line for line in text.split("\n") if "UNSEEN" in line)}
         if broken == "every_answer":
             noticed = "UNDECIDED 1 like lr_equal(\"open\"" in text and "lr_equal(\"lost\"" in text and "MISMATCH" not in text
         if broken == "allowed_misnamed" and not noticed and not any(row["allowed"].values()):
@@ -1895,7 +1917,7 @@ def check_all(args, found, missing):
         untested = {(c, t.name) for c, t, s, *_ in jobs if s == 17}
         for name in sorted({t.name for _, t, *_ in jobs} - {name for _, name in untested}):
             print(f"not tested here: {name}, which has no C++17", file=sys.stderr)
-        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in (CHECKS[c]["facts"] | dict.fromkeys(LOSSES[:5], "")).items()
+        jobs = [(c, t, s, o, fact) for c, t, s, o, _ in jobs if s == 17 for fact, who in (CHECKS[c]["facts"] | ANSWER_PARTS.get(c, {}) | dict.fromkeys(LOSSES[:5], "")).items()
                 if re.search(who, str(t) + (" compiled" if t.object_only and not CHECKS[c].get("object") else ""))
                 and o == (True in optimizations(c, t.object_only) and not re.search(UNOPTIMIZED.get(fact, "^$"), str(t)))]
     own = {}  # the mistakes of a check itself: those of every check say nothing about its answers

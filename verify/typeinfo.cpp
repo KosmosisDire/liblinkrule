@@ -644,7 +644,9 @@ static void lr_check(const LrClass& c) {
 #ifndef _WIN32
         if (sigsetjmp(lr_back, 1)) {
             lr_is_native = false;
-            lr_leave("miscompiled", "libstdc++ crashes in this cast in any program", 1 + (!LR_BY_ADDRESS || cast.to < 0) + (cast.to >= 0));
+            lr_leave("miscompiled", "libstdc++ crashes in this cast in any program", (!LR_BY_ADDRESS || cast.to < 0) + (cast.to >= 0));
+            lr_make(c, lr_object, true);
+            lr_same("typeid of", cast.what, cast.type(from) == &info, true);
             continue;
         }
         lr_is_native = true;

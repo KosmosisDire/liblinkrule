@@ -256,7 +256,7 @@ static void lr_bits(const char* what, size_t size, unsigned long long first, uns
         if (lr_room[i / 8] >> i % 8 & 1) {
             if (!set++) found = i;
         }
-    if (!lr_look(first == found + LR_SHIFT && count == set))
+    if (!lr_look(first == found + LR_SHIFT && count == set + (LR_ALONE == LR_bit_count)))
         printf("MISMATCH %s: the library says %llu from %llu, the compiler says %llu from %llu\n", what, count, first, set, found);
 }
 #define LR_BITS(what, T, field, ones, first, count) \

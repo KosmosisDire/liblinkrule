@@ -254,7 +254,8 @@ int main(int argc, char** argv) {
                                             "later_result_pieces", "eight_byte_integers", "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot", "nothing_compared", "half_dropped",
                                             "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
                                             "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment", "own_empty_arrays_declined", "moved_table_answered", "bases_not_public"};
-    if (!mistake.empty() && !mistakes.count(mistake)) return fail("no such mistake");
+    const bool one_part = std::count(verify::answer_parts().begin(), verify::answer_parts().end(), mistake) != 0;
+    if (!mistake.empty() && !mistakes.count(mistake) && !one_part) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
                                static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
@@ -270,6 +271,7 @@ int main(int argc, char** argv) {
         if (!reason.empty()) ++program.may_leave[reason];
     }
     if (mistake == "only_a_comment") program.source += "// nothing\n";
+    if (one_part) program.source = "#define LR_ALONE LR_" + mistake + "\n" + program.source;
     const bool of_object = !program.symbols.empty(), of_tables = !program.tables.empty();
     lose(program.symbols, mistake);
     lose(program.tables, mistake);
@@ -306,6 +308,7 @@ int main(int argc, char** argv) {
                 program.cases, program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled,
                 json(program.declined).c_str(), json(program.skipped).c_str(), json(program.known_broken).c_str(),
                 same ? ",\"same\":true" : "");
+    std::printf(",\"seeded\":%s", request.count.asked ? "true" : "false");
     if (program.planned)
         std::printf(",\"planned\":%llu,\"may_leave\":%s", static_cast<unsigned long long>(program.planned), json(program.may_leave).c_str());
     if (program.compiled_planned)

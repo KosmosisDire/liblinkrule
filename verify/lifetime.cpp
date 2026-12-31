@@ -107,7 +107,7 @@ static void lr_call(int of, void* function, void* self, const void* vtt, int mos
         if (c.parts[i].arg == LR_RESULT) {
             const LrWord got = lr_word(lr_place(&lr_back.frame, nullptr, c.parts[i]));
             lr_saw(LR_RESULT);
-            if (LR_WRONG(got != reinterpret_cast<LrWord>(returned))) lr_fail(LR_RESULT, "address", reinterpret_cast<LrWord>(returned), got);
+            if (LR_WRONG(whole, got != reinterpret_cast<LrWord>(returned))) lr_fail(LR_RESULT, "address", reinterpret_cast<LrWord>(returned), got);
         }
 }
 static char* lr_result_address() {
@@ -130,8 +130,8 @@ template <class T> long long lr_number_at(const void* at) {
 // What the constructors of C++ got, over all of their calls: 1, and 2 where it was wrong.
 extern LrByte lr_arrived[];
 static void lr_arrive(int which, int id, bool right) {
-    if (LR_WRONG(!right) && !(lr_arrived[which] & 2)) printf("MISMATCH %d: arguments did not arrive\n", id);
-    lr_arrived[which] |= LR_WRONG(!right) ? 3 : 1;
+    if (LR_WRONG(whole, !right) && !(lr_arrived[which] & 2)) printf("MISMATCH %d: arguments did not arrive\n", id);
+    lr_arrived[which] |= LR_WRONG(whole, !right) ? 3 : 1;
 }
 static void lr_check_count(int id, long long got, long long count) {
     if (!lr_look(got + LR_SHIFT == count)) printf("MISMATCH %d: an array of %lld has the number %lld in front of it\n", id, count, got);
@@ -160,7 +160,7 @@ static void lr_ours_called(LrFrame* f) {
     lr_side = "C++ calls";
     LrByte* const stack = reinterpret_cast<LrByte*>(f->sp);
     lr_saw(LR_CALL);
-    if (LR_WRONG(f->sp % c.stack_align)) lr_fail(LR_CALL, "stack alignment", c.stack_align, f->sp);
+    if (LR_WRONG(stack_aligned, f->sp % c.stack_align)) lr_fail(LR_CALL, "stack alignment", c.stack_align, f->sp);
     LrWord self = 0;
     LrWord hidden[3] = {0, 0, 0};
     for (unsigned i = 0; i < c.part_count; ++i) {
@@ -223,11 +223,21 @@ static void lr_tell(const char* name, int m, int e, const LrLog& wanted, const L
            static_cast<long long>(static_cast<const unsigned char*>(a.at) - lr_arena), a.a, a.b, wanted.count);
 }
 static bool lr_same(const LrLog& a, const LrLog& b) {
-    if (a.count + LR_SHIFT != b.count || a.count > 200) return false;
+    if (a.count + LR_OFF(note_count) != b.count || a.count > 200) return false;
+    const int wrong = lr_pick(LR_ALONE >= LR_note_kind && LR_ALONE <= LR_note_second, a.count);
     for (int i = 0; i < a.count; ++i) {
-        const LrNote &x = a.notes[i], &y = b.notes[i];
+        const LrNote& x = a.notes[i];
+        LrNote y = b.notes[i];
+        if (i == wrong) {
+            y.what = static_cast<char>(y.what ^ (LR_ALONE == LR_note_kind));
+            y.id ^= LR_ALONE == LR_note_class;
+            y.at = static_cast<const char*>(y.at) + (LR_ALONE == LR_note_place);
+            y.a ^= LR_ALONE == LR_note_first;
+            y.b ^= LR_ALONE == LR_note_second;
+        }
         if (x.what != y.what || x.id != y.id || x.at != y.at || x.a != y.a || x.b != y.b) return false;
     }
+    lr_unseen(wrong);
     return true;
 }
 static void lr_play(const LrScenario& s) {
@@ -244,14 +254,18 @@ static void lr_play(const LrScenario& s) {
         memcpy(way ? now : bytes, lr_arena, sizeof lr_arena);
         // Before the end, which can crash if these are wrong: a crash alone does not say what was.
         bool same = true;
-        for (size_t i = 0; way && !s.pairs && i < sizeof lr_arena; ++i)
-            if (now[i] != static_cast<unsigned char>(bytes[i] + LR_SHIFT)) {
-                const size_t in = i - static_cast<size_t>(static_cast<unsigned char*>(p) - lr_arena); // huge in front of the object
+        const char* const first = strchr(s.bytes, 'x'); // if none is padding, any can be the wrong one, or else one in front of it
+        const int wrong = lr_pick(LR_ALONE == LR_object_byte && way && !s.pairs, static_cast<int>(first ? first - s.bytes : static_cast<long long>(strlen(s.bytes))));
+        for (size_t i = 0; way && !s.pairs && i < sizeof lr_arena; ++i) {
+            const size_t in = i - static_cast<size_t>(static_cast<unsigned char*>(p) - lr_arena); // huge in front of the object
+            if (now[i] != static_cast<unsigned char>(bytes[i] + (LR_SHIFT || (wrong >= 0 && in == static_cast<size_t>(wrong))))) {
                 if (in < strlen(s.bytes) && s.bytes[in] == 'x') continue;
                 same = false;
                 if (lr_failures < 40) printf("MISMATCH %s, made %s: byte %d is %x, C++ has %x\n", s.name, m ? "as the library says" : "by C++", static_cast<int>(i), now[i], bytes[i]);
                 break;
             }
+        }
+        if (same) lr_unseen(wrong);
         if (way && !s.pairs) lr_look(same);
         s.end[e](p);
         if (!way) {
@@ -425,7 +439,7 @@ private:
         rows_of_[2] = Row{{i, d, f, c_.record(small), i, i, i, i, d}, {}, {"1", "2.5", "3.5f", "LrSmall{4, 5}", "6", "7", "8", "9", "10.5"},
                           "p0 == 1 && p1 == 2.5 && p2 == 3.5f && p3.a == 4 && p3.b == 5 && p4 == 6 && p5 == 7 && p6 == 8 && p7 == 9 && p8 == 10.5"};
         rows_of_[3] = Row{{i}, {i, d}, {"1", "20", "2.5"}, "p0 == 1 && lr_more"};
-        rows_of_[4] = Row{{c_.record(big), i}, {}, {"LrBig(30)", "31"}, "p0.v[0] == 30 && p0.v[5] == 35 && p1 == 31"};
+        rows_of_[4] = Row{{c_.record(big), i}, {}, {"LrBig(30)", "31"}, "p0.v[0] == 30 && p0.v[1] == 31 && p0.v[2] == 32 && p0.v[3] == 33 && p0.v[4] == 34 && p0.v[5] == 35 && p1 == 31"};
         for (size_t r = 1; r < rows_of_.size(); ++r)
             for (size_t v = 0; v < rows_of_[r].values.size(); ++v)
                 values_ += "static " + spell(type_of(rows_of_[r], v)) + " lr_v" + str(r) + "_" + str(v) + " = " + rows_of_[r].values[v] + ";\n";

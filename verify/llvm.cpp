@@ -126,7 +126,7 @@ public:
 
     // Every integer is also stored extended: that shows who may rely on the bits above it.
     void widen(const LlvmValue& v, uint64_t slot, const std::string& name) {
-        if (v.what != LlvmValue::Value || v.type.kind != LlvmType::Integer || v.offset) return;
+        if (!is_widened(v)) return;
         const std::string wide = v.type.bits == 64 ? name
                                  : line((v.extend == Part::Sign ? "sext " : "zext ") + text(v.type) + " " + name + " to i64");
         plain("store volatile i64 " + wide + ", ptr " + at("lr_wides", slot * 8));
@@ -227,6 +227,8 @@ std::string llvm_prelude() {
            "@lr_taken_at = external global [560 x i8], align 8\n@lr_given_at = external global [560 x i8], align 8\n"
            "@lr_wides = external global [520 x i8], align 8\ndeclare void @lr_taken()\n";
 }
+
+bool is_widened(const LlvmValue& v) { return v.what == LlvmValue::Value && v.type.kind == LlvmType::Integer && !v.offset; }
 
 void add_llvm(const std::string& id, const CallPlan& plan, size_t fixed_args, const LlvmCall& call, Program& program) {
     program.source += "extern \"C\" { void lr_take_" + id + "(); void lr_give_" + id + "(void*); void lr_both_" + id + "(); }\n";

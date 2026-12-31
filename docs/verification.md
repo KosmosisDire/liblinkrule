@@ -23,6 +23,9 @@ What can be done is to compare with the compilers themselves, widely, and to ref
    (`always_wrong`: a comparison that always says yes does not). A program with one more comment is no mistake, and a check that
    takes it for one fails (`only_a_comment`). Where they apply: no object ever made, half of the templates left out, a library that declines virtual bases, tables too large for the program, a VTT nobody
    looks at, and names that a compiler may write but none does.
+   One comparison can look at an answer that has several parts: the bytes of a value, the notes of who was called, the fields of a pointer to
+   member. Each part is wrong alone once, with all others right (`ANSWER_PARTS`), or a part that nobody looks at would never show. Of bytes, notes and
+   fields it is another one in every comparison, and each of them has to notice.
    A fact that no compiler on this machine can show to be wrong is listed as not tested here. These general mistakes are no wrong answers, so
    each check also has to notice a mistake of its own for every toolchain it runs on, or the self-test fails and names both.
    That all of them are unused is no excuse. A share that holds only unused ones runs those of the other shares, until one is noticed.
@@ -805,8 +808,9 @@ Clang calls that one, too. The wrong slot can also be behind the end of the tabl
 a destructor, too, which then runs. The checks only believe this if the library's call gives what C++ itself makes of the result of the function
 that ran, as a pointer to the class that was asked for, and cl's call does not. If cl ran something else or crashed, the library's call also has to run
 the last function that overrides, with its own class's place in the object as C++ converts to it.
-What cl's call was needed for counts as `miscompiled`: in `vtables` the last of three comparisons, or the first two where cl ran something else or crashed;
-in `member_pointers` all but the use of the library's own pointer. That one is always compared, and the mistake `lost_slot` shifts it.
+Only what needs cl's wrong call or number counts as `miscompiled`, one comparison each time: in `vtables` cl's result, or its call through the library's
+tables where it ran something else or crashed; in `member_pointers` the number of the slot. Everything else is compared as ever, and the mistakes
+`lost_slot`, `size_beside_slip` and `tables_beside_slip` show it.
 
 ```cpp
 struct V { int v; }; struct R : virtual V { int r; }; struct P { virtual void p(); }; struct D : P, R {};
