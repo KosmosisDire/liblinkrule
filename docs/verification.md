@@ -300,6 +300,23 @@ their thunks come from `virtual_tables`, those of base descriptors from `type_in
 `CHECKS` in `run.py` marks such a check with `"object": True` and says which facts matter for which targets.
 Everything that differs is in `out/<check>-<toolchain>-<standard>-<seed>.txt`; only a failed row keeps its files.
 
+**Template parameters that the argument does not show.** Clang from 18 on writes the parameter in front of the argument in names of function
+templates, because two templates can differ in that alone; GCC from 14 on does so for some. Class templates cannot be overloaded, and their
+arguments stay as they were:
+
+| Function template | Clang 18 and later | GCC 14 and later | Before, and Apple's Clang |
+|---|---|---|---|
+| `template <int...>` with none | `ITpTniJEE` | `IJEE` | `IJEE` |
+| `template <template <class> class...>` with none | `ITpTtTyEJEE`, declined | `IJEE` | `IJEE` |
+| `template <class T, T...>` with `int` alone | `IiTpTnT_JEE`, declined | `IiJEE` | `IiJEE` |
+| `template <template <class...> class>` with `template <class T> struct V` | `ITtTpTyE1VE`, declined | the same, declined | `I1VE` |
+| `template <C T>` with `int` | `ITk1CiE`, declined | the same, declined | `IiE` |
+| `template <auto>` with 1 | declined | declined | declined |
+
+What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one. The rule is
+from the source of both compilers. The names check makes each kind but `auto` for every compiler, as functions with names inside of them, and the
+first also as members. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
+
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
 (`write` with `before_returns` in `src/names_itanium.cpp`; a name that is the same both ways is answered):

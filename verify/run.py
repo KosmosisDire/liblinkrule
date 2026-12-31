@@ -155,7 +155,8 @@ CHECKS = {
         **dict.fromkeys(["nullptr_arg_has_zero", "unified_structor_locals",
                          "long_double_is_float128", "linkage_in_names", "tags_by_declaration",
                          "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",
-                         "anonymous_names_marked"], ITANIUM),
+                         "anonymous_names_marked", "declares_empty_packs"], ITANIUM),
+        "declares_unlike_params": "^(?!.*-msvc).* (clang (1[89]|2[0-9])|gcc 1[4-9])[.]",  # breaking it for the others only makes the library refuse more
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "windows_entry_points": "",
         "operators_name_their_thunks": MICROSOFT,

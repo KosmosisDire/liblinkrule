@@ -637,8 +637,22 @@ private:
 
     void template_args(const std::vector<TemplateArg>& args, bool of_function = false) {
         out_ += "I";
-        for (const TemplateArg& a : args) template_arg(a, of_function);
+        for (const TemplateArg& a : args) {
+            if (of_function) param_declaration(a);
+            template_arg(a, of_function);
+        }
         out_ += "E";
+    }
+    // <template-param-decl>, in front of an argument that does not show its parameter: functions can differ in that alone. A pack
+    // is judged by its first element.
+    void param_declaration(const TemplateArg& a) {
+        const bool pack = a.kind == TemplateArg::Pack, empty = pack && a.pack.empty();
+        if (empty ? !abi_.facts.declares_empty_packs : !abi_.facts.declares_unlike_params) return;
+        if ((pack && !empty ? a.pack[0] : a).unlike_param)
+            return fail(unsupported("a function template with an argument that does not show its parameter, which this compiler writes into the name"));
+        if (!empty || !a.type.type) return;
+        out_ += "TpTn";
+        type(QualType(a.type.type));
     }
     static unsigned dimensions(QualType t) {
         unsigned n = 0;
