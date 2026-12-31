@@ -1,3 +1,7 @@
+#include <cstdio>
+#include <cstdlib>
+
+#include "src/spelling.hpp"
 #include "verify/check.hpp"
 
 using namespace linkrule;
@@ -5,165 +9,20 @@ using namespace linkrule;
 namespace verify {
 
 namespace {
-const char* scalar_text(TypeKind kind) {
-    switch (kind) {
-    case TypeKind::Void: return "void";
-    case TypeKind::Bool: return "bool";
-    case TypeKind::Char: return "char";
-    case TypeKind::SChar: return "signed char";
-    case TypeKind::UChar: return "unsigned char";
-    case TypeKind::WChar: return "wchar_t";
-    case TypeKind::Char8: return "char8_t";
-    case TypeKind::Char16: return "char16_t";
-    case TypeKind::Char32: return "char32_t";
-    case TypeKind::Short: return "short";
-    case TypeKind::UShort: return "unsigned short";
-    case TypeKind::Int: return "int";
-    case TypeKind::UInt: return "unsigned int";
-    case TypeKind::Long: return "long";
-    case TypeKind::ULong: return "unsigned long";
-    case TypeKind::LongLong: return "long long";
-    case TypeKind::ULongLong: return "unsigned long long";
-    case TypeKind::Int128: return "__int128";
-    case TypeKind::UInt128: return "unsigned __int128";
-    case TypeKind::Float16: return "_Float16";
-    case TypeKind::Float: return "float";
-    case TypeKind::Double: return "double";
-    case TypeKind::LongDouble: return "long double";
-    case TypeKind::Float128: return "__float128";
-    case TypeKind::NullPtr: return "decltype(nullptr)";
-    default: return nullptr;
-    }
-}
+// Every program declares what it uses, and declaration_prelude() has the aliases and macros.
+Speller speller(const Function* pattern_of = nullptr) { return Speller(SpellingPlace{"", "LR_", true}, pattern_of); }
 
-const char* conv_text(CallConv conv) {
-    switch (conv) {
-    case CallConv::Default: return "";
-    case CallConv::Cdecl: return "LR_CDECL ";
-    case CallConv::Stdcall: return "LR_STDCALL ";
-    case CallConv::Fastcall: return "LR_FASTCALL ";
-    case CallConv::Thiscall: return "LR_THISCALL ";
-    case CallConv::Vectorcall: return "LR_VECTORCALL ";
-    case CallConv::SysV64: return "LR_SYSV64 ";
-    case CallConv::Win64: return "LR_WIN64 ";
-    }
-    return "";
-}
-
-std::string scope_text(const Scope* scope);
-std::string function_name(const Function& f, QualType result);
-
-std::string number_text(int64_t n) { // the lowest number has no literal of its own
-    return n == INT64_MIN ? "(-9223372036854775807LL - 1)" : std::to_string(n) + "LL";
-}
-
-const char* address(const TemplateArg& a) {
-    if (!a.type.type) return "&";
-    const bool decays = a.variable && a.variable->type.type->kind == TypeKind::Array &&
-                        same_type(QualType(a.type.type->element.type), QualType(a.variable->type.type->element.type));
-    return decays || a.type.type->kind == TypeKind::LValueRef ? "" : "&";
-}
-
-std::string args_text(const std::vector<TemplateArg>& args) {
-    std::string s;
-    for (const TemplateArg& a : args) {
-        if (!s.empty() && !(a.kind == TemplateArg::Pack && a.pack.empty())) s += ", ";
-        switch (a.kind) {
-        case TemplateArg::TypeArg: s += spell(a.type); break;
-        case TemplateArg::Integral: s += "(" + spell(a.type) + ")" + number_text(a.value); break;
-        case TemplateArg::FunctionAddress: s += address(a) + scope_text(a.function->scope) + function_name(*a.function, a.function->type->result) +
-                 (a.function->is_template ? "<" + args_text(a.function->template_args) + ">" : "");
-            break;
-        case TemplateArg::VariableAddress: s += address(a) + scope_text(a.variable->scope) + a.variable->name; break;
-        case TemplateArg::NullPointer: s += "nullptr"; break;
-        case TemplateArg::Template: s += scope_text(a.scope) + a.name; break;
-        case TemplateArg::Pack: s += args_text(a.pack); break;
-        case TemplateArg::ParamValue: s += "T" + std::to_string(a.value); break;
-        }
-    }
-    return s;
+// A check that asks for what has no spelling is wrong itself.
+std::string said(const Speller& speller, const std::string& text) {
+    const Result<std::string> all = speller.finish(text);
+    if (all) return *all;
+    std::fprintf(stderr, "nothing to write in C++: %s\n", all.error().message.c_str());
+    std::exit(1);
 }
 
 std::string record_text(const Record& r) {
-    std::string s = scope_text(r.scope) + r.name;
-    if (r.is_template) s += "<" + args_text(r.template_args) + ">";
-    return s;
-}
-
-std::string scope_text(const Scope* scope) {
-    if (!scope) return "::";
-    std::string s = scope_text(scope->parent);
-    switch (scope->kind) {
-    case ScopeKind::Namespace:
-    case ScopeKind::InlineNamespace: return scope->name.empty() ? s : s + scope->name + "::";
-    case ScopeKind::Record: return record_text(*scope->record) + "::";
-    case ScopeKind::Enum: return s + scope->enumeration->name + "::";
-    case ScopeKind::Function: return ""; // a local name is only spelled inside its function
-    }
-    return s;
-}
-
-// Everything after a function's name.
-std::string signature_text(const FunctionType& f, bool in_class = false) { // there a class by value gets a name for the body
-    std::string s = "(";
-    for (size_t i = 0; i < f.params.size(); ++i) {
-        s += (i ? ", " : "") + spell(f.params[i]);
-        if (in_class && f.params[i].type->kind == TypeKind::Record) s += " p" + std::to_string(i);
-    }
-    if (f.variadic) s += f.params.empty() ? "..." : ", ...";
-    s += ")";
-    if (f.this_quals & QualConst) s += " const";
-    if (f.this_quals & QualVolatile) s += " volatile";
-    if (f.ref_qual == RefQual::LValue) s += " &";
-    if (f.ref_qual == RefQual::RValue) s += " &&";
-    if (f.is_noexcept) s += " noexcept";
-    return s;
-}
-
-// The result and the convention. Id keeps the convention from applying to a function type inside the result.
-std::string result_text(const FunctionType& f) {
-    return f.conv == CallConv::Default ? spell(f.result) + " " : "Id<" + spell(f.result) + "> " + conv_text(f.conv);
-}
-std::string function_text(const FunctionType& f) { return result_text(f) + signature_text(f); }
-
-const char* operator_text(Operator op) {
-    static const char* const kText[] = {
-        "", " new", " new[]", " delete", " delete[]", "+", "-", "*", "/", "%", "^", "&", "|", "~", "!", "=", "<", ">",
-        "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<", ">>", "<<=", ">>=", "==", "!=", "<=", ">=", "<=>", "&&",
-        "||", "++", "--", ",", "->*", "->", "()", "[]", " co_await"};
-    return kText[static_cast<int>(op)];
-}
-
-// The last part of the name, without template arguments. A conversion is named after its result.
-std::string function_name(const Function& f, QualType result) {
-    switch (f.kind) {
-    case FunctionKind::Constructor: return f.scope->record->name;
-    case FunctionKind::Destructor: return "~" + f.scope->record->name;
-    case FunctionKind::Conversion: return "operator " + spell(result);
-    case FunctionKind::Literal: return "operator\"\"" + f.name;
-    default: return f.op != Operator::None ? std::string("operator") + operator_text(f.op) : f.name;
-    }
-}
-
-std::string unqualified(const Type& t) {
-    if (const char* text = scalar_text(t.kind)) return text;
-    switch (t.kind) {
-    case TypeKind::Pointer: return spell(t.element) + "*";
-    case TypeKind::LValueRef: return spell(t.element) + "&";
-    case TypeKind::RValueRef: return spell(t.element) + "&&";
-    case TypeKind::MemberPointer: return "MemberPtr<" + spell(t.element) + ", " + record_text(*t.member_of) + ">";
-    case TypeKind::Array: return "Id<" + spell(t.element) + "[" + (t.unsized ? "" : std::to_string(t.count)) + "]>";
-    case TypeKind::FunctionProto: return "Id<" + function_text(*t.function) + ">";
-    case TypeKind::Complex: return "_Complex " + spell(t.element);
-    case TypeKind::Vector: return "Vec<" + spell(t.element) + ", " + std::to_string(t.count) + ">";
-    case TypeKind::Record: return record_text(*t.record);
-    case TypeKind::Enum: return scope_text(t.enumeration->scope) + t.enumeration->name;
-    case TypeKind::TemplateParam: return "T" + std::to_string(t.count);
-    case TypeKind::PackExpansion: return spell(t.element) + "...";
-    case TypeKind::Auto: return "auto";
-    case TypeKind::DecltypeAuto: return "decltype(auto)";
-    default: return "/* unknown type */";
-    }
+    Speller s = speller();
+    return said(s, s.record(r));
 }
 } // namespace
 
@@ -183,18 +42,13 @@ bool has_scalar(const Target& target, TypeKind kind) {
 }
 
 std::string spell(QualType type) {
-    std::string s = unqualified(*type.type);
-    // After the type, so that it applies to a pointer itself and not to what it points to.
-    if (type.quals & QualConst) s += " const";
-    if (type.quals & QualVolatile) s += " volatile";
-    if (type.quals & QualRestrict) s += " __restrict";
-    return s;
+    Speller s = speller();
+    return said(s, s.type(type));
 }
 
 std::string spell_head(const FunctionType& f, const std::string& name) {
-    std::string s = result_text(f) + name + "(";
-    for (size_t i = 0; i < f.params.size(); ++i) s += (i ? ", " : "") + spell(f.params[i]) + " p" + std::to_string(i);
-    return s + (f.variadic ? f.params.empty() ? "...)" : ", ...)" : ")");
+    Speller s = speller();
+    return said(s, s.result_and_convention(f) + name + s.params(f, [](QualType) { return true; }));
 }
 
 std::string template_header(const std::vector<TemplateArg>& args) {
@@ -225,15 +79,20 @@ std::string attributes(const std::vector<std::string>& abi_tags) {
     return s.empty() ? s : "LR_ABI_TAG(" + s + ") ";
 }
 
+namespace {
+bool is_class(QualType type) { return type.type->kind == TypeKind::Record; }
+} // namespace
+
 std::string declare(const Function& f, Spelling how) {
     FunctionType type = f.is_template && how != Spelling::Instantiation ? *f.pattern : *f.type;
     if (f.deduced_result) type.result = f.pattern->result;
-    std::string name = function_name(f, type.result);
+    Speller speller = verify::speller(how != Spelling::Instantiation || f.deduced_result ? &f : nullptr);
+    std::string name = speller.function_name(f, type.result);
     const bool deduced = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Conversion;
     std::string s;
     if (how == Spelling::Instantiation) {
         s = "template ";
-        if (!deduced) name += "<" + args_text(f.template_args) + ">";
+        if (!deduced) name = speller.with_args(name, f.template_args);
     } else {
         if (f.is_template) s = template_header(f.template_args);
         if (f.is_inline && how == Spelling::Definition) s += "inline ";
@@ -246,11 +105,13 @@ std::string declare(const Function& f, Spelling how) {
     } else {
         for (const Scope* at = f.scope; at && at->kind == ScopeKind::Record; at = at->parent) {
             const Record& r = *at->record;
-            name = r.name + (r.is_template ? "<" + args_text(r.template_args) + ">" : "") + "::" + name;
+            name = (r.is_template ? speller.with_args(r.name, r.template_args) : r.name) + "::" + name;
         }
     }
-    s += !deduced && f.kind != FunctionKind::Destructor ? result_text(type) : conv_text(type.conv);
-    return s + name + signature_text(type, how == Spelling::InClass);
+    s += !deduced && f.kind != FunctionKind::Destructor ? speller.result_and_convention(type) : speller.convention(type.conv);
+    // In a class, one by value gets a name for the body.
+    s += name + speller.params(type, how == Spelling::InClass ? is_class : nullptr);
+    return said(speller, s + Speller::qualifiers(type));
 }
 
 namespace {

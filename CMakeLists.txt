@@ -14,7 +14,8 @@ add_library(linkrule
             src/model.cpp src/target.cpp src/evidence.cpp src/layout.cpp src/layout_itanium.cpp src/layout_microsoft.cpp src/traits.cpp
             src/overriders.cpp src/vtables.cpp src/vtables_itanium.cpp src/vtables_microsoft.cpp
             src/member_pointers.cpp src/type_info.cpp src/lifetime.cpp
-            src/call.cpp src/llvm_view.cpp src/names.cpp src/names_itanium.cpp src/names_microsoft.cpp src/special_names.cpp)
+            src/call.cpp src/llvm_view.cpp src/names.cpp src/names_itanium.cpp src/names_microsoft.cpp src/special_names.cpp
+            src/spelling.cpp)
 add_library(linkrule::linkrule ALIAS linkrule)
 target_include_directories(linkrule PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_include_directories(linkrule PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
