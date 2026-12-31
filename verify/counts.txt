@@ -673,9 +673,9 @@ member_pointers 129026 0 6048 0 0 0 0 | gcc 7 8 9 | 11 14 17 | aarch64-linux-gnu
 member_pointers 146153 1164 8030 0 0 0 0 | clang 10 11 12 | 11 14 17 20 | x86_64-windows-msvc
 member_pointers 146153 1164 8030 0 0 0 0 | clang 13 14 15 16 | 11 14 17 20 23 | x86_64-windows-msvc
 member_pointers 146153 1164 8030 0 0 0 0 | clang 9 | 11 14 17 | x86_64-windows-msvc
-member_pointers 157879 271 8004 0 1500 0 0 | msvc 19.52 | 14 17 20 23 | x86_64-windows-msvc
-member_pointers 159808 117 8001 0 2240 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
-member_pointers 159808 117 8001 0 2240 0 0 | msvc 19.43 19.44 19.50 | 14 17 20 23 | x86_64-windows-msvc
+member_pointers 157879 271 8004 0 1125 0 0 | msvc 19.52 | 14 17 20 23 | x86_64-windows-msvc
+member_pointers 159808 117 8001 0 1680 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
+member_pointers 159808 117 8001 0 1680 0 0 | msvc 19.43 19.44 19.50 | 14 17 20 23 | x86_64-windows-msvc
 member_pointers 161767 9 8030 0 0 0 0 | clang 17 18 19 20 21 22 | 11 14 17 20 23 | x86_64-windows-msvc
 member_pointers 161767 9 8030 0 0 0 0 | clang 18 20 21 22 | 11 14 17 20 23 | aarch64-windows-msvc
 tables 13992 195 0 144 0 0 0 | msvc 19.29 | 14 17 20 | x86_64-windows-msvc
