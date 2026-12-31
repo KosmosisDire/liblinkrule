@@ -374,6 +374,7 @@ arm64 agree about all of this:
 | Plain data | by the C++03 rule not (`pod_allows_atomics`), so a base class gives away the padding behind it: x64, and arm64 except Apple's |
 | By value | a number, pointer or enumeration travels like T, but one below 4 bytes is not extended |
 | In a class by value | x86-64 System V: the class goes in memory (`atomics_are_memory`). Elsewhere its size decides, and it is never homogeneous |
+| Behind it by value | x86-64 System V: Clang does not count the register that a lone one takes. A later class of 16 bytes or `__int128` for which one register too few is left is torn: `f(_Atomic(int), int, int, int, int, __int128)` has half of the last in r9 and half on the stack. Declined, as behind a `nullptr_t` |
 | Type info | `__fundamental_type_info` |
 
 Declined: a class, complex number, vector or pointer to member that is itself `_Atomic` and passed by value, which goes in a way of its own on each

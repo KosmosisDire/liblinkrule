@@ -184,7 +184,8 @@ struct AbiFacts {
     bool nullptr_is_memory;              // System V: nullptr_t has class MEMORY. A class with one goes on the stack. Alone it
                                          // still takes a register, but one the compiler does not count: a later value for
                                          // which it then expects room is torn apart
-    bool atomics_are_memory;             // System V: Clang does not look inside _Atomic, so a class with such a field has class MEMORY
+    bool atomics_are_memory;             // System V: Clang does not look inside _Atomic: a class with such a field has class MEMORY, and alone
+                                         // it is not counted either, see nullptr_is_memory
     bool float128_is_memory;             // System V: the same for __float128, and va_arg does not find it either
     bool half_empty_floats_uncounted;    // System V: the same for a class with floating-point data in its second 8 bytes only
     bool va_arg_misreads_half_empty;     // System V: va_arg gets the first 8 bytes of a class that only has data in the second

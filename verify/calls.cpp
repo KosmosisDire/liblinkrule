@@ -336,6 +336,8 @@ private:
         if (t.type->kind == TypeKind::Array) need(t.type->element);
         if (!is_record(t) || !needed_.insert(t.type->record).second) return;
         for (const Field& f : t.type->record->fields) need(f.type);
+        const Scope* const scope = t.type->record->scope;
+        if (scope && scope->kind == ScopeKind::Record) need(context_.record(scope->record)); // which has to name it first
         for (const Base& b : t.type->record->bases) need(context_.record(b.record));
     }
 
@@ -828,6 +830,21 @@ Program check(const Request& request, bool llvm) {
         }
         return integer;
     };
+    // An _Atomic in one of the registers, and one register too few for what follows: Clang does not count it for System V.
+    if (f.max_padded_atomic)
+        for (CallConv conv : std::set<CallConv>(convs.begin(), convs.end()))
+            for (bool is_float : {false, true}) {
+                const QualType plain = is_float ? real : integer;
+                for (QualType last : {is_float ? first(CallConv::Default, doubles<2>) : first(CallConv::Default, two_integers), QualType(c.scalar(TypeKind::Int128))}) {
+                    Signature s;
+                    s.type.result = none;
+                    s.type.conv = conv;
+                    s.type.params.assign(is_float ? 7 : 5, plain);
+                    s.type.params[2] = c.atomic(plain);
+                    s.type.params.insert(s.type.params.end(), {last, plain});
+                    if (has_scalar(request.abi.target, TypeKind::Int128) || last.type->kind != TypeKind::Int128) calls.add(s);
+                }
+            }
     // Classes for which too few registers are left, and small values behind them, with a return slot, `this` and `...`.
     {
         const QualType large = first(CallConv::Default, [](const Record&, const ArgPlan& p) { return p.mode == ArgPlan::Pointer; });
