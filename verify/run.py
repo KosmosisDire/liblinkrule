@@ -458,7 +458,7 @@ EVERY_ANSWER = """    extern volatile int lr_nobody_knows;
 #endif
 """
 # What the parts of a check are added up in.
-COUNTS = ["cases", "unsupported", "refused", "miscompiled", "undecided", "planned", "compared", "uncompared", "tolerated", "failed"]
+COUNTS = ["cases", "unsupported", "refused", "miscompiled", "undecided", "planned", "compared", "uncompared", "tolerated", "failed", "program_asks"]
 LEFT_OUT = ["declined", "skipped", "may_leave", "uncompared", "miscompiled"]  # each by reason, in the checks that count
 # What counts.txt has of the cases that are always made. `compiled`: what a row that is only compiled has to compare, where that is something else.
 FIXED = ["planned", "declined", "skipped", "may_leave", "miscompiled", "may_write", "compiled"]
@@ -1257,14 +1257,19 @@ def asks_for_others(row, fixed, seed, count):
 
 def left_out_too_much(check, tool, row, fixed):
     """The first thing that a row left out more often than LIMITS allows, or nothing. `fixed` are the numbers of the cases that are
-    always made: those are exact, and only what the seed added to them is held against the limits, as a part of all that it added."""
+    always made: those are exact, and only what the seed added to them is held against the limits, as a part of all that it added.
+    The generator declines and skips for the whole program, so that is a part of all the program asks, also where it does not run."""
+    def added(asked, always):
+        return [asked + sum(row["declined"].values()) + sum(row["skipped"].values()), always + sum(fixed["declined"].values()) + sum(fixed["skipped"].values())]
+    wholes = dict.fromkeys(LEFT_OUT, added(row.get("program_asks", row["planned"]), fixed["planned"]))
     if fixed["compiled"] and row["seen"] == "compiled":
         fixed = {**fixed, **fixed["compiled"]}
-    whole, always = (some["planned"] + sum(some["declined"].values()) + sum(some["skipped"].values()) for some in (row, fixed))
+        wholes["may_leave"] = added(row["planned"], fixed["planned"])
     for reason, times in row["uncompared"].items():
         if times > row["may_leave"].get(reason, 0):
             return f"too much is uncompared: {times}, and {row['may_leave'].get(reason, 0)} may be. {reason}"
     for field in LEFT_OUT:
+        whole, always = wholes[field]
         for reason, times in row[field].items() if field != "uncompared" else ():
             times -= fixed[field].get(reason, 0)
             fields = {field: whole - always, **({"only_ran": whole} if field == "miscompiled" else {})}
@@ -1495,7 +1500,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
     same, known_broken = answer.pop("same", False), answer.pop("known_broken")
     compiled = answer.pop("compiled", {})
     if kind == "static":  # which can look at something else than the program: see Program::compiled_planned
-        answer.update(compiled)
+        answer.update(compiled, program_asks=answer["planned"])
     row.update(answer, compared=0, uncompared={}, miscompiled=known_broken)
     if row["cases"] == 0:
         return {**row, "result": "failed", "detail": "the program checks nothing"}
