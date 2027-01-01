@@ -181,6 +181,7 @@ ODD = [
     Odd("nothing of the reader has a warning, not even with all of Clang's", EVERY, "extern int x;", "c", flags=("-Werror", "-Weverything")),
     Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); __attribute__((assume(i > 0), __assume__(i != 2))); }", flags=("-Werror", "-Wall"), version="13.0", needs="gcc"),
     Odd("a delete that is told the size", GNU, "#ifndef __cpp_sized_deallocation\n#error\n#endif\ninline void f(int* p) { __builtin_operator_delete(p, sizeof(int)); }", 14, version="15.0", needs="gcc"),
+    Odd("a class that depends on whether delete is told the size", EVERY, "#include <cstddef>\n#ifdef __cpp_sized_deallocation\nstruct S { explicit S(std::size_t); std::size_t size; };\n#else\nstruct S { explicit S(std::size_t); };\n#endif\nstruct H { char c; S s; }; S f(S, H);", 17),
     Odd("a builtin that only GCC has", GNU, "inline void* f() { return __builtin_apply_args(); }", refused="use of undeclared identifier '__builtin_apply_args'"),
     Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",), needs="gcc"),
     Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); enum [[gnu::flag_enum]] E { e = 1 }; void u(E); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; int b[2] = {0, 1}; return a[b[i]]; }", flags=("-Wall",)),
@@ -231,6 +232,8 @@ ODD = [
     Odd("__has_attribute, as nlohmann/json asks for no_unique_address", (GNU, CLANG), "#if __has_attribute(no_unique_address)\n#define EMPTY [[no_unique_address]]\n#else\n#define EMPTY\n#endif\n#if __has_attribute(trivial_abi)\n"
         "#define TRIVIAL __attribute__((trivial_abi))\n#else\n#define TRIVIAL\n#endif\n#if __has_attribute(packed) && __has_attribute(__aligned__)\n#define PACKED __attribute__((packed, aligned(2)))\n#endif\n"
         "struct E {}; struct S { int* p; EMPTY E e; }; struct TRIVIAL T { int i; ~T(); }; struct PACKED P { char c; int i; }; void f(S, T, P);"),
+    Odd("__has_attribute, where there may be none", EVERY, "#ifdef __has_attribute\n#define HAS(x) __has_attribute(x)\n#else\n#define HAS(x) 0\n#endif\n#if HAS(trivial_abi)\n#define TRIVIAL __attribute__((trivial_abi))\n#else\n#define TRIVIAL\n#endif\n"
+        "#if HAS(aligned)\n#define WIDE __attribute__((aligned(16)))\n#else\n#define WIDE\n#endif\nstruct TRIVIAL T { int i; ~T(); }; struct WIDE W { int i; }; void f(T, W); struct H { char c; W w; };"),
     Odd("what is private of templates", EVERY, "class C { template <class T> class B { public: void m(); int i; }; template <class T> static void f(T); struct P { void p(); }; "
         "public: struct D : B<int> { void d(); }; template <class T> struct Q { void q(); }; Q<int> o; protected: template <class T> struct R { void r(); }; R<int> x; }; template <> void C::f<int>(int);",
         values={f"not public: C::{name}": "yes" for name in "B B<int> B<int>::m P P::p R R<int> R<int>::r f f<int>".split()}),

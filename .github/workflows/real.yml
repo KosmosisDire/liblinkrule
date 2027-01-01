@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [spdlog, bullet, yaml-cpp, re2, jolt, json]
+        library: [spdlog, bullet, yaml-cpp, re2, jolt, json, abseil]
         with: [GCC, GCC arm64, Clang, Apple arm64, Apple x64]
         include:
           - {with: GCC, os: ubuntu-24.04, compiler: Linux GCC}

@@ -63,16 +63,6 @@ inline long gcc_value(size_t& row, int gcc, int cxx) {
     return value;
 }
 
-// What a header is told by a macro Clang has to do as well: without it libstdc++'s new_allocator.h is an error.
-inline bool gcc_has_sized_deallocation(int gcc, int cxx) {
-    for (size_t i = 0; i < sizeof(kGccFeatures) / sizeof(*kGccFeatures);) {
-        const bool found = kGccFeatures[i].name == std::string("sized_deallocation");
-        const long value = gcc_value(i, gcc, cxx);
-        if (found) return value != 0;
-    }
-    return false;
-}
-
 // Builtins of GCC that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__. They convert what
 // they get. Nothing here is a macro: #ifdef, # and ## would show it. __builtin_isinf itself: see parse.cpp.
 struct GccBuiltin {

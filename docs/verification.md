@@ -1020,11 +1020,11 @@ On arm64 GCC has 30 vector types built in (`__Float32x4_t`, `__Int8x16_t`...), a
 typedef of Clang's own NEON type in front of the headers, which has the same name in symbols.
 None of these is a macro, or `#ifdef`, `#` and `##` would show it. In C the four builtins have no value: the size of an array that needs one is an error. So is, once `_Float32` or
 its like was used, `_Generic` or `__builtin_types_compatible_p` outside of the body of a function: they are types of their own for GCC.
-Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
+Whether `delete` is told the size comes from the core for every compiler (`has_sized_delete`), not from the Clang that reads: `__cpp_sized_deallocation` says it to headers, and the size of a class can depend on it. The row
 "macros of GCC" asks GCC for each. `__has_attribute` is asked as GCC understands it: also for the attributes of the standard (nlohmann/json puts `no_unique_address` on a field so),
 and not for Clang's own. Still Clang's answers: `__has_builtin`, `__has_cpp_attribute`, and no to an attribute that only GCC has; `__has_feature` and
-`__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `_MSC_VER` and its like are
-set, and `__cplusplus` is 199711 as without `/Zc:__cplusplus` (with it: `defines`; yaml-cpp has two functions more then), but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
+`__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `__has_attribute` is not defined, as
+cl has none (Abseil would put an `enable_if` on functions that cl's do not have); `_MSC_VER` and its like are set, and `__cplusplus` is 199711 as without `/Zc:__cplusplus` (with it: `defines`; yaml-cpp has two functions more then), but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
 `__cpp_nontype_template_args` 201911, Clang 201907, 202211 and 201411.
 
 A class with `internal_linkage` has a reason, and so has what is in it or has it as a template argument: the names of its members and tables are
@@ -1114,9 +1114,12 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | | Clang 20 for Windows | 1086 | 0 | 15 | 777 | 175 | 79 | 40 |
 | | GCC 13 for MinGW | 1044 | 0 | 17 | 784 | 144 | 61 | 38 |
 | | GCC 11 on Linux | 1044 | 0 | 17 | 783 | 144 | 62 | 38 |
+| Abseil 20250512.1 | cl 19.43 and 19.50 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 |
+| | Clang 20 for Windows | 4116 | 835 | 7 | 2944 | 175 | 68 | 87 |
+| | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, LLVM as in its three rows, and spdlog, bullet, yaml-cpp, RE2, Jolt and nlohmann/json with every compiler of their rows. The row with Clang's own headers has no client.
+SFML and FLAC++ with cl 19.43, LLVM as in its three rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json and Abseil with every compiler of their rows. The row with Clang's own headers has no client.
 
 LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
 its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
@@ -1134,6 +1137,13 @@ without a name. What C++ cannot use either is mostly members of Jolt's arrays, w
 nlohmann/json is only headers, so its client has nothing but wrappers to call, for the instantiations that its row names. Ours with cl: 33 overloads of
 `concat_into` that the text of a wrapper cannot tell apart, 3 that are the same function as another, 2 whose classes cannot be copied, and 2 that are
 `static` in the header. With GCC 33, 2, 1 and 2.
+
+Abseil's client joins and splits strings, makes and asks `Status` and `StatusOr<int>`, reads, adds and writes times, and fills, searches and walks through a
+`flat_hash_map<std::string, int>`; the types that its templates are made for stand in its row. Names leave out Abseil's inline namespace (`absl::Time`), symbols and wrappers
+have it. Ours with cl, the largest first: 18 that are the same function as another, 13 constructors of `civil_time` that are ambiguous for C++ as well, 12 with a lambda or
+a class from inside a function, 6 templates (`apply`, `try_emplace`) whose overload the text of a wrapper cannot name, 4 that take a `timeval`, which the headers only declare. With Clang also 26 with
+`enable_if`, which is in their names. With GCC 18 are ambiguous and 14 the same as another. 11 classes are declined: a template argument of theirs is a template, but not of classes.
+Its `TrivialDeleter` has a field only where `__cpp_sized_deallocation` is set: a reader with LLVM 18 once gave cl's the wrong size, and the assertion in its wrapper said so.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
