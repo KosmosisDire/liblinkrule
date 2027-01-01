@@ -1089,29 +1089,32 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
 | | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
 | | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
-| | GCC 11 on Linux, before friends that only a class declares | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| | GCC 11 on Linux | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
 | spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 463 | 17 | 29 | 4 |
 | | Clang 20 for Windows | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
 | | GCC 13 for MinGW | 726 | 149 | 6 | 512 | 17 | 25 | 17 |
-| | GCC 11 and 13 on Linux, before those friends and private types | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| | GCC 11 on Linux | 726 | 148 | 6 | 513 | 17 | 25 | 17 |
 | yaml-cpp 0.8.0 | cl, the same three | 539 | 96 | 9 | 365 | 55 | 11 | 3 |
 | | Clang 20 for Windows | 541 | 96 | 9 | 367 | 55 | 11 | 3 |
 | | GCC 13 for MinGW | 547 | 96 | 9 | 373 | 55 | 11 | 3 |
-| | GCC 11 and 13 on Linux, before private types | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
+| | GCC 11 on Linux | 547 | 96 | 9 | 373 | 55 | 11 | 3 |
 | RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
-| | GCC 11 and 13 on Linux, before private types | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 11 on Linux | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 16664 | 306 | 766 | 19 |
+| | cl 19.43 `/MDd`, with `JPH_DEBUG` | 20319 | 2360 | 170 | 16664 | 308 | 798 | 19 |
 | | Clang 20 for Windows | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 |
-| | GCC 13 for MinGW | 20289 | 2358 | 170 | 16975 | 306 | 458 | 22 |
-| nlohmann/json 3.12.0 | cl 19.43 and 19.50 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 |
+| | GCC 13 for MinGW, GCC 11 on Linux | 20289 | 2358 | 170 | 16975 | 306 | 458 | 22 |
+| nlohmann/json 3.12.0 | cl, the same three as for bullet | 1086 | 0 | 15 | 800 | 175 | 56 | 40 |
 | | Clang 20 for Windows | 1086 | 0 | 15 | 777 | 175 | 79 | 40 |
 | | GCC 13 for MinGW | 1044 | 0 | 17 | 784 | 144 | 61 | 38 |
+| | GCC 11 on Linux | 1044 | 0 | 17 | 783 | 144 | 62 | 38 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp, RE2, Jolt and nlohmann/json with every compiler of their rows. LLVM and Clang have no client.
 
-The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. Jolt's client makes a class of its own for each interface that Jolt
+The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. A debug build can have
+more of them (`debug` in `libraries.py`): with `/MDd` Jolt has `JPH_DEBUG`, which gives some classes more members, and a client that was not told so stops before its first line. Jolt's client makes a class of its own for each interface that Jolt
 leaves to its user, and lets a ball fall onto a floor. Ours with cl: 8 sort functions called with a lambda,
 8 that are `static` in the header, and 3 constructors of an allocator that can be neither copied nor moved. With GCC also 3 that take a vector class
 without a name. What C++ cannot use either is mostly members of Jolt's arrays, whose elements or allocators cannot be compared or assigned.
