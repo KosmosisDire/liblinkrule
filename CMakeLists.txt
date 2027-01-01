@@ -15,7 +15,8 @@ add_library(linkrule
             src/model.cpp src/target.cpp src/evidence.cpp src/layout.cpp src/layout_itanium.cpp src/layout_microsoft.cpp src/traits.cpp
             src/overriders.cpp src/vtables.cpp src/vtables_itanium.cpp src/vtables_microsoft.cpp
             src/member_pointers.cpp src/type_info.cpp src/lifetime.cpp
-            src/call.cpp src/llvm_view.cpp src/names.cpp src/names_itanium.cpp src/names_microsoft.cpp src/special_names.cpp)
+            src/call.cpp src/llvm_view.cpp src/names.cpp src/names_itanium.cpp src/names_microsoft.cpp src/special_names.cpp
+            src/spelling.cpp src/wrappers.cpp)
 add_library(linkrule::linkrule ALIAS linkrule)
 target_include_directories(linkrule PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_include_directories(linkrule PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -38,7 +39,7 @@ linkrule_strict(linkrule)
 if(LINKRULE_BUILD_VERIFY)
   add_executable(linkrule-gen verify/main.cpp verify/emit.cpp verify/generate.cpp verify/stubs.cpp verify/scalars.cpp
                  verify/records.cpp verify/calls.cpp verify/llvm.cpp verify/names.cpp verify/special.cpp
-                 verify/typeinfo.cpp verify/vtables.cpp verify/lifetime.cpp verify/member_pointers.cpp verify/evidence.cpp)
+                 verify/typeinfo.cpp verify/vtables.cpp verify/lifetime.cpp verify/member_pointers.cpp verify/evidence.cpp verify/wrappers.cpp)
   target_link_libraries(linkrule-gen PRIVATE linkrule)
   target_include_directories(linkrule-gen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   linkrule_strict(linkrule-gen)
@@ -96,7 +97,7 @@ if(LINKRULE_HEADERS)
   add_library(linkrule-headers headers/parse.cpp headers/reader.cpp headers/saved.cpp headers/values.cpp)
   # A saved model holds for the reader that made it: this stands for all that decides what a model says.
   file(GLOB reader CONFIGURE_DEPENDS headers/*.hpp headers/*.cpp include/linkrule/headers.hpp include/linkrule/model.hpp include/linkrule/target.hpp src/model.cpp src/target.cpp)
-  list(FILTER reader EXCLUDE REGEX "/check")
+  list(FILTER reader EXCLUDE REGEX "/(check|client|real\\.)")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${reader})
   set(reader_hashes "")
   foreach(file ${reader})
@@ -114,5 +115,11 @@ if(LINKRULE_HEADERS)
     add_executable(linkrule-headers-check headers/check.cpp headers/check_clang.cpp headers/check_compilers.cpp headers/check_saved.cpp headers/check_types.cpp verify/emit.cpp)
     linkrule_with_clang(linkrule-headers-check)
     target_link_libraries(linkrule-headers-check PRIVATE linkrule-headers clangFrontend clangSema clangAST clangBasic)
+    add_executable(linkrule-real headers/real.cpp)
+    linkrule_with_clang(linkrule-real)
+    target_link_libraries(linkrule-real PRIVATE linkrule-headers clangBasic)
+    add_executable(linkrule-client headers/client.cpp verify/llvm.cpp)
+    linkrule_with_clang(linkrule-client)
+    target_link_libraries(linkrule-client PRIVATE linkrule-headers clangBasic)
   endif()
 endif()

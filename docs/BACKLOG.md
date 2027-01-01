@@ -12,7 +12,10 @@
 - **Wrappers** (`t/wrappers`, the other direction `t/wrappers-back`): pass on every system, go to main behind the headers module
 
 ## Next
-- What the table of real libraries shows, the reason that stops most functions first
+- What the table of real libraries shows (docs/verification.md), first what stops functions of most libraries: template parameters that are
+  `auto` or whose type depends on another (4), classes that are incomplete in a call (3), friends that only a class defines, as most
+  `operator==` with GCC (2), signatures that depend on an expression in GCC's names (2), private and protected types (2)
+- A check for `Defines` and `DefinesOwn`, the wrappers where C++ calls the language (`t/wrappers-back` has only what was tried by hand)
 - C API, from what the programs with real libraries called
 - "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
@@ -20,11 +23,11 @@
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
 what counts (`linkrule-gen evidence`):
-- Constructors, destructors and arrays wherever programs did not run, as for function calls below, and with GCC 13 for MinGW and
-  Clang 22 for Windows and MinGW, whose runs were before `--record` could read them
+- Constructors, destructors and arrays wherever programs did not run, as for function calls below, and with Clang 22 for
+  Windows and MinGW, whose runs were before `--record` could read them
 - Function calls and calls of virtual functions wherever programs did not run: iOS, Android, Windows on arm64, Clang for macOS,
   Clang for Windows and MinGW other than 20 and 22, Apple's Clang 21 on x64 and 17 on arm64
-- Pointers to members with GCC 13 for MinGW and with Clang 22 for macOS, iOS, Android and Windows on arm64. How one is used, also wherever
+- Pointers to members with Clang 22 for macOS, iOS, Android and Windows on arm64. How one is used, also wherever
   programs did not run, as for function calls below, and with Clang 22 for Windows and MinGW
 - LLVM views: Windows on arm64
 - C++23 with cl 19.29 to 19.42, C++11 with cl, C++26
@@ -102,6 +105,8 @@ what counts (`linkrule-gen evidence`):
 - Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
+- The check of the wrappers the other way, C++ functions that call the language (docs/wrappers.md, d), with the audit's mechanism for planted mistakes
+- Wrappers: constructors that the class does not have where a class or reference converts (docs/wrappers.md, 2)
 - Headers module: the names of variables, operators, constructors, destructors and function templates are only compared with Clang; cl and GCC are asked
   for those of functions whose address a program can take (`headers/check_compilers.cpp`)
 - Headers: cl's own `__cpp_*` for each version, as GCC has them in `headers/gcc_macros.hpp`; `cl /Zc:preprocessor /PD /E` prints them. And a

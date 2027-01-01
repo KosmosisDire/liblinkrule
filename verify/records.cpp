@@ -116,14 +116,20 @@ std::string contradiction(const Record& r, const RecordLayout& layout, const Rec
     return "";
 }
 
-// The definition of a class after those of everything it uses. One in another class is written there and nowhere else.
+// The class that has to be defined before a field of this type. For the layout a class in an _Atomic is none: see record_of().
+const Record* needed_for(QualType type) {
+    const QualType element = element_of(type);
+    return record_of(element.type->kind == TypeKind::Atomic ? element.type->element : element);
+}
+
+// The definition of a class after those of everything it uses. One in another class is written there, or right behind that (Beside::inside).
 void define_all(const Record& r, std::set<const Record*>& done, std::string& out) {
     const Record* const around = r.scope && r.scope->kind == ScopeKind::Record ? r.scope->record : nullptr;
-    if (around && !done.count(around)) return define_all(*around, done, out);
+    if (around) define_all(*around, done, out); // which declares the ones that are defined behind it
     if (!done.insert(&r).second) return;
     for (const Base& b : r.bases) define_all(*b.record, done, out);
     for (const Field& f : r.fields)
-        if (const Record* record = record_of(f.type)) define_all(*record, done, out);
+        if (const Record* record = needed_for(f.type)) define_all(*record, done, out);
     if (r.is_template) return; // LrHold is in the prelude
     if (!around || std::count(beside(*around).inside.begin(), beside(*around).inside.end(), &r)) out += define(r);
 }
@@ -486,7 +492,7 @@ Program check_records(const Request& request) {
         std::set<const Record*> done{r};
         for (const Base& b : r->bases) define_all(*b.record, done, parts);
         for (const Field& f : r->fields)
-            if (const Record* record = record_of(f.type)) define_all(*record, done, parts);
+            if (const Record* record = needed_for(f.type)) define_all(*record, done, parts);
         program.refused.push_back(std::make_pair(parts + define(*r) + "int main() {}\n", parts + "int main() {}\n"));
     }
     std::string below; // of the abstract classes that can be built

@@ -11,6 +11,7 @@
 #include <llvm/Support/Signals.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include "headers/arguments.hpp"
 #include "headers/check.hpp"
 
 using namespace linkrule;
@@ -265,45 +266,15 @@ llvm::json::Object values_of(const Headers& read) {
 
 int main(int argc, char** argv) {
     llvm::sys::PrintStackTraceOnErrorSignal(argv[0]); // a crash has to say where
-    HeaderRequest request;
-    std::string mistake, sample, saved_in, compiler = "clang", version, target = "x86_64-linux-gnu";
-    int std_version = 17;
-    const std::map<std::string, std::vector<std::string>*> lists = {{"--header", &request.headers}, {"--include", &request.include_paths},
-                                                                    {"--cxx-library", &request.cxx_library_paths}, {"--system", &request.system_include_paths},
-                                                                    {"--define", &request.defines}, {"--flag", &request.flags}};
-    const std::map<std::string, std::string*> texts = {{"--code", &request.code}, {"--mistake", &mistake}, {"--sample", &sample}, {"--files-change", &saved_in}, {"--target", &target},
-                                                       {"--compiler", &compiler}, {"--version", &version}};
-    for (int i = 1; i < argc; ++i) {
-        const std::string name = argv[i];
-        if (name == "--clang-version") return std::cout << CLANG_VERSION_MAJOR << "." << CLANG_VERSION_MINOR << "\n", 0;
-        if (name == "--macros") {
-            request.macros = true;
-            continue;
-        }
-        if (name == "--c") {
-            request.c = true;
-            continue;
-        }
-        if (++i == argc) return std::cerr << name << " needs a value\n", 2;
-        if (lists.count(name)) lists.at(name)->push_back(argv[i]);
-        else if (texts.count(name)) *texts.at(name) = argv[i];
-        else if (name == "--std") std_version = std::atoi(argv[i]);
-        else if (name == "--c-std") request.c_std = std::atoi(argv[i]);
-        else return std::cerr << "unknown argument " << name << "\n", 2;
-    }
-    if (!saved_in.empty()) {
-        const std::vector<std::string> problems = when_files_change(saved_in, mistake);
+    Arguments arguments;
+    if (const int wrong = arguments.take(argc, argv, {"--mistake", "--sample", "--files-change"})) return wrong > 0 ? wrong : 0;
+    HeaderRequest& request = arguments.request;
+    const std::string mistake = arguments.texts["--mistake"], sample = arguments.texts["--sample"], changing = arguments.texts["--files-change"];
+    if (!changing.empty()) {
+        const std::vector<std::string> problems = when_files_change(changing, mistake);
         for (const std::string& p : problems) std::cout << p << "\n";
         return problems.empty() ? 0 : 1;
     }
-    const Result<Target> named = parse_target(target);
-    if (!named) return std::cerr << named.error().message << "\n", 2;
-    request.target = *named;
-    request.target.cxx_std = std_version;
-    request.target.compiler = compiler == "msvc" ? Compiler::Msvc : compiler == "gcc" ? Compiler::Gcc : compiler == "appleclang" ? Compiler::AppleClang : Compiler::Clang;
-    const size_t dot = version.find('.');
-    request.target.compiler_major = std::atoi(version.c_str());
-    request.target.compiler_minor = dot == std::string::npos ? 0 : std::atoi(version.c_str() + dot + 1);
 
     // The other side of this comparison is the Clang in this program, whatever compiler the headers are read for.
     Target ourselves = request.target;

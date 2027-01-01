@@ -1,0 +1,101 @@
+# The same as yaml-cpp.cpp, for a client that knows no C++.
+call root = `YAML::Load(char const*)` "{name: a small file, sizes: [3, 4, 5], half: 0.5}"
+call n = YAML::Node::Type root
+print n
+call n = YAML::Node::size root
+print n
+room key std::string
+call `std::string::basic_string()` key
+call `std::string::assign(char const*)` key "name"
+call name = `YAML::Node::operator[]<std::basic_string<char>>(std::string const&)` root key
+call s = YAML::Node::as<std::basic_string<char>> name
+call t = std::string::c_str s
+text t
+end s
+fail YAML::Node::as<int> name
+end name
+call `std::string::assign(char const*)` key "half"
+call half = `YAML::Node::operator[]<std::basic_string<char>>(std::string const&)` root key
+call x = YAML::Node::as<double> half
+print x
+end half
+call `std::string::assign(char const*)` key "sizes"
+call sizes = `YAML::Node::operator[]<std::basic_string<char>>(std::string const&)` root key
+call ok = YAML::Node::IsSequence sizes
+print ok
+room index int
+set index 2
+call last = `YAML::Node::operator[]<int>(int const&)` sizes index
+call n = YAML::Node::as<int> last
+print n
+call `YAML::Node::operator=<int>(int const&)` last index
+call n = YAML::Node::as<int> last
+print n
+end last
+room more YAML::Node
+call `YAML::Node::Node<std::basic_string<char>>(std::string const&)` more key
+call `YAML::Node::push_back(YAML::Node const&)` sizes more
+call n = YAML::Node::size sizes
+print n
+
+room out YAML::Emitter
+call `YAML::Emitter::Emitter()` out
+call YAML::Emitter::SetIndent out 4
+call `YAML::operator<<(YAML::Emitter&, YAML::Node const&)` out root
+call t = YAML::Emitter::c_str out
+text t
+call ok = YAML::Emitter::good out
+print ok
+end out
+end more
+end sizes
+end root
+fail `YAML::Load(char const*)` "[1, 2"
+
+room depth i64
+derive events YAML::EventHandler
+method YAML::EventHandler::OnDocumentStart mark
+print mark.line
+end
+method YAML::EventHandler::OnDocumentEnd
+print depth
+end
+method YAML::EventHandler::OnNull mark anchor
+print mark.column
+end
+method YAML::EventHandler::OnAlias mark anchor
+print anchor
+end
+method YAML::EventHandler::OnScalar mark tag anchor value
+print mark.column
+call t = std::string::c_str value
+text t
+end
+method YAML::EventHandler::OnSequenceStart mark tag anchor style
+print style
+let more = depth + 1
+set depth more
+end
+method YAML::EventHandler::OnSequenceEnd
+end
+method YAML::EventHandler::OnMapStart mark tag anchor style
+print anchor
+let more = depth + 1
+set depth more
+end
+method YAML::EventHandler::OnMapEnd
+end
+end
+call `std::string::assign(char const*)` key "a: &x [1, two]\nb: *x\nc:\n"
+room input std::istringstream
+call `std::istringstream::basic_istringstream(std::string const&, std::ios_base::openmode)` input key std::ios_base::in
+room parser YAML::Parser
+call `YAML::Parser::Parser(std::istream&)` parser input
+call ok = YAML::Parser::HandleNextDocument parser events
+print ok
+call ok = YAML::Parser::HandleNextDocument parser events
+print ok
+end parser
+end input
+end events
+end key

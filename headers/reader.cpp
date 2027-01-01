@@ -1566,6 +1566,9 @@ private:
         const clang::FunctionDecl* def = nullptr;
         // A specialization is a function of its own: the body of the template is not its body.
         const clang::FunctionDecl* const written = f.getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization ? nullptr : f.getTemplateInstantiationPattern(false);
+        // GCC declares a function that it knows itself, without `inline`, so `inline int isalnum(int c) {...}` is then in every file.
+        // These two only Clang knows.
+        if (!cxx() && out_.target.compiler == Compiler::Gcc && f.getFirstDecl()->isImplicit() && f.getName() != "strlcpy" && f.getName() != "strlcat" && f.isDefined(def) && !def->hasAttr<clang::GNUInlineAttr>() && def->isExternallyVisible()) return Declaration::InEverybody;
         if (f.isDefined(def)) return symbol_of(ast_.GetGVALinkageForFunction(def));
         if (f.isDefaulted() || (written && written->isDefined())) return Declaration::InUsers;
         if (f.isPureVirtual() || written || f.getMostRecentDecl()->isInlined()) return Declaration::InNobody;
@@ -1591,7 +1594,7 @@ private:
 
     void add(Declaration::Kind kind, const clang::NamedDecl& d) {
         const bool linked = kind == Declaration::Function || kind == Declaration::Variable;
-        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
+        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
         if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d))
             if (const clang::EnumDecl* const def = e->getDefinition())
                 for (const clang::EnumConstantDecl* c : def->enumerators())
@@ -1609,6 +1612,12 @@ private:
         }
         out_.declarations.push_back(out);
         out_.from.push_back(&d);
+    }
+
+    static bool is_public(const clang::Decl& d) {
+        for (const clang::Decl* at = &d; at; at = clang::dyn_cast_or_null<clang::Decl>(at->getDeclContext()))
+            if (at->getAccess() == clang::AS_private || at->getAccess() == clang::AS_protected) return false;
+        return true;
     }
 
     Result<Declaration::Model> class_model(const clang::RecordDecl& d) {

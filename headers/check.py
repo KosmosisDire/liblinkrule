@@ -27,6 +27,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
+from libraries import LIBRARIES, headers_of  # noqa: E402
 from odd import CLANG, GNU, ODD, SMALL, reasons_for  # noqa: E402  beside this file
 
 OUT = run.OUT / "headers"
@@ -114,8 +115,23 @@ def linux_headers():
 
 def on_linux(*command, **kw):
     """What a command says where the GNU compiler and its headers are; nothing if it fails."""
-    code, said = (run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()).execute(list(command), **kw)
+    code, said = wsl().execute(list(command), **kw)
     return said.strip() if code == 0 else ""
+
+
+def wsl():
+    return run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()
+
+
+def gnu_place():
+    """What the reader is told about that compiler: target, compiler, version, paths. None if it is not here."""
+    linux = linux_headers()
+    triple = "x86_64-linux-gnu" if run.WINDOWS else f"{platform.machine()}-linux-gnu"
+    gnu = on_linux("g++", "-dumpversion").split(".")[0] if linux else ""  # others can be installed: these are the headers that it reads
+    if not gnu or not (linux / "c++" / gnu).exists():
+        return None
+    cxx = [linux / "c++" / gnu, linux / triple / "c++" / gnu]
+    return triple, "gcc", f"{gnu}.0", [*(a for p in cxx for a in ("--cxx-library", str(p))), "--system", str(linux / triple), "--system", str(linux)]
 
 
 def libcxx_headers():
@@ -157,16 +173,12 @@ def rows(clang):
             places[f"microsoft-{version}"] = ("x86_64-windows-msvc", "msvc", version, paths)
         elif env:
             missing.append(f"microsoft-{version} (its library needs a newer Clang than the one this is built with)")
-    linux = linux_headers()
-    triple = "x86_64-linux-gnu" if run.WINDOWS else f"{platform.machine()}-linux-gnu"
-    gnu = on_linux("g++", "-dumpversion").split(".")[0] if linux else ""  # others can be installed: these are the headers that it reads
-    if gnu and (linux / "c++" / gnu).exists():
-        cxx = [linux / "c++" / gnu, linux / triple / "c++" / gnu]
-        system = ["--system", str(linux / triple), "--system", str(linux)]
-        places["gnu"] = (triple, "gcc", f"{gnu}.0", [a for p in cxx for a in ("--cxx-library", str(p))] + system)
+    gnu = gnu_place()
+    if gnu:
+        places["gnu"] = gnu
         libcxx = libcxx_headers()
         if libcxx:
-            places["llvm"] = (triple, "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + system)
+            places["llvm"] = (gnu[0], "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + gnu[3][-4:])
         else:
             missing.append("LLVM's standard library")
     elif sys.platform == "darwin":
@@ -203,29 +215,22 @@ def rows(clang):
             add(f"std-{name}", where, std, headers, code)
         add(f"c-{name}", where, "c", C_LIBRARY)
 
-    def library(name, place, folder, std, headers, code="", more=()):
+    vcpkg = pathlib.Path("C:/tools/vcpkg/installed/x64-windows/include")
+    microsoft = max((p for p in places if p.startswith("microsoft")), default=None)
+    for lib in LIBRARIES:
+        if lib.place == "source":  # built and read by headers/real.py
+            continue
+        place, root = ("gnu", linux_headers()) if lib.place == "gnu" else (microsoft, vcpkg)
         if place not in places:
-            return
-        if (folder / headers[0]).exists():
-            add(name, places[place], std, headers, code, ["--include", str(folder), *more])
+            continue
+        folder = root / lib.folder
+        headers = headers_of(lib, folder)
+        if headers:
+            add(lib.name, places[place], lib.std, headers, lib.code, ["--include", str(folder), *(a for m in lib.more for a in ("--include", str(root / m)))])
         else:
-            missing.append(f"{name} for {place}")
-
-    if linux:
-        library("fmt", "gnu", linux, 17, ["fmt/format.h", "fmt/chrono.h", "fmt/ostream.h", "fmt/ranges.h"], "template class fmt::basic_memory_buffer<char, 100>;")
-        library("sdl", "gnu", linux / "SDL2", 17, ["SDL.h"], more=["--include", str(linux / "x86_64-linux-gnu")])
-        library("sdl", "gnu", linux / "SDL2", "c", ["SDL.h"], more=["--include", str(linux / "x86_64-linux-gnu")])
-        library("spdlog", "gnu", linux, 17, ["spdlog/spdlog.h", "spdlog/sinks/basic_file_sink.h"])
-        library("bullet", "gnu", linux / "bullet", 14, ["btBulletDynamicsCommon.h"])
-        library("eigen", "gnu", linux / "eigen3", 14, ["Eigen/Dense"], "typedef Eigen::Matrix4f M0; typedef Eigen::MatrixXd M1; typedef Eigen::Quaternionf M2;")
-        library("opencv", "gnu", linux / "opencv4", 14, ["opencv2/core.hpp", "opencv2/imgproc.hpp"])
-        library("gtest", "gnu", linux, 14, ["gtest/gtest.h"])
-    if run.WINDOWS:
-        vcpkg = pathlib.Path("C:/tools/vcpkg/installed/x64-windows/include")
-        for place in [p for p in places if p.startswith("microsoft")][-1:]:
-            library("sfml", place, vcpkg, 17, ["SFML/Audio.hpp", "SFML/Graphics.hpp", "SFML/Network.hpp", "SFML/System.hpp", "SFML/Window.hpp"])
-            library("clang", place, vcpkg, 17, ["clang/AST/ASTContext.h", "clang/AST/DeclCXX.h", "clang/AST/ExprCXX.h", "clang/Sema/Sema.h", "clang/Frontend/CompilerInstance.h"])
-            library("windows", place, pathlib.Path(next(p for p in places[place][3] if p.endswith("um"))), 17, ["windows.h"])
+            missing.append(f"{lib.name} for {place}")
+    if microsoft:
+        add("windows", places[microsoft], 17, ["windows.h"])
     return found, missing
 
 

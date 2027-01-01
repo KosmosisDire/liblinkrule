@@ -120,6 +120,10 @@ public:
         if (!traits || traits->abstract || traits->dtor.state != Member::Usable) return false;
         for (Access access : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.dtor_access})
             if (access != Access::Public) return false; // a class around it may do what this program may not
+        // An explicit copy or move passes nothing by value, and what is left of the class may not either.
+        bool is_explicit = r.copy_ctor_explicit || r.move_ctor_explicit;
+        for (const CopyFunction& f : r.more_copy_ctors) is_explicit |= f.is_explicit;
+        if (is_explicit) return false;
         return (can_be_copied(r) || (r.has_other_ctors && r.other_ctors == OtherCtors::Written && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r) && destroyed_from_bytes(r);
     }
     // Before C++17 a call's result is moved into its variable, at least on paper.
@@ -369,7 +373,7 @@ private:
 
     void need(QualType t) {
         if (t.type->member_of) need(context_.record(t.type->member_of));
-        if (t.type->kind == TypeKind::Array) need(t.type->element);
+        if (t.type->kind == TypeKind::Array || t.type->kind == TypeKind::Atomic) need(t.type->element);
         if (!is_record(t) || !needed_.insert(t.type->record).second) return;
         for (const Field& f : t.type->record->fields) need(f.type);
         const Scope* const scope = t.type->record->scope;

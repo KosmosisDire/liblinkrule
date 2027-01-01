@@ -268,7 +268,7 @@ private:
     }
     void get(std::vector<Declaration>& all) {
         const size_t n = count();
-        all.assign(n, Declaration{Declaration::Other, "", "", 0, false, Declaration::InNobody, {}, Value(), {}, Error{}});
+        all.assign(n, Declaration{Declaration::Other, "", "", 0, false, false, Declaration::InNobody, {}, Value(), {}, Error{}});
         for (Declaration& one : all) get(one);
     }
     template <class T> void get(std::vector<T>& all) {

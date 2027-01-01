@@ -884,6 +884,26 @@ delete[] p;       // reads one in front of p
 
 Not compared: what happens when a constructor of an array throws, and `new T[n]` with a count that is too large.
 
+## Wrappers
+**`wrappers`** checks the text of `write_wrappers()`. The program declares functions of every kind over many types (free, static and virtual
+ones, with every qualifier, operators, conversions, templates, copies, moves and destructors of nine classes, constructors that take each type, variables, some members of
+`std::string` and `std::vector`) and has the text of two units in it: one with the usual `ResultLayout`, one with places and states that the
+seed draws. Each wrapper is called by its C signature nine times: once so that nothing is thrown, and with a `std::exception` and with an `int`
+at each of the first four places that can throw, which are the constructors of parameters and results and the end of the function. Every
+call compares seven things: the state, which function ran, its `this`, its arguments (of references where they are), the value or the text, how many
+objects are alive after the value was ended, and that nothing beside the parts of the result was written.
+
+- The text also has to compile without a warning (`-Wall -Wextra -Wconversion -Wold-style-cast -Wshadow -Werror`, for GCC `-Wuseless-cast` too,
+  `/W4 /WX /permissive-`), with exceptions and without (`Program::strict`). There the functions around it count as a system header. Only
+  `-Wuseless-cast` is switched off in the text, by name: `#pragma GCC system_header` does nothing in a source file but warn about itself.
+- Nine texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
+  a function, another type of a variable, another parameter of a constructor or one more. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
+  `ResultLayout` alone as well (`refusals()`).
+- Where programs cannot run, the text compiles, which holds its sizes and types, and the signatures are compared.
+- Each part of a result is planted wrong alone (`WRAPPER_MISTAKES`), and in the text: no `catch (...)`, the text of the exception not
+  copied, a neighbouring overload.
+- A constructor that the model describes wrongly is not always noticed: [wrappers.md](wrappers.md) says when.
+- With Microsoft's headers Clang needs C++14.
 ## The headers module
 
 Real headers go through `read_headers`, and the core answers for every declaration that came out:
@@ -1032,6 +1052,31 @@ Without one, because sizes, places and names do not depend on it, but whoever li
   leaves out the private typedefs in `BY_VERSION` when it asks that compiler.
 - For cl Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl. The questions to the real compiler find
   differences in what both sides declare; what only one side declares is counted as refused.
+
+## Real libraries
+`python headers/real.py` takes the public headers of a library, asks for everything they declare, looks the symbols up in the library that
+the compiler built, and compiles and links a wrapper for the rest. Then a client in LLVM IR, made from the steps in
+`headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. What was read stays in the library's folder in `out/real` (`real.model`, `client.model`), so only the
+first of several questions about the same headers reads them. 1 January 2027, functions and variables:
+
+| Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
+|---|---|---|---|---|---|---|---|---|
+| LLVM and Clang | cl 19.43 | 68822 | 9962 | 78 | 50490 | 1216 | 2426 | 4650 |
+| SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
+| bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
+| | GCC 13 for MinGW, GCC 11 on Linux | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 446 | 17 | 25 | 25 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 462 | 17 | 23 | 69 |
+| | GCC 11 and 13 on Linux | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 1 | 23 |
+| | GCC 13 for MinGW, GCC 11 and 13 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
+| RE2 2025-08-12 | cl, the same three | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 13 for MinGW | 85 | 41 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 11 and 13 on Linux | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+
+FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
+SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with every compiler of their rows. LLVM and Clang have no client. Nothing of this
+ran with Clang as the compiler, or on macOS.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
@@ -1217,6 +1262,18 @@ named union that is all. In an anonymous one Clang and GCC look at the member it
 copied. Clang does so at some depths of anonymous members in others and not at others; that is declined
 (`nested_anonymous_unknown`). GCC 11 does it at every depth.
 
+**Names that crash old Clangs.** Clang 7 to 12 for Windows can crash while they compile the program of the names check: 7, 8 and 9 in C++11, 14 and 17, 10 and 11
+in C++14, 12 in C++17. 10 and 11 passed with the same names in the run before, so it does not happen every time. Which of the names does it was not
+looked for. The names check has no rows for these six, so nothing in it has looked at their names since; what verify/covered.txt says about them is from
+the older commit that it names. Clang 13 to 22 pass.
+
+**An anonymous member that cannot be assigned, before Clang 8** (`anonymous_assigns_unknown`). The class around it cannot be assigned either, but
+Clang 7 says that some can and others not, among them ones that are alike: `struct { char a; struct { char b; M m; }; }` with a move constructor of `M`
+that is written by hand, but not with a defaulted one. Declined, and so is a class with such a class or union as a field.
+
+**`[[no_unique_address]] alignas(4) Empty e;` with GCC 9** (`aligned_empty_fields_unknown`). GCC 9.5 gives the class around it the alignment 1 where 10
+and later say 4. Declined for GCC 9; without the `alignas`, or for a class with data, it does as the others.
+
 ```cpp
 struct M { M(const M&) = default; M(M&&); int f; };
 struct S { char a; union { char b; M m; }; };   // trivially movable: Clang 1, GCC 1; trivially copyable: both 0
@@ -1313,12 +1370,15 @@ although one that overrides both may follow: with `struct B : virtual A`, `struc
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
 not make such classes for cl.
 
-cl 19.29 also refuses a defaulted copy constructor in C++14 and 17 beside any other copy constructor from an `S&`, `const S&`, `volatile S&` or `const
-volatile S&`, whether that one is written, deleted or defaulted, and in either order: `struct S { S(const S&) = default; S(S&); };` ("multiple
-versions of a defaulted special member functions are not allowed", C2580). Assignments do the same, and there one from `S` by value counts, too. A
-move beside it does not matter, nor an assignment beside a constructor, nor a template, nor a class around a refused one. In C++20 it takes them all, and so
-do 19.43, 19.44 and 19.50 in every standard; 19.30 to 19.42 were not asked. For 19.29 before C++20 the generator does not make those classes, and
-records checks that they are refused.
+Before C++20 cl up to 19.38 takes two copies or two moves for the same function, if one of them is defaulted: `struct S { S(const S&); S(S&) = default; };`
+is refused with "multiple versions of a defaulted special member functions are not allowed" (C2580), and so is `S& operator=(S&&) = default` beside
+`S& operator=(const S&&)` by 19.29. Which pairs it refuses differs between the versions; 19.40 and later take all, and every version does in C++20. So the
+generator makes no class for cl before 19.40 and C++20 that has two copy constructors, two move constructors, two copy assignments or two move assignments
+(templates do not count) of which one is defaulted, and counts those it leaves out. A copy beside a move stays.
+
+GCC from some version after 5 on refuses a destructor with a body in a class that ends in an array without a size, if the class of its elements has a declared
+destructor, even `= default` ("unknown array size in delete", seen in 11, 12, 13 and 16): `struct E { ~E() = default; int a; }; struct S { ~S() {} int n; E f[]; };`.
+Those are left out and counted, too, for every GCC.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a
