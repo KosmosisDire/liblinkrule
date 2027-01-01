@@ -12,8 +12,7 @@
 - **Wrappers** (`t/wrappers`, the other direction `t/wrappers-back`): pass on every system, go to main behind the headers module
 
 ## Next
-- What the table of real libraries shows (docs/verification.md), first what stops functions of most libraries: template parameters that are
-  `auto` or whose type depends on another (4), classes that are incomplete in a call (3), friends that only a class defines, as most
+- What the table of real libraries shows (docs/verification.md), first what stops functions of most libraries: classes that are incomplete in a call (3), friends that only a class defines, as most
   `operator==` with GCC (2), signatures that depend on an expression in GCC's names (2), private and protected types (2)
 - A check for `Defines` and `DefinesOwn`, the wrappers where C++ calls the language (`t/wrappers-back` has only what was tried by hand)
 - C API, from what the programs with real libraries called
@@ -38,7 +37,7 @@ what counts (`linkrule-gen evidence`):
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
-  `auto` parameters, and what `TemplateArg::unlike_param` marks), Microsoft anonymous namespaces and 32-bit names, vectorcall and
+  and what `TemplateArg::unlike_param` marks for Clang from 18 on, and for GCC from 14 on without values), `auto` with the compilers and values in docs/verification.md, Microsoft anonymous namespaces and 32-bit names, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
@@ -89,7 +88,7 @@ what counts (`linkrule-gen evidence`):
   pointers with several fields, which these compilers get wrong in constants (docs/verification.md)
 
 ## Later
-- Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
+- Names of variable templates and of signatures with decltype: declined, thousands in real
   headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
 - Record layout, declined today: C's empty structs, bit-fields with their own alignment, virtual
