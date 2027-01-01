@@ -40,6 +40,7 @@ ASKED = ("types", "slots", "functions")  # what check_compilers.cpp has question
 # Private typedefs of LLVM's library that stand for what a builtin of the reading Clang says; its next version may say another thing.
 BY_VERSION = re.compile(r"::__trivially_relocatable$")
 DECLINED = [
+    "one of more than 1000 classes that only functions of such classes need",
     "a function template with an argument that does not show its parameter",
     "a variable made from a template",
     "a template parameter declared with auto",
@@ -476,7 +477,7 @@ VERSIONS = {name: "14.0" for name in ("MACOSX_DEPLOYMENT_TARGET", "IPHONEOS_DEPL
 
 def by_surroundings(tool):
     """Whether something of the environment or of the current folder gets in: what is wrong."""
-    there = OUT / "surroundings"
+    there = WORK[0] / "surroundings"
     for folder in (there, there / "include", there / "usr" / "include"):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "lr_around.h").write_text("extern int around;\n")
@@ -572,7 +573,7 @@ def link_with_a_dll(tool, version):
     """Links a program with a DLL as another language would: by the symbols and `dll_import` alone, without the headers. The DLL says where
     each thing really is. What is wrong, as lines, and how many names were linked."""
     cl, env = next((cl, env) for cl, v, env in run.msvc_toolchains() if v == version)
-    there = OUT / f"dll-{version}"
+    there = WORK[0] / f"dll-{version}"
     there.mkdir(parents=True, exist_ok=True)
     (there / "shop.h").write_text(SHOP)
     done = subprocess.run([str(tool), "--target", "x86_64-windows-msvc", "--compiler", "msvc", "--version", version, "--include", str(there), "--header", "shop.h",
