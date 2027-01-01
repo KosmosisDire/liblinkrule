@@ -1076,7 +1076,9 @@ Without one, because sizes, places and names do not depend on it, but whoever li
 ## Real libraries
 `python headers/real.py` takes the public headers of a library, asks for everything they declare, looks the symbols up in the library that
 the compiler built, and compiles and links a wrapper for the rest. Then a client in LLVM IR, made from the steps in
-`headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. What was read stays in the library's folder in `out/real` (`real.model`, `client.model`), so only the
+`headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. So has `linkrule-vm` (`headers/vm.cpp`), which does the same steps
+without a compiler, as the runtime of a language: it loads a DLL with the library and its wrappers, looks the symbols up, and makes each call and each
+callback from the call plan alone, over the two assembly stubs of the calls check. `headers/by_plan.hpp` is the part that a host would copy. What was read stays in the library's folder in `out/real` (`real.model`, `client.model`), so only the
 first of several questions about the same headers reads them. 1 January 2027, functions and variables:
 
 | Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |

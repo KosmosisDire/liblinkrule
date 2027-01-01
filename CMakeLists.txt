@@ -145,6 +145,25 @@ if(LINKRULE_HEADERS)
     add_executable(linkrule-client headers/client.cpp verify/llvm.cpp)
     linkrule_with_clang(linkrule-client)
     target_link_libraries(linkrule-client PRIVATE linkrule-c)
+
+    # The same steps done at once, as a runtime does them. Its assembly is that of the checks.
+    add_executable(linkrule-by-plan-stubs headers/by_plan_stubs.cpp verify/stubs.cpp)
+    target_link_libraries(linkrule-by-plan-stubs PRIVATE linkrule)
+    target_include_directories(linkrule-by-plan-stubs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    linkrule_strict(linkrule-by-plan-stubs)
+    set(by_plan ${CMAKE_CURRENT_BINARY_DIR}/by_plan)
+    file(MAKE_DIRECTORY ${by_plan})
+    add_custom_command(OUTPUT ${by_plan}/by_plan_stubs.inc ${by_plan}/by_plan_stubs.asm
+                       COMMAND linkrule-by-plan-stubs ${by_plan}/by_plan_stubs.inc ${by_plan}/by_plan_stubs.asm DEPENDS linkrule-by-plan-stubs)
+    add_executable(linkrule-vm headers/vm.cpp ${by_plan}/by_plan_stubs.inc)
+    linkrule_with_clang(linkrule-vm)
+    target_include_directories(linkrule-vm PRIVATE ${by_plan})
+    target_link_libraries(linkrule-vm PRIVATE linkrule-c ${CMAKE_DL_LIBS})
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+      enable_language(ASM_MASM)
+      add_library(linkrule-by-plan-asm OBJECT ${by_plan}/by_plan_stubs.asm) # its own target: cl's options are not ml64's
+      target_link_libraries(linkrule-vm PRIVATE linkrule-by-plan-asm)
+    endif()
   endif()
 endif()
 

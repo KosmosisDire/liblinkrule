@@ -2,7 +2,7 @@
 
 For hosts that are not written in C++: [`include/linkrule/linkrule.h`](../include/linkrule/linkrule.h), plain C, in the CMake target `linkrule::c`, a
 static library or, with `LINKRULE_C_LIBRARY=SHARED`, one to load. It is one thin layer over the public C++ headers: it asks their functions, shows
-their answers, and decides nothing. An example is in the [README](../README.md); the largest host is `headers/client.cpp`.
+their answers, and decides nothing. An example is in the [README](../README.md); the largest hosts are `headers/client.cpp`, which compiles calls, and `headers/vm.cpp`, which makes them while it runs.
 
 ## What is there
 | Public C++ | C |
@@ -51,7 +51,7 @@ message, so it stops no other. One place, `guarded()`, catches every exception: 
   places. Whoever changes `linkrule.h` adds one to it.
 
 ## How it is checked
-- `headers/client.cpp` uses this interface alone: every library of `headers/real.py` that has a client runs through it and has to print the same as C++.
-  It writes its LLVM IR with `add_llvm()` of the llvm check, whose C++ structs it fills from those of C, field by field: one that is missing would show.
+- `headers/client.cpp` and `headers/vm.cpp` use this interface alone: every library of `headers/real.py` that has a client runs through them and has to
+  print the same as C++. The first writes its LLVM IR with `add_llvm()` of the llvm check, whose C++ structs it fills from those of C, field by field: one that is missing would show.
 - `verify/c_api.c` (target `linkrule-c-check`) is a host in C11 that asks every function wrongly and looks at status and reason.
 - The header is compiled as C11 and as C++11 with all warnings as errors, and the README's example by a C compiler (target `linkrule-readme`).

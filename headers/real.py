@@ -83,15 +83,19 @@ class Compiler:
             return {f for pattern in patterns for f in (folder / "lib").glob(self.prefix + pattern + self.suffix)}
         return sorted(find(self.at(lib), lib.libs)), sorted({f for o in self.others(lib) for f in find(o, lib.needs)})
 
+    def loaded(self, lib):
+        """The DLLs that belong to import libraries among files()."""
+        return sorted({f for pattern in lib.libs for f in (VCPKG / "bin").glob(pattern.removesuffix(".lib").rstrip("*") + "*.dll")}) if lib.place != "source" else []
+
     def includes(self, lib):
         return [self.folder(lib), *(o / "include" for o in self.others(lib))]
 
     def own_paths(self, lib):
         return [a for i in self.includes(lib) for a in ("--include", str(i))]
 
-    def run(self, exe):
+    def run(self, exe, *words):
         """Without what the library itself says on stderr."""
-        done = subprocess.run([str(exe)], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        done = subprocess.run([str(exe), *words], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               timeout=60)
         return done.returncode, done.stdout.decode("utf-8", "replace")
 
@@ -161,6 +165,13 @@ class Cl(Compiler):
         lost = re.findall(r"unresolved external symbol (?:\"[^\"]*\" \()?([^\s)]+)\)?(?: referenced in function (?:\"[^\"]*\" \()?([^\s)]+))?", text)
         return code, lost, text
 
+    def loadable(self, objects, files, out, symbols):
+        """The DLL of a host that only looks for these symbols when it runs, or why not."""
+        listed = out.with_suffix(".def")
+        listed.write_text("EXPORTS\n" + "".join(f"  {s}\n" for s in symbols), encoding="utf-8", newline="\n")
+        code, lost, text = self.link([*objects], [*files, f"/DEF:{listed}"], out)
+        return "" if code == 0 else f"{lost[:3]} {text[-600:]}"
+
     def errors(self, text):
         """Each with what the compiler says about it: the line of the error, and all lines where it can name the wrapper."""
         for block in re.split(r"\n(?=\S.*(?:error|fatal error)(?: C\d+)?:)", text):
@@ -225,6 +236,13 @@ class Gnu(Compiler):
         code, text = self.linked(["-shared", *self.shared], objects, files, out)
         return code, self.missing(text), text
 
+    def loadable(self, objects, files, out, symbols):
+        """As Cl.loadable(). The linker takes from a static library only what somebody asks for, as `-u` does."""
+        listed = out.with_suffix(".def")
+        listed.write_text("EXPORTS\n" + "".join(f"  {s}\n" for s in symbols), encoding="utf-8", newline="\n")
+        code, text = self.linked(["-shared", *(f"-Wl,-u,{s}" for s in symbols)], [*objects, *([listed] if run.WINDOWS else [])], files, out)
+        return "" if code == 0 else text[-600:]
+
     def missing(self, text):
         lost, by = [], None
         for line in text.splitlines():
@@ -249,7 +267,7 @@ class Gnu(Compiler):
 
 class LinuxGnu(Gnu):
     """The g++ or clang++ of this Linux, or of the WSL distribution whose headers headers/check.py reads. `libcxx`: with LLVM's library."""
-    triple, words, static, shared, SYSTEM = "x86_64-unknown-linux-gnu", ["-fPIC"], [], ["-Wl,-z,defs"], ["-pthread"]
+    triple, words, static, shared, SYSTEM = f"{'x86_64' if run.WINDOWS else platform.machine()}-unknown-linux-gnu", ["-fPIC"], [], ["-Wl,-z,defs"], ["-pthread"]
 
     def __init__(self, target, compiler, version, paths, libcxx=False):
         self.name, self.env, self.place = f"Linux {'Clang' if compiler == 'clang' else 'GCC'} {version}{' libc++' * libcxx}", {}, build.InWsl(check.wsl(), run.OUT) if run.WINDOWS else None
@@ -295,8 +313,8 @@ class LinuxGnu(Gnu):
             self.place.push([f for f in objects if f.stat().st_size])  # LLVM's, made here
         return super().linked(words, objects, files, out)
 
-    def run(self, exe):
-        done = subprocess.run([*(self.place.prefix if self.place else []), self.path(exe)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+    def run(self, exe, *words):
+        done = subprocess.run([*(self.place.prefix if self.place else []), self.path(exe), *words], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
         return done.returncode, done.stdout.decode("utf-8", "replace")
 
 
@@ -517,21 +535,22 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # Planted in the row of a library: what a method of the compiler does then, and what the row has to say.
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
-MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt")]
+MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt")]
 
 
 def scenario(compiler, lib, mistake=""):
-    """The steps of NAME.steps in LLVM IR and the program NAME.cpp have to print the same: "equal", or what is wrong. None: there is none."""
+    """The steps of NAME.steps in LLVM IR, done at once by linkrule-vm, and the program NAME.cpp have to print the same: "equal", or what is wrong. None: there is none."""
     steps, by_hand = SCENARIOS / f"{lib.name}.steps", SCENARIOS / f"{lib.name}.cpp"
     if not steps.exists():
         return None
     where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}" / ("scenario" + mistake)
     where.mkdir(parents=True, exist_ok=True)
-    client = next(f for f in ROOT.glob("build*/linkrule-client*") if f.suffix in ("", ".exe"))
+    client, vm = (next(f for f in ROOT.glob(f"build*/linkrule-{name}*") if f.suffix in ("", ".exe")) for name in ("client", "vm"))
     files = sum(compiler.files(lib), [])
-    done = subprocess.run([str(client), *compiler.reading(lib), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
-                           *(a for h in headers_of(lib, compiler.folder(lib)) for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)),
-                           "--steps", str(steps), "--out", str(where / "client"), "--mistake", mistake, "--saved", str(where.parent / "client.model")], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+    words = [*compiler.reading(lib), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
+             *(a for h in headers_of(lib, compiler.folder(lib)) for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)),
+             "--steps", str(steps), "--mistake", mistake, "--saved", str(where.parent / "client.model")]
+    done = subprocess.run([str(client), *words, "--out", str(where / "client")], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
     if done.returncode:
         return f"client: {done.stderr[-600:]}"
     count = json.loads(done.stdout)
@@ -549,25 +568,33 @@ def scenario(compiler, lib, mistake=""):
         if code:
             return f"{source.name}: {run.why_not(code, text)[:600]}"
     printed, codes = {}, {}
-    for name in objects:
-        if why := compiler.program(objects[name], files, where / f"{name}.exe"):
-            return f"{name} does not link: {why}"
+
+    def ran(name, program):
         try:
-            code, text = compiler.run(where / f"{name}.exe")
+            code, text = compiler.run(*program)
         except subprocess.TimeoutExpired as late:
             code, text = "none, it was stopped", (late.stdout or b"").decode("utf-8", "replace").replace("\r\n", "\n")
         (where / f"{name}.txt").write_text(text, encoding="utf-8")
-        codes[name] = code
-        printed[name] = text.splitlines()
-    ours, theirs = printed["client"], printed["by-hand"]
-    for i, (a, b) in enumerate(zip(ours, theirs), 1):
-        if a != b:
-            return f"line {i}: {a!r}, and by hand {b!r}"
+        codes[name], printed[name] = code, text.splitlines()
+    for name in objects:
+        if why := compiler.program(objects[name], files, where / f"{name}.exe"):
+            return f"{name} does not link: {why}"
+        ran(name, [where / f"{name}.exe"])
+    if not compiler.place:  # the same steps without a compiler: see vm.cpp
+        if why := compiler.loadable(objects["client"][1:], files, where / "loaded.dll", count["symbols"]):
+            return f"vm: its library does not link: {why}"
+        ran("vm", [vm, *words, *(a for f in [where / "loaded.dll", *compiler.loaded(lib)] for a in ("--library", str(f)))])
+    theirs = printed["by-hand"]
+    for name, ours in printed.items():
+        for i, (a, b) in enumerate(zip(ours, theirs), 1):
+            if a != b:
+                return f"line {i}{' of vm' if name == 'vm' else ''}: {a!r}, and by hand {b!r}"
     for name, code in codes.items():
         if code:
             return f"{name}: exit code {code if isinstance(code, str) else hex(code & 0xffffffff)} after line {len(printed[name])}"
-    if len(ours) != len(theirs) or count["lines"] not in (None, len(ours)) or not ours:
-        return f"{len(ours)} lines, by hand {len(theirs)}, and {count['lines']} in the steps"
+    for name, ours in printed.items():
+        if len(ours) != len(theirs) or count["lines"] not in (None, len(ours)) or not ours:
+            return f"{name}: {len(ours)} lines, by hand {len(theirs)}, and {count['lines']} in the steps"
     return "equal"
 
 
