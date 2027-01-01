@@ -1016,6 +1016,8 @@ each version: GCC 12.1 and the like can have an older one. A header that then us
 only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) are functions in front of the header, with
 the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is given the meaning of `__builtin_isinf_sign` (minus infinity is -1 for GCC), and
 the attribute `__assume__` (libstdc++ from 13) is one that says nothing. In C `_Float32` and its like are words for `float`, `double`, `long double` and `__float128`.
+On arm64 GCC has 30 vector types built in (`__Float32x4_t`, `__Int8x16_t`...), and glibc's `bits/math-vector.h` uses two of them, so every `<math.h>` does: each is a
+typedef of Clang's own NEON type in front of the headers, which has the same name in symbols.
 None of these is a macro, or `#ifdef`, `#` and `##` would show it. In C the four builtins have no value: the size of an array that needs one is an error. So is, once `_Float32` or
 its like was used, `_Generic` or `__builtin_types_compatible_p` outside of the body of a function: they are types of their own for GCC.
 Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
