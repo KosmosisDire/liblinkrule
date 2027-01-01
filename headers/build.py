@@ -71,7 +71,9 @@ def archive_of(file, url, sha256):
 
 
 def unpacked(name, triple, out):
-    """The folder with the include, lib and bin that its makers built for this triple, or None if they did not."""
+    """The folder with the include, lib and bin that its makers built for this triple, or None if they did not. Another library is a row in PREBUILT
+    (a URL and SHA-256 per triple, compared with what the makers publish) and one in LIBRARIES with the place "prebuilt". The archive is anything that
+    `cmake -E tar` reads (7z, zip, tar.*), and include, lib and bin have to be at its top. The defines of its build go into `defines`."""
     library = PREBUILT[name]
     if triple not in library.archives:
         return None

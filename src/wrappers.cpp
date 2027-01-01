@@ -326,7 +326,7 @@ private:
         if (on_object) {
             // First of all, so that a wrong size is said about the class and not about what follows from it.
             identity_ = spell(c_.record(self)) + " ";
-            name_type("Self", c_.record(self), structor);
+            name_type("lr_Self", c_.record(self), structor); // a class may have a member `Self`, which `self->~Self()` would find first
             add("self", c_.pointer(QualType(c_.record(self), type.this_quals)));
         }
         std::string args;
@@ -372,7 +372,7 @@ private:
         if (constructs) {
             std::string params;
             for (size_t i = 2; i < names_.size(); ++i) params += (i > 2 ? ", " : "") + spell(signature_.params[i]) + " " + names_[i];
-            inside = "        Part(" + params + ") : Self(" + args + ") {}\n";
+            inside = "        Part(" + params + ") : lr_Self(" + args + ") {}\n";
         }
         if (has_virtual_functions(self)) {
             const Result<VirtualTables> tables = virtual_tables(session_, self);
@@ -387,7 +387,7 @@ private:
                     if (written.insert(head).second) inside += "        " + head + " override { ::std::abort(); }\n";
                 }
         }
-        asserts_ += "    struct Part : Self {\n" + inside + "    };\n    static_assert(sizeof(Part) == sizeof(Self), \"a part has nothing of its own\");\n";
+        asserts_ += "    struct Part : lr_Self {\n" + inside + "    };\n    static_assert(sizeof(Part) == sizeof(lr_Self), \"a part has nothing of its own\");\n";
         return true;
     }
 
@@ -403,7 +403,7 @@ private:
                 identity_ += "Part ";
                 return "static_cast<Part*>(self)->Part::~Part()";
             }
-            return "static_cast<void>(self), self->~Self()"; // cl calls `self` unused if there is nothing to do
+            return "static_cast<void>(self), self->~lr_Self()"; // cl calls `self` unused if there is nothing to do
         }
         if (item_.way == WrapperItem::CallsForPart) {
             if (!declare_part(self, args, true)) return "";
@@ -413,12 +413,12 @@ private:
             return "::new (static_cast<void*>(self)) Part(" + given + ")";
         }
         if (traits->abstract) return fail(invalid("'" + self.name + "' is abstract: it is only a base")), "";
-        if (f.is_template) return "::new (static_cast<void*>(self)) Self(" + args + ")"; // C++ has no way to say which: it picks by the types
+        if (f.is_template) return "::new (static_cast<void*>(self)) lr_Self(" + args + ")"; // C++ has no way to say which: it picks by the types
         std::string exactly;
         for (const std::string& a : exactly_) exactly += (exactly.empty() ? "" : ", ") + a;
-        asserts_ += "    static_assert(linkrule_text::Makes<Self>::from<" + exactly +
+        asserts_ += "    static_assert(linkrule_text::Makes<lr_Self>::from<" + exactly +
                     ">(0), \"the class has no constructor with exactly these parameters\");\n";
-        return "::new (static_cast<void*>(self)) Self(" + args + ")";
+        return "::new (static_cast<void*>(self)) lr_Self(" + args + ")";
     }
 
     std::string variable(const Variable& v) {

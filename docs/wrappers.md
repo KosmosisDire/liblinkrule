@@ -70,7 +70,7 @@ header says that, too.
 `linkrule_text`. Shortened: the type of the function is written out again where `Value` stands in it here.
 ```cpp
 extern "C" LINKRULE_EXPORT void shop_name_5d1c0a97e2b4f683(void* out, ::Shop const* self, int a0) noexcept {
-    typedef ::Shop Self; // and an assertion for it as for Value, if Shop is complete
+    typedef ::Shop lr_Self; // and an assertion for it as for Value, if Shop is complete
     typedef ::std::basic_string<char, ::std::char_traits<char>, ::std::allocator<char>> Value;
     static_assert(sizeof(Value) == 32 && sizeof(linkrule_text::Beside<Value>) == 40, "liblinkrule was asked about another library or compiler");
     char* const at = static_cast<char*>(out);

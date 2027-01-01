@@ -365,7 +365,8 @@ private:
             r.methods.push_back(&f);
             s += "    virtual int more() { return id; }\n";
         }
-        s += "    unsigned long long see() const { return " + std::string(counted ? "self != this ? 999999 : " : "") + "static_cast<unsigned long long>(id); }\n};\n";
+        s += "    unsigned long long see() const { return " + std::string(counted ? "self != this ? 999999 : " : "") + "static_cast<unsigned long long>(id); }\n";
+        s += "private:\n    typedef int Self; // as Qt's lists have: no name that a wrapper uses for itself may be found here\n};\n";
         s += "template <> struct LrValue<" + n + "> { static unsigned long long see(const " + n + "& v) { return v.see(); } };\n";
         if (v.move != Special::Deleted || request_.real.target.cxx_std >= 17) s += "template <> struct LrGive<" + n + "> { static " + n + " give(int n) { return " + n + "(LrSeed{n}); } };\n";
         s += "template <> struct LrHeld<" + n + "> { " + n + " value; explicit LrHeld(int n) : value(LrSeed{n}) {} unsigned long long see() const { return value.see(); } };\n";
@@ -552,7 +553,7 @@ private:
             r.methods.push_back(&f);
         }
         made_ += "static int lr_ended;\nstruct Based {\n    int kept;\n    virtual int later() = 0;\n    virtual int inherited() { return kept; }\n"
-                 "protected:\n    explicit Based(int n) : kept(n) { lr_point(); }\n    ~Based() { lr_ended += kept; }\n};\n"
+                 "protected:\n    explicit Based(int n) : kept(n) { lr_point(); }\n    ~Based() { lr_ended += kept; }\n    typedef int Self;\n};\n"
                  "struct LrWhole : Based { LrWhole() : Based(5) {} int later() override { return 1; } };\n";
         const std::string returned = "lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size)";
         const auto part = [&](FunctionKind kind, const std::vector<QualType>& params, const std::string& test) {

@@ -1150,6 +1150,16 @@ a class from inside a function, 6 templates (`apply`, `try_emplace`) whose overl
 `enable_if`, which is in their names. With GCC 18 are ambiguous and 14 the same as another. 11 classes are declined: a template argument of theirs is a template, but not of classes.
 Its `TrivialDeleter` has a field only where `__cpp_sized_deallocation` is set: a reader with LLVM 18 once gave cl's the wrong size, and the assertion in its wrapper said so.
 
+**Libraries that their makers built.** What takes long to build from source comes from `PREBUILT` in `libraries.py`; `unpacked()` in `build.py` gets it, and
+nothing is unpacked whose SHA-256 is another. What the next one has to know:
+- Its defines and language words must be those of its build. Layouts depend on them, and the archive does not say so: look in its CMake or pkg-config files, or
+  in a configuration header. With cl Qt wants `/Zc:__cplusplus /permissive-` (`strict`), else its first header stops the compiler.
+- One archive for cl serves cl and Clang for Windows, and MinGW needs its own: names, tables and exceptions differ. The rows for
+  prebuilt libraries compile with `/MD`; an archive with the static runtime needs `static` of `Cl`, as the place `ours` has it.
+- Only release builds are read, so `--debug` leaves these rows out. `loaded()` finds the DLLs beside `lib`, in `bin`, and a plugin has to lie where the library looks.
+- On Linux it is the distribution's package, in `/usr`, so the row runs only on GitHub: `packages` in `real.yml` names it, and `linux` in `PREBUILT` where its headers are.
+  Its version is another than that of the archives, so the scenario may use only what both have.
+
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
 (`.github/workflows/real.yml`), where somebody has to start them. The row for arm64 needs `macos-26`: Apple's Clang 17 on `macos-15` was never
