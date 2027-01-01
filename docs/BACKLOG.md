@@ -1,32 +1,27 @@
 # Backlog
 
 ## Working now
-- **Real libraries** (`t/real-libraries`): the names of every public function looked up in libraries that Visual Studio and GCC built, then
-  programs that use them. The result is a table, and a list of what is declined, ordered by how many real functions it stops
-- **Many questions, one model** (`t/many-questions-one-model-3b4c`): layouts and traits are worked out once for a model, not for each question
-- **One branch with everything that is finished**, for one full run: Clang 18's names, all of Visual Studio 2022 (cl 19.30 to 19.42), and the
-  class rules that real headers needed: order of cl's virtual tables, what is trivial, `#pragma vtordisp`, `volatile` and `__restrict`,
-  `/permissive-`, `_Atomic`, `__unaligned`, GCC 5's `explicit`
-- **Headers module** (`t/headers-module-9d5e`): done, goes to main behind that branch. Next in it: which functions have a symbol, values of enumerators, then
-  default arguments and macros
-- **Wrappers** (`t/wrappers`, the other direction `t/wrappers-back`): pass on every system, go to main behind the headers module
+- **Everything finished so far is in one tip, `t/everything`**, and goes to main in one step when GitHub has passed it: eleven real libraries used by a
+  program that knows no C++ (zlib, SFML, FLAC++, spdlog, Bullet, yaml-cpp, RE2, JoltPhysics, nlohmann/json, LLVM, Abseil), by a compiler and without one at
+  run time; Eigen's headers read in 12 seconds; wrappers; the C API (`include/linkrule/linkrule.h`); saved models; names with `auto`; the README's example
+- On GitHub: the same libraries on Linux (x64, arm64) and Mac
+- Clang 7: functions with private types are refused, as it does not take the text of their wrappers
+- Dear ImGui and OpenCV as real libraries; Qt 6 (Core, Gui, Widgets), with signals and classes of the language derived from its own
+- The library as others take it into their project (`t/use-it-in-a-project`): `cmake --install`, `find_package`, FetchContent
 
 ## Next
-- What the table of real libraries shows (docs/verification.md), first what stops functions of most libraries:
-  signatures that depend on an expression in GCC's names (2), private and protected types (2)
-- A check for `Defines` and `DefinesOwn`, the wrappers where C++ calls the language (`t/wrappers-back` has only what was tried by hand)
-- C API, from what the programs with real libraries called
+- A check with random functions for the wrappers in the other direction, C++ that calls the language: so far only real libraries use them
 - "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
 
 ## Refused by default, because no compiler was seen
 `python verify/run.py --all-versions` or a machine that has it, then `--record`, then a row in `src/evidence.cpp`, whose table is
 what counts (`linkrule-gen evidence`):
-- Constructors, destructors and arrays wherever programs did not run, as for function calls below, and with Clang 22 for
-  Windows and MinGW, whose runs were before `--record` could read them
+- Constructors, destructors and arrays wherever programs did not run, as for function calls below, and with GCC 13 for MinGW and
+  Clang 22 for Windows and MinGW, whose runs were before `--record` could read them
 - Function calls and calls of virtual functions wherever programs did not run: iOS, Android, Windows on arm64, Clang for macOS,
   Clang for Windows and MinGW other than 20 and 22, Apple's Clang 21 on x64 and 17 on arm64
-- Pointers to members with Clang 22 for macOS, iOS, Android and Windows on arm64. How one is used, also wherever
+- Pointers to members with GCC 13 for MinGW and with Clang 22 for macOS, iOS, Android and Windows on arm64. How one is used, also wherever
   programs did not run, as for function calls below, and with Clang 22 for Windows and MinGW
 - LLVM views: Windows on arm64
 - C++23 with cl 19.29 to 19.42, C++11 with cl, C++26
@@ -37,7 +32,7 @@ what counts (`linkrule-gen evidence`):
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
-  and what `TemplateArg::unlike_param` marks for Clang from 18 on, and for GCC from 14 on without values), `auto` with the compilers and values in docs/verification.md, Microsoft anonymous namespaces and 32-bit names, vectorcall and
+  `auto` parameters, and what `TemplateArg::unlike_param` marks), Microsoft anonymous namespaces and 32-bit names, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
@@ -88,7 +83,7 @@ what counts (`linkrule-gen evidence`):
   pointers with several fields, which these compilers get wrong in constants (docs/verification.md)
 
 ## Later
-- Names of variable templates and of signatures with decltype: declined, thousands in real
+- Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
   headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
 - Record layout, declined today: C's empty structs, bit-fields with their own alignment, virtual
@@ -104,8 +99,6 @@ what counts (`linkrule-gen evidence`):
 - Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
-- The check of the wrappers the other way, C++ functions that call the language (docs/wrappers.md, d), with the audit's mechanism for planted mistakes
-- Wrappers: constructors that the class does not have where a class or reference converts (docs/wrappers.md, 2)
 - Headers module: the names of variables, operators, constructors, destructors and function templates are only compared with Clang; cl and GCC are asked
   for those of functions whose address a program can take (`headers/check_compilers.cpp`)
 - Headers: cl's own `__cpp_*` for each version, as GCC has them in `headers/gcc_macros.hpp`; `cl /Zc:preprocessor /PD /E` prints them. And a
