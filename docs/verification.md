@@ -1117,9 +1117,11 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | Abseil 20250512.1 | cl 19.43 and 19.50 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 |
 | | Clang 20 for Windows | 4116 | 835 | 7 | 2944 | 175 | 68 | 87 |
 | | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
+| Dear ImGui 1.92.5 | cl 19.43 and 19.50 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 |
+| | Clang 20 for Windows, GCC 13 for MinGW | 4019 | 1106 | 0 | 2592 | 0 | 321 | 0 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, LLVM as in its three rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json and Abseil with every compiler of their rows. The row with Clang's own headers has no client.
+SFML and FLAC++ with cl 19.43, LLVM as in its three rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil and Dear ImGui with every compiler of their rows. The row with Clang's own headers has no client.
 
 LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
 its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
@@ -1144,6 +1146,11 @@ have it. Ours with cl, the largest first: 18 that are the same function as anoth
 a class from inside a function, 6 templates (`apply`, `try_emplace`) whose overload the text of a wrapper cannot name, 4 that take a `timeval`, which the headers only declare. With Clang also 26 with
 `enable_if`, which is in their names. With GCC 18 are ambiguous and 14 the same as another. 11 classes are declined: a template argument of theirs is a template, but not of classes.
 Its `TrivialDeleter` has a field only where `__cpp_sized_deallocation` is set: a reader with LLVM 18 once gave cl's the wrong size, and the assertion in its wrapper said so.
+
+Dear ImGui has no CMakeLists.txt, so `LISTS` in `libraries.py` has one. Its client makes four frames without a window, in which the mouse presses a button. Its own functions are called back for the
+size of the window and the heights of a plotted line, and what is to be drawn is counted. The texts go through `...`, where the client gives what C makes of each value: a `float` is a `double`
+there (the planted mistake `not_promoted` leaves it out). A function with `...` that only a wrapper reaches cannot be called; these headers have none that the client needs. Ours with cl: 10 members of
+`ImVector<stbrp_node>`, a class that the headers only declare; the other compilers' messages count them as what C++ cannot use. Those are `contains` and `find` of elements without `==`, and `clear_delete` of elements that are no pointers.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
