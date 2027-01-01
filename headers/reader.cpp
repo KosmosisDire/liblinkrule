@@ -1566,6 +1566,9 @@ private:
         const clang::FunctionDecl* def = nullptr;
         // A specialization is a function of its own: the body of the template is not its body.
         const clang::FunctionDecl* const written = f.getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization ? nullptr : f.getTemplateInstantiationPattern(false);
+        // GCC declares a function that it knows itself, without `inline`, so `inline int isalnum(int c) {...}` is then in every file.
+        // These two only Clang knows.
+        if (!cxx() && out_.target.compiler == Compiler::Gcc && f.getFirstDecl()->isImplicit() && f.getName() != "strlcpy" && f.getName() != "strlcat" && f.isDefined(def) && !def->hasAttr<clang::GNUInlineAttr>() && def->isExternallyVisible()) return Declaration::InEverybody;
         if (f.isDefined(def)) return symbol_of(ast_.GetGVALinkageForFunction(def));
         if (f.isDefaulted() || (written && written->isDefined())) return Declaration::InUsers;
         if (f.isPureVirtual() || written || f.getMostRecentDecl()->isInlined()) return Declaration::InNobody;

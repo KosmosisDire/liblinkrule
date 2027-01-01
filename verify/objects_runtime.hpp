@@ -130,7 +130,7 @@ inline std::string noting_body(int id, const linkrule::Function& f) {
     if (f.kind != linkrule::FunctionKind::Destructor && result.type->kind == linkrule::TypeKind::Pointer)
         returns = "return lr_result<" + spell(result.type->element) + ">(); ";
     if (result.type->kind == linkrule::TypeKind::Record) returns = "return lr_next(p0); ";
-    return "{ lr_note(" + std::to_string(id) + ", &reinterpret_cast<const volatile char&>(*this)); " + returns + "}";
+    return "{ lr_note(" + std::to_string(id) + ", (const volatile char*)this); " + returns + "}";
 }
 
 // What lr_right() needs to know: the class that each function returns a pointer to.

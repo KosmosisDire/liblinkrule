@@ -1256,6 +1256,18 @@ named union that is all. In an anonymous one Clang and GCC look at the member it
 copied. Clang does so at some depths of anonymous members in others and not at others; that is declined
 (`nested_anonymous_unknown`). GCC 11 does it at every depth.
 
+**Names that crash old Clangs.** Clang 7 to 12 for Windows can crash while they compile the program of the names check: 7, 8 and 9 in C++11, 14 and 17, 10 and 11
+in C++14, 12 in C++17. 10 and 11 passed with the same names in the run before, so it does not happen every time. Which of the names does it was not
+looked for. The names check has no rows for these six, so nothing in it has looked at their names since; what verify/covered.txt says about them is from
+the older commit that it names. Clang 13 to 22 pass.
+
+**An anonymous member that cannot be assigned, before Clang 8** (`anonymous_assigns_unknown`). The class around it cannot be assigned either, but
+Clang 7 says that some can and others not, among them ones that are alike: `struct { char a; struct { char b; M m; }; }` with a move constructor of `M`
+that is written by hand, but not with a defaulted one. Declined, and so is a class with such a class or union as a field.
+
+**`[[no_unique_address]] alignas(4) Empty e;` with GCC 9** (`aligned_empty_fields_unknown`). GCC 9.5 gives the class around it the alignment 1 where 10
+and later say 4. Declined for GCC 9; without the `alignas`, or for a class with data, it does as the others.
+
 ```cpp
 struct M { M(const M&) = default; M(M&&); int f; };
 struct S { char a; union { char b; M m; }; };   // trivially movable: Clang 1, GCC 1; trivially copyable: both 0
@@ -1352,12 +1364,15 @@ although one that overrides both may follow: with `struct B : virtual A`, `struc
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
 not make such classes for cl.
 
-cl 19.29 also refuses a defaulted copy constructor in C++14 and 17 beside any other copy constructor from an `S&`, `const S&`, `volatile S&` or `const
-volatile S&`, whether that one is written, deleted or defaulted, and in either order: `struct S { S(const S&) = default; S(S&); };` ("multiple
-versions of a defaulted special member functions are not allowed", C2580). Assignments do the same, and there one from `S` by value counts, too. A
-move beside it does not matter, nor an assignment beside a constructor, nor a template, nor a class around a refused one. In C++20 it takes them all, and so
-do 19.43, 19.44 and 19.50 in every standard; 19.30 to 19.42 were not asked. For 19.29 before C++20 the generator does not make those classes, and
-records checks that they are refused.
+Before C++20 cl up to 19.38 takes two copies or two moves for the same function, if one of them is defaulted: `struct S { S(const S&); S(S&) = default; };`
+is refused with "multiple versions of a defaulted special member functions are not allowed" (C2580), and so is `S& operator=(S&&) = default` beside
+`S& operator=(const S&&)` by 19.29. Which pairs it refuses differs between the versions; 19.40 and later take all, and every version does in C++20. So the
+generator makes no class for cl before 19.40 and C++20 that has two copy constructors, two move constructors, two copy assignments or two move assignments
+(templates do not count) of which one is defaulted, and counts those it leaves out. A copy beside a move stays.
+
+GCC from some version after 5 on refuses a destructor with a body in a class that ends in an array without a size, if the class of its elements has a declared
+destructor, even `= default` ("unknown array size in delete", seen in 11, 12, 13 and 16): `struct E { ~E() = default; int a; }; struct S { ~S() {} int n; E f[]; };`.
+Those are left out and counted, too, for every GCC.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a

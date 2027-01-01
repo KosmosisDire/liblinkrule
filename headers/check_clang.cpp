@@ -195,7 +195,7 @@ private:
     }
 
     // Who has the symbol, by the words of the source: the reader asks Clang for the linkage.
-    static Declaration::Symbol who_has(const clang::Decl& d) {
+    Declaration::Symbol who_has(const clang::Decl& d) const {
         const char* const how = in_a_library(d);
         if (how && std::string(how) != "a template without a body") {
             const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d);
@@ -207,22 +207,26 @@ private:
         }
         if (how) return Declaration::InNobody;
         const bool made = d.getASTContext().getLangOpts().CPlusPlus;
-        bool in_line = false, outside = false;
+        bool in_line = false, outside = false, only_looked_into = false;
         for (const clang::Decl* one : d.redecls()) {
             if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(one)) {
+                // Clang's own of a function that it knows, as isalnum: it says nothing to Clang, and GCC takes it for one without `inline`.
+                if (!made && f->isImplicit() && (parsed_.target.compiler != Compiler::Gcc || f->getName().starts_with("strlc"))) continue; // strlcpy and strlcat GCC does not know
                 if (f->isDeleted() || f->isConsteval()) return Declaration::InNobody;
                 in_line |= f->isInlineSpecified() || f->isConstexpr() || (f->isImplicit() && f->isDefaulted()) || (made && f->getLexicalDeclContext()->isRecord() && (f->doesThisDeclarationHaveABody() || f->isDefaulted()));
-                outside |= f->hasAttr<clang::GNUInlineAttr>() ? f->getStorageClass() == clang::SC_Extern : !made && !f->isInlineSpecified();
-                outside |= !made && f->getStorageClass() == clang::SC_Extern && !f->hasAttr<clang::GNUInlineAttr>();
+                outside |= !made && (!f->isInlineSpecified() || f->getStorageClass() == clang::SC_Extern);
                 if (f->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation) in_line = true;
                 if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && !f->isDefaulted()) return Declaration::InEverybody;
-                if (f->hasAttr<clang::GNUInlineAttr>()) return made || f->getStorageClass() == clang::SC_Extern ? Declaration::InLibrary : Declaration::InEverybody;
+                // In C one that says `inline` without `extern` gives it to this file. A declaration without `inline`, as Apple's <ctype.h> has behind them, changes nothing.
+                if (f->hasAttr<clang::GNUInlineAttr>() && !made && f->isInlineSpecified() && f->getStorageClass() != clang::SC_Extern) return Declaration::InEverybody;
+                only_looked_into |= f->hasAttr<clang::GNUInlineAttr>();
             } else if (const auto* v = clang::dyn_cast<clang::VarDecl>(one)) {
                 if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && v->getDefinition() && !d.getASTContext().isMSStaticDataMemberInlineDefinition(v)) return Declaration::InEverybody;
                 in_line |= v->isInline() || v->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation;
                 if (v->isStaticDataMember() && !v->getDefinition()) in_line = true;
             }
         }
+        if (only_looked_into) return Declaration::InLibrary;
         if (!in_line) return Declaration::InEverybody;
         // C99: an inline function alone is only there to be looked into; with a declaration that is not, this file has it.
         if (!made && clang::isa<clang::FunctionDecl>(d) && !d.getASTContext().getTargetInfo().getCXXABI().isMicrosoft()) return outside ? Declaration::InEverybody : Declaration::InLibrary;

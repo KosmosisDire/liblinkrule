@@ -251,6 +251,7 @@ struct AbiFacts {
     // with a named union always, it copies the union.
     bool anonymous_members_are_own;
     bool nested_anonymous_unknown; // Clang does so only at some depths of anonymous members in others, so those are declined
+    bool anonymous_assigns_unknown; // Clang before 8 can take a class for assignable whose anonymous member is not; declined
     // Microsoft's compiler: whether a class is passed by address goes by the copy constructor that is declared last. Else one that
     // needs no code is enough.
     bool last_copy_decides_calls;
@@ -337,6 +338,7 @@ struct AbiFacts {
                                          // wider than its type ends as if it had the width of the type
     SpannedBases overlapping_fields_span_virtual_bases; // what follows such a field starts after these virtual bases
     bool overlapping_fields_keep_padding; // a class reaches to the end of a [[no_unique_address]] field with its padding
+    bool aligned_empty_fields_unknown; // GCC 9 leaves out the alignas of an empty [[no_unique_address]] field; declined
     bool unpackable_field_ends_packed;  // GCC: a class with a field that packed does not reach is not packed itself
     bool declared_empty_bases_move_vbptr; // Microsoft since 19.51: its vbtable pointer follows the last base in memory, not
                                           // the last one declared

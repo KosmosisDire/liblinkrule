@@ -216,21 +216,22 @@ void Generator::finish(Record* r, bool answered) {
 }
 
 bool Generator::finish(Record* r) {
-    // Before C++20 cl 19.29 refuses a defaulted copy beside any other copy of an R that is not a temporary (C2580), however that is written,
-    // and the same for assignments, where one from `R` by value counts, too. Asked of it about all pairs; a template or a move does not count.
+    // Before C++20 cl up to 19.39 takes some pairs of copies, or of moves, for the same function if one of them is defaulted (C2580), each
+    // version others. Every class with such a pair is left out, also those that this cl takes. A template does not count.
     const Target& target = abi_.target;
-    if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 29 && target.cxx_std < 20) {
-        const auto refused = [](Special usual, const std::vector<CopyFunction>& more) {
+    if (target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor < 40 && target.cxx_std < 20) {
+        const auto beside = [](Special usual, const std::vector<CopyFunction>& more, bool moves) {
             bool defaulted = usual == Special::Defaulted;
-            unsigned copies = usual != Special::Implicit;
+            unsigned all = usual != Special::Implicit;
             for (const CopyFunction& f : more) {
-                if (f.is_template || f.takes == CopyFunction::MovedRef || f.takes == CopyFunction::ConstMovedRef) continue;
-                defaulted |= f.written == Special::Defaulted;
-                ++copies;
+                const bool is_move = f.takes == CopyFunction::MovedRef || f.takes == CopyFunction::ConstMovedRef;
+                if (!f.is_template && is_move == moves) ++all, defaulted |= f.written == Special::Defaulted;
             }
-            return defaulted && copies > 1;
+            return defaulted && all > 1;
         };
-        if (refused(r->copy_ctor, r->more_copy_ctors) || refused(r->copy_assign, r->more_assigns)) return forbid(*r), false;
+        if (beside(r->copy_ctor, r->more_copy_ctors, false) || beside(r->move_ctor, r->more_copy_ctors, true) ||
+            beside(r->copy_assign, r->more_assigns, false) || beside(r->move_assign, r->more_assigns, true))
+            return leave_out("a defaulted copy or move beside another, by cl before 19.40: it refuses some of them");
     }
     // A destructor that is written overrides a virtual one, and may not be deleted then.
     bool listed = false;
@@ -238,6 +239,13 @@ bool Generator::finish(Record* r) {
     const bool virtual_dtor = has_virtual_dtor(*r);
     if (virtual_dtor && r->dtor == Special::Deleted && !listed) r->dtor = Special::Implicit;
     if (virtual_dtor && r->dtor != Special::Implicit && !listed) add_virtual(*r, 3);
+    // GCC refuses a destructor with a body in a class that ends in `E f[]`, if E has a destructor that is declared ("unknown array size in delete").
+    if (target.compiler == Compiler::Gcc && (r->dtor == Special::UserProvided || has_virtual_dtor(*r)))
+        for (const Field& f : r->fields) {
+            const Record* const element = f.type.type->kind == TypeKind::Array && f.type.type->unsized ? record_of(f.type) : nullptr;
+            if (element && (element->dtor != Special::Implicit || !record_traits(abi_, *element)->dtor.trivial))
+                return leave_out("a destructor of a class that ends in an array without a size, which GCC refuses");
+        }
     if (r->align) { // C++ forbids an alignas that asks for less than the class has without it
         Record without = *r;
         without.align = 0;
@@ -324,6 +332,11 @@ void Generator::forbid(const Record& r) {
 bool Generator::decline(const Error& error) {
     if (error.code == Errc::Unsupported) ++declined_[random_now_][error.message];
     else if (wrong_.empty()) wrong_ = error.message;
+    return false;
+}
+
+bool Generator::leave_out(const std::string& why) {
+    ++declined_[random_now_][why];
     return false;
 }
 
