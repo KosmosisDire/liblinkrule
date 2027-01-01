@@ -178,6 +178,7 @@ bool is_microsoft(const Abi& abi) { return abi.facts.cxx_abi == CxxAbi::Microsof
 // Nothing wrong, or why there is no answer about this class.
 Result<bool> check(TableContext& context, const Record& record) {
     if (record.tag == Tag::Union) return invalid("a union has no virtual functions and no bases");
+    if (context.abi.facts.pointer_size != 8) return unsupported("virtual tables of 32-bit targets");
     const Result<RecordTraits>& traits = context.records.traits(record);
     if (!traits) return traits.error();
     const Result<ClassLayout>& layout = context.records.layout(record);
