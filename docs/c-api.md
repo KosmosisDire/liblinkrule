@@ -41,7 +41,8 @@ What can fail returns an `lr_status` and writes `*out` only with `LR_OK`. The ot
 message, so it stops no other. One place, `guarded()`, catches every exception: none leaves the library.
 
 ## How it stays thin
-- **Handles are the C++ objects.** An `lr_function_id*` is a `const linkrule::Function*`, cast and not copied: one class has one address everywhere.
+- **Handles are the C++ objects.** An `lr_function_id*` is a `const linkrule::Function*`, cast and not copied. Two addresses can be one
+  type, as in C++: `lr_same_type()` compares. A second `lr_read_headers()` in a session gives the same class another address.
 - **The session keeps the C++ answer.** The C struct beside it has the same field names and points into it for strings and numbers. Each struct has one
   function that fills it, `view()`.
 - **Two files:** `src/c_api.cpp`, and `headers/c_api.cpp` for the reader. Each function calls one public C++ function. An `if` about a target, a compiler or
@@ -55,6 +56,7 @@ message, so it stops no other. One place, `guarded()`, catches every exception: 
 - `headers/client.cpp` and `headers/vm.cpp` use this interface alone: every library of `headers/real.py` that has a client runs through them and has to
   print the same as C++. The first writes its LLVM IR with `add_llvm()` of the llvm check, whose C++ structs it fills from those of C, field by field: one that is missing would show.
 - `verify/c_names.py` reads the public C++ headers and fails for every field, enumerator and function that these two files do not pass on, unless
-  `LEFT_OUT` in it says why. So a new field in C++ is not forgotten in C.
+  `LEFT_OUT` in it says why. So a new field in C++ is not forgotten in C. For the shared library it also compares the names that it gives out with
+  `linkrule.h`.
 - `verify/c_api.c` (target `linkrule-c-check`) is a host in C11 that asks every function wrongly and looks at status and reason.
 - The header is compiled as C11 and as C++11 with all warnings as errors, and the README's example by a C compiler (target `linkrule-readme`).

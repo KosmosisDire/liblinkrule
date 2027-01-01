@@ -6,8 +6,9 @@
      lr_open() compares LR_VERSION, which LR_TARGET_INIT sets, and refuses another one.
    - The session owns all that it gives out, and it stays where it is until lr_close(). The host frees nothing else. What the host gives in is
      copied before the call returns.
-   - A type, class, function... is known by its address, as an `..._id`, for as long as the session: the same one has one address everywhere. What
-     there is to say of it is asked for by lr_type(), lr_record(), lr_function()...
+   - A type, class, function... is known by its address, as an `..._id`, for as long as the session. What there is to say of it is asked for by
+     lr_type(), lr_record(), lr_function()... Two ids can be one type: compare types with lr_same_type(). Each lr_read_headers() reads everything
+     anew: the same class has another id in each, and no function says that they are one.
    - Lists are an address and a count. Strings end with a zero, and have their length beside them where a zero can be inside.
    - What can fail returns an lr_status and writes `*out` only with LR_OK. What returns an address fails only for want of memory or without
      its argument, and returns null. lr_message() says why.
@@ -33,7 +34,7 @@ extern "C" {
 #endif
 
 /* Another number with every change of this file. */
-#define LR_VERSION 3
+#define LR_VERSION 4
 
 typedef struct lr_session lr_session;
 typedef struct lr_type_id lr_type_id;
@@ -272,7 +273,7 @@ LR_API const lr_function_view* lr_function(lr_session* session, const lr_functio
 LR_API const lr_variable_view* lr_variable(lr_session* session, const lr_variable_id* variable);
 LR_API const lr_scope_view* lr_scope(lr_session* session, const lr_scope_id* scope);
 
-/* Types that no header wrote, as of variadic arguments: Context. The same type is the same address, also if a header has it. */
+/* Types that no header wrote, as of variadic arguments: Context. */
 LR_API const lr_type_id* lr_scalar_type(lr_session* session, lr_type_kind kind);
 LR_API const lr_type_id* lr_pointer_type(lr_session* session, lr_qual_type to);
 LR_API const lr_type_id* lr_lvalue_ref_type(lr_session* session, lr_qual_type to);
@@ -283,6 +284,8 @@ LR_API const lr_type_id* lr_enumeration_type(lr_session* session, const lr_enume
 LR_API const lr_type_id* lr_member_pointer_type(lr_session* session, const lr_record_id* of, lr_qual_type to);
 LR_API const lr_type_id* lr_function_type_of(lr_session* session, const lr_function_type* signature);
 
+LR_API lr_status lr_same_type(lr_session* session, lr_qual_type a, lr_qual_type b, bool* out);
+LR_API lr_status lr_same_parameters(lr_session* session, const lr_function_type_id* a, const lr_function_type_id* b, bool* out);
 LR_API lr_status lr_type_name(lr_session* session, lr_qual_type type, const char** out);
 LR_API bool lr_char_is_signed(const lr_session* session); /* whether `char` is, for the target */
 
