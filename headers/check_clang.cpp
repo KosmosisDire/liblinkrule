@@ -546,6 +546,10 @@ private:
         one.same("final", ours.is_final, m && m->hasAttr<clang::FinalAttr>());
         one.same("deleted", ours.is_deleted, f.isDeleted());
         one.same("inline", ours.is_inline, last.isInlined());
+        const clang::NamedDecl* const named = f.getPrimaryTemplate() ? static_cast<const clang::NamedDecl*>(f.getPrimaryTemplate()) : &f;
+        bool only_friends = !m;
+        for (const clang::Decl* d : named->redecls()) only_friends = only_friends && d->getFriendObjectKind() != clang::Decl::FOK_None;
+        one.same("only as a friend", ours.friend_of != nullptr, only_friends);
         one.same("extern \"C\"", ours.extern_c, !ast_.getLangOpts().CPlusPlus || f.isExternC());
         one.same("a specialization", ours.is_template, f.getPrimaryTemplate() != nullptr);
         if (ast_.getLangOpts().CPlusPlus) compare_namespaces(one, ours.scope, f);

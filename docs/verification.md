@@ -896,8 +896,10 @@ objects are alive after the value was ended, and that nothing beside the parts o
 - The text also has to compile without a warning (`-Wall -Wextra -Wconversion -Wold-style-cast -Wshadow -Werror`, for GCC `-Wuseless-cast` too,
   `/W4 /WX /permissive-`), with exceptions and without (`Program::strict`). There the functions around it count as a system header. Only
   `-Wuseless-cast` is switched off in the text, by name: `#pragma GCC system_header` does nothing in a source file but warn about itself.
-- Nine texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
-  a function, another type of a variable, another parameter of a constructor or one more. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
+- Friends that only a class declares have the shapes of bullet and fmt: in a class template, by value in an inline namespace, with a number beside
+  the class, by a pointer, and beside visible functions and templates of the same name.
+- Eleven texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
+  a function, another type of a variable, another parameter of a constructor or one more, another parameter or result of a friend. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
   `ResultLayout` alone as well (`refusals()`).
 - Where programs cannot run, the text compiles, which holds its sizes and types, and the signatures are compared.
 - Each part of a result is planted wrong alone (`WRAPPER_MISTAKES`), and in the text: no `catch (...)`, the text of the exception not
@@ -1064,10 +1066,11 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | LLVM and Clang | cl 19.43 | 68822 | 9962 | 78 | 50490 | 1216 | 2426 | 4650 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
-| | GCC 13 for MinGW, GCC 11 on Linux | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
-| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 446 | 17 | 25 | 25 |
-| | GCC 13 for MinGW | 726 | 149 | 6 | 462 | 17 | 23 | 69 |
-| | GCC 11 and 13 on Linux | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
+| | GCC 11 on Linux, before friends that only a class declares | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 447 | 17 | 25 | 24 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 485 | 17 | 23 | 46 |
+| | GCC 11 and 13 on Linux, before those friends | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
 | yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 1 | 23 |
 | | GCC 13 for MinGW, GCC 11 and 13 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
 | RE2 2025-08-12 | cl, the same three | 86 | 42 | 0 | 42 | 1 | 0 | 1 |

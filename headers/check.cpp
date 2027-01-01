@@ -187,6 +187,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
          }},
         {"lost_noexcept", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.is_noexcept && (t.is_noexcept = false, true); }); }},
         {"lost_delete", [](Function& f) { return f.is_deleted && (f.is_deleted = false, true); }},
+        {"lost_friend", [](Function& f) { return f.friend_of && (f.friend_of = nullptr, true); }},
         {"lost_pure", [](Function& f) { return f.is_pure && (f.is_pure = false, true); }},
         {"lost_inline", [](Function& f) { return f.is_inline && (f.is_inline = false, true); }},
         {"lost_access", [](Function& f) { return f.access != Access::Public && (f.access = Access::Public, true); }},
