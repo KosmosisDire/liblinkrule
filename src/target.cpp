@@ -409,6 +409,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     // From the source of both; GCC keeps the old names of empty packs on purpose. Seen with Clang 20.
     f.declares_empty_packs = t.compiler == Compiler::Clang && t.compiler_major >= 18;
     f.declares_unlike_params = f.declares_empty_packs || (gcc && t.compiler_major >= 14);
+    f.declares_params_of_members = f.declares_empty_packs;
     f.declares_dependent_types = f.declares_empty_packs; // this and `auto`: seen with GCC 14, 15 and 16, Clang 18 and 20
     f.tags_on_unscoped_templates = !gcc || t.compiler_major < 7 || t.compiler_major >= 14;
     f.anonymous_names_marked = gcc && t.compiler_major >= 15;
