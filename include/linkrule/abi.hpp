@@ -463,6 +463,24 @@ struct VirtualTables {
 // Also for a class that is not C++: describe it as a C++ compiler would see it, and fill its tables from the answer.
 Result<VirtualTables> virtual_tables(const Session& session, const Record& record);
 
+// ---- Classes of the language's own ----------------------------------------------------------------------------
+
+// A class that exists in no C++: an object of it is one of `base` for everybody who knows that, and calls the language's functions.
+// virtual_tables() has the tables to write, with the functions below in their slots. A wrapper that CallsForPart makes the part of the base,
+// behind it the language stores the pointers to its own tables.
+struct DerivedClass {
+    const Record* record = nullptr;
+    // One for each that was asked for, in that order: the language's own function, with the type and access of the one it overrides.
+    std::vector<const Function*> functions;
+};
+// `functions` are virtual ones of `base` or a base of it: each is overridden as `base` has it last. Those that are left out stay as they are, a
+// pure one as well: RecordTraits::abstract says whether one is. The class is public, outside of namespaces, and nothing is in it but the base.
+// InvalidInput: a function that is not virtual, not of this class, final there or asked for twice, also under the name that another base has for it; a
+// destructor, which the class has by itself; a `base` that is final, a union or not complete, or whose destructor is private or deleted; a
+// name that a class of the context has already. What is made is in `context`.
+Result<DerivedClass> derived_class(const Session& session, Context& context, const std::string& name, const Record& base,
+                                   const std::vector<const Function*>& functions);
+
 // ---- Pointers to members -------------------------------------------------------------------------------------
 //
 // How `int C::*` and `void (C::*)()` are stored, made, compared, converted and used. call_plan() says how one is passed.
@@ -590,6 +608,11 @@ struct StructorCall {
 // with a virtual destructor is a virtual_call() with StructorVariant::Deleting, which also frees the memory. Without a virtual one
 // it is this call for a Complete object, then allocation(Delete).
 Result<StructorCall> structor_call(const Session& session, const Record& record, FunctionKind kind, ObjectRole role);
+
+// The constructor without parameters, or the destructor, of a class where nobody wrote one: no header declares it and no library has it, but
+// a wrapper can call it. InvalidInput if somebody wrote it, which then is a Function of its own, or if the class has none that can be used.
+// Each call makes a new one, in `context`.
+Result<const Function*> unwritten_structor(const Session& session, Context& context, const Record& record, FunctionKind kind);
 
 // What new[] keeps in front of the first element, so that delete[] knows how many there are. All offsets are from the start of
 // the memory, where the array starts `size` bytes later. Without a cookie (`size` 0) nobody but the program knows the count.

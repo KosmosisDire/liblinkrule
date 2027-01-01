@@ -437,12 +437,22 @@ arguments stay as they were:
 | `template <class T, T...>` with `int` alone | `IiTpTnT_JEE`, declined | `IiJEE` | `IiJEE` |
 | `template <template <class...> class>` with `template <class T> struct V` | `ITtTpTyE1VE`, declined | the same, declined | `I1VE` |
 | `template <C T>` with `int` | `ITk1CiE`, declined | the same, declined | `IiE` |
-| `template <auto>` with 1 | declined | declined | declined |
+| `template <class T, T>` with `int`, 1 | `IiTnT_Li1EE`, declined | `IiLi1EE` | `IiLi1EE` |
+| `template <class T, enable_if_t<(sizeof(T) > 2), int> = 0>` with `int` | the whole expression, declined | `IiLi0EE` | `IiLi0EE` |
+| `template <auto>` with 1 | `ITnDaLi1EE` | the same | `ILi1EE` |
+| `template <auto*>`, `<auto&>`, `<decltype(auto)>` | `TnPDa`, `TnRDa`, `TnDc`, declined | the same, declined | as with `auto` |
+
+Microsoft names have the type of the value if the parameter is declared with `auto`, in class templates, too: `$MH00` for 1 and `$MPEAH1?v@@3HA` for
+`&v`. A type that depends on another parameter changes nothing there. cl 19.43 and 19.50 do the same for `auto*`, `auto&` and `decltype(auto)`, without the
+`&` of a reference, and write `$M$$VS` for an empty pack; Clang 20 writes `$S`, and for the others sometimes the type and sometimes not, so they are declined
+for it. Clang 18 leaves the type of addresses out. Declined as well: `auto` with cl before 19.29 and Clang before 20, null pointers to members, an array
+for `auto&` or as a pointer to its first element, and with cl a function with a `const` parameter: cl writes those in several ways.
 
 What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
-A front end has to set it, as `deduced_type`: the library cannot see that it is missing, and would answer with the older name. The rule is
-from the source of both compilers. The names check makes each kind but `auto` for every compiler, as functions with names inside of them, and the
-first also as members. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
+A front end has to set it, and `deduced_type` for `auto`: the library cannot see that it is missing, and would answer with the older name. The rule is
+from the source of both compilers. The names check makes each kind for every compiler, as functions with names inside of them, and the
+first also as members; `params_of_open_type` puts values of every type behind `auto` and behind a type that depends on another, in every place of a name. What both write for values was seen with GCC 14, 15 and 16, too (which also
+define the older name as an alias), and with Clang 18.1. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
 
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
@@ -968,9 +978,9 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 
 ### What Clang shows and the model cannot say
 
-With a reason, also for everything that has it by value: variable templates; template parameters declared `auto` or with a type that
-depends on others, in a function's pattern; template arguments that are alias templates, class values, floating-point numbers or wider
-than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
+With a reason, also for everything that has it by value: variable templates; template arguments that are alias templates, class values, floating-point numbers or wider
+than 64 bits; signatures that depend on a parameter through an expression; signatures with `void_t<typename T::x>*`, which GCC abbreviates as `void*` and Clang does not;
+`requires` and `enable_if` on a function; `consteval`; `this`
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; an assignment that is itself
 `const` or `volatile`, unless it is deleted, or that only temporaries have (`operator=(...) &&`); a constructor from `volatile T&&`; a class whose copies or moves `requires` rules out;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
@@ -1069,28 +1079,30 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 
 | Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
 |---|---|---|---|---|---|---|---|---|
-| LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 51006 | 1221 | 2513 | 4121 |
+| LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 51830 | 1221 | 2611 | 3199 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
 | | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
 | | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
-| | GCC 11 on Linux, before friends that only a class declares | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
-| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 451 | 17 | 25 | 20 |
-| | Clang 20 for Windows | 669 | 150 | 6 | 452 | 17 | 27 | 17 |
-| | GCC 13 for MinGW | 726 | 149 | 6 | 489 | 17 | 23 | 42 |
-| | GCC 11 and 13 on Linux, before those friends | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
-| yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 1 | 23 |
-| | Clang 20 for Windows | 541 | 96 | 9 | 359 | 55 | 10 | 12 |
-| | GCC 13 for MinGW, GCC 11 and 13 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
-| RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
-| | GCC 13 for MinGW | 85 | 41 | 0 | 42 | 1 | 0 | 1 |
-| | GCC 11 and 13 on Linux | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 11 on Linux, before friends that only a class declares* | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 463 | 17 | 26 | 7 |
+| | Clang 20 for Windows | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 503 | 17 | 24 | 27 |
+| | GCC 11 and 13 on Linux, before those friends* | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 2 | 22 |
+| | Clang 20 for Windows | 541 | 96 | 9 | 359 | 55 | 11 | 11 |
+| | GCC 13 for MinGW, GCC 11 and 13 on Linux* | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
+| RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
+| | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
+| | GCC 11 and 13 on Linux* | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
 | JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 15012 | 306 | 2397 | 40 |
 | | Clang 20 for Windows | 20283 | 2358 | 170 | 15160 | 306 | 2249 | 40 |
 | | GCC 13 for MinGW | 20289 | 2358 | 170 | 15161 | 306 | 2249 | 45 |
 | nlohmann/json 3.12.0 | cl 19.43 and 19.50 | 1086 | 0 | 15 | 744 | 175 | 56 | 96 |
 | | Clang 20 for Windows | 1086 | 0 | 15 | 719 | 175 | 81 | 96 |
 | | GCC 13 for MinGW | 1044 | 0 | 17 | 673 | 144 | 59 | 151 |
+
+\* Linux: from before template parameters declared with `auto`, or with a type that depends on another, were answered; not asked again since.
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp, RE2, Jolt and nlohmann/json with every compiler of their rows. LLVM and Clang have no client.
@@ -1115,7 +1127,13 @@ before it includes the header with the class.
 ## The examples in the README
 `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
 `LINKRULE_HEADERS` also the project that goes from a header to a call, configured on its own as by somebody who copies it, with the compiler of the
-build. Only the values of `LINKRULE` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed.
+build. Only the values of `LINKRULE` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed. The C example is
+compiled by the C compiler that belongs to it, and prints the same everywhere, since it asks for GCC on Linux.
+
+## The C interface
+`cmake --build build --target linkrule-c-check` builds and runs `verify/c_api.c`, a host in C11: it asks every function of `linkrule.h` once wrongly and
+looks at status and reason, and with the headers module in the library also once rightly. That the answers are all there shows `headers/client.cpp`, which
+knows the library only by this interface: the clients of the real libraries above are made through it.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

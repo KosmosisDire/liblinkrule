@@ -1304,6 +1304,7 @@ private:
         overloaded_templates();
         converted_arguments();
         pointers_to_members();
+        params_of_open_type();
         if (!msvc_) complex_results();
         if (std_ >= 14 && deduced_results_are_known()) {
             deduced_results();
@@ -1368,9 +1369,14 @@ private:
         }
     }
     // `arg` in every place where it can be written differently: a class template, a function template, packs of both, a
-    // member template, and a class with it in the arguments and signature of a function template.
-    void argument_everywhere(const TemplateArg& arg, bool in_pack = true) {
-        const auto holder = [&](const std::vector<TemplateArg>& args) {
+    // member template, and a class with it in the arguments and signature of a function template. Behind `first`, if given.
+    void argument_everywhere(const TemplateArg& arg, bool in_pack = true, const std::vector<TemplateArg>& first = {}) {
+        const auto behind = [&](std::vector<TemplateArg> args) {
+            args.insert(args.begin(), first.begin(), first.end());
+            return args;
+        };
+        const auto holder = [&](const TemplateArg& last) {
+            const std::vector<TemplateArg> args = behind({last});
             const Template t = {fresh("Holder"), nullptr, Tag::Struct, {}, nullptr};
             world_ += template_header(args) + "struct " + t.name + " { int value; };\n";
             return QualType(instance(t, args));
@@ -1385,10 +1391,10 @@ private:
         const auto function = [&](const std::vector<TemplateArg>& args, const FunctionType& pattern) {
             define(*made(new_function(scopes_[2], FunctionKind::Free, fresh("t"), nothing), args, pattern));
         };
-        const QualType held = holder({arg});
+        const QualType held = holder(arg);
         free_function({held});
         variable(nullptr, held);
-        function({arg}, nothing);
+        function(behind({arg}), nothing);
         function({type_arg(held)}, nothing);
         FunctionType takes = nothing;
         takes.params = {held, c_.template_param(0)};
@@ -1396,11 +1402,60 @@ private:
         if (in_pack) {
             TemplateArg both = pack({arg, arg});
             both.type = arg.type;
-            free_function({holder({both})});
-            function({both}, nothing);
+            free_function({holder(both)});
+            function(behind({both}), nothing);
         }
         Record* r = open_class(scopes_[2], Tag::Struct);
-        close_class(r, {made(method(r, FunctionKind::Method, nothing), {arg}, nothing)}, {});
+        close_class(r, {made(method(r, FunctionKind::Method, nothing), behind({arg}), nothing)}, {});
+    }
+    // Parameters declared with auto, and with a type that depends on the one in front.
+    void argument_of_open_type(const TemplateArg& arg, bool in_pack = true) {
+        TemplateArg a = arg;
+        a.unlike_param = true;
+        argument_everywhere(a, in_pack, {type_arg(arg.type)});
+        if (arg.type.type->kind == TypeKind::Int || arg.type.type->kind == TypeKind::Bool) argument_everywhere(a, in_pack, {type_arg(types_[0])}); // enable_if
+        if (std_ < 17 || before(Compiler::Gcc, 8)) return;
+        a.deduced_type = true;
+        argument_everywhere(a, in_pack);
+        a.unlike_param = false;
+        if (arg.type.type->kind != TypeKind::LValueRef) argument_everywhere(a, in_pack);
+    }
+    void params_of_open_type() {
+        world_ += "template <bool, class T> struct lr_if { typedef T type; };\n";
+        const QualType i = scalar(TypeKind::Int), constant(i.type, QualConst);
+        std::vector<TemplateArg> all = numbers(0);
+        for (TypeKind kind : {TypeKind::Bool, TypeKind::Int, TypeKind::UInt, TypeKind::ULong, TypeKind::SChar, TypeKind::Short, TypeKind::Char16})
+            for (int value : {0, 1}) all.push_back(number(scalar(kind), value));
+        all.push_back(number(i, -7));
+        for (QualType type : {QualType(scalar(TypeKind::NullPtr)), QualType(c_.pointer(i)), QualType(c_.pointer(constant)), QualType(c_.pointer(types_[0])),
+                              QualType(c_.pointer(instance(templates_[0], {type_arg(i)})))}) {
+            TemplateArg null;
+            null.kind = TemplateArg::NullPointer;
+            null.type = type;
+            all.push_back(null);
+        }
+        for (const Scope* scope : {scopes_[0], scopes_[2]})
+            for (QualType type : {i, constant, QualType(c_.array(i, 3)), QualType(c_.array(constant, 2)), QualType(c_.pointer(i)), types_[0]}) {
+                const Variable* v = world_variable(scope, type);
+                all.push_back(address_of(c_.pointer(type), v));
+                all.push_back(address_of(c_.lvalue_ref(type), v));
+            }
+        for (const Variable* v : ints_) all.push_back(address_of(c_.pointer(i), v));
+        for (bool quiet : {false, true}) {
+            FunctionType type;
+            type.result = scalar(TypeKind::Void);
+            type.params = {i, types_[0]};
+            type.is_noexcept = quiet;
+            const Function* f = new_function(scopes_[2], FunctionKind::Free, fresh("w"), type);
+            world_ += in_namespaces(f->scope, declare(*f, Spelling::Definition) + ";");
+            all.push_back(address_of(c_.pointer(c_.function(nested(type))), nullptr, f));
+        }
+        for (const Function* f : {method_, const_method_}) all.push_back(address_of(c_.member_pointer(simple_, c_.function(nested(*f->type))), nullptr, f));
+        for (const TemplateArg& a : all) argument_of_open_type(a);
+        if (std_ < 17 || before(Compiler::Gcc, 8)) return;
+        TemplateArg none = pack({});
+        none.deduced_type = true;
+        argument_everywhere(none, false);
     }
     TemplateArg address_of(QualType param, const Variable* v, const Function* f = nullptr) {
         TemplateArg a;

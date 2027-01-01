@@ -256,6 +256,8 @@ private:
             const TypeKind kind = scalar(b->getKind());
             return kind == TypeKind::Record ? Result<QualType>(cannot_say(whole)) : QualType(context_.scalar(kind), quals);
         }
+        // void_t<typename T::x>* is void*, but Clang writes it into a name as another type each time, and GCC as void*.
+        if (in_pattern_ && out_.target.compiler != Compiler::Msvc && whole->isInstantiationDependentType() && !whole->isDependentType()) return cannot_say(whole);
         if (const auto* p = clang::dyn_cast<clang::PointerType>(bare))
             return around(p->getPointeeType(), quals, [&](QualType e) { return context_.pointer(e); });
         if (const auto* p = clang::dyn_cast<clang::LValueReferenceType>(bare))
@@ -562,11 +564,8 @@ private:
         }
         clang::QualType t = value->getType();
         if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
-        if (t->getContainedDeducedType()) {
-            pack.deduced_type = true;
-            return pack;
-        }
-        pack.unlike_param = true;
+        declared_type(pack, *value);
+        if (pack.deduced_type) return pack;
         clang::MultiLevelTemplateArgumentList all;
         all.addOuterTemplateArguments(args);
         clang::QualType real;
@@ -574,6 +573,15 @@ private:
         if (!fine) return fine.error();
         if (real.isNull()) return unsupported("an empty pack of values of a type that depends on others");
         return with_type(pack, real);
+    }
+
+    // What the type of a value's parameter is, as it is declared, and not as this argument makes it.
+    static void declared_type(TemplateArg& a, const clang::NonTypeTemplateParmDecl& param) {
+        clang::QualType t = param.getType();
+        if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
+        a.deduced_type = t->getContainedDeducedType();
+        const auto* const plain = clang::dyn_cast<clang::AutoType>(t.getTypePtr());
+        a.unlike_param = a.deduced_type ? !plain || plain->isDecltypeAuto() || plain->isConstrained() : t->isInstantiationDependentType();
     }
 
     Result<TemplateArg> with_type(TemplateArg a, clang::QualType t) {
@@ -586,7 +594,7 @@ private:
     Result<TemplateArg> argument(const clang::TemplateArgument& a, const clang::NamedDecl* param) {
         TemplateArg out;
         const auto* value = clang::dyn_cast_or_null<clang::NonTypeTemplateParmDecl>(param);
-        out.deduced_type = value && (value->getType()->isDependentType() || value->getType()->getContainedDeducedType());
+        if (value) declared_type(out, *value);
         switch (a.getKind()) {
         case clang::TemplateArgument::Type:
             if (const auto* p = clang::dyn_cast_or_null<clang::TemplateTypeParmDecl>(param)) out.unlike_param = p->hasTypeConstraint();
@@ -636,7 +644,7 @@ private:
         }
         case clang::TemplateArgument::Pack: {
             out.kind = TemplateArg::Pack;
-            if (value && !out.deduced_type) {
+            if (value && !out.deduced_type && !out.unlike_param) {
                 const auto* expansion = value->getType()->getAs<clang::PackExpansionType>();
                 const Result<QualType> of = type(expansion ? expansion->getPattern() : value->getType());
                 if (!of) return of.error();
@@ -647,7 +655,7 @@ private:
                 if (!known) return known;
                 out.pack.push_back(*known);
             }
-            out.deduced_type = false; // its elements say it
+            out.deduced_type = out.unlike_param = false; // its elements say it
             return out;
         }
         case clang::TemplateArgument::Expression: {

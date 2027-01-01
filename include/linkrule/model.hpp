@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "linkrule/result.hpp"
+
 namespace linkrule {
 
 struct Type;
@@ -89,12 +91,14 @@ struct TemplateArg {
     // TypeArg: the type. A value: the type of the template's parameter, so a reference for `template <int& R>`.
     // Pack: null for a pack of types or templates, else the type of its values (it matters when the pack is empty).
     QualType type;
-    bool deduced_type = false; // a value whose parameter is `auto` or has a type that depends on other parameters; an empty pack of `auto`
+    // A value whose parameter is declared with `auto`, or an empty pack of such: some names say the type of the value then. With
+    // unlike_param, if it is not `auto` alone: `auto*`, `auto&`, `decltype(auto)`, `C auto`.
+    bool deduced_type = false;
     // Set where the argument does not show what its parameter is, and nothing else here says it: a type whose parameter has a
     // concept, `template <C T>`; a template whose own parameters are others than those asked for, V for `template <class...> class`
-    // with `template <class T> struct V`; an empty pack of templates, of types with a concept, or of values whose type depends on
-    // another parameter. Clang from 18 and GCC from 14 on write some of those parameters into the names of function templates,
-    // which are then declined. Whoever fills in the model has to set it: without it those names are wrong, and nothing says so.
+    // with `template <class T> struct V`; a value whose type depends on another parameter, `template <class T, T V>` or
+    // `template <class T, enable_if_t<..., int> = 0>`; an empty pack of such values, of templates, or of types with a concept. Clang from 18 and GCC from 14 on write some of those parameters into the names of function templates,
+    // which are then declined; GCC not those of values. Whoever fills in the model has to set it: without it those names are wrong, and nothing says so.
     bool unlike_param = false;
     // Integral: a value that `type` can have. One above the highest int64_t is stored with the same bits.
     // ParamValue: the index.
@@ -356,6 +360,11 @@ bool same_type(QualType a, QualType b);
 // parameter itself do not count, also not in the function types it refers to [dcl.fct].
 bool same_parameters(const FunctionType& a, const FunctionType& b);
 
+// The type as C++ writes it, for messages and to find a type or an overload: `char const*`, `int (*)(ns::S&)`, `std::vector<int>`. Names
+// are said from outside of everything, without `::` in front; what is in an unnamed namespace or a function, by its name alone, so there
+// two types can have one text. same_type() compares types. Without an answer: a class or enumeration that has no name.
+Result<std::string> type_name(QualType type);
+
 // Owns everything a description points to. Not thread safe while being built; read-only afterwards.
 class Context {
 public:
@@ -388,6 +397,8 @@ public:
     Scope* new_scope();
     // The scope for the members of a record; the same pointer each time.
     const Scope* scope_of(const Record* r);
+    // The class of this name there that is not made from a template, or null.
+    const Record* find_record(const Scope* scope, const std::string& name) const;
 
 private:
     struct Store;

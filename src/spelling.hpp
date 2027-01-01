@@ -28,6 +28,8 @@ public:
     // `pattern_of`: the function whose Function::pattern is spelled, or null. Only there do T0, T1..., packs and `auto` mean
     // something: the text declares them.
     explicit Speller(const SpellingPlace& place, const Function* pattern_of = nullptr) : place_(place), pattern_of_(pattern_of) {}
+    // For type_name(): without aliases and macros, as people write it. Then a name cannot always stand behind a type.
+    Speller();
 
     std::string type(QualType type);
     std::string record(const Record& record);
@@ -48,6 +50,8 @@ public:
 
 private:
     std::string unqualified(const Type& type);
+    std::string declared(QualType type, std::string inner); // `inner`: what stands where a declaration has the name
+    std::string number(const TemplateArg& arg);
     std::string named(const std::string& name, const char* what);
     std::string address_of(const TemplateArg& arg);
     std::string fail(const Error& error); // nothing
@@ -55,6 +59,7 @@ private:
 
     const SpellingPlace place_;
     const Function* const pattern_of_;
+    const bool plain_ = false;
     bool ok_ = true;
     Error error_ = Error();
 };

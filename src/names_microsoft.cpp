@@ -580,14 +580,15 @@ private:
         const linkrule::Result<std::vector<MemberPointerField>> fields = member_pointer_fields(context.records, *t.member_of, function);
         if (!fields) return fail(fields.error());
         std::vector<int64_t> numbers;
-        const std::string code = std::string("$") + (function ? "1HIJ" : "0FG")[fields->size() - 1];
+        if (null && a.deduced_type) return fail(unsupported("a null pointer to a member for a template parameter declared with auto: cl and Clang write it in ways of their own"));
+        const std::string code = std::string(function ? "1HIJ" : "0FG").substr(fields->size() - 1, 1);
         if (null) {
             if (of_function ? function || fields->size() > 1 || abi_.facts.null_data_member_by_template : function && fields->size() == 1) {
-                out_ += "$0A@";
+                value_code(a, "0A@");
                 return;
             }
             for (const MemberPointerField& f : *fields) numbers.push_back(f.null);
-            out_ += code;
+            value_code(a, code);
         } else {
             const Scope* const scope = function ? a.function->scope : a.variable->scope;
             if (!scope || scope->kind != ScopeKind::Record || scope->record != t.member_of)
@@ -599,7 +600,7 @@ private:
                 function ? member_pointer_value(context, *t.member_of, *a.function) : member_pointer_value(context, *t.member_of, *t.member_of, offset);
             if (!value) return fail(value.error());
             numbers = value->numbers;
-            out_ += code;
+            value_code(a, code);
             if (function) out_ += "?";
             if (function && a.function->is_virtual) {
                 for (const NamePiece& p : virtual_call_thunk(abi_, *a.function, value->thunk.offset)) piece(p);
@@ -614,8 +615,38 @@ private:
             out_ += n >= 0 || null || !function ? microsoft_number(static_cast<uint64_t>(n < 0 ? -n : n), n < 0) : microsoft_number(static_cast<uint32_t>(n), false);
         }
     }
+    // What a value starts with: $ and `code`, between them its type if the parameter is declared with auto.
+    void value_code(const TemplateArg& a, const std::string& code) {
+        out_ += "$";
+        if (a.deduced_type && typed(a)) value_type(a);
+        out_ += code;
+    }
+    bool typed(const TemplateArg& a) {
+        if (abi_.facts.auto_args == AutoArgs::Unknown)
+            fail(unsupported("a template parameter declared with auto, for a compiler of which no such name was seen"));
+        if (abi_.facts.auto_args == AutoArgs::Plain && a.unlike_param)
+            fail(unsupported("a template parameter declared with auto and more, which Clang writes in several ways"));
+        return true;
+    }
+    // Without the & of a reference; a function becomes a pointer to it.
+    void value_type(const TemplateArg& a) {
+        out_ += "M";
+        if (!a.type.type) return fail(invalid("a template argument has no type"));
+        const Type& t = *a.type.type;
+        const bool reference = t.kind == TypeKind::LValueRef;
+        if (a.variable && a.variable->type.type && a.variable->type.type->kind == TypeKind::Array && t.element.type &&
+            (reference || same_type(QualType(t.element.type), QualType(a.variable->type.type->element.type))))
+            return fail(unsupported("an array for auto& or as a pointer to its first element for auto: cl writes its type in several ways"));
+        if (a.function && a.function->type && abi_.facts.auto_args == AutoArgs::All)
+            for (QualType p : a.function->type->params)
+                if (p.quals) return fail(unsupported("a function with a const parameter for a template parameter declared with auto: cl writes the const in some names and not in others"));
+        if (!reference) return type(QualType(a.type.type), Escape);
+        if (!t.element.type || t.element.type->kind != TypeKind::FunctionProto) return type(t.element, Escape);
+        Type to_function = t;
+        to_function.kind = TypeKind::Pointer;
+        type(QualType(&to_function), Escape);
+    }
     void template_arg(const TemplateArg& a, bool of_function = false) {
-        if (a.deduced_type) return fail(unsupported("a template parameter declared auto, or whose type depends on another"));
         switch (a.kind) {
         case TemplateArg::TypeArg: return type(a.type, Escape);
         case TemplateArg::Integral: {
@@ -624,18 +655,18 @@ private:
             if (!fits) return fail(fits.error());
             const bool negative = a.value < 0;
             const uint64_t bits = static_cast<uint64_t>(a.value);
-            out_ += "$0" + microsoft_number(negative ? 0 - bits : bits, negative);
+            value_code(a, "0" + microsoft_number(negative ? 0 - bits : bits, negative));
             return;
         }
         case TemplateArg::NullPointer:
             if (a.type.type && a.type.type->kind == TypeKind::MemberPointer) return member_pointer(a, of_function);
-            out_ += "$0A@";
+            value_code(a, "0A@");
             return;
         case TemplateArg::FunctionAddress:
             if (!a.function) return fail(invalid("a template argument points to nothing"));
             if (a.type.type && a.type.type->kind == TypeKind::MemberPointer) return member_pointer(a, of_function);
             if (a.function->kind == FunctionKind::Method) return fail(invalid("a pointer to a member function that is not of such a type"));
-            out_ += "$1?";
+            value_code(a, "1?");
             as_written_ = !raw_; // a declaration again
             encoding(*a.function, StructorVariant::Base); // in full, even for extern "C"
             as_written_ = false;
@@ -643,8 +674,7 @@ private:
         case TemplateArg::VariableAddress:
             if (!a.variable) return fail(invalid("a template argument points to nothing"));
             if (a.type.type && a.type.type->kind == TypeKind::MemberPointer) return member_pointer(a, of_function);
-            out_ += abi_.facts.reference_args_differ && a.type.type && a.type.type->kind == TypeKind::LValueRef ? "$E?"
-                                                                                                                : "$1?";
+            value_code(a, abi_.facts.reference_args_differ && a.type.type && a.type.type->kind == TypeKind::LValueRef ? "E?" : "1?");
             if (abi_.facts.static_members_start_over && a.variable->scope &&
                 a.variable->scope->kind == ScopeKind::Record) {
                 Microsoft inner(all_, raw_);
@@ -659,7 +689,8 @@ private:
             source_name(a.name);
             return scopes(a.scope);
         case TemplateArg::Pack:
-            if (a.pack.empty()) out_ += a.type.type ? "$S" : "$$V";
+            if (a.pack.empty() && a.deduced_type) out_ += typed(a) && abi_.facts.auto_args == AutoArgs::All ? "$M$$VS" : "$S";
+            else if (a.pack.empty()) out_ += a.type.type ? "$S" : "$$V";
             for (const TemplateArg& p : a.pack) template_arg(p, of_function);
             return;
         case TemplateArg::ParamValue: has_param(static_cast<uint64_t>(a.value)); return;

@@ -3,9 +3,9 @@ name: headers
 on:
   push:
     branches: [main]
-    paths: [headers/**, include/**, src/**, CMakeLists.txt, README.md, verify/readme.cmake, .github/workflows/headers.yml]
+    paths: [headers/**, include/**, src/**, CMakeLists.txt, README.md, verify/readme.cmake, verify/c_api.c, .github/workflows/headers.yml]
   pull_request:
-    paths: [headers/**, include/**, src/**, CMakeLists.txt, README.md, verify/readme.cmake, .github/workflows/headers.yml]
+    paths: [headers/**, include/**, src/**, CMakeLists.txt, README.md, verify/readme.cmake, verify/c_api.c, .github/workflows/headers.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,4 +47,4 @@ jobs:
         run: python3 headers/check.py --self-test
       - name: the examples in README.md
         if: always() && matrix.os != 'macos-15'
-        run: cmake --build build --target linkrule-readme
+        run: cmake --build build --target linkrule-readme linkrule-c-check

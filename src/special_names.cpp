@@ -198,9 +198,11 @@ private:
     Files arguments(const std::vector<TemplateArg>& args) const {
         Files all = Files::Many;
         for (const TemplateArg& a : args) {
-            // The type of a value counts where the template says it, and of a null pointer always. A variable's own type
-            // would only decide for an `auto` value, whose names are refused.
-            if (a.kind == TemplateArg::TypeArg || a.kind == TemplateArg::NullPointer || !a.deduced_type) all = std::max(all, type(a.type));
+            // The type of a value counts where the template says it, and of a null pointer always. Whether that of another
+            // `auto` value does was not seen.
+            const Files of_type = type(a.type);
+            const bool unclear = a.deduced_type && a.kind != TemplateArg::NullPointer && of_type != Files::Many;
+            all = std::max(all, unclear ? Files::Unknown : of_type);
             if (a.kind == TemplateArg::FunctionAddress && a.function) all = std::max(all, linkage(*a.function));
             if (a.kind == TemplateArg::VariableAddress && a.variable) all = std::max(all, scope(a.variable->scope));
             if (a.kind == TemplateArg::Template) all = std::max(all, scope(a.scope));

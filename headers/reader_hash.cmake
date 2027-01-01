@@ -8,7 +8,7 @@ function(linkrule_reader_hash root hash files)
   file(GLOB reader ${depends} ${root}/headers/*.hpp ${root}/headers/*.cpp
        ${root}/include/linkrule/abi.hpp ${root}/include/linkrule/evidence.hpp ${root}/include/linkrule/headers.hpp ${root}/include/linkrule/model.hpp
        ${root}/include/linkrule/result.hpp ${root}/include/linkrule/target.hpp ${root}/src/evidence.hpp ${root}/src/model.cpp ${root}/src/target.cpp)
-  list(FILTER reader EXCLUDE REGEX "/(check[^/]*|client|real|arguments|table_order)\\.[ch]pp$")
+  list(FILTER reader EXCLUDE REGEX "/(check[^/]*|client|real|arguments|table_order|c_api)\\.[ch]pp$")
   set(all "")
   foreach(file ${reader})
     file(SHA256 ${file} one)

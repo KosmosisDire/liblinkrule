@@ -42,7 +42,7 @@ BY_VERSION = re.compile(r"::__trivially_relocatable$")
 DECLINED = [
     "a function template with an argument that does not show its parameter",
     "a variable made from a template",
-    "a template parameter declared auto, or whose type depends on another",
+    "a template parameter declared with auto",
     "the model has no type like",
     "a template argument that is",
     "a template argument of more than 64 bits",
