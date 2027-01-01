@@ -79,7 +79,7 @@ public:
         }
         // What the headers declare first. Saying it can make Clang fill in more templates, which come behind it.
         size_t said = 0;
-        for (may_complete_ = true;; may_complete_ = false) {
+        for (open_ = true;; open_ = false) {
             walked_.clear();
             visit(ast_.getTranslationUnitDecl());
             if (found_.size() == said) break;
@@ -88,7 +88,10 @@ public:
         // Some were not filled in yet when their turn came.
         for (size_t i = 0; i < found_.size(); ++i) {
             Declaration& d = out_.declarations[i];
-            if (d.kind == Declaration::Class && d.model && !d.model->record->complete) d.model = class_model(*clang::cast<clang::RecordDecl>(found_[i].second));
+            if (d.kind != Declaration::Class) continue;
+            const auto& r = *clang::cast<clang::RecordDecl>(found_[i].second);
+            if (d.model && !d.model->record->complete) d.model = class_model(r);
+            d.members_left_out = left_closed_.count(r.getDefinition()) != 0;
         }
         add_friends_of_templates();
         if (std::any_of(out_.skipped.begin(), out_.skipped.end(), [](const Skipped& s) { return !s.placed; })) Placed(*this).TraverseDecl(ast_.getTranslationUnitDecl());
@@ -118,9 +121,10 @@ private:
     std::set<const clang::Decl*> seen_;
     std::set<const clang::Decl*> walked_; // what was looked into this time: a friend can lead back to where it is declared
     std::vector<std::pair<Declaration::Kind, const clang::NamedDecl*>> found_; // everything to say, in order
-    // Whether Clang may fill in a class because a function takes or returns it. Not for functions of classes that are only there because
-    // of that: in <valarray> of GNU's library each has operators that return a larger one, without end.
-    bool may_complete_ = true;
+    // A class that a function takes or returns is filled in, as for a call, and then its members are said, too. What is filled in because of
+    // those is only said itself, without its members: see Declaration::members_left_out.
+    bool open_ = true;
+    std::set<const clang::Decl*> left_closed_; // the definitions
     // The template whose signature is being read: its parameters are allowed then.
     bool in_pattern_ = false;
 
@@ -907,7 +911,10 @@ private:
         const auto* r = t->getAs<clang::RecordType>();
         if (!r) return nullptr;
         // Nothing had needed it so far, as for the parameters of a function that is only declared.
-        if (may_complete_ && !r->getDecl()->getDefinition()) asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
+        if (!r->getDecl()->getDefinition()) {
+            asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
+            if (!open_ && r->getDecl()->getDefinition()) left_closed_.insert(r->getDecl()->getDefinition());
+        }
         Class& c = class_of(*r->getDecl());
         fill(c, *r->getDecl());
         return c.unknown.get();
@@ -1605,7 +1612,7 @@ private:
 
     void add(Declaration::Kind kind, const clang::NamedDecl& d) {
         const bool linked = kind == Declaration::Function || kind == Declaration::Variable;
-        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
+        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), false, linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
         if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d))
             if (const clang::EnumDecl* const def = e->getDefinition())
                 for (const clang::EnumConstantDecl* c : def->enumerators())
@@ -1742,7 +1749,7 @@ private:
         if (const auto* r = clang::dyn_cast<clang::RecordDecl>(&d)) {
             if (r->isDependentContext()) return;
             find(Declaration::Class, *r);
-            if (r->isThisDeclarationADefinition() && walked_.insert(r).second) visit(static_cast<const clang::DeclContext*>(r));
+            if (r->isThisDeclarationADefinition() && !left_closed_.count(r) && walked_.insert(r).second) visit(static_cast<const clang::DeclContext*>(r));
             return;
         }
         if (d.getDeclContext()->isDependentContext() || d.getLexicalDeclContext()->isDependentContext()) return;

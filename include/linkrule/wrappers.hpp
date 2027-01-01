@@ -88,7 +88,7 @@ struct Wrappers {
 // this file, and whoever calls that of the DLL does not come here.
 //
 // The model does not know everything: private classes in a signature do not compile either. Refused is a friend that only its class declares if it
-// is a template or does not take the class: C++ could find another function.
+// is a template or takes neither the class nor one derived from it or inside it: C++ could find another function.
 //
 // It answers for every target, confirmed or not (evidence.hpp): what it takes for granted is compared by the compiler that gets the text.
 // The questions about the wrappers are asked as usual.

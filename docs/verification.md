@@ -897,7 +897,10 @@ objects are alive after the value was ended, and that nothing beside the parts o
   `/W4 /WX /permissive-`), with exceptions and without (`Program::strict`). There the functions around it count as a system header. Only
   `-Wuseless-cast` is switched off in the text, by name: `#pragma GCC system_header` does nothing in a source file but warn about itself.
 - Friends that only a class declares have the shapes of bullet and fmt: in a class template, by value in an inline namespace, with a number beside
-  the class, by a pointer, and beside visible functions and templates of the same name.
+  the class, by a pointer, and beside visible functions and templates of the same name; and of LLVM, found through a class derived from the one that
+  declares it, or inside it.
+- Classes that nothing needed before the call: one of a template by value, which the call fills in, and one that is only declared, by reference and pointer.
+  By value a class that is only declared is refused.
 - Eleven texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
   a function, another type of a variable, another parameter of a constructor or one more, another parameter or result of a friend. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
   `ResultLayout` alone as well (`refusals()`).
@@ -939,7 +942,8 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 - **Planted mistakes** (`--self-test`): each is made in everything the reader said about a small header with something of everything. The comparison
   with Clang has to notice it; the real compilers are asked with the mistake, too, and the run says which part noticed.
 - **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
-  reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
+  reason, has nothing to link to (`static`, anonymous namespaces; static members are compared), or is a member of a class that says so
+  (`Declaration::members_left_out`), which only one that Clang made from a template may. A reason that is not in `DECLINED`
   fails, and so do a difference, a row that compared nothing, a run whose `--only` chose no row, and a real compiler that refuses more than a fifth of the questions.
 - **Who has a symbol:** `Declaration::symbol` says whether a caller can link with the library (`InLibrary`), needs a wrapper (`InUsers`: inline, a
   template with its body in the header), or neither. The reader takes it from Clang's linkage, the check from the words of the source, and for headers of
@@ -1063,13 +1067,13 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 
 | Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
 |---|---|---|---|---|---|---|---|---|
-| LLVM and Clang | cl 19.43 | 68822 | 9962 | 78 | 50490 | 1216 | 2426 | 4650 |
+| LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 51006 | 1221 | 2513 | 4121 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
 | | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
 | | GCC 11 on Linux, before friends that only a class declares | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
-| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 447 | 17 | 25 | 24 |
-| | GCC 13 for MinGW | 726 | 149 | 6 | 485 | 17 | 23 | 46 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 451 | 17 | 25 | 20 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 489 | 17 | 23 | 42 |
 | | GCC 11 and 13 on Linux, before those friends | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
 | yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 1 | 23 |
 | | GCC 13 for MinGW, GCC 11 and 13 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
@@ -1080,6 +1084,9 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with every compiler of their rows. LLVM and Clang have no client. Nothing of this
 ran with Clang as the compiler, or on macOS.
+
+A class is incomplete in a call only where the headers themselves just declare it, 25 functions of LLVM and Clang: C++ cannot call those either
+before it includes the header with the class.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

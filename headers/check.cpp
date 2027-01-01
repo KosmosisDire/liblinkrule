@@ -202,6 +202,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
     typedef std::function<bool(Declaration&)> InDeclaration;
     const std::map<std::string, InDeclaration> in_declarations = {
         {"lost_dll_import", [](Declaration& d) { return d.dll_import && (d.dll_import = false, true); }},
+        {"members_called_left_out", [](Declaration& d) { return d.kind == Declaration::Class && d.model && !d.members_left_out && (d.members_left_out = true); }},
         {"other_symbol", [](Declaration& d) { // a wrapper where there is a symbol, and the other way round
              if (!d.model || (!d.model->function && !d.model->variable) || (d.symbol != Declaration::InLibrary && d.symbol != Declaration::InUsers)) return false;
              d.symbol = d.symbol == Declaration::InLibrary ? Declaration::InUsers : Declaration::InLibrary;

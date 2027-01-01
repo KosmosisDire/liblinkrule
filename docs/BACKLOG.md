@@ -13,7 +13,7 @@
 
 ## Next
 - What the table of real libraries shows (docs/verification.md), first what stops functions of most libraries: template parameters that are
-  `auto` or whose type depends on another (4), classes that are incomplete in a call (3),
+  `auto` or whose type depends on another (4),
   signatures that depend on an expression in GCC's names (2), private and protected types (2)
 - A check for `Defines` and `DefinesOwn`, the wrappers where C++ calls the language (`t/wrappers-back` has only what was tried by hand)
 - C API, from what the programs with real libraries called
