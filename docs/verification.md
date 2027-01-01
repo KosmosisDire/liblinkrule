@@ -1087,9 +1087,9 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
 |---|---|---|---|---|---|---|---|---|
 | LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 54139 | 1221 | 2665 | 836 |
-| LLVM 18.1.6, core and passes | cl 19.43 | 17726 | 2193 | 47 | 13971 | 397 | 899 | 219 |
-| LLVM 20.1.8, the same, static runtime | cl 19.43 | 15954 | 2244 | 38 | 12388 | 402 | 591 | 291 |
-| | Clang 20 for Windows | 15954 | 2244 | 38 | 12561 | 402 | 515 | 194 |
+| LLVM 18.1.6, core and passes | cl 19.43 | 17546 | 2190 | 47 | 13946 | 378 | 893 | 92 |
+| LLVM 20.1.8, the same, static runtime | cl 19.43 | 15762 | 2241 | 38 | 12362 | 380 | 579 | 162 |
+| | Clang 20 for Windows | 15762 | 2241 | 38 | 12447 | 380 | 503 | 153 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
 | | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
@@ -1122,8 +1122,10 @@ LLVM's client makes a module with a function that adds and branches, has it veri
 its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
 none of our answers ([wrappers](wrappers.md)). Reading its headers takes about 7 seconds for 18 and 5 for 20, and from the saved model (19 and 17 MB) about
 one; the computer was busy with other work. The place `ours` in `libraries.py` is the LLVM that linkrule itself was built with: on Linux that is the
-distribution's, and that row runs only on GitHub and has not run yet. Ours with cl are mostly overloads of `isa` that the text of a wrapper cannot tell
-apart (64), arrays of debug info classes that these headers only declare (77), and with LLVM 20 iterators over a lambda (76).
+distribution's, and that row runs only on GitHub. It ran there once, with GCC 13 and without `NDEBUG`, and failed: `linkrule-vm` aborted and one symbol was
+missing. Both are repaired, but it has not run since. All LLVM rows are read with `NDEBUG` now, as the libraries were built. The largest groups of ours with
+cl are overloads of `isa` that the text of a wrapper cannot tell apart (25), constructors that take a lambda from inside a function (16 and 18), and with
+LLVM 20 iterators over a lambda (76).
 
 The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. A debug build can have
 more of them (`debug` in `libraries.py`): with `/MDd` Jolt has `JPH_DEBUG`, which gives some classes more members, and a client that was not told so stops before its first line. Jolt's client makes a class of its own for each interface that Jolt
