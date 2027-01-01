@@ -195,7 +195,7 @@ CHECKS = {
                          "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",
                          "anonymous_names_marked", "declares_empty_packs"], ITANIUM),
         "declares_dependent_types": "^(?!.*-msvc).* clang (1[89]|2[0-9])[.]",  # so here
-        "declares_params_of_members": "^(?!.*-msvc).* (clang (1[89]|2[0-9])|gcc 1[4-9])[.]",
+        "declares_params_in_nested_names": "^(?!.*-msvc).* (clang (1[89]|2[0-9])|gcc 1[4-9])[.]",
         "declares_unlike_params": "^(?!.*-msvc).* (clang (1[89]|2[0-9])|gcc 1[4-9])[.]",  # breaking it for the others only makes the library refuse more
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "unaligned_follows_spelling": MICROSOFT,
