@@ -1154,8 +1154,11 @@ compiled by the C compiler that belongs to it, and prints the same everywhere, s
 looks at status and reason, and with the headers module in the library also once rightly. That the answers are all there shows `headers/client.cpp`, which
 knows the library only by this interface: the clients of the real libraries above are made through it.
 
-`python verify/c_names.py` compiles nothing: it looks for every field, enumerator and function of the public C++ headers in the C interface, and plants
-six mistakes that it has to notice. What C leaves out on purpose is listed there with the reason.
+`python verify/c_names.py` compiles nothing: it looks for every field, enumerator and function of the public C++ headers in the C interface. A field has
+to be read by the `view()` of its struct, and where the host gives the struct, set by the function that takes it. It plants nine mistakes that it has to
+notice. What C leaves out on purpose is listed there with the reason. `python verify/c_names.py BUILD`, with a folder that was configured with
+`-DLINKRULE_C_LIBRARY=SHARED`, also compares what the library gives out with the functions of `linkrule.h`: nothing may be missing, and nothing of the
+core, of `std` or of Clang may be there, since a host can have its own. Before the linker was told so, the library on Linux gave out 423 such names.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

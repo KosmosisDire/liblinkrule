@@ -484,6 +484,11 @@ lr_member_pointer_conversion view(Kept& k, const MemberPointerConversion& c) {
     return v;
 }
 
+lr_size_align view(Kept&, const SizeAlign& l) { return lr_size_align{l.size, l.align}; }
+lr_structor_call view(Kept&, const StructorCall& c) {
+    return lr_structor_call{static_cast<lr_structor_variant>(c.variant), c.this_offset, c.most_derived, c.leaves_virtual_bases};
+}
+lr_array_cookie view(Kept&, const ArrayCookie& c) { return lr_array_cookie{c.size, c.count_offset, c.element_size_offset}; }
 lr_allocation view(Kept&, const Allocation& a) { return lr_allocation{id(a.function), a.fixed_size, a.size_per_element, a.align}; }
 
 lr_type_info_field view(Kept& k, const TypeInfoField& f) {
@@ -776,6 +781,12 @@ const lr_type_id* lr_function_type_of(lr_session* s, const lr_function_type* sig
     });
 }
 
+lr_status lr_same_type(lr_session* s, lr_qual_type a, lr_qual_type b, bool* out) {
+    return answer(s, out, [&] { return same_type(given_type(a), given_type(b)); });
+}
+lr_status lr_same_parameters(lr_session* s, const lr_function_type_id* a, const lr_function_type_id* b, bool* out) {
+    return answer(s, out, [&] { return same_parameters(given(behind(a), "function type"), given(behind(b), "function type")); });
+}
 lr_status lr_type_name(lr_session* s, lr_qual_type type, const char** out) {
     return answer(s, out, [&] { return text(s->answers, type_name(given_type(type))); });
 }
@@ -784,10 +795,7 @@ bool lr_char_is_signed(const lr_session* s) { return s && s->session.abi().facts
 // ---- Layout
 
 lr_status lr_layout_of(lr_session* s, lr_qual_type type, lr_size_align* out) {
-    return answer(s, out, [&] {
-        const SizeAlign l = need(layout_of(s->session, given_type(type)));
-        return lr_size_align{l.size, l.align};
-    });
+    return answer(s, out, [&] { return view(s->answers, need(layout_of(s->session, given_type(type)))); });
 }
 lr_status lr_record_layout_of(lr_session* s, const lr_record_id* record, const lr_record_layout** out) {
     return answer(s, out, [&] { return shown(s->answers, record_layout(s->session, given(behind(record), "class"))); });
@@ -880,8 +888,7 @@ lr_status lr_member_pointer_conversion_of(lr_session* s, lr_qual_type from, lr_q
 
 lr_status lr_structor_call_of(lr_session* s, const lr_record_id* record, lr_function_kind kind, lr_object_role role, lr_structor_call* out) {
     return answer(s, out, [&] {
-        const StructorCall c = need(structor_call(s->session, given(behind(record), "class"), given_kind(kind), one_of(role, ObjectRole::Base, "role")));
-        return lr_structor_call{static_cast<lr_structor_variant>(c.variant), c.this_offset, c.most_derived, c.leaves_virtual_bases};
+        return view(s->answers, need(structor_call(s->session, given(behind(record), "class"), given_kind(kind), one_of(role, ObjectRole::Base, "role"))));
     });
 }
 lr_status lr_unwritten_structor(lr_session* s, const lr_record_id* record, lr_function_kind kind, const lr_function_id** out) {
@@ -889,10 +896,7 @@ lr_status lr_unwritten_structor(lr_session* s, const lr_record_id* record, lr_fu
 }
 
 lr_status lr_array_cookie_of(lr_session* s, lr_qual_type element, lr_array_cookie* out) {
-    return answer(s, out, [&] {
-        const ArrayCookie c = need(array_cookie(s->session, given_type(element)));
-        return lr_array_cookie{c.size, c.count_offset, c.element_size_offset};
-    });
+    return answer(s, out, [&] { return view(s->answers, need(array_cookie(s->session, given_type(element)))); });
 }
 lr_status lr_allocation_of(lr_session* s, lr_qual_type type, lr_operator which, const lr_allocation** out) {
     return answer(s, out, [&] { return shown(s->answers, allocation(s->session, given_type(type), one_of(which, Operator::Coawait, "operator"))); });

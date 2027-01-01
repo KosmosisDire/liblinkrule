@@ -209,8 +209,8 @@ int main(int argc, char** argv) {
                  lr_function_call_plan(session, d->function, LR_COMPLETE, NULL, 0, &plan) != LR_OK)
             printf("%s: %s\n", d->name, lr_message(session));
         else {
-            printf("%s is %s, called with", d->name, symbol);
-            for (size_t k = 0; k < plan->args[0].part_count; ++k) { // the pieces of its first argument
+            printf("%s is %s, called with%s", d->name, symbol, plan->arg_count ? "" : " nothing");
+            for (size_t k = 0; plan->arg_count && k < plan->args[0].part_count; ++k) { // the pieces of its first argument
                 const lr_part* part = &plan->args[0].parts[k];
                 if (part->place == LR_PLACE_REGISTER) printf(" %s%u", part->reg_class == LR_REG_FLOAT ? "xmm" : "r", part->reg); // r7 is rdi
             }
