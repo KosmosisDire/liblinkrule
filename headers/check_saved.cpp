@@ -72,7 +72,7 @@ std::vector<std::string> through_a_file(const Abi& abi, const Headers& headers, 
     return problems;
 }
 
-std::vector<std::string> when_files_change(const std::string& folder, const std::string& mistake) {
+std::vector<std::string> when_files_change(const std::string& folder, const std::string& reader, const std::string& mistake) {
     namespace fs = std::filesystem;
     std::vector<std::string> problems;
     const fs::path in = fs::absolute(folder);
@@ -149,6 +149,14 @@ std::vector<std::string> when_files_change(const std::string& folder, const std:
         return std::string(std::istreambuf_iterator<char>(f), {});
     };
     const std::string whole = content();
+    // One that another reader has made, with the right hash in front.
+    if (reader != kReader) problems.push_back("this program was built from other sources than these");
+    const size_t front = whole.find('\n') + 1, size = hash_of("", 0).size(), at = whole.find(kReader, front + size);
+    if (at == std::string::npos) return {"the file does not say which reader made it"};
+    std::string rest = whole.substr(front + size);
+    if (mistake != "forgotten_reader") rest[at - front - size] = rest[at - front - size] == '0' ? '1' : '0';
+    write("the.model", whole.substr(0, front) + hash_of(rest.data(), rest.size()) + rest);
+    expect(false, "another reader made it", request);
     for (size_t i = 0; i < whole.size(); i += i < 128 ? 1 : 97) {
         std::string damaged = whole;
         damaged[i] = static_cast<char>(damaged[i] ^ 1);

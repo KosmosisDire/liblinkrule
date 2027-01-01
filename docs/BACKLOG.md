@@ -12,8 +12,8 @@
 - **Wrappers** (`t/wrappers`, the other direction `t/wrappers-back`): pass on every system, go to main behind the headers module
 
 ## Next
-- What the table of real libraries shows (docs/verification.md), first what stops functions of most libraries: classes that are incomplete in a call (3), friends that only a class defines, as most
-  `operator==` with GCC (2), signatures that depend on an expression in GCC's names (2), private and protected types (2)
+- What the table of real libraries shows (docs/verification.md), first what stops functions of most libraries:
+  signatures that depend on an expression in GCC's names (2), private and protected types (2)
 - A check for `Defines` and `DefinesOwn`, the wrappers where C++ calls the language (`t/wrappers-back` has only what was tried by hand)
 - C API, from what the programs with real libraries called
 - "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`

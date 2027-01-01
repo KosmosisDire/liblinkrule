@@ -101,8 +101,7 @@ int main(int argc, char** argv) {
                 one["why"] = "wrapper: " + why->message;
                 continue;
             }
-            const Result<std::string> symbol = symbol_name(session, *text->items[i]->function, StructorVariant::Complete);
-            one["wrapper"] = symbol ? *symbol : text->items[i]->function->name;
+            one["wrapper"] = text->items[i]->function->name; // as its source says it: a Mac's symbol has one more '_'
             one["part"] = static_cast<int64_t>(number);
         }
         if (text) std::ofstream(to + "-" + std::to_string(number) + ".cpp", std::ios::binary) << text->source;

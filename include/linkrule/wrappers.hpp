@@ -76,7 +76,8 @@ struct Wrappers {
 // function; define it when the text goes into a DLL. What the answers point to is made in `context`.
 //
 // The text does not compile if the library or compiler is another one than was asked about: it takes every function and variable by its
-// exact type and compares the sizes of classes. Only a constructor cannot be taken like that. One that needs
+// exact type and compares the sizes of classes. Only a constructor, and a friend that only its class declares (Function::friend_of), cannot be taken
+// like that: they are called with arguments of exactly these types. One that needs
 // other numbers, enumerations or pointers does not compile, but one that takes what a described class or reference converts to does.
 // Of a constructor template it is the constructor that C++ picks for arguments of exactly these types: nobody can say which one is meant.
 // With items that define C++ functions there is also `char* <unit>_alloc(size_t length)`, for the text of an error: with room for a zero behind
@@ -86,7 +87,8 @@ struct Wrappers {
 // A function that is declared with dllimport cannot be implemented: compilers take the definition with a warning, but it is then one of
 // this file, and whoever calls that of the DLL does not come here.
 //
-// The model does not know everything: private classes in a signature, or a friend declared only in its class, do not compile either.
+// The model does not know everything: private classes in a signature do not compile either. Refused is a friend that only its class declares if it
+// is a template or takes neither the class nor one derived from it or inside it: C++ could find another function.
 //
 // It answers for every target, confirmed or not (evidence.hpp): what it takes for granted is compared by the compiler that gets the text.
 // The questions about the wrappers are asked as usual.

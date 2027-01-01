@@ -22,8 +22,9 @@ llvm::json::Object compare_with_clang(const Abi& abi, const Parsed& parsed);
 // be asked for, too; those of a library are too many, and not all of them compile.
 llvm::json::Object ask_the_compiler(const Abi& abi, const Parsed& parsed, bool ours);
 
-// check_saved.cpp: what is wrong with a model that was saved and loaded, and with when a saved one is taken. `folder` is for its files.
+// check_saved.cpp: what is wrong with a model that was saved and loaded, and with when a saved one is taken. `folder` is for its files,
+// `reader` what reader_hash.cmake says about the sources now.
 std::vector<std::string> through_a_file(const Abi& abi, const Headers& headers, const std::string& mistake = "");
-std::vector<std::string> when_files_change(const std::string& folder, const std::string& mistake);
+std::vector<std::string> when_files_change(const std::string& folder, const std::string& reader, const std::string& mistake);
 
 } // namespace linkrule

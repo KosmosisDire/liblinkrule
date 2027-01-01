@@ -79,7 +79,7 @@ public:
         }
         // What the headers declare first. Saying it can make Clang fill in more templates, which come behind it.
         size_t said = 0;
-        for (may_complete_ = true;; may_complete_ = false) {
+        for (open_ = true;; open_ = false) {
             walked_.clear();
             visit(ast_.getTranslationUnitDecl());
             if (found_.size() == said) break;
@@ -88,7 +88,10 @@ public:
         // Some were not filled in yet when their turn came.
         for (size_t i = 0; i < found_.size(); ++i) {
             Declaration& d = out_.declarations[i];
-            if (d.kind == Declaration::Class && d.model && !d.model->record->complete) d.model = class_model(*clang::cast<clang::RecordDecl>(found_[i].second));
+            if (d.kind != Declaration::Class) continue;
+            const auto& r = *clang::cast<clang::RecordDecl>(found_[i].second);
+            if (d.model && !d.model->record->complete) d.model = class_model(r);
+            d.members_left_out = left_closed_.count(r.getDefinition()) != 0;
         }
         add_friends_of_templates();
         if (std::any_of(out_.skipped.begin(), out_.skipped.end(), [](const Skipped& s) { return !s.placed; })) Placed(*this).TraverseDecl(ast_.getTranslationUnitDecl());
@@ -118,9 +121,10 @@ private:
     std::set<const clang::Decl*> seen_;
     std::set<const clang::Decl*> walked_; // what was looked into this time: a friend can lead back to where it is declared
     std::vector<std::pair<Declaration::Kind, const clang::NamedDecl*>> found_; // everything to say, in order
-    // Whether Clang may fill in a class because a function takes or returns it. Not for functions of classes that are only there because
-    // of that: in <valarray> of GNU's library each has operators that return a larger one, without end.
-    bool may_complete_ = true;
+    // A class that a function takes or returns is filled in, as for a call, and then its members are said, too. What is filled in because of
+    // those is only said itself, without its members: see Declaration::members_left_out.
+    bool open_ = true;
+    std::set<const clang::Decl*> left_closed_; // the definitions
     // The template whose signature is being read: its parameters are allowed then.
     bool in_pattern_ = false;
 
@@ -266,6 +270,8 @@ private:
             return around(a->getElementType(), quals, [&](QualType e) { return context_.unsized_array(e); });
         if (const auto* c = clang::dyn_cast<clang::ComplexType>(bare))
             return around(c->getElementType(), quals, [&](QualType e) { return context_.complex(e); });
+        if (const auto* a = by_clang() ? clang::dyn_cast<clang::AtomicType>(bare) : nullptr) // what libc++ makes std::atomic of
+            return around(a->getValueType(), quals, [&](QualType e) { return context_.atomic(e); });
         if (const auto* v = clang::dyn_cast<clang::VectorType>(bare)) {
             // NEON's have names of their own, and those of bool a bit for each.
             if (v->getVectorKind() != clang::VectorKind::Generic || v->isExtVectorBoolType()) return cannot_say(whole);
@@ -723,6 +729,7 @@ private:
         if (!scope) return scope.error();
         f.scope = *scope;
         f.access = access_of(d.getAccess());
+        f.friend_of = only_friend_of(d);
         f.abi_tags = abi_tags(d);
         // A specialization does not have those that only a later declaration of its template has, but its name does.
         if (const clang::FunctionTemplateDecl* made = d.getPrimaryTemplate()) {
@@ -782,6 +789,16 @@ private:
         }
         if (primary || f.deduced_result) f.pattern = pattern(primary ? *primary->getTemplatedDecl() : d, primary);
         return static_cast<const Function*>(&f);
+    }
+
+    // The class that alone declares it. Where the declarations stand, and not whether Clang finds the name: for cl it finds it always, as cl
+    // does without /permissive-.
+    const Record* only_friend_of(const clang::FunctionDecl& d) {
+        const clang::NamedDecl* const any = d.getPrimaryTemplate() ? static_cast<const clang::NamedDecl*>(d.getPrimaryTemplate()) : &d;
+        if (!any->getDeclContext()->getRedeclContext()->isFileContext()) return nullptr;
+        for (const clang::Decl* one : any->redecls())
+            if (!one->getLexicalDeclContext()->isRecord()) return nullptr;
+        return class_of(*clang::cast<clang::RecordDecl>(any->getCanonicalDecl()->getLexicalDeclContext())).record;
     }
 
     // The signature as it is written, or null.
@@ -904,7 +921,10 @@ private:
         const auto* r = t->getAs<clang::RecordType>();
         if (!r) return nullptr;
         // Nothing had needed it so far, as for the parameters of a function that is only declared.
-        if (may_complete_ && !r->getDecl()->getDefinition()) asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
+        if (!r->getDecl()->getDefinition()) {
+            asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
+            if (!open_ && r->getDecl()->getDefinition()) left_closed_.insert(r->getDecl()->getDefinition());
+        }
         Class& c = class_of(*r->getDecl());
         fill(c, *r->getDecl());
         return c.unknown.get();
@@ -968,12 +988,21 @@ private:
     }
 
     static constexpr const char* kFriendFunction = "a class inside a function that is a friend of a class in it";
+    // One of NEON's vectors in a class has the place of any other vector, and the class travels as with that: only names tell them apart.
+    clang::QualType without_neon(clang::QualType t) const {
+        const auto* const v = ast_.getBaseElementType(t)->getAs<clang::VectorType>();
+        if (!v || v->getVectorKind() != clang::VectorKind::Neon) return t;
+        if (const clang::ConstantArrayType* const a = ast_.getAsConstantArrayType(t))
+            return ast_.getConstantArrayType(without_neon(a->getElementType()), a->getSize(), nullptr, clang::ArraySizeModifier::Normal, 0);
+        return v == t->getAs<clang::VectorType>() ? ast_.getQualifiedType(ast_.getVectorType(v->getElementType(), v->getNumElements(), clang::VectorKind::Generic), t.getQualifiers()) : t;
+    }
+
     Result<bool> add_field(Record& r, const clang::FieldDecl& f) {
         const auto cannot = [&](const Error& e) { return Error{e.code, "field '" + f.getNameAsString() + "': " + e.message}; };
         if (f.isInvalidDecl()) return cannot(invalid("Clang found a mistake in it"));
         if (const auto why = unknown_attribute(f)) return cannot(*why);
         if (f.hasAttr<clang::PackedAttr>() && !r.packed) return cannot(unsupported("packed on a field alone"));
-        const Result<QualType> t = type(f.getType());
+        const Result<QualType> t = type(without_neon(f.getType()));
         if (!t) return cannot(t.error());
         if (const Error* why = by_value(f.getType())) return cannot(because(f.getType(), *why));
         if (let_in_by_function(ast_.getBaseElementType(f.getType())->getAsCXXRecordDecl(), *f.getDeclContext())) return cannot(unsupported(kFriendFunction));
@@ -1602,7 +1631,7 @@ private:
 
     void add(Declaration::Kind kind, const clang::NamedDecl& d) {
         const bool linked = kind == Declaration::Function || kind == Declaration::Variable;
-        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
+        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), false, linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
         if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d))
             if (const clang::EnumDecl* const def = e->getDefinition())
                 for (const clang::EnumConstantDecl* c : def->enumerators())
@@ -1611,7 +1640,9 @@ private:
             if (v->getType().isConstQualified() && !v->getType().isVolatileQualified()) out.value = value_of(ast_, v->getAnyInitializer());
         if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) out.defaults = defaults_of(*f->getMostRecentDecl());
         llvm::raw_string_ostream name(out.name);
-        d.getNameForDiagnostic(name, ast_.getPrintingPolicy(), true);
+        clang::PrintingPolicy policy(ast_.getPrintingPolicy());
+        policy.UsePreferredNames = false; // libc++ asks Clang to say std::string, and the other libraries do not
+        d.getNameForDiagnostic(name, policy, true);
         name.flush();
         const clang::PresumedLoc at = ast_.getSourceManager().getPresumedLoc(ast_.getSourceManager().getExpansionLoc(d.getLocation()));
         if (at.isValid()) {
@@ -1739,7 +1770,7 @@ private:
         if (const auto* r = clang::dyn_cast<clang::RecordDecl>(&d)) {
             if (r->isDependentContext()) return;
             find(Declaration::Class, *r);
-            if (r->isThisDeclarationADefinition() && walked_.insert(r).second) visit(static_cast<const clang::DeclContext*>(r));
+            if (r->isThisDeclarationADefinition() && !left_closed_.count(r) && walked_.insert(r).second) visit(static_cast<const clang::DeclContext*>(r));
             return;
         }
         if (d.getDeclContext()->isDependentContext() || d.getLexicalDeclContext()->isDependentContext()) return;

@@ -30,6 +30,7 @@ struct Count {
     unsigned equal = 0;
     unsigned declined = 0; // what the reader or the core cannot do
     unsigned unlinked = 0; // kNothingToLink
+    unsigned left_out = 0; // members of a class of which the reader says that it leaves them out
     unsigned unseen = 0;   // there, but the reader does not mention it
     unsigned answers = 0;  // single numbers and names that were compared
     std::map<std::string, unsigned> reasons;
@@ -58,6 +59,7 @@ public:
                 const auto* def = clang::cast<clang::RecordDecl>(from)->getDefinition();
                 if (!def) continue; // nothing to ask about
                 known_.insert(def->getCanonicalDecl());
+                if (d.members_left_out && is_made(*def)) closed_.insert(def->getCanonicalDecl());
                 const auto* with_tables = clang::dyn_cast<clang::CXXRecordDecl>(def);
                 if (with_tables && !with_tables->isDynamicClass()) with_tables = nullptr;
                 if (!d.model) {
@@ -100,7 +102,19 @@ private:
     Types types_;
     Context context_;
     std::unique_ptr<clang::MangleContext> mangler_;
-    std::set<const clang::Decl*> known_;
+    std::set<const clang::Decl*> known_, closed_;
+
+    // By Clang from a template, and not because the headers ask for it: the only classes whose members may be left out.
+    static bool is_made(const clang::RecordDecl& def) {
+        const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&def);
+        return c && c->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation;
+    }
+    bool is_left_out(const clang::Decl& d) const {
+        // By the place in the source: a friend that is only declared in the class belongs to the namespace.
+        for (const clang::DeclContext* in = d.getLexicalDeclContext(); in; in = in->getLexicalParent())
+            if (in->isRecord() && closed_.count(clang::cast<clang::Decl>(in)->getCanonicalDecl())) return true;
+        return false;
+    }
 
     // Everything that Clang has, found by its own visitor and not by the reader's walk.
     struct There : clang::RecursiveASTVisitor<There> {
@@ -165,6 +179,10 @@ private:
     void unseen(Count& c, const std::set<const clang::Decl*>& all) {
         for (const clang::Decl* d : all) {
             if (known_.count(d)) continue;
+            if (is_left_out(*d)) {
+                ++c.left_out;
+                continue;
+            }
             if (!c.unseen++ || c.unseen < 4) {
                 std::string name;
                 llvm::raw_string_ostream(name) << clang::cast<clang::NamedDecl>(d)->getQualifiedNameAsString();
@@ -279,6 +297,7 @@ private:
         const Record& r = *d.model->record;
         One one;
         compare_declared(one, r, def);
+        if (d.members_left_out) one.same("made from a template, as its members are left out", true, is_made(def));
         const Result<RecordLayout> ours = record_layout(abi_, r);
         if (!ours && one.wrong.empty()) return decline(classes, d, ours.error());
         if (ours) compare_layout(one, *ours, r, def);
@@ -546,6 +565,10 @@ private:
         one.same("final", ours.is_final, m && m->hasAttr<clang::FinalAttr>());
         one.same("deleted", ours.is_deleted, f.isDeleted());
         one.same("inline", ours.is_inline, last.isInlined());
+        const clang::NamedDecl* const named = f.getPrimaryTemplate() ? static_cast<const clang::NamedDecl*>(f.getPrimaryTemplate()) : &f;
+        bool only_friends = !m;
+        for (const clang::Decl* d : named->redecls()) only_friends = only_friends && d->getFriendObjectKind() != clang::Decl::FOK_None;
+        one.same("only as a friend", ours.friend_of != nullptr, only_friends);
         one.same("extern \"C\"", ours.extern_c, !ast_.getLangOpts().CPlusPlus || f.isExternC());
         one.same("a specialization", ours.is_template, f.getPrimaryTemplate() != nullptr);
         if (ast_.getLangOpts().CPlusPlus) compare_namespaces(one, ours.scope, f);
@@ -713,7 +736,7 @@ llvm::json::Object to_json(const Count& c) {
     for (const auto& e : c.examples) examples[e.first] = e.second;
     llvm::json::Object missed;
     for (const auto& m : c.missed) missed[m.first] = m.second;
-    return llvm::json::Object{{"examples", std::move(examples)}, {"missed", std::move(missed)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unlinked", c.unlinked}, {"unseen", c.unseen},
+    return llvm::json::Object{{"examples", std::move(examples)}, {"missed", std::move(missed)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unlinked", c.unlinked}, {"left_out", c.left_out}, {"unseen", c.unseen},
                               {"answers", c.answers}, {"reasons", std::move(reasons)}, {"differences", c.differences}};
 }
 

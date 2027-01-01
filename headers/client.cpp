@@ -64,6 +64,10 @@ std::string plain(std::string s) {
             ++i;
             continue;
         }
+        if (s.compare(i, 5, "__1::") == 0 && out.size() >= 5 && out.compare(out.size() - 5, 5, "std::") == 0) { // libc++'s inline namespace
+            i += 4;
+            continue;
+        }
         out += s[i];
     }
     return out;
@@ -701,7 +705,7 @@ private:
         f.type = c_.function(type)->function;
         Declaration::Model m;
         m.function = &f;
-        made_.push_back(Declaration{Declaration::Function, r.name, "", 0, false, true, Declaration::InUsers, {}, {}, {}, m});
+        made_.push_back(Declaration{Declaration::Function, r.name, "", 0, false, true, false, Declaration::InUsers, {}, {}, {}, m});
         return made_.back();
     }
 

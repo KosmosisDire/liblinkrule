@@ -122,6 +122,7 @@ private:
         if (f.type->variadic) return unsupported("a function with `...`: which arguments it gets is not known");
         if (f.is_deleted) return invalid("the function is deleted");
         if (f.is_template) return unsupported("implementing a specialization of a template");
+        if (!own && f.friend_of) return unsupported("implementing a friend that only its class declares");
         const bool on_object = f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
         const Record* self = f.scope && f.scope->kind == ScopeKind::Record ? f.scope->record : nullptr;
         if (!own && !self && (on_object || f.kind == FunctionKind::StaticMethod)) return invalid("a member function outside of a class");
@@ -277,13 +278,12 @@ private:
         if (!type.type) return fail(invalid("a type is missing")), "";
         type.quals = QualNone;
         const Type& t = *type.type;
-        const std::string comma = exactly_.empty() ? "" : ", ";
-        if (!is_reference(type) && t.kind != TypeKind::Record) exactly_ += comma + "linkrule_text::Exactly<" + spell(type) + ">";
+        if (!is_reference(type) && t.kind != TypeKind::Record) exactly_.push_back("linkrule_text::Exactly<" + spell(type) + ">");
         const Passed how = passed(type);
         add(name, how.type);
         if (how.way == Passed::AsItIs || how.way == Passed::AsInteger) return "static_cast<" + spell(type) + ">(" + name + ")";
         if (how.way == Passed::AsReference) {
-            exactly_ += comma + spell(type);
+            exactly_.push_back(spell(type));
             return "static_cast<" + spell(type) + ">(*" + name + ")";
         }
         const Result<Taking> take = taking(session_, type, false);
@@ -291,8 +291,23 @@ private:
         if (!take->possible) return fail(unsupported("a parameter that can be neither moved nor copied")), "";
         name_type("A" + std::to_string(index), type, false);
         const std::string from = spell(take->by_copy ? QualType(c_.lvalue_ref(QualType(&t, QualConst))) : QualType(c_.rvalue_ref(type)));
-        if (t.kind == TypeKind::Record) exactly_ += comma + from; // cl wants to move it once more from anything else
+        if (t.kind == TypeKind::Record) exactly_.push_back(from); // cl wants to move it once more from anything else
         return "static_cast<" + from + ">(*" + name + ")";
+    }
+
+    // Why C++ does not surely find this friend by its arguments, or null. It looks into the class of an argument, its bases and the class around it.
+    static const char* unreachable_friend(const Function& f) {
+        if (f.is_template) return "a template that only a class declares, as its friend: nobody can say which one is meant";
+        for (QualType p : f.type->params) {
+            while (p.type && (is_reference(p) || p.type->kind == TypeKind::Pointer)) p = p.type->element;
+            if (!p.type || p.type->kind != TypeKind::Record) continue;
+            const Record& r = *p.type->record;
+            std::set<const Record*> looked_at;
+            collect_bases(r, looked_at);
+            if (r.scope && r.scope->kind == ScopeKind::Record) looked_at.insert(r.scope->record);
+            if (looked_at.count(f.friend_of)) return nullptr;
+        }
+        return "a friend that only its class declares, and that takes neither it nor a class derived from it or inside it: C++ has no way to call it";
     }
 
     std::string function(const Function& f) {
@@ -306,6 +321,7 @@ private:
         const bool on_object = structor || f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
         const Record* const self = f.scope && f.scope->kind == ScopeKind::Record ? f.scope->record : nullptr;
         if (!self && (on_object || f.kind == FunctionKind::StaticMethod)) return fail(invalid("a member function outside of a class")), "";
+        if (const char* const why = f.friend_of ? unreachable_friend(f) : nullptr) return fail(unsupported(why)), "";
         const std::string& word = structor ? self->name : f.name;
         name_ = is_identifier(word) ? word : f.op != Operator::None ? "operator" : "function";
 
@@ -322,15 +338,33 @@ private:
         if (structor) return whole(f, *self, args);
 
         result(type.result);
+        return callee(f, type, self, on_object) + "(" + args + ")";
+    }
+
+    // How a wrapper names the function it calls: by its address as exactly this type, so that no other overload is taken. A friend that only
+    // a class declares has no address that C++ can say. It is found by its arguments, as C++ programs call it, and nothing fits better than
+    // it does: the arguments have exactly the types of its parameters. That there is such a function is asked as for a constructor.
+    std::string callee(const Function& f, const FunctionType& type, const Record* self, bool on_object) {
+        if (f.friend_of) {
+            const std::string name = speller_.function_name(f, type.result);
+            std::string some;
+            for (const std::string& a : exactly_) some += (some.empty() ? "" : ", ") + ("linkrule_text::some<" + a + ">()");
+            QualType gives = type.result;
+            if (gives.type && gives.type->kind != TypeKind::Record) gives.quals = QualNone; // as the result of a call
+            asserts_ += "    static_assert(::std::is_same<decltype(" + name + "(" + some + ")), " + spell(gives) +
+                        ">::value, \"the class has no friend with exactly these parameters and this result\");\n";
+            identity_ += speller_.scope(f.scope) + " friend ";
+            return name;
+        }
         const std::string name = speller_.scope(f.scope) + speller_.function_name(f, type.result);
         const bool has_args = f.is_template && f.kind != FunctionKind::Conversion;
         const std::string address = "(&" + (has_args ? speller_.with_args(name, f.template_args) : name) + ")";
         const Type* const proto = c_.function(type);
-        if (!on_object) return "static_cast<" + spell(c_.pointer(proto)) + ">" + address + "(" + args + ")";
+        if (!on_object) return "static_cast<" + spell(c_.pointer(proto)) + ">" + address;
         std::string object = "*self";
         if (type.ref_qual == RefQual::RValue)
             object = "static_cast<" + spell(c_.rvalue_ref(QualType(c_.record(self), type.this_quals))) + ">(*self)";
-        return "((" + object + ").*static_cast<" + spell(c_.member_pointer(self, proto)) + ">" + address + ")(" + args + ")";
+        return "((" + object + ").*static_cast<" + spell(c_.member_pointer(self, proto)) + ">" + address + ")";
     }
 
     // The class that a language's own class has as its base, as a part: `Part` is derived from it, and has what C++ wants before there can
@@ -384,7 +418,9 @@ private:
         }
         if (traits->abstract) return fail(invalid("'" + self.name + "' is abstract: it is only a base")), "";
         if (f.is_template) return "::new (static_cast<void*>(self)) Self(" + args + ")"; // C++ has no way to say which: it picks by the types
-        asserts_ += "    static_assert(linkrule_text::Makes<Self>::from<" + exactly_ +
+        std::string exactly;
+        for (const std::string& a : exactly_) exactly += (exactly.empty() ? "" : ", ") + a;
+        asserts_ += "    static_assert(linkrule_text::Makes<Self>::from<" + exactly +
                     ">(0), \"the class has no constructor with exactly these parameters\");\n";
         return "::new (static_cast<void*>(self)) Self(" + args + ")";
     }
@@ -467,7 +503,7 @@ private:
     FunctionType signature_;
     std::vector<std::string> names_; // of its parameters
     std::string name_, asserts_;
-    std::string exactly_;            // the types of its arguments, for a constructor
+    std::vector<std::string> exactly_; // the types of its arguments, for a function that has no address
     std::string identity_;           // what the text of the call leaves out
     const Function* defined_ = nullptr; // the other way: the C++ function
     QualType result_;                // none for void

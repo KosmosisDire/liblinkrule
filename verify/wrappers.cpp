@@ -234,6 +234,8 @@ public:
         abstract_class();
         part_of_an_object();
         constructor_template();
+        friends();
+        unfinished();
         variables();
         standard_library();
         // What the seed draws: anything as anything.
@@ -585,6 +587,104 @@ private:
                     "lr_number_of(r.returned, r.state_size) && reinterpret_cast<Templated*>(lr_memory)->got == 400 + attempt);\n";
         i.judged = false;
     }
+    // Friends that only a class declares, which C++ finds by their arguments: as in bullet's btAlignedAllocator, and as in fmt (spdlog)
+    // basic_string_view, uint128_fallback and bigint. Beside some of them is another that fits as well or nearly.
+    void friends() {
+        const QualType integer = c_.scalar(TypeKind::Int), truth = c_.scalar(TypeKind::Bool), letter = c_.scalar(TypeKind::Char), number = c_.scalar(TypeKind::UInt);
+        made_ += "template <class T, unsigned N> struct Allocates {\n    int n;\n    friend bool operator==(const Allocates& a, const Allocates& b) { return a.n == b.n; }\n};\n"
+                 "namespace text { inline namespace v1 {\ntemplate <class C> struct View {\n    int n;\n    friend bool operator<(View a, View b) { return a.n < b.n; }\n};\n"
+                 "template <class T> char operator<(const T&, const T&) { return 'x'; }\n"
+                 "struct Long {\n    unsigned n;\n    friend Long operator*(const Long& a, unsigned b) { return Long{a.n * b}; }\n    friend int compare(const Long& a, const Long& b) { return a.n < b.n ? -1 : a.n > b.n; }\n"
+                 "    friend void reset(Long* a) { a->n = 9; }\n};\n"
+                 "inline Long operator*(const Long& a, double) { return a; }\ntemplate <class T> char compare(const T&, const T&) { return 'x'; }\n} }\n"
+                 "template <class D> struct Facade {\n    friend D operator+(int n, const D& d) { D r = d; r.n += n; return r; }\n};\nstruct Index : Facade<Index> {\n    int n;\n};\n"
+                 "struct Holder {\n    struct Part { int n; };\n    friend int more_of(const Part& p, int more) { return p.n + more; }\n    int n;\n};\n";
+        Scope* const text = c_.new_scope();
+        text->name = "text";
+        Scope* const inside = c_.new_scope();
+        inside->kind = ScopeKind::InlineNamespace;
+        inside->name = "v1";
+        inside->parent = text;
+        const auto made = [&](const char* name, const Scope* scope, QualType field_type, const std::vector<TemplateArg>& args) {
+            Record& r = *c_.new_record();
+            r.name = name;
+            r.scope = scope;
+            r.complete = true;
+            r.is_template = !args.empty();
+            r.template_args = args;
+            Field field;
+            field.name = "n";
+            field.type = field_type;
+            if (field_type.type) r.fields.push_back(field);
+            return &r;
+        };
+        TemplateArg type, size;
+        type.type = letter;
+        size.kind = TemplateArg::Integral;
+        size.type = number;
+        size.value = 16;
+        const auto wrap = [&](const Record* r, const char* name, Operator op, QualType result, const std::vector<QualType>& params, const std::string& start, const std::string& call, const std::string& right) {
+            Function& f = function(name, r->scope, FunctionKind::Free, result, params);
+            f.op = op;
+            f.friend_of = r;
+            Item& i = item(f);
+            i.by_hand = start + "\n        lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size) && " + right + ");\n";
+            i.judged = false;
+        };
+        const auto constant = [&](const Record* r) { return QualType(c_.lvalue_ref(QualType(c_.record(r), QualConst))); };
+        const Record* const aligned = made("Allocates", nullptr, integer, {type, size});
+        const Record* const view = made("View", inside, integer, {type});
+        const Record* const wide = made("Long", inside, number, {});
+        wrap(aligned, "", Operator::EqualEqual, truth, {constant(aligned), constant(aligned)}, "Allocates<char, 16> a = {attempt}, b = {4};", "&a, &b", "lr_number(r.value, 1) == (attempt == 4)");
+        wrap(view, "", Operator::Less, truth, {c_.record(view), c_.record(view)}, "text::View<char> a = {attempt}, b = {4};", "&a, &b", "lr_number(r.value, 1) == (attempt < 4)");
+        const std::string numbers = "text::Long a = {static_cast<unsigned>(attempt)}, b = {4};";
+        wrap(wide, "", Operator::Star, c_.record(wide), {constant(wide), number}, numbers, "&a, b.n", "lr_number(r.value, 4) == 4u * static_cast<unsigned>(attempt)");
+        wrap(wide, "compare", Operator::None, integer, {constant(wide), constant(wide)}, numbers, "&a, &b", "static_cast<int>(lr_number(r.value, 4)) == (attempt < 4 ? -1 : attempt > 4)");
+        wrap(wide, "reset", Operator::None, c_.scalar(TypeKind::Void), {c_.pointer(c_.record(wide))}, numbers, "&a", "a.n == 9 && b.n == 4");
+        // Found through a class derived from the one that declares it (LLVM's iterator_facade_base), or inside it.
+        Record* const index = made("Index", nullptr, integer, {});
+        type.type = c_.record(index);
+        Base facade;
+        facade.record = made("Facade", nullptr, QualType(), {type});
+        index->bases.push_back(facade);
+        const Record* const holder = made("Holder", nullptr, integer, {});
+        const Record* const piece = made("Part", c_.scope_of(holder), integer, {});
+        wrap(facade.record, "", Operator::Plus, c_.record(index), {integer, constant(index)}, "Index a; a.n = attempt;", "3, &a", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+        wrap(holder, "more_of", Operator::None, integer, {constant(piece), integer}, "Holder::Part a = {attempt};", "&a, 3", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+    }
+    // Classes that nothing has needed yet. By value one of a template, which the call fills in (LLVM's reverse_iterator, fmt's named_arg);
+    // by reference and pointer one that is only declared.
+    void unfinished() {
+        const QualType integer = c_.scalar(TypeKind::Int);
+        made_ += "template <class T> struct Later { T n; };\nLater<int> later_of(int n);\nint of_later(Later<int> l);\nstruct Never;\n"
+                 "inline int of_never(const Never& n, int more) { return static_cast<int>(reinterpret_cast<const unsigned char&>(n)) + more; }\n"
+                 "inline Never& never_of(Never* p) { return *p; }\n";
+        Record& later = *c_.new_record();
+        later.name = "Later";
+        later.complete = later.is_template = true;
+        TemplateArg number;
+        number.type = integer;
+        later.template_args.push_back(number);
+        Field field;
+        field.name = "n";
+        field.type = integer;
+        later.fields.push_back(field);
+        Record& never = *c_.new_record();
+        never.name = "Never";
+        const QualType whole = c_.record(&later), part = c_.record(&never);
+        const auto wrap = [&](const char* name, QualType result, const std::vector<QualType>& params, const std::string& start, const std::string& call, const std::string& right) {
+            Item& i = item(function(name, nullptr, FunctionKind::Free, result, params));
+            i.by_hand = start + "\n        lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size) && " + right + ");\n";
+            i.judged = false;
+        };
+        // Defined behind the wrappers, so that these are the first to need the class.
+        behind_ = "#ifndef LR_STATIC\nLater<int> later_of(int n) { return {n}; }\nint of_later(Later<int> l) { return l.n; }\n#endif\n";
+        wrap("later_of", whole, {integer}, "", "attempt", "lr_number(r.value, 4) == static_cast<unsigned>(attempt)");
+        wrap("of_later", integer, {whole}, "Later<int> l = {attempt};", "&l", "lr_number(r.value, 4) == static_cast<unsigned>(attempt)");
+        const std::string byte = "unsigned char byte = static_cast<unsigned char>(attempt); Never* const never = reinterpret_cast<Never*>(&byte);";
+        wrap("never_of", c_.lvalue_ref(part), {c_.pointer(part)}, byte, "never", "lr_number(r.value, sizeof(void*)) == reinterpret_cast<size_t>(never)");
+        wrap("of_never", integer, {c_.lvalue_ref(QualType(part.type, QualConst)), integer}, byte, "never, 3", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+    }
     void made_class(bool is_explicit, const std::vector<std::vector<QualType>>& all, bool neighbours) {
         Record& r = *c_.new_record();
         r.name = "Made" + std::to_string(made_count_++);
@@ -727,7 +827,21 @@ private:
         stuck->name = "Stuck";
         stuck->complete = true;
         stuck->dtor = Special::Deleted;
+        Record* const unknown = c_.new_record();
+        unknown->name = "Unknown";
+        ask("a class by value that is only declared", function("x", nullptr, FunctionKind::Free, none, {c_.record(unknown)}));
+        ask("a result of a class that is only declared", function("x", nullptr, FunctionKind::Free, c_.record(unknown), {}));
         ask("a deleted destructor", function("", c_.scope_of(stuck), FunctionKind::Destructor, none, {}));
+        const auto friendly = [&](const QualType& param) -> Function& {
+            Function& f = function("x", nullptr, FunctionKind::Free, integer, {param});
+            f.friend_of = stuck;
+            return f;
+        };
+        ask("a friend that its arguments do not find", friendly(integer));
+        Function& many = friendly(c_.lvalue_ref(c_.record(stuck)));
+        many.is_template = true;
+        ask("a template that is a friend", many);
+        wrong.emplace_back("a friend to implement", WrapperItem(&friendly(c_.lvalue_ref(c_.record(stuck))), nullptr, WrapperItem::Defines));
         wrong.emplace_back("nothing", WrapperItem(static_cast<const Function*>(nullptr)));
         // The caller's own places, each of them wrong alone. An int as value.
         const Function& f = free_function("x");
@@ -972,7 +1086,7 @@ private:
         program_.source = prelude() + world + text + "#ifndef LR_STATIC\n"
             "template <class T> struct LrEnd { static void end(void* at) { static_cast<T*>(at)->~T(); } };\n"
             "static unsigned long long lr_number_of(long long n, size_t size) { return static_cast<unsigned long long>(n) & (size == 8 ? ~0ull : (1ull << 8 * size) - 1); }\n#endif\n" + kDriver +
-            "#ifndef LR_STATIC\n" + tests + "#endif\n";
+            behind_ + "#ifndef LR_STATIC\n" + tests + "#endif\n";
         std::vector<std::string> all = signatures;
         std::string first = "    std::set_terminate(lr_left_wrapper);\n    lr_catch_crashes(lr_crashed);\n";
         // In one function, but what only a program can do is left out where none runs.
@@ -994,8 +1108,9 @@ private:
 
     // Texts for a wrong idea of the library, which the compiler has to refuse, each beside the right one.
     void wrong_models() {
-        const std::string world = "struct Pair { int a, b; explicit Pair(int n) : a(n), b(n) {} Pair(long n, int m) : a(m), b(static_cast<int>(n)) {} int f(int) const { return a; } };\ninline int f(int n) { return n; }\nextern int v;\n";
+        const std::string world = "struct Pair { int a, b; explicit Pair(int n) : a(n), b(n) {} Pair(long n, int m) : a(m), b(static_cast<int>(n)) {} int f(int) const { return a; } friend int g(const Pair& p, int n) { return p.a + n; } };\ninline int f(int n) { return n; }\nextern int v;\n";
         const QualType integer = c_.scalar(TypeKind::Int);
+        QualType friend_takes = integer, friend_gives = integer;
         const auto wrap = [&](unsigned fields, QualType param, QualType result, unsigned quals, QualType variable, const std::vector<QualType>& made) {
             Record& pair = *c_.new_record();
             pair.name = "Pair";
@@ -1012,8 +1127,10 @@ private:
             const Function& method = function("f", c_.scope_of(&pair), FunctionKind::Method, integer, {integer}, quals);
             const Function& free_function = function("f", nullptr, FunctionKind::Free, result, {param});
             const Function& constructor = function("", c_.scope_of(&pair), FunctionKind::Constructor, c_.scalar(TypeKind::Void), made);
-            const Result<Wrappers> all = write_wrappers(request_.abi, c_, "model", {}, {&method, &free_function, &v, &constructor});
-            if (!all || !all->items[0] || !all->items[1] || !all->items[2] || !all->items[3]) {
+            Function& only_friend = function("g", nullptr, FunctionKind::Free, friend_gives, {c_.lvalue_ref(QualType(c_.record(&pair), QualConst)), friend_takes});
+            only_friend.friend_of = &pair;
+            const Result<Wrappers> all = write_wrappers(request_.abi, c_, "model", {}, {&method, &free_function, &v, &constructor, &only_friend});
+            if (!all || !std::all_of(all->items.begin(), all->items.end(), [](const Result<Wrapper>& w) { return static_cast<bool>(w); })) {
                 program_.is_wrong("simple functions, which it does not wrap");
                 return std::string();
             }
@@ -1027,6 +1144,10 @@ private:
                                          wrap(2, integer, integer, QualConst, integer, {wide}), wrap(2, integer, integer, QualConst, integer, {QualType(c_.scalar(TypeKind::Double))}),
                                          wrap(2, integer, integer, QualConst, integer, {integer, integer})})
             program_.refused.emplace_back(wrong, right);
+        friend_takes = wide;
+        program_.refused.emplace_back(wrap(2, integer, integer, QualConst, integer, made), right);
+        friend_takes = integer, friend_gives = wide;
+        program_.refused.emplace_back(wrap(2, integer, integer, QualConst, integer, made), right);
     }
 
     static std::string headers() {
@@ -1045,7 +1166,7 @@ private:
     std::vector<const Record*> classes_;
     Record* const host_ = host();
     const Scope* const space_ = space();
-    std::string world_, made_, variables_;
+    std::string world_, made_, behind_, variables_;
     std::vector<const Function*> free_functions_, host_functions_, unmovable_;
     std::map<const Function*, int> ids_;
     std::vector<Item> items_;

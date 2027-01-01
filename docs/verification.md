@@ -906,8 +906,13 @@ objects are alive after the value was ended, and that nothing beside the parts o
 - The text also has to compile without a warning (`-Wall -Wextra -Wconversion -Wold-style-cast -Wshadow -Werror`, for GCC `-Wuseless-cast` too,
   `/W4 /WX /permissive-`), with exceptions and without (`Program::strict`). There the functions around it count as a system header. Only
   `-Wuseless-cast` is switched off in the text, by name: `#pragma GCC system_header` does nothing in a source file but warn about itself.
-- Nine texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
-  a function, another type of a variable, another parameter of a constructor or one more. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
+- Friends that only a class declares have the shapes of bullet and fmt: in a class template, by value in an inline namespace, with a number beside
+  the class, by a pointer, and beside visible functions and templates of the same name; and of LLVM, found through a class derived from the one that
+  declares it, or inside it.
+- Classes that nothing needed before the call: one of a template by value, which the call fills in, and one that is only declared, by reference and pointer.
+  By value a class that is only declared is refused.
+- Eleven texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
+  a function, another type of a variable, another parameter of a constructor or one more, another parameter or result of a friend. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
   `ResultLayout` alone as well (`refusals()`).
 - Where programs cannot run, the text compiles, which holds its sizes and types, and the signatures are compared.
 - Each part of a result is planted wrong alone (`WRAPPER_MISTAKES`), and in the text: no `catch (...)`, the text of the exception not
@@ -947,7 +952,8 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 - **Planted mistakes** (`--self-test`): each is made in everything the reader said about a small header with something of everything. The comparison
   with Clang has to notice it; the real compilers are asked with the mistake, too, and the run says which part noticed.
 - **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
-  reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
+  reason, has nothing to link to (`static`, anonymous namespaces; static members are compared), or is a member of a class that says so
+  (`Declaration::members_left_out`), which only one that Clang made from a template may. A reason that is not in `DECLINED`
   fails, and so do a difference, a row that compared nothing, a run whose `--only` chose no row, and a real compiler that refuses more than a fifth of the questions.
 - **Who has a symbol:** `Declaration::symbol` says whether a caller can link with the library (`InLibrary`), needs a wrapper (`InUsers`: inline, a
   template with its body in the header), or neither. The reader takes it from Clang's linkage, the check from the words of the source, and for headers of
@@ -960,9 +966,10 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.
 - **A saved model** (`read_headers` with a file): in every row the model goes through the file's tables and back, and has to be the same byte for byte and give the
   same answers. The row `saved model` (`headers/check_saved.cpp`) changes what the file depends on, one thing at a time: a header (of the same length), one that
-  comes to stand in an earlier folder, one that `__has_include` asked for, each kind of thing in the request, the current folder, any byte of the file, its length. It must
-  not be taken then, and must be when all is as before. Four threads write and load one file at once. `--self-test` plants four mistakes in that, and a new field
-  in each struct of the model in turn, which has to stop the build.
+  comes to stand in an earlier folder, one that `__has_include` asked for, each kind of thing in the request, the current folder, the reader, any byte of the file, its length. It must
+  not be taken then, and must be when all is as before. Four threads write and load one file at once. `--self-test` plants five mistakes in that, a word
+  in each source of the reader in turn, which has to change the key (`headers/reader_hash.cmake`), and a new field in each struct of the model, which
+  has to stop the build.
 - **On GitHub** (`.github/workflows/headers.yml`): Ubuntu with its GCC, GNU's and LLVM's library, and macOS on arm64 with Apple's SDK, compared with
   LLVM 20 and with Apple's own Clang. A new version there that the core was never checked with fails the row, as nothing can be asked then.
 - **What a user misses:** of what is declined, the run lists apart what a library can have a symbol for: `dllimport`, `extern template`, or
@@ -977,7 +984,7 @@ than 64 bits; signatures that depend on a parameter through an expression; signa
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; an assignment that is itself
 `const` or `volatile`, unless it is deleted, or that only temporaries have (`operator=(...) &&`); a constructor from `volatile T&&`; a class whose copies or moves `requires` rules out;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
-`_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
+`_Atomic` unless the compiler is Clang, vectors of `bool`, NEON's outside of a field, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
 `_Float64x`, which are types of their own for GCC from version 13 on; `regparm`; outside of Windows, a type
 inside of another that is a function with a `noescape` parameter, because Clang's name says so and GCC's does not (for a function itself, neither its name nor its calls do); C functions without a prototype;
 Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
@@ -1071,24 +1078,40 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 
 | Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
 |---|---|---|---|---|---|---|---|---|
-| LLVM and Clang | cl 19.43 | 68822 | 9962 | 78 | 51454 | 1216 | 2378 | 3734 |
+| LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 51830 | 1221 | 2611 | 3199 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
-| | GCC 13 for MinGW, GCC 11 on Linux* | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
-| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 458 | 17 | 26 | 12 |
-| | GCC 13 for MinGW | 726 | 149 | 6 | 476 | 17 | 24 | 54 |
-| | GCC 11 and 13 on Linux* | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
+| | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
+| | GCC 11 on Linux, before friends that only a class declares* | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 463 | 17 | 26 | 7 |
+| | Clang 20 for Windows | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 503 | 17 | 24 | 27 |
+| | GCC 11 and 13 on Linux, before those friends* | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
 | yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 2 | 22 |
+| | Clang 20 for Windows | 541 | 96 | 9 | 359 | 55 | 11 | 11 |
 | | GCC 13 for MinGW, GCC 11 and 13 on Linux* | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
-| RE2 2025-08-12 | cl, the same three | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
+| RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 11 and 13 on Linux* | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
 
 \* Linux: from before template parameters declared with `auto`, or with a type that depends on another, were answered; not asked again since.
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with every compiler of their rows. LLVM and Clang have no client. Nothing of this
-ran with Clang as the compiler, or on macOS.
+SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with every compiler of their rows. LLVM and Clang have no client.
+
+Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
+and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
+(`.github/workflows/real.yml`), where somebody has to start them. The row for arm64 needs `macos-26`: Apple's Clang 17 on `macos-15` was never
+seen calling anything there, so the library declines its constructors.
+
+A class is incomplete in a call only where the headers themselves just declare it, 25 functions of LLVM and Clang: C++ cannot call those either
+before it includes the header with the class.
+
+## The examples in the README
+`cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
+`LINKRULE_HEADERS` also the project that goes from a header to a call, configured on its own as by somebody who copies it, with the compiler of the
+build. Only the values of `LINKRULE` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

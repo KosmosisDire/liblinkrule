@@ -28,11 +28,15 @@ variable (also of a thread-local one), and one specialization of a template, all
   **Open:** for a reference or a class by value the assertion uses the arguments of the call itself, as cl refuses right constructors
   otherwise (one for `T&` beside one for `T&&`, and a class whose move is deleted). So one that takes something which these convert to, or a
   reference in place of a value, or has more parameters with defaults, passes for the one described.
+- **A friend that only its class declares** (`friend bool operator==(const S&, const S&) { ... }`, `Function::friend_of`) has no address that C++ can
+  say either. Every compiler finds it by its arguments, so the wrapper calls it as C++ programs do, `operator==(a, b)` or `compare(a, b)`
+  without a scope, with arguments of exactly its parameters' types, and asks beforehand with `Exactly<T>` whether there is one with this result.
+  What is open for a constructor is open here, too. cl without `/permissive-` would also give the address; there is no second way for it.
 - Taking the address of a member of the standard library is not promised by the standard, though it works everywhere we look. The check wraps some
   members of `std::string` and `std::vector`.
 - Refused, with the reason: what is private, protected or deleted; making an abstract class; `...`; names in functions or unnamed namespaces;
-  types without a name; parameters that can be neither moved nor copied. The model does not know a friend that is only declared inside
-  its class: that does not compile.
+  types without a name; parameters that can be neither moved nor copied; a friend that only its class declares if it is a template, takes neither
+  the class nor one derived from it or inside it, or is to be implemented.
 
 **3. Writing C++.** `src/spelling.cpp` (`Speller`) spells a type, a scope, template arguments and a function's name, and refuses what has no spelling.
 `define()`, `declare()` and the preludes stay in `verify/emit.cpp` and use it. The aliases (`Id`, `Vec`, `MemberPtr`) and the macros for calling conventions
