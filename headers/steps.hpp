@@ -14,7 +14,7 @@
 //   repeat N ... end
 //   let NAME = VALUE + VALUE     also - and min; addresses are numbers here
 //   copy VALUE VALUE COUNT       bytes, to the first address from the second
-//   derive NAME CLASS ... end    an object of a class of the client's own, derived from CLASS, which holds only these:
+//   derive NAME CLASS [CONSTRUCTOR VALUE...] ... end   an object of a class of the client's own, derived from CLASS, which holds only these:
 //   method FUNCTION NAME... ... end   the steps of an override and its parameters. `room NAME result` in it is for what it returns, by
 //   give VALUE                   the last step
 // PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, or &PLACE.
@@ -270,7 +270,10 @@ private:
         const Value object = m_.memory(size.size, size.align);
         vars_[name] = {object, type_of(own->record), 1};
         // The base comes first, then our tables over its own.
-        call(structor(base, LR_FUNCTION_CONSTRUCTOR), "the constructor of the base", {name}, "", false, true);
+        const std::vector<std::string>& head = lines[from];
+        std::vector<std::string> values = {name};
+        if (head.size() > 4) values.insert(values.end(), head.begin() + 4, head.end());
+        call(head.size() > 3 ? function(head[3]) : structor(base, LR_FUNCTION_CONSTRUCTOR), "the constructor of the base", values, "", false, true);
         for (const lr_vtable& t : list(tables.vtables, tables.vtable_count)) {
             std::vector<Value> entries;
             std::vector<lr_vtable_entry> all(t.entries, t.entries + t.entry_count);

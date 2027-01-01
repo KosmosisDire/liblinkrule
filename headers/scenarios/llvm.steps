@@ -1,0 +1,112 @@
+# The same as llvm.cpp, for a client that knows no C++.
+room context llvm::LLVMContext
+call `llvm::LLVMContext::LLVMContext()` context
+room name llvm::StringRef
+call `llvm::StringRef::StringRef(char const*)` name "made by a client"
+room module llvm::Module
+call `llvm::Module::Module(llvm::StringRef, llvm::LLVMContext&)` module name context
+call number = llvm::Type::getInt64Ty context
+room two ptr 2
+set two.0 number
+set two.1 number
+room types Types
+call `Types::ArrayRef(llvm::Type* const*, size_t)` types two 2
+call type = `llvm::FunctionType::get(llvm::Type*, Types, bool)` number types 0
+call n = llvm::FunctionType::getNumParams type
+print n
+room label llvm::Twine
+call `llvm::Twine::Twine(char const*)` label "pick"
+call pick = `llvm::Function::Create(llvm::FunctionType*, llvm::GlobalValue::LinkageTypes, llvm::Twine const&, llvm::Module&)` type llvm::GlobalValue::ExternalLinkage label module
+call a = llvm::Function::getArg pick 0
+call b = llvm::Function::getArg pick 1
+call `llvm::Twine::Twine(char const*)` label "a"
+call llvm::Value::setName a.* label
+call `llvm::Twine::Twine(char const*)` label "b"
+call llvm::Value::setName b.* label
+call `llvm::Twine::Twine(char const*)` label "entry"
+call entry = llvm::BasicBlock::Create context label pick null
+call `llvm::Twine::Twine(char const*)` label "big"
+call big = llvm::BasicBlock::Create context label pick null
+call `llvm::Twine::Twine(char const*)` label "small"
+call small = llvm::BasicBlock::Create context label pick null
+call `llvm::Twine::Twine(char const*)` label "done"
+call done = llvm::BasicBlock::Create context label pick null
+
+room bundles Bundles
+room builder Builder
+call `Builder::IRBuilder(llvm::LLVMContext&, llvm::MDNode*, Bundles)` builder context null bundles
+call `llvm::IRBuilderBase::SetInsertPoint(llvm::BasicBlock*)` builder entry
+call `llvm::Twine::Twine(char const*)` label "slot"
+call slot = `llvm::IRBuilderBase::CreateAlloca(llvm::Type*, llvm::Value*, llvm::Twine const&)` builder number null label
+call `llvm::Twine::Twine(char const*)` label "sum"
+call sum = llvm::IRBuilderBase::CreateAdd builder a b label 0 1
+call ten = `llvm::ConstantInt::get(llvm::Type*, uint64_t, bool)` number 10 0
+call `llvm::Twine::Twine(char const*)` label "large"
+call large = llvm::IRBuilderBase::CreateICmpSGT builder sum ten label
+call `llvm::IRBuilderBase::CreateCondBr(llvm::Value*, llvm::BasicBlock*, llvm::BasicBlock*, llvm::MDNode*, llvm::MDNode*)` builder large big small null null
+call `llvm::IRBuilderBase::SetInsertPoint(llvm::BasicBlock*)` builder big
+call llvm::IRBuilderBase::CreateStore builder sum slot 0
+call llvm::IRBuilderBase::CreateBr builder done
+call `llvm::IRBuilderBase::SetInsertPoint(llvm::BasicBlock*)` builder small
+call seven = `llvm::ConstantInt::get(llvm::Type*, uint64_t, bool)` number -7 1
+call llvm::IRBuilderBase::CreateStore builder seven slot 0
+call llvm::IRBuilderBase::CreateBr builder done
+call `llvm::IRBuilderBase::SetInsertPoint(llvm::BasicBlock*)` builder done
+call `llvm::Twine::Twine(char const*)` label "result"
+call result = `llvm::IRBuilderBase::CreateLoad(llvm::Type*, llvm::Value*, llvm::Twine const&)` builder number slot label
+call llvm::IRBuilderBase::CreateRet builder result
+
+# LLVM has no type info, and its classes can be derived from all the same.
+room written i64
+derive out llvm::raw_ostream `llvm::raw_ostream::raw_ostream(bool, llvm::raw_ostream::OStreamKind)` 1 0
+method llvm::raw_ostream::write_impl at size
+text at size
+let more = written + size
+set written more
+end
+method llvm::raw_ostream::current_pos
+give written
+end
+end
+call wrong = llvm::verifyModule module &out null
+print wrong
+
+room all std::string
+call `std::string::basic_string()` all
+room to llvm::raw_string_ostream
+call llvm::raw_string_ostream::raw_string_ostream to all
+call llvm::Module::print module to null 0 0
+call t = std::string::c_str all
+text t
+
+room passes llvm::legacy::FunctionPassManager
+call llvm::legacy::FunctionPassManager::FunctionPassManager passes &module
+call pass = llvm::createSROAPass 1
+call llvm::legacy::FunctionPassManager::add passes pass
+call llvm::legacy::FunctionPassManager::doInitialization passes
+call changed = llvm::legacy::FunctionPassManager::run passes pick
+print changed
+call llvm::legacy::FunctionPassManager::doFinalization passes
+call `std::string::assign(char const*)` all ""
+call llvm::Module::print module to null 0 0
+call t = std::string::c_str all
+text t
+call n = llvm::Function::getInstructionCount pick
+print n
+call s = llvm::Value::getName pick
+text s.Data s.Length
+
+call `llvm::Twine::Twine(char const*)` label "lost"
+call lost = llvm::BasicBlock::Create context label pick null
+call `llvm::IRBuilderBase::SetInsertPoint(llvm::BasicBlock*)` builder lost
+call wrong = llvm::verifyModule module &out null
+print wrong
+call n = llvm::raw_ostream::tell out
+print n
+end out
+end passes
+end to
+end all
+end builder
+end module
+end context

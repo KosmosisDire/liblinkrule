@@ -1,13 +1,25 @@
 """The one list of libraries, for headers/check.py (are the headers understood?) and headers/real.py (does it link and run?)."""
 import collections
 
-# place: whose build of it: "gnu" what Ubuntu installs, "microsoft" what vcpkg has built with cl, "source" what
-# headers/build.py builds with the compiler of the row. std: the C++ standard, or "c".
+# place: whose build of it: "gnu" what Ubuntu installs, "microsoft" what vcpkg has built with cl, "ours" the LLVM
+# that linkrule itself is built with, "source" what headers/build.py builds with the compiler of the row. std: the C++ standard, or "c".
 # folder: what has to be searched for its headers, below the place's own. headers: a name with * stands for all such files, without those
 # in `without`. code: what templates are to be made. own: parts of the paths of its files. libs: what it was built to, below the
 # place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
 # debug: what its debug build defines besides, and its users have to.
 Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug", defaults=("", "", (), (), (), (), (), (), ()))
+
+# The components of LLVM that core, support and scalaropts need, by `llvm-config --link-static --libnames core scalaropts`.
+LLVM = [f"LLVM{c}" for c in ("Core Support ScalarOpts InstCombine AggressiveInstCombine TransformUtils Analysis ProfileData Symbolize DebugInfoBTF DebugInfoPDB DebugInfoMSF DebugInfoCodeView "
+                             "DebugInfoDWARF Object TextAPI MCParser IRReader AsmParser MC BitReader Remarks BitstreamReader BinaryFormat TargetParser Demangle").split()]
+
+
+def llvm(place, libs, needs):
+    return Library("llvm", place, 17, ["llvm/IR/IRBuilder.h", "llvm/IR/LLVMContext.h", "llvm/IR/LegacyPassManager.h", "llvm/IR/Module.h", "llvm/IR/Verifier.h", "llvm/Pass.h", "llvm/Support/raw_ostream.h", "llvm/Transforms/Scalar.h"],
+                   code="template class llvm::ArrayRef<llvm::Type*>; template class llvm::IRBuilder<>; typedef llvm::ArrayRef<llvm::Type*> Types;"
+                        "typedef llvm::ArrayRef<llvm::OperandBundleDef> Bundles; typedef llvm::IRBuilder<> Builder;",
+                   own=["/include/llvm/"], libs=libs, needs=needs)
+
 
 LIBRARIES = [
     Library("fmt", "gnu", 17, ["fmt/format.h", "fmt/chrono.h", "fmt/ostream.h", "fmt/ranges.h"], code="template class fmt::basic_memory_buffer<char, 100>;"),
@@ -21,6 +33,8 @@ LIBRARIES = [
     Library("sfml", "microsoft", 17, ["SFML/Audio.hpp", "SFML/Graphics.hpp", "SFML/Network.hpp", "SFML/System.hpp", "SFML/Window.hpp"], own=["/SFML/"], libs=["sfml-*.lib"]),
     Library("clang", "microsoft", 17, ["clang/AST/ASTContext.h", "clang/AST/DeclCXX.h", "clang/AST/ExprCXX.h", "clang/Sema/Sema.h", "clang/Frontend/CompilerInstance.h"],
             own=["/include/clang/", "/include/llvm/"], libs=["clang*.lib", "LLVM*.lib"], needs=["zlib.lib", "zstd.lib"]),
+    llvm("microsoft", [f"{n}.lib" for n in LLVM], ["zlib.lib", "zstd.lib"]),
+    llvm("ours", LLVM, ["-lz", "-lzstd", "-ltinfo"]),
     Library("flac++", "microsoft", 17, ["FLAC++/all.h"], own=["/FLAC++/"], libs=["FLAC++.lib"]),
     Library("flac", "microsoft", "c", ["FLAC/all.h"], own=["/FLAC/"], libs=["FLAC.lib"]),
     Library("freetype", "microsoft", "c", ["ft2build.h", "freetype/freetype.h", "freetype/ft*.h"], own=["/freetype/"], libs=["freetype.lib"],
