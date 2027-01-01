@@ -131,6 +131,9 @@ ODD = [
     *(Odd(f"aligned typedefs, {pack or 'no'} pack", places, (f"#pragma pack({pack})\n" if pack else "") + ALIGNED[places[0]], reasons=dict.fromkeys(places, ("a typedef with an alignment of its own",)))
       for pack in ("", 1, 2, 4, 8, 16) for places in ((MICROSOFT,), (GNU, CLANG))),
     Odd("aligned typedefs, packed", (GNU, CLANG), ALIGNED[GNU].replace("struct S", "struct __attribute__((packed)) S"), reasons=dict.fromkeys((GNU, CLANG), ("a typedef with an alignment of its own",))),
+    # As in Eigen, where that has no end.
+    Odd("classes that only classes of calls need", EVERY, "template <class T, int N> struct Later { T t; }; template <class T> struct Has { " + " ".join(f"Later<T, {i}> f{i}();" for i in range(1002)) + " }; Has<int> make();",
+        reasons=dict.fromkeys(EVERY, ("one of more than 1000 classes that only functions of such classes need",))),
     Odd("aligned typedefs of aligned typedefs", MICROSOFT, "typedef __declspec(align(32)) int A; typedef __declspec(align(8)) A B; typedef B C; struct S { char c; B b; }; struct T { char c; C b; };", reasons={MICROSOFT: ("typedefs of typedefs with alignments", "a typedef with an alignment of its own")}),
     Odd("aligned typedefs behind decltype", MICROSOFT, "typedef __declspec(align(8)) int A; extern A a; struct S { char c; decltype(a) x; };", reasons={MICROSOFT: ("a typedef with an alignment behind decltype", "a typedef with an alignment of its own")}),
     Odd("aligned typedefs in a template", MICROSOFT, "typedef __declspec(align(32)) int A; template <class T> struct Has { T t; }; struct S { Has<A> h; }; struct U { Has<int> *p; }; struct V { Has<char> h; };", reasons={MICROSOFT: ("a class of a template with an aligned typedef", "a typedef with an alignment of its own")}),

@@ -132,6 +132,9 @@ private:
     // those is only said itself, without its members: see Declaration::members_left_out.
     bool open_ = true;
     std::set<const clang::Decl*> left_closed_; // the definitions
+    // No more than so many: in Eigen 400000 functions of classes that came in by the first step return yet another one. LLVM and Clang, which
+    // have most of the others, need 561.
+    static constexpr size_t kMostLeftClosed = 1000;
     // The template whose signature is being read: its parameters are allowed then.
     bool in_pattern_ = false;
 
@@ -914,6 +917,12 @@ private:
         return false;
     }
 
+    // Whether Clang could fill it in, if it was not yet.
+    static bool is_from_template(const clang::RecordDecl& d) {
+        if (const auto* s = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&d)) return s->getSpecializationKind() != clang::TSK_ExplicitSpecialization;
+        const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&d);
+        return c && c->getInstantiatedFromMemberClass();
+    }
     // Why something that has this type by value cannot be said; null if it can.
     const Error* by_value(clang::QualType t) {
         t = ast_.getBaseElementType(t);
@@ -921,6 +930,10 @@ private:
         if (!r) return nullptr;
         // Nothing had needed it so far, as for the parameters of a function that is only declared.
         if (!r->getDecl()->getDefinition()) {
+            if (!open_ && left_closed_.size() >= kMostLeftClosed && is_from_template(*r->getDecl())) {
+                static const Error too_many = unsupported("one of more than " + std::to_string(kMostLeftClosed) + " classes that only functions of such classes need");
+                return &too_many;
+            }
             asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
             if (!open_ && r->getDecl()->getDefinition()) left_closed_.insert(r->getDecl()->getDefinition());
         }

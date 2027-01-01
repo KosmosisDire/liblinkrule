@@ -40,6 +40,7 @@ ASKED = ("types", "slots", "functions")  # what check_compilers.cpp has question
 # Private typedefs of LLVM's library that stand for what a builtin of the reading Clang says; its next version may say another thing.
 BY_VERSION = re.compile(r"::__trivially_relocatable$")
 DECLINED = [
+    "one of more than 1000 classes that only functions of such classes need",
     "a function template with an argument that does not show its parameter",
     "a variable made from a template",
     "a template parameter declared with auto",

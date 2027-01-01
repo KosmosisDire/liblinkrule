@@ -1170,6 +1170,29 @@ with GCC everything with `basic_format_arg` by value (12), a class about whose c
 A class is incomplete in a call only where the headers themselves just declare it, 25 functions of LLVM and Clang: C++ cannot call those either
 before it includes the header with the class.
 
+Classes that are only there because of a call can go on without end: in Eigen nearly every function returns another class made from a
+template, whose functions do the same. So the reader has at most 1000 such classes filled in
+(`kMostLeftClosed` in `headers/reader.cpp`), and a function that takes or returns yet another one is declined: "one of more than 1000 classes
+that only functions of such classes need". A class that `code` mentions does not count. LLVM and Clang need 561, nlohmann/json 122, all others fewer, so only Eigen
+comes that far: 130026 of 612336 declarations in its own headers with GNU's library, 143871 of 616057 with cl's. 1 January 2027, seconds to read the headers and
+to say what `linkrule-real` says of each declaration, on one computer:
+
+| Library | Compiler | Without the limit | With it |
+|---|---|---|---|
+| Eigen | GCC 11 | no end, more than 24 GB | 12 |
+| | Clang with LLVM's library | not measured alone | 12 |
+| | cl 19.43 | not measured alone | 12 |
+| LLVM and Clang | cl 19.43 | 7.4 | 7.0 |
+| spdlog of Ubuntu, with all that it includes | GCC 11 | 2.8 | 2.5 |
+| JoltPhysics | cl 19.43, GCC 13 for MinGW | 1.4, 1.7 | 1.4, 1.7 |
+| Abseil | cl 19.43, GCC 13 for MinGW | 1.3, 1.6 | 1.4, 1.4 |
+| nlohmann/json | cl 19.43, GCC 13 for MinGW | 1.0, 1.1 | 1.0, 1.1 |
+| All others of `headers/libraries.py` | theirs | at most 1.9 | at most 1.9 |
+
+But for Eigen, what is said is the same byte for byte in all 39 readings. Eigen's 12 seconds are the reading alone; with all
+that is said of its 612336 declarations it is 22, and 10 from the saved model, which has 104 MB. The row `classes that only classes of calls need` has 1002 of them, and the row `eigen` fails if the
+reader has not ended after two minutes.
+
 ## The examples in the README
 `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
 `LINKRULE_HEADERS` also the project that goes from a header to a call, configured on its own as by somebody who copies it, with the compiler of the

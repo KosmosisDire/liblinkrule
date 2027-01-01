@@ -91,7 +91,8 @@ struct Declaration {
     bool is_public;
     // Class: its members are not among the declarations, though it has some. It is made from a template and only there because a function of
     // another class that is only there for a function takes or returns it: in <valarray> of GNU's library that goes on without end. What is
-    // in it is in `model` all the same. To have its members, mention it in `code`.
+    // in it is in `model` all the same. To have its members, mention it in `code`. There are at most 1000 of these: a function that takes or
+    // returns yet another one is declined (Eigen).
     bool members_left_out;
     // Function and Variable: who has the symbol, as far as the headers say. Nobody for the other kinds.
     enum Symbol {
