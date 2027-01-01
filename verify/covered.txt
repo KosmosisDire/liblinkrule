@@ -457,6 +457,7 @@ x86_64-windows-gnu clang 22.1 | 11 14 17 20 | ran casts records scalars vtables 
 x86_64-windows-gnu clang 22.1 | 23 | ran calls casts | compiled special tables | 23aec6a
 x86_64-windows-gnu clang 22.1 | 23 | ran records scalars vtables | compiled | 175bce3
 x86_64-windows-gnu gcc 13.1 | 11 14 17 20 23 | ran lifetime | compiled | e6df670
+x86_64-windows-gnu gcc 13.1 | 11 14 17 20 23 | ran member_pointers | compiled | ef8281e
 x86_64-windows-gnu gcc 13.2 | 11 14 17 20 23 | ran llvm | compiled | ab35a38
 x86_64-windows-gnu gcc 13.2 | 11 14 17 20 | ran calls | compiled names | 23aec6a
 x86_64-windows-gnu gcc 13.2 | 11 14 17 20 | ran casts records scalars vtables | compiled special tables typeinfo | 175bce3
