@@ -578,6 +578,18 @@ private:
         return name == wanted || (wanted.back() == '>' && name.compare(0, wanted.size() - 1, wanted, 0, wanted.size() - 1) == 0 && name.size() > wanted.size() && name[wanted.size() - 1] == ',');
     }
 
+    // Without template arguments. The view has no name for an operator, the declaration has.
+    std::string member_name(const lr_declaration& d, const lr_function_view& f) {
+        if (f.kind == LR_FUNCTION_CONSTRUCTOR) return look(class_of(f)).name;
+        if (*f.name) return f.name;
+        std::string name = name_of(d).substr(scope_end(name_of(d)));
+        int depth = 0;
+        for (size_t i = name.size(); f.is_template && i-- > 0;)
+            if (name[i] == '>') ++depth;
+            else if (name[i] == '<' && --depth == 0) return name.substr(0, i);
+        return name;
+    }
+
     const lr_declaration& function(const std::string& name) {
         return *once(made_.functions, name, [&] { return &find_function(name); });
     }
@@ -608,7 +620,7 @@ private:
         for (const lr_declaration& d : declarations_) {
             if (d.kind != LR_DECLARATION_FUNCTION) continue;
             const lr_function_view* const f = d.status == LR_OK && (self || is_called(name_of(d), bare)) ? &look(d.function) : nullptr;
-            if (!is_called(name_of(d), bare) && !(self && f && class_of(*f) == self && (f->kind == LR_FUNCTION_CONSTRUCTOR ? look(self).name : f->name) == last)) continue;
+            if (!is_called(name_of(d), bare) && !(self && f && class_of(*f) == self && member_name(d, *f) == last)) continue;
             if (!f) {
                 all += std::string(" (declined: ") + d.message + ")";
                 continue;
@@ -692,6 +704,7 @@ private:
                     made_.numbers[{d.function, part}] = made_.wrapped.size();
                     made_.wrapped.push_back({d.function, nullptr, nullptr, part ? LR_WAY_CALLS_FOR_PART : LR_WAY_CALLS});
                 }
+                for (const std::string& w : words) value(w); // the symbols of variables
                 if (!result.empty()) vars_[result] = {m_.memory(1, 1), f.type.result, 1};
                 return;
             }
