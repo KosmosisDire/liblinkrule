@@ -35,6 +35,11 @@ bool compiler_named(const std::string& name, Compiler& out) { // as compiler_tex
     return true;
 }
 
+bool flag_named(const std::string& name, Flags& out) { // as flag_of() in evidence.cpp writes them
+    out.permissive = name == "/permissive" ? Flag::On : Flag::Off;
+    return name == "/permissive" || name == "/permissive-";
+}
+
 // Another answer to a question that has several.
 template <class Enum> void change(Enum& value, int answers) {
     value = static_cast<Enum>((static_cast<int>(value) + 1) % answers);
@@ -44,22 +49,22 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     static const std::map<std::string, bool AbiFacts::*> flags = {
 #define FLAG(name) {#name, &AbiFacts::name}
         FLAG(char_signed), FLAG(wchar_signed), FLAG(anonymous_bitfields_align), FLAG(wide_bitfields_use_int128),
-        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(empty_arrays_fill_unions), FLAG(pod_is_cxx11),
+        FLAG(packs_every_field), FLAG(packs_every_array), FLAG(packs_bases), FLAG(empty_arrays_fill_unions), FLAG(pod_is_cxx11), FLAG(pod_allows_atomics),
         FLAG(pod_forbids_alignas_with_members),
         FLAG(pod_allows_defaulted_ctors), FLAG(pod_allows_defaulted_members),
         FLAG(pod_allows_user_move_assign), FLAG(pod_allows_field_initializers), FLAG(pod_allows_overlapping_fields),
         FLAG(copyable_ignores_deleted), FLAG(calls_ignore_moves), FLAG(const_members_move_by_code), FLAG(deleted_copies_by_address),
         FLAG(unwritten_copies_count_as_usable), FLAG(one_initializer_fills_union), FLAG(unnamed_bitfields_need_initializer),
-        FLAG(unusable_copies_count), FLAG(zero_bitfields_are_fields),
+        FLAG(unusable_copies_count), FLAG(template_copies_seen_late), FLAG(unusual_copies_need_code), FLAG(other_copies_need_code), FLAG(anonymous_members_are_own), FLAG(last_copy_decides_calls), FLAG(assigned_values_ask_ctors), FLAG(assigned_values_are_destroyed), FLAG(deleted_templates_are_ctors), FLAG(explicit_ctors_end_pod), FLAG(zero_bitfields_are_fields),
         FLAG(unnamed_bitfields_are_nothing), FLAG(unnamed_bitfields_leave_empty), FLAG(overlapping_fields_end_at_bits),
         FLAG(repeated_bases_are_standard), FLAG(bitfields_align_empty_bases), FLAG(nearly_empty_by_parts),
         FLAG(empty_base_stays_inside), FLAG(declared_empty_bases_hide_edges), FLAG(declared_empty_bases_start_at_zero), FLAG(declared_empty_bases_move_vbptr), FLAG(own_unnamed_bitfields_are_fields),
         FLAG(alignas_ends_empty), FLAG(bitfield_padding_aligns), FLAG(has_int128), FLAG(gnu_vectors),
         FLAG(overlapping_fields_are_unknown),
         FLAG(vtordisp_ignores_defaulted), FLAG(unnamed_bitfields_have_access), FLAG(pod_asks_access_of_unnamed_bitfields),
-        FLAG(packs_wide_bitfields), FLAG(overlapping_fields_keep_padding), FLAG(empty_fields_stand_aside),
+        FLAG(packs_wide_bitfields), FLAG(overlapping_fields_keep_padding), FLAG(empty_fields_stand_aside), FLAG(moved_parts_ignore_packing),
         FLAG(unpackable_field_ends_packed),
-        FLAG(overriders_compare_classes), FLAG(unusable_destructors_are_zero), FLAG(vtordisp_thunks_are_partial), FLAG(covariant_ways_are_mixed_up), FLAG(constructions_keep_own_slots), FLAG(converting_slots_follow_their_class), FLAG(constructions_have_vcall_offsets), FLAG(covariant_slots_repeat), FLAG(tables_have_scalar_destructors),
+        FLAG(overriders_compare_classes), FLAG(unusable_destructors_are_zero), FLAG(vtordisp_thunks_are_partial), FLAG(covariant_ways_are_mixed_up), FLAG(constructions_keep_own_slots), FLAG(converting_slots_follow_their_class), FLAG(constructions_have_vcall_offsets), FLAG(restrict_splits_vcall_offsets), FLAG(covariant_slots_repeat), FLAG(mentioned_classes_move_slots), FLAG(used_names_hide_functions), FLAG(implicit_equality_is_first), FLAG(tables_have_scalar_destructors),
         FLAG(hidden_bases_by_class), FLAG(type_info_hashes_names), FLAG(type_info_has_unmoved_bases), FLAG(type_info_marks_internal), FLAG(type_info_marks_shared), FLAG(type_info_forgets_method_quals),
         FLAG(type_info_sees_shared_once), FLAG(incomplete_like_the_language), FLAG(incomplete_names_are_shared),
         FLAG(incomplete_specializations_unclear),
@@ -82,7 +87,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         FLAG(win64_int_vectors_widened), FLAG(float128_is_memory), FLAG(va_arg_skips_empty), FLAG(half_empty_floats_uncounted),
         FLAG(va_arg_misreads_half_empty), FLAG(vectors_are_classes),
         FLAG(results_need_trivial_copy), FLAG(win64_long_double_in_memory), FLAG(lone_x87up_is_sse),
-        FLAG(nullptr_is_memory), FLAG(nullptr_stays_unnamed), FLAG(vector_bases_in_registers), FLAG(va_arg_aligns_above_16),
+        FLAG(atomics_are_memory), FLAG(nullptr_is_memory), FLAG(nullptr_stays_unnamed), FLAG(vector_bases_in_registers), FLAG(va_arg_aligns_above_16),
         FLAG(va_start_misses_padding),
         FLAG(wide_args_start_even), FLAG(stack_args_packed), FLAG(bases_align_args), FLAG(empty_args_ignored),
         FLAG(lone_element_aligns_twice), FLAG(empty_bases_align_args), FLAG(empty_fields_align_args),
@@ -113,6 +118,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "long_double") f.long_double.size += 4;
     else if (fact == "align_8byte_scalar") f.align_8byte_scalar = 12 - f.align_8byte_scalar;
     else if (fact == "max_vector_align") f.max_vector_align = 16 - f.max_vector_align;
+    else if (fact == "max_padded_atomic") f.max_padded_atomic /= 2;
     else if (fact == "max_alignas") f.max_alignas = 128 - f.max_alignas;
     else if (fact == "pointer_size") f.pointer_size = 12 - f.pointer_size;
     else if (fact == "call_rules") f.call_rules = f.call_rules == CallRules::SysV64 ? CallRules::Win64 : CallRules::SysV64;
@@ -150,6 +156,8 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
         f.construction_base = f.construction_base == ConstructionBase::InFull ? ConstructionBase::Substituted : ConstructionBase::InFull;
     else if (fact == "has_vectorcall") f.has_vectorcall = !f.has_vectorcall;
     else if (fact == "intel_vectors_in_names") f.intel_vectors_in_names = !f.intel_vectors_in_names;
+    else if (fact == "restrict_in_function_types") f.restrict_in_function_types = !f.restrict_in_function_types;
+    else if (fact == "unaligned_follows_spelling") f.unaligned_follows_spelling = !f.unaligned_follows_spelling;
     else if (fact == "restrict_tells_params") f.restrict_tells_params = !f.restrict_tells_params;
     else if (fact == "linkage_in_names") f.linkage_in_names = !f.linkage_in_names;
     else if (fact == "volatile_constants_marked") f.volatile_constants_marked = !f.volatile_constants_marked;
@@ -157,6 +165,8 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "tags_by_declaration") f.tags_by_declaration = !f.tags_by_declaration;
     else if (fact == "member_template_args_new") f.member_template_args_new = !f.member_template_args_new;
     else if (fact == "tags_on_template_args") f.tags_on_template_args = !f.tags_on_template_args;
+    else if (fact == "declares_empty_packs") f.declares_empty_packs = !f.declares_empty_packs;
+    else if (fact == "declares_unlike_params") f.declares_unlike_params = !f.declares_unlike_params;
     else if (fact == "tags_on_unscoped_templates") f.tags_on_unscoped_templates = !f.tags_on_unscoped_templates;
     else if (fact == "anonymous_names_marked") f.anonymous_names_marked = !f.anonymous_names_marked;
     else if (fact == "long_double_is_float128") f.long_double_is_float128 = !f.long_double_is_float128;
@@ -249,6 +259,8 @@ int main(int argc, char** argv) {
     const size_t dot = version.find('.');
     if (dot != std::string::npos) target->compiler_minor = std::atoi(version.c_str() + dot + 1);
     target->cxx_std = std::atoi(options["--std"].c_str());
+    const size_t flag = version.find('/'); // "19.50/permissive-"
+    if (flag != std::string::npos && !flag_named(version.substr(flag), target->flags)) return fail("unknown flag in --version");
 
     target->accept_unverified = true; // a check is what confirms
 
@@ -259,10 +271,16 @@ int main(int argc, char** argv) {
     const std::set<std::string> mistakes = {"no_arrays", "no_aligned_arrays", "element_size_unsaid", "arrays_freed_by_size", "hidden_as_this", "returned_this_left_out", "last_result_piece",
                                             "later_result_pieces", "eight_byte_integers", "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot", "nothing_compared", "half_dropped",
                                             "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
-                                            "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment", "own_empty_arrays_declined", "moved_table_answered", "bases_not_public"};
+                                            "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment", "own_empty_arrays_declined", "moved_table_answered", "bases_not_public",
+                                            "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "flags_unsaid", "earlier_names_unsaid", "unaligned_unsaid"};
     const bool one_part = std::count(verify::answer_parts().begin(), verify::answer_parts().end(), mistake) != 0;
     if (!mistake.empty() && !mistakes.count(mistake) && !one_part) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
+    if (mistake == "flags_unsaid") {
+        target->flags = Flags();
+        abi = make_abi(*target);
+        if (!abi) return fail(abi.error().message);
+    }
     verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
                                static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
                                static_cast<unsigned>(std::atoi(options["--part"].c_str())),

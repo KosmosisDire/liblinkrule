@@ -27,19 +27,22 @@ what counts (`linkrule-gen evidence`):
 - Pointers to members with GCC 13 for MinGW and with Clang 22 for macOS, iOS, Android and Windows on arm64. How one is used, also wherever
   programs did not run, as for function calls below, and with Clang 22 for Windows and MinGW
 - LLVM views: Windows on arm64
-- C++23 with cl 19.29, C++11 with cl, C++26
+- C++23 with cl 19.29 to 19.42, C++11 with cl, C++26
 - Whole targets: riscv64, arm32, i686, wasm32, cl and MinGW on Windows arm64, GCC for Apple's systems, Clang with musl
-- Versions: MinGW GCC other than 13 and 15, cl other than 19.29, 19.43, 19.44, 19.50 and 19.52, GCC before 5 (7 on arm64), Clang
+- Versions: MinGW GCC other than 13 and 15, cl before 19.29, 19.45 to 19.49 and 19.51, GCC before 5 (7 on arm64), Clang
   before 7 (11 on arm64), GCC for musl other than 14, Clang other than 18 and 20 to 22 for macOS, iOS, Android and Windows on arm64,
   Apple's Clang other than 17 and 21, everything newer
 
 ## Open in finished parts
 - Symbol names, what is still refused: templates whose signature the model cannot express (decltype, constraints,
-  `auto` parameters), Microsoft anonymous namespaces and 32-bit names, vectorcall and
+  `auto` parameters, and what `TemplateArg::unlike_param` marks), Microsoft anonymous namespaces and 32-bit names, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
   (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
-  template, or in local names and conversions)
+  template, or in local names and conversions). `__unaligned`: `int* __unaligned`, beside `&` or `&&` behind a member function, on a
+  parameter or result itself, in deduced results, behind pointers and references with Clang (whose name depends on typedefs), and with the Itanium ABI (docs/verification.md)
+- `_Atomic(T)`, declined: passed or returned by value itself where T is a class, a complex number, a vector, a pointer to member or has 16 bytes; around a class
+  without a size (docs/verification.md)
 - LLVM views, the `llvm` check: a small value that is widened is only looked at past its own size where it is one part without padding
   (`lr_check_wide`). For the others the value is compared, the widened bits are not, and the row does not say so.
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
@@ -86,7 +89,7 @@ what counts (`linkrule-gen evidence`):
 - Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
   headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
-- Record layout, declined today: C's empty structs, bit-fields with their own alignment, `#pragma vtordisp`, virtual
+- Record layout, declined today: C's empty structs, bit-fields with their own alignment, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
   `#pragma pack` (both in docs/verification.md; in C++20 also with `int : 0` instead of such a field), or on an
   empty class made of several empty ones, or with MSVC before 19.43 (19.29 agrees with the answers for all always-made classes, random ones were not tried); classes above one with only unnamed
@@ -94,11 +97,13 @@ what counts (`linkrule-gen evidence`):
   classes with a bit-field wider than its type or with an `alignas` field after a bit-field
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
+- Class traits, declined with Clang: anonymous unions and structs in others that hold a class with a move written by hand (docs/verification.md)
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
 - Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
-- Compiler flags that change the interface (-mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
+- More compiler flags that change the interface, beside /permissive in `Target::flags` (/Zc:referenceBinding, without which `T&` takes a temporary; /vd,
+  -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
 - C API
 - Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64

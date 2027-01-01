@@ -200,12 +200,15 @@ private:
     }
 
     // A vtordisp goes before a virtual base whose virtual functions this class overrides, once a constructor or destructor
-    // could let the object escape while it is being built.
+    // could let the object escape while it is being built. #pragma vtordisp changes that for the class itself, not for what a base has.
     std::set<const Record*> find_vtordisps(const std::vector<const Record*>& virtual_bases) const {
         std::set<const Record*> result;
         for (const Base& b : r_.bases)
             result.insert(layout(*b.record).vtordisps.begin(), layout(*b.record).vtordisps.end());
-        if (!has_written_structor()) return result;
+        if (r_.vtordisps == Vtordisps::All)
+            for (const Record* v : virtual_bases)
+                if (has_vfptr(layout(*v))) result.insert(v);
+        if (r_.vtordisps == Vtordisps::None || !has_written_structor()) return result;
 
         std::set<const Record*> overridden;
         for (const Function* m : r_.methods)
@@ -218,7 +221,8 @@ private:
     bool has_written_structor() const {
         const auto declared = [](Special s) { return s != Special::Implicit; };
         const bool constructor =
-            declared(r_.default_ctor) || declared(r_.copy_ctor) || declared(r_.move_ctor) || r_.has_other_ctors;
+            declared(r_.default_ctor) || declared(r_.copy_ctor) || declared(r_.move_ctor) || r_.has_other_ctors ||
+            !r_.more_copy_ctors.empty();
         if (!facts_.vtordisp_ignores_defaulted) return constructor || declared(r_.dtor);
         // A defaulted default constructor even cancels the other constructors.
         return (constructor && r_.default_ctor != Special::Defaulted) ||
@@ -546,7 +550,7 @@ private:
 };
 } // namespace
 
-// An empty class with empty [[msvc::no_unique_address]] fields or, from C++20 on, bit-fields of width 0, its own or those of
+// An empty class with empty [[msvc::no_unique_address]] fields or, without /permissive, bit-fields of width 0, its own or those of
 // an empty base or field.
 static bool holds_overlapping(Records& all, const Record& r) {
     if (!all.layout(r)->no_data) return false;

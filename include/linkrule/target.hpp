@@ -16,6 +16,15 @@ enum class OS { Windows, Linux, MacOS, Android, IOS, Wasi };
 enum class Env { Msvc, Gnu, Musl, None }; // Windows: Msvc or Gnu (MinGW). Linux: Gnu or Musl.
 enum class Compiler { Msvc, Clang, Gcc, AppleClang }; // clang-cl is Clang with Env::Msvc
 
+enum class Flag { Default, Off, On };
+
+// Compiler flags that change answers. Default is what the compiler does by itself with that standard.
+struct Flags {
+    // MSVC: On is /permissive, Off is /permissive-, which it has by itself from C++20 on and new Visual Studio projects in every standard.
+    // It changes the size of some classes with unnamed bit-fields or [[msvc::no_unique_address]].
+    Flag permissive = Flag::Default;
+};
+
 struct Target {
     Arch arch = Arch::X86_64;
     OS os = OS::Linux;
@@ -24,6 +33,7 @@ struct Target {
     int compiler_major = 0; // MSVC: the _MSC_VER form, 19.44 is major 19 minor 44
     int compiler_minor = 0;
     int cxx_std = 17; // 11, 14, 17, 20, 23, 26: the standard the OTHER side was compiled with
+    Flags flags;      // and its flags
     // Answer also where no compiler has confirmed this kind of answer (evidence.hpp), such as for one that is newer than this
     // library. Without it that is Errc::Unverified. What is known to be wrong stays declined with it, too.
     bool accept_unverified = false;
@@ -174,6 +184,8 @@ struct AbiFacts {
     bool nullptr_is_memory;              // System V: nullptr_t has class MEMORY. A class with one goes on the stack. Alone it
                                          // still takes a register, but one the compiler does not count: a later value for
                                          // which it then expects room is torn apart
+    bool atomics_are_memory;             // System V: Clang does not look inside _Atomic: a class with such a field has class MEMORY, and alone
+                                         // it is not counted either, see nullptr_is_memory
     bool float128_is_memory;             // System V: the same for __float128, and va_arg does not find it either
     bool half_empty_floats_uncounted;    // System V: the same for a class with floating-point data in its second 8 bytes only
     bool va_arg_misreads_half_empty;     // System V: va_arg gets the first 8 bytes of a class that only has data in the second
@@ -201,6 +213,7 @@ struct AbiFacts {
     bool empty_results_ignored;        // AArch64: such a class is not returned at all, instead of by its size
     bool variadic_args_on_stack;       // all of them, even with registers left
     bool has_complex; // _Complex in C++
+    unsigned max_padded_atomic; // _Atomic(T) up to this size takes a power of two, and is aligned to it; 0: C++ has no _Atomic here
     bool gnu_vectors; // __attribute__((vector_size)); without it only the __m64 to __m512 types exist
     unsigned max_vector_align; // 0 for no limit
     unsigned max_alignas; // a larger alignas is ignored, 0 for no limit
@@ -212,6 +225,7 @@ struct AbiFacts {
     bool packs_every_field;         // packed also moves fields of a class that is not plain data
     unsigned max_register_class; // Microsoft: a class up to this size travels by value even if it has a destructor
     // Plain data for the purpose of layout (RecordTraits::abi_pod), Itanium only:
+    bool pod_allows_atomics;              // a field of _Atomic(T). By the C++11 rule it never matters
     bool pod_is_cxx11;                    // trivial and standard-layout, instead of the C++03 rule
     bool pod_forbids_alignas_with_members; // of that: alignas on a class that declares a copy, destructor or default one
     bool pod_allows_defaulted_ctors;      // a constructor that is = default or = delete keeps it
@@ -225,6 +239,27 @@ struct AbiFacts {
     // A class whose part has a move that needs code is not trivial, even where its own move is deleted or was never
     // declared; the same for a deleted copy. Decides how it is passed, too.
     bool unusable_copies_count;
+    // GCC works out what an implicit copy, move or assignment does when it is first used. If that calls a template of a part, the
+    // class stops being trivially copyable there, and not before: declined.
+    bool template_copies_seen_late;
+    // Clang: a deleted copy that takes the class by value, or a deleted move from `const T&&`, counts as one that needs code.
+    bool unusual_copies_need_code;
+    // Clang: only a defaulted copy that takes `const T&` can do without code, not one that takes `T&` or `const volatile T&`.
+    // Before 15 (CWG 2171, -fclang-abi-compat=14), and Apple's still.
+    bool other_copies_need_code;
+    // A class with an anonymous union whose move cannot exist has none itself, and is not trivially copyable for that. Else, and
+    // with a named union always, it copies the union.
+    bool anonymous_members_are_own;
+    bool nested_anonymous_unknown; // Clang does so only at some depths of anonymous members in others, so those are declined
+    bool anonymous_assigns_unknown; // Clang before 8 can take a class for assignable whose anonymous member is not; declined
+    // Microsoft's compiler: whether a class is passed by address goes by the copy constructor that is declared last. Else one that
+    // needs no code is enough.
+    bool last_copy_decides_calls;
+    // `T& operator=(T)`: it is no choice where no constructor of T takes the object, say a const one if there is only T(T&).
+    bool assigned_values_ask_ctors;
+    bool assigned_values_are_destroyed; // and T cannot be assigned if its destructor cannot be used
+    bool explicit_ctors_end_pod; // for plain data: so does any constructor that is `explicit`, also a defaulted or deleted one
+    bool deleted_templates_are_ctors; // for plain data: a deleted constructor template is as good as a constructor
     // Microsoft's compiler: in a union an array without a size, or of size 0, takes the room of one element.
     bool empty_arrays_fill_unions;
     // Whether a class is passed by address goes by its copy constructor and destructor alone, as before C++11. A move that
@@ -253,6 +288,8 @@ struct AbiFacts {
     // Virtual tables. GCC writes 0 for the destructors of an abstract class and of a class under construction.
     bool unusable_destructors_are_zero = false;
     bool constructions_have_vcall_offsets = false; // Clang, for a virtual base, although nothing uses them there
+    // Clang: `void f()` and `void f() __restrict` have a vcall offset each, though one overrides the other.
+    bool restrict_splits_vcall_offsets = false;
     // GCC: which slots nobody calls through is seen in the class by itself, also while it is under construction in another.
     bool constructions_keep_own_slots = false;
     bool converting_slots_follow_their_class = false; // GCC: and in a slot whose result is converted, by the class it is from
@@ -265,6 +302,10 @@ struct AbiFacts {
     // Microsoft: once an override has got a slot of its own because its result needs converting, each one below gets another.
     // Without this only one whose result is another type.
     bool covariant_slots_repeat = false;
+    // The order of a virtual table, see Record::earlier_names.
+    bool mentioned_classes_move_slots = false; // `struct f *p;` counts like a declaration of f in the class
+    bool used_names_hide_functions = false;    // after `using B::t;` of what is no function a virtual function t cannot be called and has no slot
+    bool implicit_equality_is_first = false;   // of the new functions of a class, not the last one
     // Clang for Windows: the types of vectors have their alignment from an attribute, as __m128 does, and #pragma pack does not
     // lower that. An array of them loses it before 11. Before 8 a single one can, too, depending on how the type is written.
     bool vector_arrays_lose_alignment = false;
@@ -290,10 +331,14 @@ struct AbiFacts {
                                          // of size zero as a [[no_unique_address]] field
     bool overlapping_arrays_are_nothing; // GCC 9: a class with only arrays of empty objects as such fields is empty as well
     bool empty_fields_stand_aside;       // GCC: an empty one is placed like a base, apart from the other fields
+    // A field or base that cannot be where it should, because an empty class there would meet another of its type, moves on by
+    // the alignment that its type has without packing (GCC), or by the one it has in this class.
+    bool moved_parts_ignore_packing;
     bool overlapping_fields_end_at_bits; // GCC: what follows such a field starts right after its last bit-field, which one
                                          // wider than its type ends as if it had the width of the type
     SpannedBases overlapping_fields_span_virtual_bases; // what follows such a field starts after these virtual bases
     bool overlapping_fields_keep_padding; // a class reaches to the end of a [[no_unique_address]] field with its padding
+    bool aligned_empty_fields_unknown; // GCC 9 leaves out the alignas of an empty [[no_unique_address]] field; declined
     bool unpackable_field_ends_packed;  // GCC: a class with a field that packed does not reach is not packed itself
     bool declared_empty_bases_move_vbptr; // Microsoft since 19.51: its vbtable pointer follows the last base in memory, not
                                           // the last one declared
@@ -332,12 +377,14 @@ struct AbiFacts {
     bool noexcept_in_names;     // of function types: part of the type since C++17
     bool convs_in_names;        // ms_abi and sysv_abi are written where they are not the default
     bool win64_is_default_conv; // which of ms_abi and sysv_abi is the ordinary convention
+    bool restrict_in_function_types; // void (C::*)() __restrict has the word in its name. Others lose it, or not everywhere
     bool windows_entry_points;  // wmain, WinMain, wWinMain and DllMain are C names, as main is everywhere
     bool thread_locals_emulated; // perhaps: then the symbol of one is __emutls_v.NAME, but only the system's version or how
                                  // the compiler was built tells
     // Microsoft names
     bool intel_vectors_in_names;  // __m128 and the like have names of their own
     bool restrict_tells_params;   // void(int* __restrict) and void(int*) are different types to a back-reference
+    bool unaligned_follows_spelling; // `__unaligned int*` has an F, but with `typedef __unaligned int U` a `U*` has not: declined. `U` itself never has it
     bool array_quals_in_variables; // `const int (*v)[2]` ends with the const of the elements
     bool c_scopes_are_plain;       // a name in an extern "C" function: Clang writes that function the same way for all
     unsigned longest_name;         // a longer symbol is replaced by its hash
@@ -388,6 +435,9 @@ struct AbiFacts {
     bool member_template_args_new; // a member template as an argument is not the component it is in front of its own
                                    // arguments, so neither replaces the other
     bool tags_on_template_args;    // a template as an argument is written with its ABI tags
+    // In front of an argument of a function template: its parameter, if the argument does not show it (TemplateArg::unlike_param).
+    bool declares_empty_packs;     // of an empty pack, unless it is one of plain types: TpTni for `int...`
+    bool declares_unlike_params;   // of others
     bool tags_on_unscoped_templates; // so is a function template directly in the global namespace or std
     ConstructionBase construction_base;
     bool temporaries_guarded;      // the temporary of a reference has a guard variable of its own

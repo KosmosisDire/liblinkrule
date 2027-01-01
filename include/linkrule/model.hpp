@@ -16,7 +16,8 @@ struct Enum;
 struct Function;
 struct Variable;
 
-enum Quals : unsigned { QualNone = 0, QualConst = 1, QualVolatile = 2, QualRestrict = 4 };
+// Unaligned is Microsoft's __unaligned, on what a pointer or reference points to, a variable or a field. `int* __unaligned` is declined.
+enum Quals : unsigned { QualNone = 0, QualConst = 1, QualVolatile = 2, QualRestrict = 4, QualUnaligned = 8 };
 
 struct QualType {
     const Type* type;
@@ -33,6 +34,7 @@ enum class TypeKind {
     Float16, Float, Double, LongDouble, Float128, NullPtr,
     LastScalar = NullPtr,
     Complex,       // element
+    Atomic,        // element: `_Atomic(T)`, not `std::atomic<T>`, which is a class. In C++ only Clang has it. Its own quals stand around it
     Vector,        // element, count (in elements)
     Pointer,       // element
     LValueRef,     // element
@@ -72,7 +74,7 @@ struct FunctionType {
     bool variadic = false;
     bool is_noexcept = false;
     CallConv conv = CallConv::Default;
-    unsigned this_quals = QualNone; // of a member function: const, volatile
+    unsigned this_quals = QualNone; // of a member function: const, volatile, restrict (`void f() __restrict`), unaligned
     RefQual ref_qual = RefQual::None;
 };
 
@@ -87,7 +89,13 @@ struct TemplateArg {
     // TypeArg: the type. A value: the type of the template's parameter, so a reference for `template <int& R>`.
     // Pack: null for a pack of types or templates, else the type of its values (it matters when the pack is empty).
     QualType type;
-    bool deduced_type = false; // a value whose parameter is `auto` or has a type that depends on other parameters
+    bool deduced_type = false; // a value whose parameter is `auto` or has a type that depends on other parameters; an empty pack of `auto`
+    // Set where the argument does not show what its parameter is, and nothing else here says it: a type whose parameter has a
+    // concept, `template <C T>`; a template whose own parameters are others than those asked for, V for `template <class...> class`
+    // with `template <class T> struct V`; an empty pack of templates, of types with a concept, or of values whose type depends on
+    // another parameter. Clang from 18 and GCC from 14 on write some of those parameters into the names of function templates,
+    // which are then declined. Whoever fills in the model has to set it: without it those names are wrong, and nothing says so.
+    bool unlike_param = false;
     // Integral: a value that `type` can have. One above the highest int64_t is stored with the same bits.
     // ParamValue: the index.
     int64_t value = 0;
@@ -141,6 +149,7 @@ struct Function {
     bool is_deleted = false; // for a destructor Record::dtor says it, too
     bool is_final = false;
     bool is_inline = false;
+    bool is_implicit = false; // the `operator==` that a virtual `operator<=>(const T&) const = default` brings, see Record::methods
     bool is_template = false; // a specialization: template_args and pattern are set
     std::vector<TemplateArg> template_args;
     // The signature as the template declares it, with TemplateParam types. Null when the model cannot express it (an
@@ -165,6 +174,7 @@ struct Variable {
     bool extern_c = false;
     Access access = Access::Public;
     bool is_thread_local = false;
+    bool no_thread_wrapper = false; // with it: __thread, __declspec(thread) or C's _Thread_local. No code sets it, so C++ makes no wrapper
     std::vector<std::string> abi_tags;
     std::string link_name;
 };
@@ -194,17 +204,61 @@ enum class Special {
     Deleted,      // = delete
 };
 
+// A constructor or assignment that takes an object of its own class T.
+struct CopyFunction {
+    enum Takes { ConstRef, Ref, VolatileRef, ConstVolatileRef, Value, MovedRef, ConstMovedRef }; // MovedRef is T&&
+    Takes takes = ConstRef;
+    Special written = Special::UserProvided;
+    bool is_template = false; // a template gives it, so C++ does not call it a copy or a move, and still it may be chosen
+    // Of a constructor: declared in front of `T(const T&)`. For cl the last copy constructor says how the class is passed.
+    bool before_usual = false;
+    bool is_explicit = false; // of a constructor, see Record::copy_ctor_explicit
+    Access access = Access::Public;
+};
+
+// What the constructors behind Record::has_other_ctors are.
+enum class OtherCtors {
+    Written,          // at least one can be used
+    Deleted,          // all of them are `= delete`, which some compilers take for having none
+    DeletedTemplates, // the same, and one is a template
+};
+
 enum class MemberPointersNeeded {
     AfterClass,  // or never
     InsideClass, // between the braces, as by sizeof or a static array of them
     BeforeClass, // below `struct C;`, as in a field of another class, or /vmg
 };
 
+// #pragma vtordisp(n) in force at the class: in front of which virtual bases it has four bytes that adjust `this` during construction.
+enum class Vtordisps {
+    Default, // no pragma: as Needed
+    None,    // 0: only those that a base has already
+    Needed,  // 1: where the class overrides a function of the base and has a constructor or destructor
+    All,     // 2: every one that has a table for virtual functions
+};
+
+// Something in a class that is no function of it, and has the name of a virtual function that is declared later: a function
+// template, a `using`, a nested class or enumeration, also one that is only declared. For Microsoft's ABI the function then stands
+// where that name is. Friends and what is in an anonymous union do not count. Of the templates of conversions only one to a type
+// that does not depend on its parameters does, for the conversion to that type: `template <class U = int> operator int()`.
+struct EarlierName {
+    enum What {
+        Declared,
+        Mentioned, // `struct f *p;`, a field that is the first to say that there is a class f, which is then none of this class
+        // `using B::t;` or `using enum E;`, where t is no function and no function template: a type, an enumerator, a data member.
+        Used,
+    };
+    const Function* function = nullptr; // the first virtual one of that name
+    size_t before = 0;                  // the name stands in front of methods[before]; methods.size() is the end
+    What what = Declared;
+};
+
 struct Record {
     std::string name; // empty for an unnamed record
     const Scope* scope = nullptr;
     Tag tag = Tag::Struct;
-    bool complete = false; // it is defined, and `bases`, `fields` and `methods` say all that it has: answers rely on that
+    bool complete = false; // it is defined, and `bases`, `fields`, `methods` and
+                           // `earlier_names` say all that it has: answers rely on that
     bool is_template = false;
     std::vector<TemplateArg> template_args;
     std::vector<std::string> abi_tags;
@@ -213,8 +267,11 @@ struct Record {
     std::vector<Field> fields;
     // In declaration order: the vtable order comes from it. A virtual destructor is listed too, unless nobody wrote it.
     // Microsoft's order also depends on where a name is declared first, so a function that is not virtual belongs here if a
-    // later virtual one has its name.
+    // later virtual one has its name; and what is no function at all belongs in `earlier_names`.
+    // A virtual `operator<=>(const T&) const = default` brings a virtual `operator==`, unless the class declares any operator== of its
+    // own, also as a friend. List that one, too: as the last one for every compiler, and with `is_implicit`.
     std::vector<const Function*> methods;
+    std::vector<EarlierName> earlier_names; // in the order of the source. Only Microsoft's ABI asks
 
     Special default_ctor = Special::Implicit;
     Special copy_ctor = Special::Implicit;
@@ -222,13 +279,51 @@ struct Record {
     Special copy_assign = Special::Implicit;
     Special move_assign = Special::Implicit;
     Special dtor = Special::Implicit;
+    // Who may use them. A front end fills these and `friends` only if one of the six, or a CopyFunction, is not public; for every
+    // other class the defaults are right. A class that holds or derives from this one takes a function that it cannot reach for a
+    // deleted one. Derived classes reach a protected one, friends all, and so do the classes inside this one or inside a friend, at
+    // any depth and also in a function: their `scope` says so.
+    Access default_ctor_access = Access::Public;
+    Access copy_ctor_access = Access::Public;
+    Access move_ctor_access = Access::Public;
+    Access copy_assign_access = Access::Public;
+    Access move_assign_access = Access::Public;
+    Access dtor_access = Access::Public;
+    // Classes only. A class inside a friend that is a function reaches everything, too, which this cannot say: a front end has to refuse
+    // one that holds or derives from this class.
+    std::vector<const Record*> friends;
+    // Constructors that are none of those above and below; templates, too. One that can be called without an argument is the default
+    // one, also if it is a template. Inherited ones are not this class's.
     bool has_other_ctors = false;
+    OtherCtors other_ctors = OtherCtors::Written; // only with has_other_ctors
+    // Any constructor at all is `explicit`, also a default, copy or move one, and also one that is defaulted or deleted.
+    bool has_explicit_ctor = false;
+    // `explicit T(const T&)`, `explicit T(T&&)`; not `explicit(false)`. Nothing is passed by one: it cannot make the argument of `T& operator=(T)`.
+    bool copy_ctor_explicit = false;
+    bool move_ctor_explicit = false;
+    // All that copy_ctor to move_assign cannot say. Those four are about `const T&` and `T&&`; here are the functions that take a
+    // T in another way, such as `operator=(const volatile T&) = delete`, and those that templates give. A class that holds this
+    // one is copied by whichever C++ chooses among all of them. `template <class U> T& operator=(U&&)` gives three: for Ref,
+    // MovedRef and ConstMovedRef; leave out one that its constraints forbid. Of several templates that take the same
+    // the library cannot tell which is more specialized or more constrained: list the one that is chosen, and for a constructor left
+    // out say has_other_ctors. If the chosen constructor is explicit and another that takes the same is not, making the argument of
+    // `operator=(T)` takes the other: a front end has to refuse such a class. Two in the list are ambiguous. They change no other rule: a function here
+    // that is no template still keeps the compiler from writing a copy or a move of its own.
+    // What has no place here: `volatile T&&`, an assignment only for a temporary (`operator=(...) &&`), and copies of which a `requires`
+    // clause rules out every one. A front end has to refuse such a class.
+    // For cl before C++20 the answers are those with /Zc:referenceBinding, or `T&` would take a temporary, too.
+    std::vector<CopyFunction> more_copy_ctors;
+    std::vector<CopyFunction> more_assigns;
+    // An assignment is itself `const` or `volatile`, as in C++23's std::pair. A class with a field of this one that is const or
+    // volatile is then declined: only here it could be assigned.
+    bool has_qualified_assign = false;
 
     bool is_final = false;
     bool packed = false;    // __attribute__((packed))
     unsigned pack = 0;      // #pragma pack(n) in force, 0 for none
     unsigned align = 0;     // alignas, 0 for none
     bool empty_bases = false; // __declspec(empty_bases)
+    Vtordisps vtordisps = Vtordisps::Default; // only Microsoft's ABI asks
     // For Windows with Microsoft's ABI: where the source first needed the size of a pointer to a member of this class, which decides
     // how many bytes all of them have. A wrong value here gives wrong pointers without an error. A field that is one, or a field or
     // base that holds one, is seen here and need not be said, unless the holder is an explicit specialization in front of the class
@@ -273,6 +368,7 @@ public:
     const Type* array(QualType of, uint64_t count);
     const Type* unsized_array(QualType of);
     const Type* complex(QualType of);
+    const Type* atomic(QualType of);
     const Type* vector(QualType of, uint64_t count);
     const Type* member_pointer(const Record* of, QualType to);
     const Type* function(const FunctionType& signature);

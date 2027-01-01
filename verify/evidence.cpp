@@ -16,6 +16,10 @@ const char* option_of(Compiler c) { // for --compiler, see compiler_named() in m
     return c == Compiler::Msvc ? "msvc" : c == Compiler::Clang ? "clang" : c == Compiler::Gcc ? "gcc" : "appleclang";
 }
 
+const char* flag_of(const Flags& f) { // behind the version, see flag_named() in main.cpp
+    return f.permissive == Flag::Default ? "" : f.permissive == Flag::On ? "/permissive" : "/permissive-";
+}
+
 struct Asked {
     Question question;
     const char* function;
@@ -141,13 +145,18 @@ int check_evidence() {
             continue;
         }
         target->compiler = row.compiler;
+        target->flags = row.flags;
         const bool msvc = row.compiler == Compiler::Msvc;
         for (int release = row.first; release <= row.last; ++release)
             for (int std : row.standards) {
                 target->compiler_major = msvc ? release / 100 : release;
                 target->compiler_minor = msvc ? release % 100 : 3; // any
                 target->cxx_std = std;
-                const std::string where = std::string(row.target) + " " + option_of(row.compiler) + " " + std::to_string(release) + " C++" + std::to_string(std);
+                Target other_mode = *target; // was not seen just because this one was
+                other_mode.flags.permissive = is_permissive(target->flags, std) ? Flag::Off : Flag::On;
+                for (int q = 0; msvc && q < kQuestions; ++q)
+                    if (how_seen({row}, other_mode, static_cast<Question>(q)) != Seen::Never) fail("a row counts for the other setting of /permissive, too");
+                const std::string where = std::string(row.target) + " " + option_of(row.compiler) + " " + std::to_string(release) + flag_of(row.flags) + " C++" + std::to_string(std);
                 Result<Abi> abi = make_abi(*target);
                 if (!abi) {
                     fail(where + ": " + abi.error().message);
@@ -188,8 +197,8 @@ int check_evidence() {
     for (const Confirmed& row : table) {
         std::string standards;
         for (int std : row.standards) standards += (standards.empty() ? "" : ", ") + std::to_string(std);
-        std::printf("{\"target\": \"%s\", \"compiler\": \"%s\", \"first\": %d, \"last\": %d, \"standards\": [%s], \"ran\": %s, \"compiled\": %s}\n",
-                    row.target, option_of(row.compiler), row.first, row.last, standards.c_str(), words(row.ran).c_str(), words(row.compiled).c_str());
+        std::printf("{\"target\": \"%s\", \"compiler\": \"%s\", \"first\": %d, \"last\": %d, \"flag\": \"%s\", \"standards\": [%s], \"ran\": %s, \"compiled\": %s}\n",
+                    row.target, option_of(row.compiler), row.first, row.last, flag_of(row.flags), standards.c_str(), words(row.ran).c_str(), words(row.compiled).c_str());
     }
     return wrong != 0;
 }

@@ -1,4 +1,4 @@
-#include "linkrule/target.hpp"
+#include "evidence.hpp"
 
 #include <vector>
 
@@ -75,10 +75,14 @@ Result<AbiFacts> facts_for(const Target& t) {
     if (t.compiler == Compiler::Msvc && t.env != Env::Msvc) return invalid("MSVC only targets the msvc environment");
     if (t.compiler == Compiler::Gcc && t.env == Env::Msvc) return unsupported("GCC has no msvc environment");
     if (t.compiler == Compiler::AppleClang && !apple) return unsupported("Apple's Clang for a system that is not Apple's");
+    if (t.compiler != Compiler::Msvc && t.flags.permissive != Flag::Default) return invalid("/permissive is a flag of MSVC");
     if (t.cxx_std < 11) return unsupported("C++ before C++11");
 
     // Microsoft's version as one number: 19.29 is 1929. Zero for the others.
     const unsigned msvc = t.compiler == Compiler::Msvc ? t.compiler_major * 100 + t.compiler_minor : 0;
+
+    // What follows it, and not the standard. That was asked of 19.43 and 19.50 for each fact of cl's that differs between standards.
+    const bool strict_msvc = msvc && !is_permissive(t.flags, t.cxx_std);
 
     AbiFacts f;
     f.cxx_abi = t.env == Env::Msvc ? CxxAbi::Microsoft : CxxAbi::Itanium;
@@ -167,6 +171,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.results_need_trivial_copy = t.compiler == Compiler::Clang;
     f.lone_x87up_is_sse = apple;
     f.nullptr_is_memory = any_clang; // seen in Clang 20
+    f.atomics_are_memory = any_clang; // the same
     // Seen in Clang 7 to 19, and not in 20 to 22. Of Apple Clang 21 is the first that is surely made from a later one.
     f.nullptr_stays_unnamed = any_clang && t.compiler_major < (t.compiler == Compiler::AppleClang ? 21 : 20);
     // Seen in Clang 7 to 20, and not in 21 and 22. From which version on Apple's follows is not known.
@@ -192,6 +197,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.empty_args_ignored = apple_arm64;
     f.variadic_args_on_stack = apple_arm64;
     f.has_complex = t.compiler != Compiler::Msvc;
+    f.max_padded_atomic = any_clang ? 16 : 0; // seen in Clang 20 for x64 and arm64. GCC and cl only have it in C
     f.gnu_vectors = t.compiler != Compiler::Msvc;
     // On Intel macOS Clang raises this with -mavx and -mavx512f; without such a flag it is 16.
     f.max_vector_align = arm || apple ? 16 : 0;
@@ -216,6 +222,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     const bool gcc = t.compiler == Compiler::Gcc;
     // Clang follows GCC here since 16, but Apple's targets kept the older rule.
     const bool clang_like_gcc = t.compiler == Compiler::Clang && t.compiler_major >= 16 && !apple;
+    f.pod_allows_atomics = !any_clang; // seen in Clang 20
     f.pod_is_cxx11 = (apple && t.arch == Arch::AArch64) || t.arch == Arch::Wasm32;
     // Clang works out the layout of a class with alignas before it knows that its defaulted members are trivial.
     f.pod_forbids_alignas_with_members = f.pod_is_cxx11 && !gcc;
@@ -227,6 +234,18 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.pod_allows_overlapping_fields = !gcc;
     f.copyable_ignores_deleted = t.compiler == Compiler::Msvc;
     f.unusable_copies_count = gcc;
+    f.template_copies_seen_late = gcc; // seen in GCC 11
+    f.last_copy_decides_calls = t.compiler == Compiler::Msvc; // seen in 19.43 and 19.50
+    f.assigned_values_ask_ctors = t.compiler == Compiler::Msvc; // the same
+    f.assigned_values_are_destroyed = t.compiler != Compiler::Msvc; // seen in Clang 20 and GCC 11
+    f.unusual_copies_need_code = f.nested_anonymous_unknown = any_clang; // seen in Clang 20
+    // Clang 7: wrong for some classes, right for others like them. Apple's 11 is the first from LLVM 8.
+    f.anonymous_assigns_unknown = any_clang && t.compiler_major < (t.compiler == Compiler::AppleClang ? 11 : 8);
+    f.other_copies_need_code = apple_clang || (t.compiler == Compiler::Clang && t.compiler_major < 15); // seen in Apple's 21, Clang 11 and 20
+    f.anonymous_members_are_own = any_clang || gcc;                      // GCC 11, at every depth
+    f.explicit_ctors_end_pod = (gcc && t.compiler_major >= 6) || msvc; // seen in GCC 6.3, 11 and 13, cl 19.43 and 19.50, not in GCC 5.4 and 5.5, Clang 20
+    // Seen in Clang 20 for Windows and GCC 7 to 9, and not in Clang 20 for Linux, GCC 10 to 16, cl 19.43 and 19.50.
+    f.deleted_templates_are_ctors = (f.cxx_abi == CxxAbi::Microsoft && any_clang) || (gcc && t.compiler_major < 10);
     // Clang up to 4 did this everywhere (-fclang-abi-compat=4.0). Seen in Apple Clang 17 on Intel and 21 on arm64; upstream
     // Clang does not do it for Apple's targets.
     f.calls_ignore_moves = t.compiler == Compiler::AppleClang;
@@ -238,9 +257,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.inherited_pure = gcc ? InheritedPure::UnknownToDefaulted : InheritedPure::UnknownToCopies; // GCC 7 to 16, Clang 7 to 22
     // GCC 12 stopped dropping them early.
     f.zero_bitfields_are_fields = t.compiler != Compiler::Msvc && (!gcc || t.compiler_major >= 12);
-    f.unnamed_bitfields_are_nothing = msvc > 1929 && t.cxx_std < 20;
-    f.own_unnamed_bitfields_are_fields = t.compiler != Compiler::Msvc || t.cxx_std >= 20;
-    f.alignas_ends_empty = msvc && msvc <= 1929; // not observed from 19.30 to 19.42
+    f.unnamed_bitfields_are_nothing = msvc > 1930 && !strict_msvc;
+    f.own_unnamed_bitfields_are_fields = !msvc || strict_msvc;
+    f.alignas_ends_empty = msvc && msvc <= 1930; // like the bit-fields: seen in 19.29 and 30, not in 31 to 34, 36, 38, 40 or from 42 on
     f.unnamed_bitfields_leave_empty = apple_clang || f.unnamed_bitfields_are_nothing;
     f.empty_bases_with_fields = gcc                              ? EmptyBases::CountDirectly
                                 : t.compiler == Compiler::Msvc ? EmptyBases::OnlyEmptinessCounts
@@ -251,14 +270,18 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.overriders_compare_classes = t.compiler == Compiler::Msvc;
     f.constructions_keep_own_slots = f.converting_slots_follow_their_class = f.unusable_destructors_are_zero = gcc;
     f.constructions_have_vcall_offsets = !gcc;
+    f.restrict_splits_vcall_offsets = any_clang; // Itanium only. Seen in Clang 18 and 20 and Apple's 17, not in GCC 6.3 and 13.1. Others were not asked by hand
     f.vtordisp_thunks_are_partial = f.covariant_ways_are_mixed_up = msvc != 0;
     f.covariant_slots_repeat = f.cxx_abi == CxxAbi::Microsoft && !msvc;
+    f.mentioned_classes_move_slots = f.cxx_abi == CxxAbi::Microsoft && !msvc; // seen in Clang 20
+    f.used_names_hide_functions = t.compiler == Compiler::Msvc; // seen in 19.43 and 19.50
+    f.implicit_equality_is_first = gcc; // seen in 11
     f.tables_have_scalar_destructors = f.covariant_slots_repeat && t.compiler_major < 22; // seen in 20, 21 and 22
     const bool clang_for_microsoft = t.compiler == Compiler::Clang && f.cxx_abi == CxxAbi::Microsoft;
     f.vector_arrays_lose_alignment = clang_for_microsoft && t.compiler_major < 11; // seen in 7 to 12 and 16
     f.vector_alignment_is_unknown = clang_for_microsoft && t.compiler_major < 8;
     f.vtordisp_ignores_defaulted = t.compiler == Compiler::Msvc;
-    f.unnamed_bitfields_have_access = gcc || (t.compiler == Compiler::Msvc && t.cxx_std >= 20);
+    f.unnamed_bitfields_have_access = gcc || strict_msvc;
     f.pod_asks_access_of_unnamed_bitfields = gcc || t.compiler == Compiler::Msvc;
     f.packs_wide_bitfields = gcc;
     f.nearly_empty_by_parts = gcc;
@@ -275,8 +298,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.overlapping_fields_are_unknown = t.compiler == Compiler::Msvc && f.has_overlapping_fields && msvc < 1943;
     f.empty_base_stays_inside = msvc > 1950;
     f.overlapping_class_fields_have_size = f.cxx_abi == CxxAbi::Microsoft && t.compiler != Compiler::Msvc;
+    f.aligned_empty_fields_unknown = gcc && t.compiler_major == 9; // seen in 9.5, not in 10
     f.overlapping_arrays_are_nothing = gcc && t.compiler_major < 10;
-    f.empty_fields_stand_aside = gcc;
+    f.empty_fields_stand_aside = f.moved_parts_ignore_packing = gcc;
     f.overlapping_fields_span_virtual_bases = !gcc                    ? SpannedBases::NotEmpty
                                               : t.compiler_major < 12 ? SpannedBases::All
                                                                       : SpannedBases::OfTheirSize;
@@ -291,7 +315,7 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.constant_conversions_lose_fields = clang_for_microsoft && t.compiler_major < 9;  // seen in 7 and 8, right in 9 to 20
     f.member_pointers_ask_offsets = f.member_pointers_fixed_in_class = t.compiler == Compiler::Msvc;
     f.msvc_overlapping_fields = t.compiler == Compiler::Msvc;
-    f.overlapping_fields_see_inside = t.compiler == Compiler::Msvc && t.cxx_std >= 20;
+    f.overlapping_fields_see_inside = strict_msvc;
     f.overlapping_fields_take_room = msvc && msvc < 1950;
     f.deleted_copies_by_address = !gcc || t.compiler_major >= 8; // GCC 8: -fabi-version=12. Apple: calls_ignore_moves
     f.const_members_move_by_code = t.compiler != Compiler::Msvc && !gcc;
@@ -327,10 +351,12 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.longest_name = clang_before(12) ? 4096 : 4095;
     f.convs_in_names = !clang_before(8) && !(t.compiler == Compiler::Gcc && t.compiler_major < 6);
     f.win64_is_default_conv = windows && t.arch == Arch::X86_64;
+    f.restrict_in_function_types = t.compiler == Compiler::Clang || t.compiler == Compiler::AppleClang;
     f.windows_entry_points = windows;
     f.thread_locals_emulated = t.os == OS::Android || (windows && gcc); // Android before API 29, GCC as it is often built
     f.intel_vectors_in_names = x86;
     f.restrict_tells_params = t.compiler == Compiler::Msvc;
+    f.unaligned_follows_spelling = t.compiler != Compiler::Msvc;
     // Clang differs from the compiler it imitates in these.
     f.array_quals_in_variables = t.compiler != Compiler::Msvc;
     f.c_scopes_are_plain = t.compiler != Compiler::Msvc;
@@ -378,6 +404,9 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.tags_by_declaration = gcc;
     f.member_template_args_new = gcc;
     f.tags_on_template_args = gcc;
+    // From the source of both; GCC keeps the old names of empty packs on purpose. Seen with Clang 20.
+    f.declares_empty_packs = t.compiler == Compiler::Clang && t.compiler_major >= 18;
+    f.declares_unlike_params = f.declares_empty_packs || (gcc && t.compiler_major >= 14);
     f.tags_on_unscoped_templates = !gcc || t.compiler_major < 7 || t.compiler_major >= 14;
     f.anonymous_names_marked = gcc && t.compiler_major >= 15;
     f.long_double_is_float128 = t.os == OS::Android && t.arch == Arch::X86_64;

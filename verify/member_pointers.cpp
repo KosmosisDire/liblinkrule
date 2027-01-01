@@ -119,24 +119,22 @@ static bool lr_fields_equal(const LrForm& form, const unsigned char* a, const un
         if (lr_get(form, i, a) != lr_get(form, i, b)) return false;
     return true;
 }
-// Whether what the compiler made is what the library says (LR_SHIFT, see prelude()).
-static bool lr_as_said(const LrForm& form, const unsigned char* cpp, const unsigned char* ours) {
-    const int wrong = lr_pick(LR_ALONE == LR_pointer_field, form.fields);
-    for (int i = 0; i < form.fields; ++i)
-        if (lr_get(form, i, cpp) + (LR_SHIFT || i == wrong) != lr_get(form, i, ours)) return false;
-    lr_unseen(wrong);
-    return true;
-}
-// The same but for a number that nothing reads: where the vbtable pointer is, if no entry of the vbtable is needed.
-static bool lr_alike(const LrForm& form, const unsigned char* a, const unsigned char* cpp) {
-    const auto unread = [&](int i) { return lr_fields[form.first + i].kind == 2 && lr_get(form, form.skip_unless, a) == 0; };
+// Whether what the compiler made is what the library says (LR_SHIFT, see prelude()), but for the fields that are `unread`.
+template <class Unread> static bool lr_agree(const LrForm& form, const unsigned char* cpp, const unsigned char* ours, const Unread& unread) {
     int read = 0;
     for (int i = 0; i < form.fields; ++i) read += !unread(i);
     const int wrong = lr_pick(LR_ALONE == LR_pointer_field, read);
     for (int i = 0, n = 0; i < form.fields; ++i)
-        if (!unread(i) && lr_get(form, i, a) != lr_get(form, i, cpp) + (LR_SHIFT || n++ == wrong)) return false;
+        if (!unread(i) && lr_get(form, i, cpp) + (LR_SHIFT || n++ == wrong) != lr_get(form, i, ours)) return false;
     lr_unseen(wrong);
     return true;
+}
+static bool lr_as_said(const LrForm& form, const unsigned char* cpp, const unsigned char* ours) {
+    return lr_agree(form, cpp, ours, [](int) { return false; });
+}
+// The same but for a number that nothing reads: where the vbtable pointer is, if no entry of the vbtable is needed.
+static bool lr_alike(const LrForm& form, const unsigned char* a, const unsigned char* cpp) {
+    return lr_agree(form, cpp, a, [&](int i) { return lr_fields[form.first + i].kind == 2 && lr_get(form, form.skip_unless, a) == 0; });
 }
 static bool lr_is_null(const LrForm& form, const unsigned char* p) {
     if (form.function) return lr_get(form, 0, p) == 0 && (form.virtual_field < 1 || !(lr_get(form, form.virtual_field, p) & 1));

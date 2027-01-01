@@ -118,7 +118,13 @@ public:
         const Record& r = *t.type->record;
         const Result<RecordTraits> traits = record_traits(real_, r);
         if (!traits || traits->abstract || traits->dtor.state != Member::Usable) return false;
-        return (can_be_copied(r) || (r.has_other_ctors && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r) && destroyed_from_bytes(r);
+        for (Access access : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.dtor_access})
+            if (access != Access::Public) return false; // a class around it may do what this program may not
+        // An explicit copy or move passes nothing by value, and what is left of the class may not either.
+        bool is_explicit = r.copy_ctor_explicit || r.move_ctor_explicit;
+        for (const CopyFunction& f : r.more_copy_ctors) is_explicit |= f.is_explicit;
+        if (is_explicit) return false;
+        return (can_be_copied(r) || (r.has_other_ctors && r.other_ctors == OtherCtors::Written && abi_.target.cxx_std >= 17)) && writable(r) && copied_from_bytes(r) && destroyed_from_bytes(r);
     }
     // Before C++17 a call's result is moved into its variable, at least on paper.
     bool returnable(QualType t) const {
@@ -131,7 +137,7 @@ public:
     // Whether the compilers let it through `...`. Clang and C++03 only allow plain data. That the library declines it does not
     // matter here: add() counts that.
     bool variadic(QualType t) const {
-        if (is_reference(t)) return false;
+        if (is_reference(t) || t.type->kind == TypeKind::Atomic) return false; // reading an _Atomic gives its value
         if (!is_record(t)) return true;
         const Result<RecordTraits> traits = record_traits(real_, *t.type->record);
         return traits->trivially_copyable && traits->standard_layout && traits->default_ctor.state == Member::Usable &&
@@ -240,6 +246,7 @@ public:
                   std::to_string(plan->stack_align) + ", " + std::to_string(plan->callee_pops) + ", " +
                   (plan->set_vector_count ? "1" : "0") + ", " + (s.structor ? "nullptr" : "lr_caller_" + id) + ", " + address + ", " + method + ", " +
                   std::to_string(s.type.params.size()) + (plan->returns_this ? ", true" : ", false") +
+                  (may_lose(s.type.result, plan->result) ? ", true" : ", false") +
                   (llvm_ ? ", reinterpret_cast<void*>(&lr_take_" + id + "), &lr_give_" + id + ", &lr_both_" + id + ", " +
                            std::to_string(slot_align(*written)) + ", " + std::to_string(widened(*written)) + "ull, " +
                            (written->result.size() == 1 && is_widened(written->result[0]) ? "true" : "false") : "") + "},\n";
@@ -297,6 +304,8 @@ private:
     }
     // Without a copy or a move C++17 still passes and returns a value made on the spot: by the class's other constructor.
     bool has_own_copy(const Record& r) const {
+        for (const CopyFunction& f : r.more_copy_ctors)
+            if (f.written == Special::UserProvided) return true;
         return r.copy_ctor == Special::UserProvided || r.move_ctor == Special::UserProvided || !can_be_copied(r);
     }
 
@@ -308,6 +317,7 @@ private:
         Record plain = r;
         plain.default_ctor = plain.copy_ctor = plain.move_ctor = Special::Implicit;
         plain.has_other_ctors = false;
+        plain.more_copy_ctors.clear();
         const Result<RecordTraits> t = record_traits(real_, plain);
         return t && t->default_ctor.state == Member::Usable;
     }
@@ -315,7 +325,16 @@ private:
     // The values here are made from bytes, without vtable pointers. A copy that the compiler wrote looks for a virtual base
     // through one; those of copies() do not.
     bool copied_from_bytes(const Record& r) const {
-        return has_own_copy(r) || parts_from_bytes(r, false);
+        if (!can_be_copied(r)) return true;
+        bool written = false; // the one that source() asks for: a template does not keep the compiler from writing its own, which is then chosen
+        if (record_traits(real_, r)->copy_ctor.state == Member::Usable) {
+            for (const CopyFunction& f : r.more_copy_ctors)
+                written |= r.copy_ctor == Special::Implicit && !f.is_template && f.takes != CopyFunction::MovedRef && f.takes != CopyFunction::ConstMovedRef;
+            written |= r.copy_ctor == Special::UserProvided;
+        } else {
+            written = r.move_ctor == Special::UserProvided || (r.move_ctor == Special::Implicit && r.copy_ctor != Special::Implicit);
+        }
+        return written || parts_from_bytes(r, false);
     }
     // The same of its move, which the compiler may write although the class has a copy of its own. Without a move it is the copy again.
     bool moved_from_bytes(const Record& r) const {
@@ -354,9 +373,11 @@ private:
 
     void need(QualType t) {
         if (t.type->member_of) need(context_.record(t.type->member_of));
-        if (t.type->kind == TypeKind::Array) need(t.type->element);
+        if (t.type->kind == TypeKind::Array || t.type->kind == TypeKind::Atomic) need(t.type->element);
         if (!is_record(t) || !needed_.insert(t.type->record).second) return;
         for (const Field& f : t.type->record->fields) need(f.type);
+        const Scope* const scope = t.type->record->scope;
+        if (scope && scope->kind == ScopeKind::Record) need(context_.record(scope->record)); // which has to name it first
         for (const Base& b : t.type->record->bases) need(context_.record(b.record));
     }
 
@@ -366,7 +387,11 @@ private:
         const std::string body = " { memcpy(static_cast<void*>(this), &from, sizeof *this); }\n";
         if (r.copy_ctor == Special::UserProvided) s += "inline " + n + "::" + n + "(const " + n + "& from)" + body;
         if (r.move_ctor == Special::UserProvided) s += "inline " + n + "::" + n + "(" + n + "&& from)" + body;
-        if (r.has_other_ctors && !can_be_copied(r))
+        for (const CopyFunction& f : r.more_copy_ctors)
+            if (f.written == Special::UserProvided)
+                s += (f.is_template ? "template <class T, class> inline " : "inline ") + n + "::" + n + "(" + spell_taken(f.takes, n) +
+                     " from) { memcpy(static_cast<void*>(this), const_cast<" + n + "*>(&from), sizeof *this); }\n";
+        if (r.has_other_ctors && r.other_ctors == OtherCtors::Written && !can_be_copied(r))
             s += "inline " + n + "::" + n + "(LrOther* from) { memcpy(static_cast<void*>(this), from, sizeof *this); }\n";
         return s;
     }
@@ -388,6 +413,15 @@ private:
         return s + "\"";
     }
 
+    // With /O2 a __vectorcall function of cl 19.30 can lose such a result: its listing says `mov xmm0, DWORD PTR [rcx]`, which no
+    // processor has, and xmm0 keeps what was in it. 19.34 writes `movss xmm0, ...` there, and 19.31 to
+    // 19.33 are right, too. The caller does read xmm0 with both. Seen for classes of 4 and 8 bytes with a copy constructor and a destructor written by the user.
+    bool may_lose(QualType t, const ArgPlan& result) const {
+        const Target& target = abi_.target;
+        return target.compiler == Compiler::Msvc && target.compiler_major == 19 && target.compiler_minor == 30 && is_record(t) &&
+               result.mode == ArgPlan::Direct && result.parts[0].reg_class == RegClass::Float && result.parts.back().value_offset + result.parts.back().size <= 8 &&
+               t.type->record->copy_ctor == Special::UserProvided && t.type->record->dtor == Special::UserProvided;
+    }
     static uint64_t widened(const LlvmCall& call) {
         uint64_t bits = 0;
         for (size_t i = 0; i < call.fixed; ++i)
@@ -414,6 +448,7 @@ private:
     // Random bytes that are a valid value of the type: no signalling NaN, no bool other than 0 and 1.
     void fill(QualType type, size_t at, Value& v) {
         const Type& t = *type.type;
+        if (t.kind == TypeKind::Atomic) return fill(t.element, at, v);
         const size_t size = static_cast<size_t>(layout_of(abi_, type)->size);
         if (t.kind == TypeKind::Array || t.kind == TypeKind::Complex) {
             const size_t count = t.kind == TypeKind::Complex ? 2 : static_cast<size_t>(t.count);
@@ -597,6 +632,12 @@ std::vector<QualType> plain_types(const Abi& abi, Calls& calls, const std::vecto
         vector(TypeKind::Int, 2);
         for (TypeKind k : {TypeKind::Int, TypeKind::Float, TypeKind::Double, TypeKind::LongDouble}) types.push_back(c.complex(c.scalar(k)));
     }
+    if (abi.facts.max_padded_atomic) {
+        for (int k = static_cast<int>(TypeKind::Bool); k <= static_cast<int>(TypeKind::LastScalar); ++k)
+            if (has_scalar(abi.target, static_cast<TypeKind>(k)) && k != static_cast<int>(TypeKind::Float16) && layout_of(abi, c.scalar(static_cast<TypeKind>(k)))->size <= 8) types.push_back(c.atomic(c.scalar(static_cast<TypeKind>(k))));
+        types.push_back(c.atomic(c.pointer(c.scalar(TypeKind::Void))));
+        for (const Enum* e : calls.generator().enums()) types.push_back(c.atomic(c.enumeration(e)));
+    }
     return types;
 }
 
@@ -637,10 +678,13 @@ std::vector<QualType> class_types(const Request& request, Calls& calls, std::vec
     take(0, 9);
     few.assign(chosen.begin() + before, chosen.end());
     g.every_homogeneous();
+    g.every_atomic(true);
     g.every_destroyed();
     g.every_aligned();
     g.every_trivial_abi();
     g.every_overlapping_type(true);
+    g.every_copy_function(false);
+    g.every_class_inside(); // whose copies only some may use
     take(0, 9);
     g.every_special_member();
     take(request.count / 2, 0);
@@ -858,6 +902,21 @@ Program check(const Request& request, bool llvm) {
         }
         return integer;
     };
+    // An _Atomic in one of the registers, and one register too few for what follows: Clang does not count it for System V.
+    if (f.max_padded_atomic)
+        for (CallConv conv : std::set<CallConv>(convs.begin(), convs.end()))
+            for (bool is_float : {false, true}) {
+                const QualType plain = is_float ? real : integer;
+                for (QualType last : {is_float ? first(CallConv::Default, doubles<2>) : first(CallConv::Default, two_integers), QualType(c.scalar(TypeKind::Int128))}) {
+                    Signature s;
+                    s.type.result = none;
+                    s.type.conv = conv;
+                    s.type.params.assign(is_float ? 7 : 5, plain);
+                    s.type.params[2] = c.atomic(plain);
+                    s.type.params.insert(s.type.params.end(), {last, plain});
+                    if (has_scalar(request.abi.target, TypeKind::Int128) || last.type->kind != TypeKind::Int128) calls.add(s);
+                }
+            }
     // Classes for which too few registers are left, and small values behind them, with a return slot, `this` and `...`.
     {
         const QualType large = first(CallConv::Default, [](const Record&, const ArgPlan& p) { return p.mode == ArgPlan::Pointer; });
@@ -1102,7 +1161,8 @@ Program check(const Request& request, bool llvm) {
     aligned(sampled);
     for (QualType t : sampled) alone(t);
     classes.insert(classes.end(), sampled.begin(), sampled.end());
-    for (unsigned n = 0; n < request.count; ++n) {
+    // For a target whose convention the library does not know nothing is worth combining.
+    for (unsigned n = 0; n < (known.empty() ? 0 : request.count); ++n) {
         const auto any = [&] { return random.chance(25) ? random.pick(classes) : random.pick(known); };
         Signature s;
         const QualType result = any();

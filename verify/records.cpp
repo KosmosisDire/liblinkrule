@@ -1,5 +1,6 @@
 // Size, alignment, the place of every field and base, and the traits of generated classes.
 #include <algorithm>
+#include <functional>
 #include <set>
 
 #include "src/records.hpp" // record_of
@@ -32,6 +33,24 @@ uint64_t trait_bits(const RecordTraits& t) {
     uint64_t mask = 0;
     for (size_t i = 0; i < sizeof bits; ++i) mask |= static_cast<uint64_t>(bits[i]) << i;
     return mask;
+}
+
+// Of a class whose special members are not all public: what is left of them for a check, which stands outside. Such classes are made
+// without the functions that only CopyFunction can say.
+RecordTraits seen_from_outside(const Record& r, RecordTraits t) {
+    typedef RecordTraits::Member Member;
+    const auto hide = [](Member& m, Access access) {
+        if (access != Access::Public && m.state == Member::Usable) m.state = Member::Deleted;
+    };
+    if (t.move_ctor.state == Member::Absent) t.move_ctor = t.copy_ctor, hide(t.move_ctor, r.copy_ctor_access);
+    else hide(t.move_ctor, r.move_ctor_access);
+    if (t.move_assign.state == Member::Absent) t.move_assign = t.copy_assign, hide(t.move_assign, r.copy_assign_access);
+    else hide(t.move_assign, r.move_assign_access);
+    hide(t.default_ctor, r.default_ctor_access);
+    hide(t.copy_ctor, r.copy_ctor_access);
+    hide(t.copy_assign, r.copy_assign_access);
+    hide(t.dtor, r.dtor_access);
+    return t;
 }
 
 // How many base subobjects of one type a class has: a cast to a type that is there twice is ambiguous.
@@ -97,15 +116,41 @@ std::string contradiction(const Record& r, const RecordLayout& layout, const Rec
     return "";
 }
 
-// The definition of a class after those of everything it uses. One in another class is written there and nowhere else.
+// The class that has to be defined before a field of this type. For the layout a class in an _Atomic is none: see record_of().
+const Record* needed_for(QualType type) {
+    const QualType element = element_of(type);
+    return record_of(element.type->kind == TypeKind::Atomic ? element.type->element : element);
+}
+
+// The definition of a class after those of everything it uses. One in another class is written there, or right behind that (Beside::inside).
 void define_all(const Record& r, std::set<const Record*>& done, std::string& out) {
     const Record* const around = r.scope && r.scope->kind == ScopeKind::Record ? r.scope->record : nullptr;
-    if (around && !done.count(around)) return define_all(*around, done, out);
+    if (around) define_all(*around, done, out); // which declares the ones that are defined behind it
     if (!done.insert(&r).second) return;
     for (const Base& b : r.bases) define_all(*b.record, done, out);
     for (const Field& f : r.fields)
-        if (const Record* record = record_of(f.type)) define_all(*record, done, out);
-    if (!around) out += define(r);
+        if (const Record* record = needed_for(f.type)) define_all(*record, done, out);
+    if (r.is_template) return; // LrHold is in the prelude
+    if (!around || std::count(beside(*around).inside.begin(), beside(*around).inside.end(), &r)) out += define(r);
+}
+
+// An assignment that is itself const or volatile has no place in Record, so the library declines where one could be chosen.
+std::string refusals(const Abi& abi) {
+    Context context;
+    Record part, holder;
+    part.name = "Assigned", holder.name = "Holder";
+    part.complete = holder.complete = part.has_qualified_assign = true;
+    Field f;
+    f.name = "f";
+    std::string wrong;
+    for (unsigned quals : {unsigned(QualNone), unsigned(QualConst), unsigned(QualVolatile)}) {
+        f.type = QualType(context.record(&part), quals);
+        holder.fields.assign(1, f);
+        const Result<RecordTraits> t = record_traits(abi, holder);
+        if (quals ? !t && t.error().code == Errc::Unsupported : bool(t)) continue;
+        wrong += std::string("a field with a qualified assignment") + (t ? " is answered\n" : ": " + t.error().message + "\n");
+    }
+    return wrong;
 }
 
 // What an abstract class's own default constructor is only shows in a class below that builds the virtual base itself, with
@@ -113,7 +158,7 @@ void define_all(const Record& r, std::set<const Record*>& done, std::string& out
 std::string built_below(const Abi& abi, const Record& r, const RecordTraits& traits) {
     if (!traits.abstract || r.is_final || r.bases.empty() || !r.bases[0].is_virtual) return "";
     const Record& shared = *r.bases[0].record;
-    if (!shared.has_other_ctors || shared.default_ctor != Special::Deleted || !shared.bases.empty()) return "";
+    if (!shared.has_other_ctors || shared.other_ctors != OtherCtors::Written || shared.default_ctor != Special::Deleted || !shared.bases.empty()) return "";
     for (const Base& b : r.bases)
         if (b.access != Access::Public || (&b != &r.bases[0] && (b.is_virtual || !b.record->bases.empty()))) return "";
     for (const Record* part : {&r, &shared}) {
@@ -289,16 +334,26 @@ bool writes_nothing(const Request& request, const RecordLayout& layout, uint64_t
 }
 
 // GCC 5 and 6 make some special members only to find that they cannot exist, and call that an error instead of answering:
-// where something is packed, const or cannot be destroyed.
+// where something is packed, const or cannot be destroyed, or not by everybody. GCC 15 does the same for some classes with a private copy
+// or move and answers for others that are just like them, also from two classes further out: struct A { S s; }; struct B { A a; }; with B. So
+// none that has a special member that is not public, or holds such a class at any depth, is asked about there.
 bool asking_is_an_error(const Request& request, const Record& r) {
     const Target& target = request.real.target;
-    if (target.compiler != Compiler::Gcc || target.compiler_major >= 7) return false;
-    if (r.packed || r.dtor == Special::Deleted) return true;
+    if (target.compiler != Compiler::Gcc || (target.compiler_major >= 7 && target.compiler_major != 15)) return false;
+    const bool old = target.compiler_major < 7;
+    if (old && (r.packed || r.dtor == Special::Deleted || r.dtor_access != Access::Public)) return true;
+    if (!old) {
+        for (Access a : {r.default_ctor_access, r.copy_ctor_access, r.move_ctor_access, r.copy_assign_access, r.move_assign_access, r.dtor_access})
+            if (a != Access::Public) return true;
+        for (const std::vector<CopyFunction>* more : {&r.more_copy_ctors, &r.more_assigns})
+            for (const CopyFunction& f : *more)
+                if (f.access != Access::Public) return true;
+    }
     for (const Base& b : r.bases)
         if (asking_is_an_error(request, *b.record)) return true;
     for (const Field& f : r.fields) {
         const Record* record = record_of(f.type);
-        if (record && ((f.type.quals & QualConst) || asking_is_an_error(request, *record))) return true;
+        if (record && ((old && f.type.quals & QualConst) || asking_is_an_error(request, *record))) return true;
     }
     return false;
 }
@@ -385,11 +440,22 @@ Program check_records(const Request& request) {
     Generator generator(context, request.real, request.seed);
     generator.every_small_record();
     generator.every_special_member();
+    generator.every_copy_function(true);
+    generator.every_volatile_field();
+    generator.every_anonymous();
+    generator.every_unreachable();
+    generator.every_class_inside();
+    generator.every_beaten_template();
+    generator.every_assigned_value();
     generator.every_small_bitfield();
     generator.every_small_packing();
+    generator.every_moved_part();
     generator.every_small_hierarchy();
+    generator.every_vtordisp_pragma();
     generator.every_small_overlap();
     generator.every_overlapping_type(false);
+    generator.every_atomic(false);
+    generator.every_unaligned_field();
     generator.every_vector();
     generator.every_own_pointer(true);
     generator.every_pair_of_empties();
@@ -413,6 +479,8 @@ Program check_records(const Request& request) {
     generator.random_records(request.count * 2, features);
     features.no_unique_address = true;
     generator.random_records(request.count * 2, features);
+    features.atomics = true;
+    if (request.real.facts.max_padded_atomic) generator.random_records(request.count, features);
 
     Program program;
     generator.tell(request, program);
@@ -424,7 +492,7 @@ Program check_records(const Request& request) {
         std::set<const Record*> done{r};
         for (const Base& b : r->bases) define_all(*b.record, done, parts);
         for (const Field& f : r->fields)
-            if (const Record* record = record_of(f.type)) define_all(*record, done, parts);
+            if (const Record* record = needed_for(f.type)) define_all(*record, done, parts);
         program.refused.push_back(std::make_pair(parts + define(*r) + "int main() {}\n", parts + "int main() {}\n"));
     }
     std::string below; // of the abstract classes that can be built
@@ -442,6 +510,8 @@ Program check_records(const Request& request) {
             below += text;
         }
     }
+    const std::string refused = refusals(abi);
+    if (!refused.empty()) program.is_wrong(refused);
     std::set<const Record*> declined; // on purpose
     for (const auto& e : generator.expected()) { // from the real facts, also while one is wrong on purpose
         if (static_cast<bool>(record_layout(request.real, *e.first)) != e.second)
@@ -468,8 +538,29 @@ Program check_records(const Request& request) {
     FunctionType method;
     method.result = context.scalar(TypeKind::Void);
     for (const Record* r : generator.records()) {
+        if (request.mistake == "part_copies_unsaid") { // its parts are defined by now, so only the answer about this one changes
+            std::set<const Record*> parts;
+            for (const Base& b : r->bases) parts.insert(b.record);
+            for (const Field& f : r->fields) parts.insert(record_of(f.type));
+            parts.erase(nullptr);
+            for (const Record* part : parts) {
+                const_cast<Record*>(part)->more_copy_ctors.clear();
+                const_cast<Record*>(part)->more_assigns.clear();
+            }
+        }
+        // Changed in place for the question: a copy would be another class, of which nobody is a friend.
+        Record& asked = const_cast<Record&>(*r);
+        const Record as_written = *r;
+        if (request.mistake == "volatile_unsaid")
+            for (Field& f : asked.fields) f.type.quals &= ~unsigned(QualVolatile);
+        if (request.mistake == "scope_unsaid") asked.scope = nullptr;
+        if (request.mistake == "explicit_copies_unsaid") asked.copy_ctor_explicit = asked.move_ctor_explicit = false;
+        if (request.mistake == "beaten_template_said")
+            for (const CopyFunction& f : beside(*r).beaten) (r->more_assigns.empty() ? asked.more_copy_ctors : asked.more_assigns).push_back(f);
+        if (request.mistake == "vtordisp_pragma_unsaid") asked.vtordisps = Vtordisps::Default;
         const Result<RecordLayout> layout = record_layout(abi, *r);
         const Result<RecordTraits> traits = record_traits(abi, *r);
+        asked = as_written;
         definitions += define(*r);
         if (!request.asks(question++)) continue;
         program.of_seed = generator.of_seed(*r);
@@ -479,6 +570,7 @@ Program check_records(const Request& request) {
             asking.declined(layout ? traits.error() : layout.error());
             continue;
         }
+        const RecordTraits seen = seen_from_outside(*r, *traits);
         const std::string wrong_about = contradiction(*r, *layout, *traits, request.real.facts.cxx_abi == CxxAbi::Microsoft);
         if (!wrong_about.empty()) runs.push_back(asking.equal(wrong_about + " of " + n + " as the class says", 1, "0"));
         const std::string probe = "LrProbe<" + std::to_string(index++) + ">";
@@ -489,8 +581,22 @@ Program check_records(const Request& request) {
         };
         equal("sizeof " + n, layout->size, "sizeof(" + n + ")");
         equal("alignof " + n, layout->align, "LR_ALIGNOF(" + n + ")");
+        // What is in an anonymous member is reached like a field of the class around it.
+        std::function<void(const Record&, uint64_t)> inside = [&](const Record& part, uint64_t at) {
+            const Result<RecordLayout> own = record_layout(abi, part);
+            for (size_t i = 0; own && i < part.fields.size(); ++i) {
+                const Field& f = part.fields[i];
+                const uint64_t offset = at + own->field_bit_offsets[i] / 8;
+                if (f.name.empty() && !f.is_bitfield) inside(*record_of(f.type), offset);
+                else if (!f.is_bitfield) equal("offset of " + n + "::" + f.name, offset, "__builtin_offsetof(" + n + ", " + f.name + ")");
+            }
+        };
         for (size_t i = 0; i < r->fields.size(); ++i) {
             const Field& f = r->fields[i];
+            if (f.name.empty() && !f.is_bitfield) {
+                inside(*record_of(f.type), layout->field_bit_offsets[i] / 8);
+                continue;
+            }
             if (f.name.empty()) {
                 asking.skipped("an unnamed bit-field cannot be looked at: what follows it shows its size");
                 continue;
@@ -559,15 +665,16 @@ Program check_records(const Request& request) {
                 else
                     equal("offset of " + n + "'s virtual base " + base, v.offset, "lr_distance<" + base + ">(p)");
             }
-            const bool can = !traits->abstract && traits->default_ctor.state == RecordTraits::Member::Usable && traits->dtor.state == RecordTraits::Member::Usable;
+            const bool can = !traits->abstract && seen.default_ctor.state == RecordTraits::Member::Usable && seen.dtor.state == RecordTraits::Member::Usable;
             body += "    } else LR_NOT_BUILT(\"" + n + "\", " + std::to_string(can) + ", " + std::to_string(program.planned - before) + ");\n";
             if (!can) program.may_leave["no object can be made of this class"] += static_cast<unsigned>(program.planned - before);
         }
         const bool broken = asking_is_an_error(request, *r);
-        if (broken) asking.miscompiled("GCC before 7 fails to compile the question for some special members");
+        if (broken) asking.miscompiled(request.real.target.compiler_major < 7 ? "GCC before 7 fails to compile the question for some special members"
+                                                                   : "GCC 15 fails to compile the question for some classes with a special member that is not public");
         else {
             ++program.cases;
-            body += asking.compare("    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(*traits)) + ", lr_traits<" + n + ">());\n");
+            body += asking.compare("    lr_same_traits(\"" + n + "\", " + std::to_string(trait_bits(seen)) + ", lr_traits<" + n + ">());\n");
         }
         // On Windows x64 a class of another size than a register's is passed by address for that reason alone. Microsoft's
         // callee also destroys the object, which needs a vtable in a dynamic class.
@@ -580,6 +687,7 @@ Program check_records(const Request& request) {
         if (!real || !real_traits) asking.skipped("the size of this class is not known");
         else if (real_traits->abstract) asking.skipped("an abstract class is no parameter");
         else if (real_traits->dtor.state != RecordTraits::Member::Usable) asking.skipped("a class that cannot be destroyed is no parameter");
+        else if (r->dtor_access != Access::Public) asking.skipped("a class that only some may destroy is no parameter");
         else if (microsoft && real_traits->dynamic) asking.skipped("Microsoft's callee destroys its parameter, which needs an object with its tables");
         else if (holds_empty_array(*r, true)) asking.skipped("Clang passes a class with an array without elements by address or in memory, however trivial it is");
         else if (!telling) asking.skipped("a class of this size goes by address for its size alone, if it is not of a few floats");

@@ -1,6 +1,7 @@
 // Virtual tables. One check compares every entry of every table with the compiler's assembly; the other is a program that
 // calls through the tables as the library says, and puts tables of its own in their place.
 #include <algorithm>
+#include <deque>
 #include <set>
 
 #include "src/overriders.hpp" // Subobjects
@@ -62,7 +63,9 @@ static bool gcc_copies(const Abi& abi, const Record& r) {
 
 static bool copies_in_cxx(const Abi& abi, const Record& r) {
     const Result<RecordTraits> t = record_traits(abi, r);
-    const bool defined = r.copy_ctor != Special::UserProvided; // else the tables are where its copy constructor is, and that is nowhere
+    // Else the tables are where its copy constructor is, and that is nowhere.
+    const bool defined = r.copy_ctor != Special::UserProvided &&
+                         std::none_of(r.more_copy_ctors.begin(), r.more_copy_ctors.end(), [](const CopyFunction& f) { return f.written == Special::UserProvided; });
     return t && t->dynamic && !t->abstract && defined && t->copy_ctor.state == RecordTraits::Member::Usable && t->dtor.state == RecordTraits::Member::Usable;
 }
 bool gcc_refuses_copy(const Abi& abi, const Record& r) { return abi.target.compiler == Compiler::Gcc && copies_in_cxx(abi, r) && !gcc_copies(abi, r); }
@@ -138,14 +141,61 @@ Result<VirtualTables> whole_tables(const Abi& abi, const Record& record) {
 }
 
 namespace {
+// Request::mistake: a class whose earlier names, or the __unaligned behind its functions, nobody told the library about. For a class that
+// is written out already.
+void forget(const Request& request, const Record& r) {
+    if (request.mistake == "earlier_names_unsaid") const_cast<Record&>(r).earlier_names.clear();
+    if (request.mistake != "unaligned_unsaid") return;
+    static std::deque<FunctionType> types; // the old ones are those of other classes, too
+    for (const Function* f : r.methods) {
+        if (!(f->type->this_quals & QualUnaligned)) continue;
+        types.push_back(*f->type);
+        types.back().this_quals &= ~unsigned(QualUnaligned);
+        const_cast<Function*>(f)->type = &types.back();
+    }
+}
+
 void generate(Generator& generator, const Request& request) {
     generator.every_small_table();
+    generator.every_earlier_name();
     generator.every_small_hierarchy();
+    generator.every_restricted_override();
+    generator.every_unaligned_override();
+    generator.every_vtordisp_pragma();
     Features features;
     features.bases = features.overriding = true;
     generator.random_records(request.count * 3, features);
     generator.every_moved_base();
     generator.random_vtordisps(request.count);
+}
+
+// What Record::earlier_names cannot mean has to be refused, not left out: a name behind the end, and one of no function.
+std::string refusals(const Abi& abi, const Abi& real) {
+    if (abi.facts.cxx_abi != CxxAbi::Microsoft) return "";
+    Context context;
+    FunctionType type;
+    type.result = context.scalar(TypeKind::Void);
+    Record r;
+    r.name = "Refused", r.complete = true;
+    Function f;
+    f.name = "f", f.kind = FunctionKind::Method, f.is_virtual = true;
+    f.scope = context.scope_of(&r), f.type = context.function(type)->function;
+    r.methods.push_back(&f);
+    std::string wrong;
+    for (size_t shape = 0; shape < 4; ++shape) { // in front of f, behind it, behind the end, and of nothing
+        EarlierName name;
+        name.function = shape == 3 ? nullptr : &f, name.before = shape % 3;
+        r.earlier_names.assign(1, name);
+        const Result<VirtualTables> tables = virtual_tables(abi, r);
+        if (shape < 2 ? bool(tables) : !tables && tables.error().code == Errc::InvalidInput) continue;
+        wrong += "earlier name " + std::to_string(shape) + (tables ? " is accepted" : ": " + tables.error().message) + "\n";
+    }
+    EarlierName used;
+    used.function = &f, used.what = EarlierName::Used;
+    r.earlier_names.assign(1, used);
+    const Result<VirtualTables> tables = virtual_tables(abi, r); // cl has no slot for f then
+    if (bool(tables) == (real.target.compiler == Compiler::Msvc)) wrong += std::string("a used name is ") + (tables ? "answered\n" : "declined\n");
+    return wrong;
 }
 
 // A mistake on purpose: the library declines what it can answer.
@@ -250,15 +300,37 @@ Program check_tables(const Request& request) {
     Context context;
     Generator generator(context, request.real, request.seed);
     generate(generator, request);
+    generator.every_early_conversion();
+    generator.every_implicit_equality(); // not where programs run: nothing of its body could say who it is
     Program program;
     generator.tell(request, program);
+    const std::string refused = refusals(request.abi, request.real);
+    if (!refused.empty()) program.is_wrong(refused);
     program.source = prelude();
+    if (request.real.target.cxx_std >= 20) program.source += R"(
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <compare> // cl takes nothing else
+#else
+namespace std { // not every target has it here, and libc++ puts it in a namespace of its own
+struct strong_ordering {
+    signed char value;
+    static const strong_ordering less, equal, equivalent, greater;
+    friend constexpr bool operator==(strong_ordering a, int) { return a.value == 0; }
+    friend constexpr bool operator!=(strong_ordering a, int) { return a.value != 0; }
+    friend constexpr bool operator<(strong_ordering a, int) { return a.value < 0; }
+    friend constexpr bool operator>(strong_ordering a, int) { return a.value > 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::equivalent{0}, strong_ordering::greater{1};
+}
+#endif
+)";
     for (const Enum* e : generator.enums()) program.source += define(*e);
     Tables tables(request, program);
     std::string uses;
     size_t question = 0;
     for (const Record* r : generator.records()) {
         program.source += define(*r);
+        forget(request, *r);
         program.of_seed = generator.of_seed(*r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (!traits) Asking(program, r->name).declined(traits.error());
@@ -896,7 +968,7 @@ private:
         const std::string self = "((" + from.name + "*)(" + r.name + "*)p)", number = std::to_string(calls_++);
         const std::string deletes = !destructor || variant == StructorVariant::Complete ? "" : variant == StructorVariant::Deleting ? "delete" : "delete[]";
         const std::string value = destructor ? "" : value_of(*f);
-        const std::string what = destructor ? (deletes.empty() ? "->~" + from.name + "()" : "") : "->" + f->name + (!value.empty() ? "(lr_value<" + value + ">())" : takes ? "((" + spell(f->type->params[0]) + ")0)" : "()");
+        const std::string what = destructor ? (deletes.empty() ? "->~" + from.name + "()" : "") : "->" + called(*f) + (!value.empty() ? "(lr_value<" + value + ">())" : takes ? "((" + spell(f->type->params[0]) + ")0)" : "()");
         if (!value.empty()) code_ += "LR_NOINLINE static void* lr_native" + number + "(void* p) { return lr_sum(" + self + what + "); }\n";
         else code_ += "LR_NOINLINE static void* lr_native" + number + "(void* p) { " + (returns && !destructor ? "return (void*)" : deletes + " ") + (deletes == "delete[]" ? "lr_some(" + self + ")" : self) + what +
                  "; " + (returns && !destructor ? "" : "return nullptr; ") + "}\n";
@@ -964,6 +1036,7 @@ Program check_vtables(const Request& request) {
     size_t question = 0;
     for (const Record* r : generator.records()) {
         classes += calls.define(*r);
+        forget(request, *r);
         program.of_seed = generator.of_seed(*r);
         const Result<RecordTraits> traits = record_traits(request.real, *r);
         if (traits && !traits->dynamic) continue; // has no tables

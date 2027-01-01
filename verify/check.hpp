@@ -157,11 +157,13 @@ inline bool is_apple(const linkrule::Target& t) { return t.os == linkrule::OS::M
 // How C++ spells a type. Every use can put a name straight after it, because wrapped types go through the alias
 // template Id: Id<int(char)>* is a pointer to function. Aliases are transparent, so they change no symbol.
 std::string spell(linkrule::QualType type);
+std::string spell_taken(linkrule::CopyFunction::Takes takes, const std::string& type); // a parameter that takes a class, whose name it gets
 // The head of a function definition, "int name(char p0, long p1)".
 std::string spell_head(const linkrule::FunctionType& type, const std::string& name);
 // How C++ declares a function, up to its body or semicolon. Definition and Instantiation go inside in_namespaces().
 enum class Spelling { InClass, Definition, Instantiation };
 std::string declare(const linkrule::Function& function, Spelling how);
+std::string called(const linkrule::Function& function); // its name in a call: `f`, `operator+`, `~C`
 // `template <class T0, int T1> ` for a template with such arguments. A template parameter that is a template itself is
 // taken to have one type parameter.
 std::string template_header(const std::vector<linkrule::TemplateArg>& args);
@@ -181,6 +183,12 @@ std::string prelude();
 // The parts of what the compiler answers. Each is a mistake for the self-test: that part is wrong alone, and all others are right.
 const std::vector<std::string>& answer_parts();
 std::string declaration_prelude();
+// What a class has in the source that Record does not say, because its comments ask a front end to leave it out or it is said elsewhere.
+struct Beside {
+    std::vector<linkrule::CopyFunction> beaten; // templates that lose to one of more_copy_ctors or more_assigns, which is more constrained
+    std::vector<const linkrule::Record*> inside; // classes in its scope that are defined behind it
+};
+Beside& beside(const linkrule::Record& record); // by its name, which no two classes of a program share
 // The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
 // `first` comes before them.
 std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first = "");

@@ -37,6 +37,7 @@ struct Features {
     bool bitfields = false;
     bool alignment = false; // alignas, #pragma pack and packed
     bool no_unique_address = false;
+    bool atomics = false; // fields of _Atomic(T), where the compiler has it
     bool overriding = false; // with `bases`: overloads and results that differ from the overridden function's
 };
 
@@ -49,6 +50,21 @@ public:
     void every_small_record();
     // Every state of one special member and of each pair of them, and what each does to a class that contains it.
     void every_special_member();
+    // Every way to take an object of the class itself, as a constructor or an assignment, written, defaulted, deleted or from a
+    // template, and with `pairs` every two of them; and classes that hold such a one, derive from it, and hold one that holds it.
+    void every_copy_function(bool pairs);
+    // Fields of class type that are volatile: only a copy from a volatile object copies them, and no assignment reaches them.
+    void every_volatile_field();
+    // Anonymous unions and structs, in each other, too, around numbers, bit-fields and classes with every kind of copy.
+    void every_anonymous();
+    // Special members that are private or protected, with and without friends, and classes that hold or derive from those.
+    void every_unreachable();
+    // Private functions and a class inside the one that has them, or inside a friend, one or two levels deep.
+    void every_class_inside();
+    // C++20: two templates that take the same, of which the more constrained one is chosen.
+    void every_beaten_template();
+    // `T& operator=(T)` alone and beside others, with every kind of constructor that has to make the argument, and classes around it.
+    void every_assigned_value();
     // One to five floating-point, complex or vector members of one type, alone, nested, in arrays and unions, and with one
     // that differs.
     void every_homogeneous();
@@ -96,6 +112,8 @@ public:
     // Every pair of fields from a short list under packed and #pragma pack, and every one of them above a base; bit-fields wider
     // than their type, and field initializers, above which a class is plain data only for some compilers.
     void every_small_packing();
+    // Fields and bases, packed or not, that cannot be where they should: an empty class there would meet another of its type.
+    void every_moved_part();
     // Every order of up to four fields of which some are empty and [[no_unique_address]]; shorter ones with a base, too.
     void every_small_overlap();
     // [[no_unique_address]] on every kind of type, most of them no classes: alone, between others, twice, beside empty classes and
@@ -131,6 +149,17 @@ public:
     // Virtual tables: the order of overloads, results that have to be converted on the way back, through one or more bases,
     // and functions that are pure, deleted or that nobody wrote.
     void every_small_table();
+    // The same order where something that is no function has the name first (Record::earlier_names): each kind, before one or
+    // two names and overloads, in a class, in one below and in both. The first letter of a name says what the kind is, see emit.cpp.
+    void every_earlier_name();
+    // The operator== that a virtual defaulted <=> brings, among other functions, below a base and beside a virtual destructor.
+    void every_implicit_equality();
+    // The same order where a template of a conversion to a type that does not depend on it stands first.
+    void every_early_conversion();
+    // A virtual function with `__restrict` behind it, overridden by one without, and the other way round; and overrides that differ in
+    // noexcept, in const on a parameter or in the result.
+    void every_restricted_override();
+    void every_unaligned_override(); // Microsoft's
     // Type info: what tells classes apart is how they inherit. Every class over up to two bases that share one, with every
     // kind of inheritance; and random families where bases are private, repeated and virtual more often than elsewhere.
     void every_small_inheritance();
@@ -140,7 +169,13 @@ public:
     // Microsoft since 19.51: an empty base that moved inside its class by a byte, alone and with bases of its own, with that
     // class as a base at another offset, virtual, twice and two levels up; and functions whose results are converted to it.
     void every_moved_base();
+    // #pragma vtordisp with each value: over virtual bases with and without functions, and on top of a class that has another value.
+    void every_vtordisp_pragma();
     void every_vtordisp(); // and the thunks to functions in another virtual base, for Microsoft's ABI
+    // Fields of _Atomic(T), which only Clang has. For calls without #pragma pack, and without classes in them: Clang 20 says that a class
+    // with such a field can be copied, and then does not compile the copy.
+    void every_atomic(bool for_calls);
+    void every_unaligned_field(); // __unaligned on a field, for Microsoft's ABI: it changes nothing
     void every_vector(); // with an alignment of its own, for Microsoft's ABI
     void random_records(unsigned count, const Features& features);
 
@@ -164,7 +199,9 @@ private:
     bool finish(linkrule::Record* r); // keeps the class if C++ allows it
     void finish(linkrule::Record* r, bool answered); // the same for a class of expected()
     void forbid(const linkrule::Record& r);
+    bool leave_out(const std::string& why); // a class that only some compilers take; counted like one that is declined. False
     bool decline(const linkrule::Error& error);
+    std::vector<linkrule::Record*> every_other_ctor(linkrule::Tag tag);
     void every_row_of_empties(const linkrule::Record* empty, const linkrule::Record* above, const linkrule::Record* holder);
     linkrule::QualType random_type(unsigned depth);
     bool may_be_unsized(linkrule::QualType element) const;

@@ -62,6 +62,7 @@ struct LrCase {
     void* (*method)();
     unsigned named; // how many arguments are not for `...`
     bool returns_this;
+    bool may_lose_result; // the compiler can forget to put it into the register, see calls.cpp
 #ifdef LR_LLVM
     void* llvm;            // a function of this type in LLVM IR, see llvm.cpp
     void (*give)(void*);   // calls the function it gets, from LLVM IR
@@ -129,6 +130,16 @@ static LR_NOINLINE void lr_compare(int arg, const char* what, const LrByte* got,
         if ((got[i - from] ^ (LR_SHIFT || nth++ == wrong ? 255 : 0) ^ v.bytes[i]) & v.mask[i]) return lr_fail(arg, what, v.bytes[i], got[i - from]);
     }
     lr_unseen(wrong);
+}
+// For what a callee in C++ returned: whether it is wrong and one that this compiler loses. Then it is not compared.
+static bool lr_is_lost(const LrByte* got, unsigned from, unsigned size) {
+    const LrValue& v = lr_value(LR_RESULT);
+    unsigned i = from;
+    while (i < from + size && !((got[i - from] ^ v.bytes[i]) & v.mask[i])) ++i;
+    if (!lr_case->may_lose_result || i == from + size) return false;
+    lr_state[LR_RESULT] = 0; // the parts before it
+    lr_leave("miscompiled", "cl loses the result of a __vectorcall function", 1);
+    return true;
 }
 
 // The compiled side, `callee` or caller, must destroy exactly the parameters the plan leaves to it.
@@ -367,7 +378,7 @@ static void lr_send(void* function, LrRoom& room) {
     lr_back.area = area;
     lr_back.slot = slot;
 }
-static void lr_drive(void* callee, bool destroys = true) {
+static void lr_drive(void* callee, bool in_cxx = true) {
     const LrCase& c = *lr_case;
     LrRoom room;
     lr_send(callee, room);
@@ -375,12 +386,13 @@ static void lr_drive(void* callee, bool destroys = true) {
     LrByte *const area = lr_back.area, *const slot = lr_back.slot;
     const LrValue& result = lr_value(LR_RESULT);
     if (LR_WRONG(arguments_seen, lr_seen != c.arg_count)) lr_fail(LR_CALL, "arguments seen by the callee", c.arg_count, lr_seen);
-    if (destroys) lr_check_destroyed(true);
+    if (in_cxx) lr_check_destroyed(true);
     if (result.mode == LR_POINTER) lr_compare(LR_RESULT, "value", slot, 0, result.size);
     for (unsigned i = 0; i < c.part_count; ++i) {
         const LrPart& p = c.parts[i];
         if (p.arg != LR_RESULT) continue;
         const LrByte* place = lr_place(&f, area, p);
+        if (in_cxx && lr_is_lost(place, p.value_offset, p.size)) break;
         if (result.mode != LR_POINTER) lr_check(place, p);
         else if (lr_saw(LR_SLOT), LR_WRONG(whole, lr_word(place) != reinterpret_cast<LrWord>(slot)))
             lr_fail(LR_SLOT, "address in the result register", reinterpret_cast<LrWord>(slot), lr_word(place));
@@ -504,8 +516,10 @@ static void lr_give(LrTo to) {
         lr_check_destroyed(true);
     } else if (LR_WRONG(calls_made, lr_calls != 1)) lr_fail(LR_CALL, "number of calls", 1, lr_calls);
     if (c.returns_this) lr_compare(LR_RESULT, "address", reinterpret_cast<LrByte*>(&lr_given_at[LR_LLVM_RETURNED]), 0, 8);
-    else if (result.mode != LR_IGNORE) lr_compare(LR_RESULT, "value", slot ? slot : lr_given_room[LR_LLVM_RESULT], 0, result.size);
-    if (!c.returns_this && result.mode == LR_DIRECT) lr_check_wide(LR_RESULT, LR_LLVM_RESULT);
+    else if (to != LR_TO_CXX || !lr_is_lost(lr_given_room[LR_LLVM_RESULT], 0, result.size)) {
+        if (result.mode != LR_IGNORE) lr_compare(LR_RESULT, "value", slot ? slot : lr_given_room[LR_LLVM_RESULT], 0, result.size);
+        if (result.mode == LR_DIRECT) lr_check_wide(LR_RESULT, LR_LLVM_RESULT);
+    }
     lr_settle(lr_state);
 }
 #endif
