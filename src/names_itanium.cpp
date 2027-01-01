@@ -3,8 +3,8 @@
 #include <iterator>
 #include <set>
 
-#include "src/names.hpp"
-#include "src/records.hpp"
+#include "names.hpp"
+#include "records.hpp"
 
 namespace linkrule {
 
@@ -360,8 +360,7 @@ private:
         return false;
     }
     bool is_constant(QualType t) const {
-        unsigned quals = t.quals;
-        for (; t.type && t.type->kind == TypeKind::Array; quals |= t.quals) t = t.type->element;
+        const unsigned quals = element_of(t).quals;
         return (quals & QualConst) && (!(quals & QualVolatile) || abi_.facts.volatile_constants_marked);
     }
 

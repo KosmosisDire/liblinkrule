@@ -1,6 +1,7 @@
 // Symbols of functions and variables. The program only defines things; the symbols in its object file are compared one
 // to one with the library's, so a name that is missing, wrong or extra fails.
 #include "src/names.hpp"
+#include "src/records.hpp"
 #include "verify/check.hpp"
 #include "verify/generate.hpp"
 
@@ -681,7 +682,7 @@ private:
 
     std::string variable_text(const Variable& v, bool in_class) {
         // A reference needs something to refer to, everything else can be empty.
-        const bool reference = v.type.type->kind == TypeKind::LValueRef || v.type.type->kind == TypeKind::RValueRef;
+        const bool reference = is_reference(v.type);
         std::string before, value = v.type.type->kind == TypeKind::Atomic ? "" : "{}"; // which Clang does not take for an _Atomic
         if (reference) {
             const std::string other = v.name + "_other";
@@ -699,7 +700,7 @@ private:
         v->scope = scope;
         v->type = type;
         v->abi_tags = some_tags();
-        if (type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef) {
+        if (is_reference(type)) {
             // It refers to something undefined, which cannot be of a type that only this file knows.
             const Result<std::string> spelled = symbol_of(session_.records(), {NamePiece(NamePiece::Type, type)});
             if (spelled && is_internal(*spelled)) return Asking(program_, v->name).skipped("a reference to something of a type that only this file knows needs a definition");

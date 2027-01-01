@@ -93,9 +93,7 @@ bool is_better(const CopyFunctions::Candidate& a, const CopyFunctions::Candidate
 
 // Of a field: const and volatile, which an array has from its elements.
 unsigned quals_of(QualType type) {
-    unsigned quals = type.quals;
-    for (; type.type->kind == TypeKind::Array; quals |= type.quals) type = type.type->element;
-    return quals & (QualConst | QualVolatile);
+    return element_of(type).quals & (QualConst | QualVolatile);
 }
 bool is_const(QualType type) { return (quals_of(type) & QualConst) != 0; }
 
@@ -320,7 +318,7 @@ bool has_virtual_dtor(const Record& r) {
 }
 
 QualType element_of(QualType type) {
-    while (type.type && type.type->kind == TypeKind::Array) type = type.type->element;
+    while (type.type && type.type->kind == TypeKind::Array) type = QualType(type.type->element.type, type.type->element.quals | type.quals);
     return type;
 }
 

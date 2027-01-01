@@ -63,11 +63,6 @@ bool collect_bases(const Record& r, std::set<const Record*>& out) {
 }
 
 namespace {
-const Type* without_arrays(const Type* t) {
-    while (t && t->kind == TypeKind::Array) t = t->element.type;
-    return t;
-}
-
 // Whether a class was defined between the braces of another: written there, or made from a template that a field needed.
 bool defined_inside(const Record& holder, const Record& of) {
     for (const Record* r = &holder; r;) {
@@ -84,7 +79,7 @@ MemberPointersNeeded needed_by(const Record& holder, const Record& of, std::set<
     for (const Base& b : holder.bases)
         if (b.record) first = std::max(first, needed_by(*b.record, of, seen));
     for (const Field& f : holder.fields) {
-        const Type* t = without_arrays(f.type.type);
+        const Type* t = element_of(f.type).type;
         if (t && t->kind == TypeKind::MemberPointer && t->member_of == &of) first = std::max(first, MemberPointersNeeded::InsideClass);
         if (t && t->kind == TypeKind::Record && t->record) first = std::max(first, needed_by(*t->record, of, seen));
     }
@@ -245,8 +240,7 @@ Result<ClassLayout> Records::work_out_layout(const Record& r) {
 
 Result<SizeAlign> layout_of(const Session& session, QualType type) {
     const Abi& abi = session.abi();
-    const Type* t = type.type;
-    while (t && t->kind == TypeKind::Array) t = t->element.type;
+    const Type* t = element_of(type).type;
     const Question question = !t || t->kind == TypeKind::Pointer || t->kind <= TypeKind::LastScalar ? Question::Scalars : Question::Layout;
     if (!may_answer(abi, question)) return unverified(abi.target, question);
     return session.records().size_of(type);

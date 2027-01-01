@@ -938,12 +938,11 @@ private:
     bool is_plainly_copied(const Record& r) const {
         if (real_.target.compiler == Compiler::Msvc) {
             const Subobjects all(r);
-            std::map<const Record*, int> times;
-            for (const Subobjects::Node& n : all.nodes) ++times[n.record];
+            const std::map<const Record*, unsigned> times = all.copies();
             for (const Base& b : r.bases)
-                if (times[b.record] > 1) return false;
+                if (times.at(b.record) > 1) return false;
             for (const auto& v : all.virtuals)
-                if (times[v.first] > 1) return false;
+                if (times.at(v.first) > 1) return false;
         }
         for (const Base& b : r.bases)
             if (!is_plainly_copied(*b.record)) return false;

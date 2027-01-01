@@ -258,7 +258,7 @@ public:
             const unsigned lost = abi_.facts.unaligned_follows_spelling ? QualUnaligned : QualNone; // before it is a pointer
             const QualType element(t.element.type, (t.element.quals | v.type.quals) & ~lost);
             if (!element.type) return fail(invalid("an array has no element type"));
-            out_ += "PQRS"[cv(all_quals(element))]; // as a pointer to the first element, but without the E of a pointer
+            out_ += "PQRS"[cv(element_of(element).quals)]; // as a pointer to the first element, but without the E of a pointer
             type(element, Mangle);
             out_ += element.type->kind == TypeKind::Array ? "A" : last_quals(element.quals);
             return;
@@ -269,7 +269,7 @@ public:
         if (member || t.kind == TypeKind::Pointer || is_reference(v.type)) {
             out_ += v.type.quals & QualRestrict ? "EI" : "E";
             const char* const letters = member ? "QRST" : "ABCD";
-            out_ += last_quals(abi_.facts.array_quals_in_variables ? all_quals(t.element) : t.element.quals, letters);
+            out_ += last_quals(abi_.facts.array_quals_in_variables ? element_of(t.element).quals : t.element.quals, letters);
             if (member) name(*t.member_of);
         } else {
             out_ += last_quals(v.type.quals);
@@ -284,12 +284,6 @@ private:
     std::vector<std::string> names_;  // back-references 0 to 9 of names
     std::vector<std::string> params_; // and of parameters
 
-    // The qualifiers of an array are those of its elements.
-    static unsigned all_quals(QualType t) {
-        unsigned quals = t.quals;
-        for (; t.type && t.type->kind == TypeKind::Array; quals |= t.quals) t = t.type->element;
-        return quals;
-    }
     // F for __unaligned, then the letter for const and volatile.
     static std::string pointed_quals(unsigned quals, const char* letters = "ABCD") {
         return (quals & QualUnaligned ? "F" : "") + std::string(1, letters[cv(quals)]);
@@ -438,14 +432,14 @@ private:
     void array(QualType t) {
         std::string dimensions;
         unsigned count = 0;
-        const unsigned quals = all_quals(t);
+        const QualType element = element_of(t);
         while (t.type && t.type->kind == TypeKind::Array) {
             dimensions += microsoft_number(t.type->count, false);
             ++count;
             t = t.type->element;
         }
         out_ += "Y" + microsoft_number(count, false) + dimensions;
-        type(QualType(t.type, quals), Escape);
+        type(element, Escape);
     }
 
     void vector(const Type& t) {

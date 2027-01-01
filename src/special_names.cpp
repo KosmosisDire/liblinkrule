@@ -4,9 +4,9 @@
 #include <deque>
 #include <set>
 
-#include "src/evidence.hpp"
-#include "src/names.hpp"
-#include "src/records.hpp"
+#include "evidence.hpp"
+#include "names.hpp"
+#include "records.hpp"
 
 namespace linkrule {
 
@@ -61,7 +61,7 @@ bool can_hold_temporary(const Record& r) {
 bool can_hold_temporary(QualType t) {
     t = element_of(t);
     if (!t.type) return false;
-    if (t.type->kind == TypeKind::LValueRef || t.type->kind == TypeKind::RValueRef) return true;
+    if (is_reference(t)) return true;
     return t.type->kind == TypeKind::Record && t.type->record && can_hold_temporary(*t.type->record);
 }
 
@@ -339,7 +339,7 @@ Result<std::string> name_of(Records& all, const SpecialSymbol& symbol) {
     case SpecialKind::TypeInfo:
     case SpecialKind::TypeInfoName:
         if (!s.type.type) return invalid("a type is missing");
-        if (s.type.type->kind == TypeKind::LValueRef || s.type.type->kind == TypeKind::RValueRef)
+        if (is_reference(s.type))
             return invalid("references have no type info: ask for the type that is referred to");
         if (s.type.type->kind >= TypeKind::Auto) return invalid("only a real type has type info, not a deduced one");
         s.type = typeid_type(abi, s.type, made);

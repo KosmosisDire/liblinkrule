@@ -6,6 +6,7 @@
 #include <map>
 
 #include "linkrule/wrappers.hpp"
+#include "src/records.hpp"
 #include "src/spelling.hpp"
 #include "verify/check.hpp"
 #include "verify/generate.hpp"
@@ -1042,12 +1043,12 @@ private:
             const QualType c_type = w.function->type->params[p + (member ? 2 : 1)];
             held += "LrHeld<LrBare<" + spelled + ">::type> a" + n + "(attempt + " + std::to_string(p * 3 + 1) + "); ";
             // An address, or the value, which for an enumeration is an integer.
-            const bool address = type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef ||
+            const bool address = is_reference(type) ||
                                  (c_type.type->kind == TypeKind::Pointer && type.type->kind != TypeKind::Pointer);
             args += address ? ", &a" + n + ".value" : ", static_cast<" + spell(c_type) + ">(a" + n + ".value)";
             sum += " LrSee<" + spelled + ">::in(sum, a" + n + ".value);";
         }
-        const bool reference = i.value.type && (i.value.type->kind == TypeKind::LValueRef || i.value.type->kind == TypeKind::RValueRef);
+        const bool reference = i.value.type && is_reference(i.value);
         if (reference) s += "lr_kept<LrBare<" + spell(QualType(i.value.type)) + ">::type>(); "; // made now and not in the call
         else if (i.value.type) s += "const unsigned long long value = LrHeld<" + spell(QualType(i.value.type)) + ">(" + std::to_string(i.id % 90) + ").see(); ";
         s += held + "\n        const int before = lr_live; (void)live;\n        " + sum + "\n        lr_arm(attempt);\n        " + symbol + "(" + args + ");\n";
@@ -1082,7 +1083,7 @@ private:
             asked[0].push_back(make(nullptr));
             SizeAlign size = {0, 1};
             if (i.value.type) {
-                const Result<SizeAlign> known = layout_of(request_.session, i.value.type->kind == TypeKind::LValueRef || i.value.type->kind == TypeKind::RValueRef ? QualType(c_.pointer(c_.scalar(TypeKind::Void))) : i.value);
+                const Result<SizeAlign> known = layout_of(request_.session, is_reference(i.value) ? QualType(c_.pointer(c_.scalar(TypeKind::Void))) : i.value);
                 if (known) size = *known; // else write_wrappers() says so as well
             }
             layouts[n] = drawn(size.size, size.align);

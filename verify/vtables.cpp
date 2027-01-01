@@ -37,9 +37,8 @@ static bool cl_copies(const Record& r) {
     for (const Base& b : r.bases)
         if (times.at(b.record) != 1 || !cl_copies(*b.record)) return false;
     for (const Field& f : r.fields) {
-        const Type* t = f.type.type;
-        while (t->kind == TypeKind::Array) t = t->element.type;
-        if (t->kind == TypeKind::Record && !cl_copies(*t->record)) return false;
+        const Record* const part = record_of(f.type);
+        if (part && !cl_copies(*part)) return false;
     }
     return true;
 }

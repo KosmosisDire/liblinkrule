@@ -75,11 +75,8 @@ bool is_integer(QualType t) {
 std::vector<const Record*> parts_of(const Record& r) {
     std::vector<const Record*> parts;
     for (const Base& b : r.bases) parts.push_back(b.record);
-    for (const Field& f : r.fields) {
-        QualType t = f.type;
-        while (t.type->kind == TypeKind::Array) t = t.type->element;
-        if (is_record(t)) parts.push_back(t.type->record);
-    }
+    for (const Field& f : r.fields)
+        if (const Record* part = record_of(f.type)) parts.push_back(part);
     return parts;
 }
 

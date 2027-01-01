@@ -5,8 +5,8 @@
 #include <map>
 #include <set>
 
-#include "src/records.hpp"
-#include "src/spelling.hpp"
+#include "records.hpp"
+#include "spelling.hpp"
 
 namespace linkrule {
 

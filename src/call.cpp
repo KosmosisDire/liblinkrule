@@ -280,8 +280,7 @@ bool has_data(const Type& t, const AbiFacts* facts = nullptr) {
 bool empty_part_counts(const Records& all, const Record& r) {
     const AbiFacts& f = all.facts();
     for (const Field& field : r.fields) {
-        const Type* t = field.type.type;
-        while (t->kind == TypeKind::Array) t = t->element.type;
+        const Type* t = element_of(field.type).type;
         if (t->kind != TypeKind::Record) continue;
         if (!has_data(*t) && ((r.tag == Tag::Union && f.homogeneous_counts_empty) ||
                               (all.overlaps(field) && f.homogeneous_counts_empty_fields)))

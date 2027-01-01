@@ -1,6 +1,6 @@
-#include "src/evidence.hpp"
-#include "src/names.hpp"
-#include "src/records.hpp"
+#include "evidence.hpp"
+#include "names.hpp"
+#include "records.hpp"
 
 namespace linkrule {
 

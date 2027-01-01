@@ -1,4 +1,4 @@
-#include "src/spelling.hpp"
+#include "spelling.hpp"
 
 namespace linkrule {
 

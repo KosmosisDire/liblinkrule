@@ -22,7 +22,7 @@ bool overrides_assignment(const Record& r, const Record& base) {
     for (const Function* f : base.methods) {
         if (!f->is_virtual || !is_assignment(*f)) continue;
         const Type* t = f->type->params[0].type;
-        if (t->kind == TypeKind::LValueRef || t->kind == TypeKind::RValueRef) t = t->element.type;
+        if (is_reference(f->type->params[0])) t = t->element.type;
         if (t->kind == TypeKind::Record && t->record == &r) return true;
     }
     for (const Base& b : base.bases)

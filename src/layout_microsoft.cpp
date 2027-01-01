@@ -317,8 +317,7 @@ private:
             return f.bit_width ? place_bits(f, type.size, align) : place_zero_bits(type.size, align);
         }
         uint64_t required = f.align;
-        QualType element = f.type;
-        while (element.type->kind == TypeKind::Array) element = element.type->element;
+        const QualType element = element_of(f.type);
         // __m128 and its siblings are declared with __declspec(align).
         if (element.type->kind == TypeKind::Vector) {
             if (element.type == f.type.type || !facts_.vector_arrays_lose_alignment) required = std::max(required, type.align);
