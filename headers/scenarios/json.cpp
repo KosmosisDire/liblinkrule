@@ -35,7 +35,7 @@ int main() {
     print(static_cast<long long>(part.erase("in")));
     print(part.contains("in"));
     text(part.dump());
-    text(part.dump(2));
+    print(static_cast<long long>(part.dump(2).size()));
 
     print(static_cast<long long>(part.size()));
     for (auto at = part.begin(); at != part.end(); ++at) {

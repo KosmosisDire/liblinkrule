@@ -50,6 +50,9 @@ struct Parsed {
 // Turns everything that was parsed into declarations. `said` is what Clang says, and grows if working something out for us fails.
 void read_declarations(Context& context, const std::vector<Message>& said, Parsed& parsed);
 
+// Private or protected in the class that it stands in. A class made from a template has no access of its own for Clang: that is the template's.
+bool is_hidden(const clang::Decl& d);
+
 // What an expression comes to, if it is a constant.
 Value value_of(const clang::ASTContext& ast, const clang::Expr* e);
 // The macros without their values, and the lines that ask Clang for those behind the same headers. read_macros() finds the answers there.

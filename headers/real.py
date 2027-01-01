@@ -399,9 +399,9 @@ PRIVATE = re.compile(r"cannot access (?:private|protected) |is (?:private|protec
 
 
 def is_nobody(d):
-    """A class with a private one among its arguments can only be used where a public typedef names it."""
+    """A class with a private one among its arguments can only be used where a typedef names it that C++ can reach."""
     why = d.get("why", "")
-    return bool(NOBODY.search(why) or (PRIVATE.search(why) and not d.get("has_typedef")))
+    return bool(NOBODY.search(why) or (PRIVATE.search(why) and not d.get("has_name")))
 
 
 def seen_by(compiler, lib):
