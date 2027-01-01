@@ -87,6 +87,27 @@ SAME(LR_ENTRY_DELETED, VtableEntry::Deleted); SAME(LR_ENTRY_ZERO, VtableEntry::Z
 SAME(LR_ROLE_COMPLETE, ObjectRole::Complete); SAME(LR_ROLE_BASE, ObjectRole::Base);
 SAME(LR_WAY_CALLS, WrapperItem::Calls); SAME(LR_WAY_DEFINES, WrapperItem::Defines); SAME(LR_WAY_DEFINES_OWN, WrapperItem::DefinesOwn);
 SAME(LR_WAY_CALLS_FOR_PART, WrapperItem::CallsForPart);
+SAME(LR_QUESTION_SCALARS, Question::Scalars); SAME(LR_QUESTION_LAYOUT, Question::Layout); SAME(LR_QUESTION_CALLS, Question::Calls);
+SAME(LR_QUESTION_LIFETIME, Question::Lifetime); SAME(LR_QUESTION_LLVM_VIEWS, Question::LlvmViews); SAME(LR_QUESTION_NAMES, Question::Names);
+SAME(LR_QUESTION_SPECIAL_NAMES, Question::SpecialNames); SAME(LR_QUESTION_VIRTUAL_TABLES, Question::VirtualTables);
+SAME(LR_QUESTION_VIRTUAL_CALLS, Question::VirtualCalls); SAME(LR_QUESTION_TYPE_INFO, Question::TypeInfo);
+SAME(LR_QUESTION_MEMBER_POINTERS, Question::MemberPointers); SAME(LR_QUESTION_MEMBER_POINTER_USE, Question::MemberPointerUse);
+SAME(LR_SEEN_NEVER, Seen::Never); SAME(LR_SEEN_COMPILED, Seen::Compiled); SAME(LR_SEEN_RAN, Seen::Ran);
+SAME(LR_MEMBER_ABSENT, RecordTraits::Member::Absent); SAME(LR_MEMBER_DELETED, RecordTraits::Member::Deleted); SAME(LR_MEMBER_USABLE, RecordTraits::Member::Usable);
+SAME(LR_MEMBER_POINTER_FUNCTION, MemberPointerField::Function); SAME(LR_MEMBER_POINTER_OFFSET, MemberPointerField::Offset);
+SAME(LR_MEMBER_POINTER_VBPTR_OFFSET, MemberPointerField::VbptrOffset); SAME(LR_MEMBER_POINTER_VBTABLE_OFFSET, MemberPointerField::VbtableOffset);
+SAME(LR_LINKING_SHARED, Linking::Shared); SAME(LR_LINKING_INTERNAL, Linking::Internal); SAME(LR_LINKING_RUNTIME, Linking::Runtime);
+SAME(LR_TYPE_INFO_VTABLE, TypeInfoField::Vtable); SAME(LR_TYPE_INFO_NAME, TypeInfoField::Name); SAME(LR_TYPE_INFO_FLAGS, TypeInfoField::Flags);
+SAME(LR_TYPE_INFO_BASE_COUNT, TypeInfoField::BaseCount); SAME(LR_TYPE_INFO_BASE_TYPE, TypeInfoField::BaseType);
+SAME(LR_TYPE_INFO_BASE_OFFSET, TypeInfoField::BaseOffset); SAME(LR_TYPE_INFO_POINTEE, TypeInfoField::Pointee);
+SAME(LR_TYPE_INFO_MEMBER_OF, TypeInfoField::MemberOf); SAME(LR_TYPE_INFO_SPARE, TypeInfoField::Spare); SAME(LR_TYPE_INFO_SIGNATURE, TypeInfoField::Signature);
+SAME(LR_TYPE_INFO_TABLE_OFFSET, TypeInfoField::TableOffset); SAME(LR_TYPE_INFO_VTORDISP, TypeInfoField::VtorDisp); SAME(LR_TYPE_INFO_TYPE, TypeInfoField::Type);
+SAME(LR_TYPE_INFO_HIERARCHY, TypeInfoField::Hierarchy); SAME(LR_TYPE_INFO_SELF, TypeInfoField::Self);
+SAME(LR_TYPE_INFO_HIERARCHY_FLAGS, TypeInfoField::HierarchyFlags); SAME(LR_TYPE_INFO_BASES, TypeInfoField::Bases);
+SAME(LR_TYPE_INFO_DESCRIPTOR, TypeInfoField::Descriptor); SAME(LR_TYPE_INFO_CONTAINED_BASES, TypeInfoField::ContainedBases);
+SAME(LR_TYPE_INFO_OFFSET_IN_BASE, TypeInfoField::OffsetInBase); SAME(LR_TYPE_INFO_VBPTR_OFFSET, TypeInfoField::VbptrOffset);
+SAME(LR_TYPE_INFO_VBTABLE_OFFSET, TypeInfoField::VbtableOffset); SAME(LR_TYPE_INFO_ATTRIBUTES, TypeInfoField::Attributes);
+SAME(LR_FORM_NUMBER, TypeInfoField::Number); SAME(LR_FORM_ADDRESS, TypeInfoField::Address); SAME(LR_FORM_IMAGE_RELATIVE, TypeInfoField::ImageRelative);
 #undef SAME
 
 void Why::set(const std::string& why) noexcept {
@@ -243,6 +264,27 @@ lr_record_layout view(Kept& k, const RecordLayout& l) {
     k.list(l.virtual_bases, v.virtual_bases, v.virtual_base_count);
     v.vptr_offset = l.vptr_offset;
     v.vbptr_offset = l.vbptr_offset;
+    return v;
+}
+
+lr_record_member view(Kept&, const RecordTraits::Member& m) { return lr_record_member{static_cast<lr_member_state>(m.state), m.trivial}; }
+
+lr_record_traits view(Kept& k, const RecordTraits& t) {
+    lr_record_traits v = {};
+    v.default_ctor = view(k, t.default_ctor);
+    v.copy_ctor = view(k, t.copy_ctor);
+    v.move_ctor = view(k, t.move_ctor);
+    v.copy_assign = view(k, t.copy_assign);
+    v.move_assign = view(k, t.move_assign);
+    v.dtor = view(k, t.dtor);
+    v.empty = t.empty;
+    v.polymorphic = t.polymorphic;
+    v.dynamic = t.dynamic;
+    v.abstract = t.abstract;
+    v.standard_layout = t.standard_layout;
+    v.trivially_copyable = t.trivially_copyable;
+    v.abi_pod = t.abi_pod;
+    v.trivial_for_calls = t.trivial_for_calls;
     return v;
 }
 
@@ -404,6 +446,88 @@ lr_virtual_tables view(Kept& k, const VirtualTables& t) {
     return v;
 }
 
+lr_member_pointer_field view(Kept&, const MemberPointerField& f) {
+    return lr_member_pointer_field{static_cast<lr_member_pointer_field_kind>(f.kind), f.offset, f.size, f.null};
+}
+
+lr_member_pointer_layout view(Kept& k, const MemberPointerLayout& l) {
+    lr_member_pointer_layout v = {};
+    k.list(l.fields, v.fields, v.field_count);
+    return v;
+}
+
+lr_member_pointer_use view(Kept& k, const MemberPointerUse& u) {
+    lr_member_pointer_use v = {};
+    v.virtual_field = u.virtual_field;
+    k.list(u.way, v.way, v.way_count);
+    v.skip_unless = u.skip_unless;
+    v.shift = u.shift;
+    return v;
+}
+
+lr_member_pointer_value view(Kept& k, const MemberPointerValue& p) {
+    lr_member_pointer_value v = {};
+    v.id = id(&p);
+    k.same_list(p.numbers, v.numbers, v.number_count);
+    v.function = id(p.function);
+    v.thunk = view(k, p.thunk);
+    return v;
+}
+
+lr_member_pointer_case view(Kept&, const MemberPointerConversion::Case& c) {
+    return lr_member_pointer_case{c.from_vbtable_offset, c.add, c.vbptr_offset, c.vbtable_offset};
+}
+
+lr_member_pointer_conversion view(Kept& k, const MemberPointerConversion& c) {
+    lr_member_pointer_conversion v = {};
+    k.list(c.cases, v.cases, v.case_count);
+    return v;
+}
+
+lr_allocation view(Kept&, const Allocation& a) { return lr_allocation{id(a.function), a.fixed_size, a.size_per_element, a.align}; }
+
+lr_type_info_field view(Kept& k, const TypeInfoField& f) {
+    lr_type_info_field v = {};
+    v.kind = static_cast<lr_type_info_field_kind>(f.kind);
+    v.form = static_cast<lr_type_info_form>(f.form);
+    v.offset = f.offset;
+    v.size = f.size;
+    v.value = f.value;
+    v.symbol = view(k, f.symbol);
+    return v;
+}
+
+lr_type_info_object view(Kept& k, const TypeInfoObject& o) {
+    lr_type_info_object v = {};
+    v.symbol = view(k, o.symbol);
+    v.linking = static_cast<lr_linking>(o.linking);
+    k.list(o.fields, v.fields, v.field_count);
+    v.text = o.text.c_str();
+    v.text_length = o.text.size();
+    return v;
+}
+
+lr_type_info view(Kept& k, const TypeInfo& t) {
+    lr_type_info v = {};
+    k.list(t.objects, v.objects, v.object_count);
+    return v;
+}
+
+lr_question view(Kept&, Question q) { return static_cast<lr_question>(q); }
+
+lr_confirmed view(Kept& k, const Confirmed& c) {
+    lr_confirmed v = {};
+    v.target = c.target;
+    v.compiler = static_cast<lr_compiler>(c.compiler);
+    v.first = c.first;
+    v.last = c.last;
+    k.same_list(c.standards, v.standards, v.standard_count);
+    k.list(c.ran, v.ran, v.ran_count);
+    k.list(c.compiled, v.compiled, v.compiled_count);
+    v.permissive = static_cast<lr_flag>(c.flags.permissive);
+    return v;
+}
+
 lr_derived_class view(Kept& k, const DerivedClass& d) {
     lr_derived_class v = {};
     v.record = id(d.record);
@@ -483,6 +607,30 @@ const lr_call_plan* shown_plan(lr_session& s, const Result<CallPlan>& r) {
     return plan;
 }
 
+SpecialSymbol given_symbol(const lr_special_symbol& v) {
+    const auto type = [](lr_qual_type t) { return t.type ? given_type(t) : QualType(); };
+    SpecialSymbol s;
+    s.kind = one_of(v.kind, SpecialKind::DeletedVirtual, "kind of symbol");
+    s.record = behind(v.record);
+    for (size_t i = 0; i < v.path_count; ++i) s.path.push_back(&given(behind((&given(v.path, "path"))[i]), "class in the path"));
+    s.type = type(v.type);
+    s.variable = behind(v.variable);
+    s.index = v.index;
+    s.function = behind(v.function);
+    s.variant = given_variant(v.variant);
+    s.offset = v.offset;
+    s.vcall_offset = v.vcall_offset;
+    s.result_offset = v.result_offset;
+    s.result_vbase_offset = v.result_vbase_offset;
+    s.adjusted_result = type(v.adjusted_result);
+    s.vtordisp_offset = v.vtordisp_offset;
+    s.unknown = v.unknown;
+    s.vbptr_offset = v.vbptr_offset;
+    s.vbtable_offset = v.vbtable_offset;
+    s.attributes = v.attributes;
+    return s;
+}
+
 ResultLayout given_result(const lr_result_layout& v) {
     ResultLayout r;
     r.size = v.size;
@@ -550,6 +698,36 @@ const char* lr_message(const lr_session* session) {
     return why.fixed ? why.fixed : why.text.c_str();
 }
 
+// ---- What was confirmed
+
+const lr_confirmed* lr_confirmed_rows(size_t* count) {
+    const lr_confirmed* rows = nullptr;
+    guarded(why_without_session(), [&] {
+        struct Table {
+            Kept kept;
+            const lr_confirmed* rows;
+            size_t count;
+            Table() { kept.list(confirmed(), rows, count); }
+        };
+        static const Table table;
+        given(count, "place for the count");
+        *count = table.count;
+        rows = table.rows;
+    });
+    return rows;
+}
+lr_status lr_how_seen(lr_session* s, lr_question question, lr_seen* out) {
+    return answer(s, out, [&] { return static_cast<lr_seen>(how_seen(s->session.abi().target, one_of(question, Question::MemberPointerUse, "question"))); });
+}
+lr_status lr_target_name(lr_session* s, const char** out) {
+    return answer(s, out, [&] { return text(s->answers, target_name(s->session.abi().target)); });
+}
+const char* lr_question_name(lr_question question) {
+    const char* name = nullptr;
+    guarded(why_without_session(), [&] { name = question_name(one_of(question, Question::MemberPointerUse, "question")); });
+    return name;
+}
+
 // ---- Declarations
 
 const lr_type_view* lr_type(lr_session* s, const lr_type_id* type) { return looked_at<lr_type_view>(s, type, "type"); }
@@ -579,6 +757,9 @@ const lr_type_id* lr_record_type(lr_session* s, const lr_record_id* record) {
 }
 const lr_type_id* lr_enumeration_type(lr_session* s, const lr_enumeration_id* e) {
     return address<lr_type_id>(s, [&] { return id(s->context.enumeration(&given(behind(e), "enumeration"))); });
+}
+const lr_type_id* lr_member_pointer_type(lr_session* s, const lr_record_id* of, lr_qual_type to) {
+    return address<lr_type_id>(s, [&] { return id(s->context.member_pointer(&given(behind(of), "class"), given_type(to))); });
 }
 const lr_type_id* lr_function_type_of(lr_session* s, const lr_function_type* signature) {
     return address<lr_type_id>(s, [&] {
@@ -612,6 +793,10 @@ lr_status lr_record_layout_of(lr_session* s, const lr_record_id* record, const l
     return answer(s, out, [&] { return shown(s->answers, record_layout(s->session, given(behind(record), "class"))); });
 }
 
+lr_status lr_record_traits_of(lr_session* s, const lr_record_id* record, lr_record_traits* out) {
+    return answer(s, out, [&] { return view(s->answers, need(record_traits(s->session, given(behind(record), "class")))); });
+}
+
 // ---- Calls
 
 lr_status lr_function_call_plan(lr_session* s, const lr_function_id* function, lr_structor_variant variant, const lr_qual_type* variadic,
@@ -643,6 +828,10 @@ lr_status lr_variable_symbol(lr_session* s, const lr_variable_id* variable, cons
     return answer(s, out, [&] { return text(s->answers, symbol_name(s->session, given(behind(variable), "variable"))); });
 }
 
+lr_status lr_special_symbol_name(lr_session* s, const lr_special_symbol* symbol, const char** out) {
+    return answer(s, out, [&] { return text(s->answers, symbol_name(s->session, given_symbol(given(symbol, "symbol")))); });
+}
+
 // ---- Virtual functions
 
 lr_status lr_virtual_call_of(lr_session* s, const lr_record_id* record, const lr_function_id* function, lr_structor_variant variant,
@@ -666,7 +855,28 @@ lr_status lr_derived_class_of(lr_session* s, const char* name, const lr_record_i
     });
 }
 
-// ---- Constructors and destructors
+// ---- Pointers to members
+
+lr_status lr_member_pointer_layout_of(lr_session* s, lr_qual_type type, const lr_member_pointer_layout** out) {
+    return answer(s, out, [&] { return shown(s->answers, member_pointer_layout(s->session, given_type(type))); });
+}
+lr_status lr_member_pointer_use_of(lr_session* s, lr_qual_type type, const lr_member_pointer_use** out) {
+    return answer(s, out, [&] { return shown(s->answers, member_pointer_use(s->session, given_type(type))); });
+}
+lr_status lr_member_pointer_to_function(lr_session* s, lr_qual_type type, const lr_function_id* function, const lr_member_pointer_value** out) {
+    return answer(s, out, [&] { return shown(s->answers, member_pointer_to(s->session, given_type(type), given(behind(function), "function"))); });
+}
+lr_status lr_member_pointer_to_field(lr_session* s, lr_qual_type type, const lr_record_id* in, uint64_t offset, const lr_member_pointer_value** out) {
+    return answer(s, out, [&] { return shown(s->answers, member_pointer_to(s->session, given_type(type), given(behind(in), "class"), offset)); });
+}
+lr_status lr_member_pointer_symbol(lr_session* s, const lr_member_pointer_value_id* value, const char** out) {
+    return answer(s, out, [&] { return text(s->answers, symbol_name(s->session, given(behind(value), "pointer to a member"))); });
+}
+lr_status lr_member_pointer_conversion_of(lr_session* s, lr_qual_type from, lr_qual_type to, const lr_member_pointer_conversion** out) {
+    return answer(s, out, [&] { return shown(s->answers, member_pointer_conversion(s->session, given_type(from), given_type(to))); });
+}
+
+// ---- Constructors, destructors and arrays
 
 lr_status lr_structor_call_of(lr_session* s, const lr_record_id* record, lr_function_kind kind, lr_object_role role, lr_structor_call* out) {
     return answer(s, out, [&] {
@@ -676,6 +886,22 @@ lr_status lr_structor_call_of(lr_session* s, const lr_record_id* record, lr_func
 }
 lr_status lr_unwritten_structor(lr_session* s, const lr_record_id* record, lr_function_kind kind, const lr_function_id** out) {
     return answer(s, out, [&] { return id(need(unwritten_structor(s->session, s->context, given(behind(record), "class"), given_kind(kind)))); });
+}
+
+lr_status lr_array_cookie_of(lr_session* s, lr_qual_type element, lr_array_cookie* out) {
+    return answer(s, out, [&] {
+        const ArrayCookie c = need(array_cookie(s->session, given_type(element)));
+        return lr_array_cookie{c.size, c.count_offset, c.element_size_offset};
+    });
+}
+lr_status lr_allocation_of(lr_session* s, lr_qual_type type, lr_operator which, const lr_allocation** out) {
+    return answer(s, out, [&] { return shown(s->answers, allocation(s->session, given_type(type), one_of(which, Operator::Coawait, "operator"))); });
+}
+
+// ---- Type info
+
+lr_status lr_type_info_of(lr_session* s, lr_qual_type type, const lr_type_info** out) {
+    return answer(s, out, [&] { return shown(s->answers, type_info_of(s->session, given_type(type))); });
 }
 
 // ---- Wrappers

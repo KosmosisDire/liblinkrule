@@ -54,6 +54,7 @@ LR_HANDLE(FunctionType, lr_function_type_id)
 LR_HANDLE(Variable, lr_variable_id)
 LR_HANDLE(Scope, lr_scope_id)
 LR_HANDLE(VtableEntry, lr_vtable_entry_id)
+LR_HANDLE(MemberPointerValue, lr_member_pointer_value_id)
 #undef LR_HANDLE
 
 inline lr_qual_type id(QualType t) { return lr_qual_type{id(t.type), t.quals}; }

@@ -33,7 +33,7 @@ extern "C" {
 #endif
 
 /* Another number with every change of this file. */
-#define LR_VERSION 1
+#define LR_VERSION 2
 
 typedef struct lr_session lr_session;
 typedef struct lr_type_id lr_type_id;
@@ -44,6 +44,7 @@ typedef struct lr_function_type_id lr_function_type_id;
 typedef struct lr_variable_id lr_variable_id;
 typedef struct lr_scope_id lr_scope_id;
 typedef struct lr_vtable_entry_id lr_vtable_entry_id;
+typedef struct lr_member_pointer_value_id lr_member_pointer_value_id;
 
 typedef enum lr_status {
     LR_OK = 0,
@@ -89,6 +90,33 @@ LR_API void lr_forget(lr_session* session);
 /* Why the last call with this session failed, until the next one. Null: of lr_open() and lr_parse_target(), and of calls without a session, for
    each thread. Never null, and empty if nothing failed. */
 LR_API const char* lr_message(const lr_session* session);
+
+/* ---- What real compilers have confirmed: evidence.hpp ---- */
+
+typedef enum lr_question {
+    LR_QUESTION_SCALARS, LR_QUESTION_LAYOUT, LR_QUESTION_CALLS, LR_QUESTION_LIFETIME, LR_QUESTION_LLVM_VIEWS, LR_QUESTION_NAMES,
+    LR_QUESTION_SPECIAL_NAMES, LR_QUESTION_VIRTUAL_TABLES, LR_QUESTION_VIRTUAL_CALLS, LR_QUESTION_TYPE_INFO, LR_QUESTION_MEMBER_POINTERS,
+    LR_QUESTION_MEMBER_POINTER_USE
+} lr_question;
+typedef enum lr_seen { LR_SEEN_NEVER, LR_SEEN_COMPILED, LR_SEEN_RAN } lr_seen;
+typedef struct lr_confirmed {
+    const char* target; /* as lr_target_name() writes it */
+    lr_compiler compiler;
+    int first;
+    int last;
+    const int* standards;
+    size_t standard_count;
+    const lr_question* ran;
+    size_t ran_count;
+    const lr_question* compiled;
+    size_t compiled_count;
+    lr_flag permissive; /* Confirmed::flags */
+} lr_confirmed;
+/* The whole table, for as long as the program runs. */
+LR_API const lr_confirmed* lr_confirmed_rows(size_t* count);
+LR_API lr_status lr_how_seen(lr_session* session, lr_question question, lr_seen* out); /* for the target of the session, as the next */
+LR_API lr_status lr_target_name(lr_session* session, const char** out);
+LR_API const char* lr_question_name(lr_question question); /* "function calls"; null if there is no such question */
 
 /* ---- What is declared: model.hpp ---- */
 
@@ -252,6 +280,7 @@ LR_API const lr_type_id* lr_rvalue_ref_type(lr_session* session, lr_qual_type to
 LR_API const lr_type_id* lr_array_type(lr_session* session, lr_qual_type of, uint64_t count);
 LR_API const lr_type_id* lr_record_type(lr_session* session, const lr_record_id* record);
 LR_API const lr_type_id* lr_enumeration_type(lr_session* session, const lr_enumeration_id* enumeration);
+LR_API const lr_type_id* lr_member_pointer_type(lr_session* session, const lr_record_id* of, lr_qual_type to);
 LR_API const lr_type_id* lr_function_type_of(lr_session* session, const lr_function_type* signature);
 
 LR_API lr_status lr_type_name(lr_session* session, lr_qual_type type, const char** out);
@@ -383,6 +412,29 @@ typedef struct lr_record_layout {
 } lr_record_layout;
 LR_API lr_status lr_record_layout_of(lr_session* session, const lr_record_id* record, const lr_record_layout** out);
 
+typedef enum lr_member_state { LR_MEMBER_ABSENT, LR_MEMBER_DELETED, LR_MEMBER_USABLE } lr_member_state;
+typedef struct lr_record_member {
+    lr_member_state state;
+    bool trivial;
+} lr_record_member;
+typedef struct lr_record_traits {
+    lr_record_member default_ctor;
+    lr_record_member copy_ctor;
+    lr_record_member move_ctor;
+    lr_record_member copy_assign;
+    lr_record_member move_assign;
+    lr_record_member dtor;
+    bool empty;
+    bool polymorphic;
+    bool dynamic;
+    bool abstract;
+    bool standard_layout;
+    bool trivially_copyable;
+    bool abi_pod;
+    bool trivial_for_calls;
+} lr_record_traits;
+LR_API lr_status lr_record_traits_of(lr_session* session, const lr_record_id* record, lr_record_traits* out);
+
 /* ---- Calls ---- */
 
 typedef enum lr_reg_class { LR_REG_INT, LR_REG_FLOAT, LR_REG_X87 } lr_reg_class;
@@ -503,6 +555,9 @@ typedef struct lr_special_symbol {
     int64_t vbtable_offset;
     unsigned attributes;
 } lr_special_symbol;
+/* For one that the host names itself. Those in answers are complete. */
+#define LR_SPECIAL_SYMBOL_INIT { LR_SPECIAL_VTABLE, NULL, NULL, 0, { NULL, 0 }, NULL, 0, NULL, LR_COMPLETE, 0, 0, 0, 0, { NULL, 0 }, 0, false, -1, 0, 0 }
+LR_API lr_status lr_special_symbol_name(lr_session* session, const lr_special_symbol* symbol, const char** out);
 
 /* ---- Virtual functions ---- */
 
@@ -604,7 +659,56 @@ typedef struct lr_derived_class {
 LR_API lr_status lr_derived_class_of(lr_session* session, const char* name, const lr_record_id* base, const lr_function_id* const* functions,
                                  size_t function_count, const lr_derived_class** out);
 
-/* ---- Constructors and destructors ---- */
+/* ---- Pointers to members ---- */
+
+typedef enum lr_member_pointer_field_kind {
+    LR_MEMBER_POINTER_FUNCTION, LR_MEMBER_POINTER_OFFSET, LR_MEMBER_POINTER_VBPTR_OFFSET, LR_MEMBER_POINTER_VBTABLE_OFFSET
+} lr_member_pointer_field_kind;
+typedef struct lr_member_pointer_field {
+    lr_member_pointer_field_kind kind;
+    unsigned offset;
+    unsigned size;
+    int64_t null;
+} lr_member_pointer_field;
+typedef struct lr_member_pointer_layout {
+    const lr_member_pointer_field* fields;
+    size_t field_count;
+} lr_member_pointer_layout;
+typedef struct lr_member_pointer_use {
+    int virtual_field;
+    const lr_pointer_step* way;
+    size_t way_count;
+    int skip_unless;
+    unsigned shift;
+} lr_member_pointer_use;
+typedef struct lr_member_pointer_value {
+    const lr_member_pointer_value_id* id; /* for lr_member_pointer_symbol() */
+    const int64_t* numbers;
+    size_t number_count;
+    const lr_function_id* function;
+    lr_special_symbol thunk;
+} lr_member_pointer_value;
+typedef struct lr_member_pointer_case {
+    int64_t from_vbtable_offset;
+    int64_t add;
+    int64_t vbptr_offset;
+    int64_t vbtable_offset;
+} lr_member_pointer_case;
+typedef struct lr_member_pointer_conversion {
+    const lr_member_pointer_case* cases;
+    size_t case_count;
+} lr_member_pointer_conversion;
+LR_API lr_status lr_member_pointer_layout_of(lr_session* session, lr_qual_type type, const lr_member_pointer_layout** out);
+LR_API lr_status lr_member_pointer_use_of(lr_session* session, lr_qual_type type, const lr_member_pointer_use** out);
+/* member_pointer_to(), to a function and to what is at `offset` in `in`. */
+LR_API lr_status lr_member_pointer_to_function(lr_session* session, lr_qual_type type, const lr_function_id* function,
+                                               const lr_member_pointer_value** out);
+LR_API lr_status lr_member_pointer_to_field(lr_session* session, lr_qual_type type, const lr_record_id* in, uint64_t offset,
+                                            const lr_member_pointer_value** out);
+LR_API lr_status lr_member_pointer_symbol(lr_session* session, const lr_member_pointer_value_id* value, const char** out);
+LR_API lr_status lr_member_pointer_conversion_of(lr_session* session, lr_qual_type from, lr_qual_type to, const lr_member_pointer_conversion** out);
+
+/* ---- Constructors, destructors and arrays ---- */
 
 typedef enum lr_object_role { LR_ROLE_COMPLETE, LR_ROLE_BASE } lr_object_role;
 typedef struct lr_structor_call {
@@ -615,6 +719,54 @@ typedef struct lr_structor_call {
 } lr_structor_call;
 LR_API lr_status lr_structor_call_of(lr_session* session, const lr_record_id* record, lr_function_kind kind, lr_object_role role, lr_structor_call* out);
 LR_API lr_status lr_unwritten_structor(lr_session* session, const lr_record_id* record, lr_function_kind kind, const lr_function_id** out);
+
+typedef struct lr_array_cookie {
+    uint64_t size;
+    int64_t count_offset;
+    int64_t element_size_offset;
+} lr_array_cookie;
+LR_API lr_status lr_array_cookie_of(lr_session* session, lr_qual_type element, lr_array_cookie* out);
+
+typedef struct lr_allocation {
+    const lr_function_id* function;
+    uint64_t fixed_size; /* Allocation::size() is fixed_size + count * size_per_element */
+    uint64_t size_per_element;
+    uint64_t align;
+} lr_allocation;
+LR_API lr_status lr_allocation_of(lr_session* session, lr_qual_type type, lr_operator which, const lr_allocation** out);
+
+/* ---- Type info ---- */
+
+typedef enum lr_linking { LR_LINKING_SHARED, LR_LINKING_INTERNAL, LR_LINKING_RUNTIME } lr_linking;
+typedef enum lr_type_info_field_kind {
+    LR_TYPE_INFO_VTABLE, LR_TYPE_INFO_NAME, LR_TYPE_INFO_FLAGS, LR_TYPE_INFO_BASE_COUNT, LR_TYPE_INFO_BASE_TYPE, LR_TYPE_INFO_BASE_OFFSET,
+    LR_TYPE_INFO_POINTEE, LR_TYPE_INFO_MEMBER_OF, LR_TYPE_INFO_SPARE, LR_TYPE_INFO_SIGNATURE, LR_TYPE_INFO_TABLE_OFFSET,
+    LR_TYPE_INFO_VTORDISP, LR_TYPE_INFO_TYPE, LR_TYPE_INFO_HIERARCHY, LR_TYPE_INFO_SELF, LR_TYPE_INFO_HIERARCHY_FLAGS, LR_TYPE_INFO_BASES,
+    LR_TYPE_INFO_DESCRIPTOR, LR_TYPE_INFO_CONTAINED_BASES, LR_TYPE_INFO_OFFSET_IN_BASE, LR_TYPE_INFO_VBPTR_OFFSET,
+    LR_TYPE_INFO_VBTABLE_OFFSET, LR_TYPE_INFO_ATTRIBUTES
+} lr_type_info_field_kind;
+typedef enum lr_type_info_form { LR_FORM_NUMBER, LR_FORM_ADDRESS, LR_FORM_IMAGE_RELATIVE } lr_type_info_form;
+typedef struct lr_type_info_field {
+    lr_type_info_field_kind kind;
+    lr_type_info_form form;
+    unsigned offset;
+    unsigned size;
+    int64_t value;
+    lr_special_symbol symbol;
+} lr_type_info_field;
+typedef struct lr_type_info_object {
+    lr_special_symbol symbol;
+    lr_linking linking;
+    const lr_type_info_field* fields;
+    size_t field_count;
+    const char* text;
+    size_t text_length;
+} lr_type_info_object;
+typedef struct lr_type_info {
+    const lr_type_info_object* objects;
+    size_t object_count;
+} lr_type_info;
+LR_API lr_status lr_type_info_of(lr_session* session, lr_qual_type type, const lr_type_info** out);
 
 /* ---- Wrappers: wrappers.hpp ---- */
 
