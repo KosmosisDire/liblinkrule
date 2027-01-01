@@ -1,0 +1,168 @@
+# The same as jolt.cpp, for a client that knows no C++.
+call JPH::RegisterDefaultAllocator
+room factory JPH::Factory
+call JPH::Factory::Factory factory
+set JPH::Factory::sInstance &factory
+call JPH::RegisterTypes
+
+# Layer 0 stands still, 1 moves. What the world asks of its user:
+derive layers JPH::BroadPhaseLayerInterface
+method JPH::BroadPhaseLayerInterface::GetNumBroadPhaseLayers
+give 2
+end
+method JPH::BroadPhaseLayerInterface::GetBroadPhaseLayer layer
+room r result
+set r.mValue layer
+give r
+end
+method JPH::BroadPhaseLayerInterface::GetBroadPhaseLayerName layer
+give "a layer"
+end
+end
+derive against JPH::ObjectVsBroadPhaseLayerFilter
+method JPH::ObjectVsBroadPhaseLayerFilter::ShouldCollide a b
+let moving = a + b.mValue
+let moving = moving min 1
+give moving
+end
+end
+derive pairs JPH::ObjectLayerPairFilter
+method JPH::ObjectLayerPairFilter::ShouldCollide a b
+let moving = a + b
+let moving = moving min 1
+give moving
+end
+end
+room world JPH::PhysicsSystem
+call JPH::PhysicsSystem::PhysicsSystem world
+call JPH::PhysicsSystem::Init world 16 0 64 64 layers against pairs
+
+derive awake JPH::BodyActivationListener
+method JPH::BodyActivationListener::OnBodyActivated id data
+call n = JPH::BodyID::GetIndex id
+print n
+print data
+end
+method JPH::BodyActivationListener::OnBodyDeactivated id data
+print data
+end
+end
+call JPH::PhysicsSystem::SetBodyActivationListener world &awake
+room touched i64
+derive contacts JPH::ContactListener
+method JPH::ContactListener::OnContactValidate one two offset found
+call n = JPH::Body::GetUserData one
+print n
+print offset.mF32.1
+print found.mPenetrationAxis.mF32.1
+give JPH::ValidateResult::AcceptContact
+end
+method JPH::ContactListener::OnContactAdded one two manifold settings
+let more = touched + 1
+set touched more
+print manifold.mWorldSpaceNormal.mF32.1
+print manifold.mRelativeContactPointsOn1.mSize
+set settings.mCombinedRestitution 0.5
+end
+end
+call JPH::PhysicsSystem::SetContactListener world &contacts
+
+room v JPH::Vec3
+room turned JPH::Quat
+call turned = JPH::Quat::sIdentity
+call `JPH::Vec3::Vec3(float, float, float)` v 100.0 1.0 100.0
+room wide JPH::BoxShapeSettings
+call `JPH::BoxShapeSettings::BoxShapeSettings(JPH::Vec3, float, JPH::PhysicsMaterial const*)` wide v 0.05 null
+call JPH::RefTarget<JPH::ShapeSettings>::SetEmbedded wide
+call made = JPH::BoxShapeSettings::Create wide
+call ok = JPH::Result<JPH::Ref<JPH::Shape>>::IsValid made
+print ok
+call box = JPH::Result<JPH::Ref<JPH::Shape>>::Get made
+call n = JPH::RefTarget<JPH::Shape>::GetRefCount box.mPtr.*
+print n
+call `JPH::Vec3::Vec3(float, float, float)` v 0.0 -1.0 0.0
+room still JPH::BodyCreationSettings
+call `JPH::BodyCreationSettings::BodyCreationSettings(JPH::Shape const*, JPH::Vec3, JPH::Quat, JPH::EMotionType, JPH::ObjectLayer)` still box.mPtr v turned JPH::EMotionType::Static 0
+set still.mUserData 7
+call n = JPH::RefTarget<JPH::Shape>::GetRefCount box.mPtr.*
+print n
+call bodies = JPH::PhysicsSystem::GetBodyInterface world
+call floor = JPH::BodyInterface::CreateAndAddBody bodies still JPH::EActivation::DontActivate
+
+room ball JPH::SphereShape
+call `JPH::SphereShape::SphereShape(float, JPH::PhysicsMaterial const*)` ball 0.5 null
+call JPH::RefTarget<JPH::Shape>::SetEmbedded ball
+call volume = JPH::SphereShape::GetVolume ball
+print volume
+call `JPH::Vec3::Vec3(float, float, float)` v 0.25 2.0 0.0
+room falling JPH::BodyCreationSettings
+call `JPH::BodyCreationSettings::BodyCreationSettings(JPH::Shape const*, JPH::Vec3, JPH::Quat, JPH::EMotionType, JPH::ObjectLayer)` falling &ball v turned JPH::EMotionType::Dynamic 1
+set falling.mUserData 8
+call body = JPH::BodyInterface::CreateAndAddBody bodies falling JPH::EActivation::Activate
+call `JPH::Vec3::Vec3(float, float, float)` v 0.5 -5.0 0.0
+call JPH::BodyInterface::SetLinearVelocity bodies body v
+call n = JPH::PhysicsSystem::GetNumBodies world
+print n
+
+room memory JPH::TempAllocatorMalloc
+call JPH::TempAllocatorMalloc::TempAllocatorMalloc memory
+room jobs JPH::JobSystemSingleThreaded
+call `JPH::JobSystemSingleThreaded::JobSystemSingleThreaded(unsigned int)` jobs 2048
+repeat 12
+repeat 30
+call wrong = JPH::PhysicsSystem::Update world 0.0166 1 &memory &jobs
+end
+print wrong
+call at = JPH::BodyInterface::GetCenterOfMassPosition bodies body
+print at.mF32.0
+print at.mF32.1
+call speed = JPH::BodyInterface::GetLinearVelocity bodies body
+print speed.mF32.1
+end
+print touched
+call awakened = JPH::BodyInterface::IsActive bodies body
+print awakened
+
+# What a ray from above meets first.
+derive any JPH::BroadPhaseLayerFilter
+end
+derive all JPH::ObjectLayerFilter
+end
+derive but JPH::BodyFilter
+method JPH::BodyFilter::ShouldCollide id
+call same = JPH::BodyID::operator!= id body
+give same
+end
+end
+room ray JPH::RRayCast
+call `JPH::Vec3::Vec3(float, float, float)` ray.mOrigin 3.0 4.0 0.0
+call `JPH::Vec3::Vec3(float, float, float)` ray.mDirection 0.0 -8.0 0.0
+room hit JPH::RayCastResult
+call JPH::RayCastResult::RayCastResult hit
+call query = JPH::PhysicsSystem::GetNarrowPhaseQuery world
+call ok = `JPH::NarrowPhaseQuery::CastRay(JPH::RRayCast const&, JPH::RayCastResult&, JPH::BroadPhaseLayerFilter const&, JPH::ObjectLayerFilter const&, JPH::BodyFilter const&)` query ray hit any all but
+print ok
+print hit.mFraction
+call ok = JPH::BodyID::operator== hit.mBodyID floor
+print ok
+
+call JPH::BodyInterface::RemoveBody bodies body
+call JPH::BodyInterface::DestroyBody bodies body
+call JPH::BodyInterface::RemoveBody bodies floor
+call JPH::BodyInterface::DestroyBody bodies floor
+call n = JPH::PhysicsSystem::GetNumBodies world
+print n
+end jobs
+end memory
+end falling
+end ball
+end still
+call n = JPH::RefTarget<JPH::Shape>::GetRefCount box.mPtr.*
+print n
+end made
+end wide
+end world
+end contacts
+end awake
+call JPH::UnregisterTypes
+end factory

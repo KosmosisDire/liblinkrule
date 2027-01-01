@@ -27,8 +27,8 @@ int main(int argc, char** argv) {
     Arguments arguments;
     // --own: part of the path of the files that are the library's. --absent: a file with symbols that the library does not have, so they
     // get wrappers. --wrappers: where to write them, FILE-0.cpp and on, --part in each.
-    // --saved: the file that read_headers() keeps the model in.
-    if (const int wrong = arguments.take(argc, argv, {"--absent", "--wrappers", "--part", "--saved"}, {"--own"})) return wrong > 0 ? wrong : 0;
+    // --first: what the wrappers include, a file with all the headers. --saved: the file that read_headers() keeps the model in.
+    if (const int wrong = arguments.take(argc, argv, {"--absent", "--wrappers", "--part", "--first", "--saved"}, {"--own"})) return wrong > 0 ? wrong : 0;
     std::set<std::string> absent;
     std::ifstream file(arguments.texts["--absent"]);
     for (std::string line; std::getline(file, line);) absent.insert(line);
@@ -39,6 +39,10 @@ int main(int argc, char** argv) {
     const Result<Abi> abi = make_abi(arguments.request.target);
     if (!abi) return std::cerr << abi.error().message << "\n", 2;
     const Session session(*abi);
+
+    std::set<const Record*> named; // by a typedef that everybody can use, also where the class has arguments that are private
+    for (const Declaration& d : read->declarations)
+        if (d.kind == Declaration::Typedef && d.is_public && d.model && d.model->type.type->kind == TypeKind::Record) named.insert(d.model->type.type->record);
 
     llvm::json::Array all, errors;
     std::vector<WrapperItem> wrapped;
@@ -82,6 +86,8 @@ int main(int argc, char** argv) {
             else if (d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody || absent.count(*symbol)) f ? wrap(f) : wrap(v);
             else say("symbol");
             if (symbol) one["symbol"] = *symbol;
+            const Scope* const scope = f ? f->scope : v->scope;
+            if (scope && scope->record && named.count(scope->record)) one["has_typedef"] = true;
         } else {
             say("answered");
         }
@@ -92,7 +98,7 @@ int main(int argc, char** argv) {
     const size_t part = to.empty() ? 0 : std::max(1, std::atoi(arguments.texts["--part"].c_str()));
     for (size_t at = 0, number = 0; part && at < wrapped.size(); at += part, ++number) {
         const std::vector<WrapperItem> items(wrapped.begin() + at, wrapped.begin() + std::min(at + part, wrapped.size()));
-        const Result<Wrappers> text = write_wrappers(session, context, "lr" + std::to_string(number), arguments.request.headers, items);
+        const Result<Wrappers> text = write_wrappers(session, context, "lr" + std::to_string(number), {arguments.texts["--first"]}, items);
         for (size_t i = 0; i < items.size(); ++i) {
             llvm::json::Object& one = *all[wrapped_at[at + i]].getAsObject();
             const Error* const why = !text ? &text.error() : !text->items[i] ? &text->items[i].error() : nullptr;

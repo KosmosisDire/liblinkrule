@@ -5,7 +5,7 @@ import collections
 # headers/build.py builds with the compiler of the row. std: the C++ standard, or "c".
 # folder: what has to be searched for its headers, below the place's own. headers: a name with * stands for all such files, without those
 # in `without`. code: what templates are to be made. own: parts of the paths of its files. libs: what it was built to, below the
-# place's folder for that; none: it is only read. needs: other libraries that it was built with.
+# place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
 Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs", defaults=("", "", (), (), (), (), (), ()))
 
 LIBRARIES = [
@@ -41,12 +41,22 @@ LIBRARIES = [
                  "template std::string YAML::Node::as<std::string>() const; template class std::basic_istringstream<char>;",
             own=["/yaml-cpp/"], libs=["yaml-cpp*"], defines=["YAML_CPP_STATIC_DEFINE"]),
     Library("re2", "source", 17, ["re2/re2.h", "re2/set.h"], code="template re2::RE2::Arg::Arg(int*);", own=["/re2/"], libs=["re2*"], needs=["absl_*"]),
+    Library("jolt", "source", 17, ["Jolt/Jolt.h", "Jolt/Core/Reference.h", "Jolt/Physics/Body/BodyID.h", "Jolt/Physics/Collision/Shape/ScaleHelpers.h", "Jolt/RegisterTypes.h", "Jolt/Core/*.h", "Jolt/Math/*.h", "Jolt/Geometry/*.h", "Jolt/Skeleton/*.h", "Jolt/Physics/**/*.h"],
+            own=["/Jolt/"], libs=["Jolt*"], defines=["JPH_OBJECT_LAYER_BITS=16", "JPH_DEBUG_RENDERER", "JPH_PROFILE_ENABLED", "JPH_OBJECT_STREAM"],
+            without=["Jolt/Physics/Hair/Hair.h", "Jolt/Physics/Hair/HairSettings.h"]),  # they need a shader that is not installed
+    Library("json", "source", 17, ["nlohmann/json.hpp"],
+            code="template nlohmann::json nlohmann::json::parse(const std::string&, nlohmann::json::parser_callback_t, bool, bool);"
+                 "template nlohmann::json& nlohmann::json::operator[](const char*);"
+                 "template int nlohmann::json::get<int>() const;"
+                 "template double nlohmann::json::get<double>() const;"
+                 "template std::string nlohmann::json::get<std::string>() const;",
+            own=["/nlohmann/"]),
 ]
 
 
 # What is built here from the library's own archive (place "source"): headers/build.py. sha256: of the archive. options: for cmake. after:
-# other sources that it needs, built before and found by it.
-Source = collections.namedtuple("Source", "version url sha256 options after", defaults=((), ()))
+# other sources that it needs, built before and found by it. folder: where its CMakeLists.txt is.
+Source = collections.namedtuple("Source", "version url sha256 options after folder", defaults=((), (), ""))
 
 SOURCES = {
     "spdlog": Source("1.15.3", "https://github.com/gabime/spdlog/archive/refs/tags/v1.15.3.tar.gz", "15a04e69c222eb6c01094b5c7ff8a249b36bb22788d72519646fb85feb267e67",
@@ -60,6 +70,12 @@ SOURCES = {
                      ["-DABSL_PROPAGATE_CXX_STD=ON", "-DBUILD_TESTING=OFF"]),
     "re2": Source("2025-08-12", "https://github.com/google/re2/archive/0f6c07eae69151e606acb3d9232750c3442dff23.tar.gz",
                   "c3b1684ccfa80d21eec461ed8d610e7f371c07d3089959da2766110a4e5caf69", ["-DRE2_BUILD_TESTING=OFF"], ["abseil"]),
+    # For any x86-64 processor and with type info, so that every compiler gets the same defines: those of the row above are the ones that its CMake exports.
+    "jolt": Source("5.7.0", "https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz", "9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc",
+                   [f"-D{o}=OFF" for o in ("TARGET_UNIT_TESTS TARGET_HELLO_WORLD TARGET_PERFORMANCE_TEST TARGET_SAMPLES TARGET_VIEWER INTERPROCEDURAL_OPTIMIZATION GENERATE_DEBUG_SYMBOLS "
+                                           "ENABLE_ALL_WARNINGS FLOATING_POINT_EXCEPTIONS_ENABLED USE_STATIC_MSVC_RUNTIME_LIBRARY JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_CPU_COMPUTE "
+                                           "USE_SSE4_1 USE_SSE4_2 USE_AVX USE_AVX2 USE_LZCNT USE_TZCNT USE_F16C USE_FMADD").split()] + ["-DCPP_RTTI_ENABLED=ON"], folder="Build"),
+    "json": Source("3.12.0", "https://github.com/nlohmann/json/archive/refs/tags/v3.12.0.tar.gz", "4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187", ["-DJSON_BuildTests=OFF"]),
 }
 
 

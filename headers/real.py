@@ -97,7 +97,8 @@ class Compiler:
 
     def first_file(self, headers, where):
         first = where / "headers.hpp"
-        first.write_text("".join(f"#include <{h}>\n" for h in headers), encoding="utf-8")
+        # Once, whatever the headers do for that: GCC reads one with #pragma once and a byte order mark again behind a precompiled header.
+        first.write_text("#ifndef LR_HEADERS\n#define LR_HEADERS\n" + "".join(f"#include <{h}>\n" for h in headers) + "#endif\n", encoding="utf-8")
         return first
 
 
@@ -394,6 +395,15 @@ def compile_part(compiler, lib, source, seen=""):
 NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|" + IN_HEADERS + r"(?!.*undefined type)")
 
 
+PRIVATE = re.compile(r"cannot access (?:private|protected) |is (?:private|protected) within this context|is a (?:private|protected) member of")
+
+
+def is_nobody(d):
+    """A class with a private one among its arguments can only be used where a public typedef names it."""
+    why = d.get("why", "")
+    return bool(NOBODY.search(why) or (PRIVATE.search(why) and not d.get("has_typedef")))
+
+
 def seen_by(compiler, lib):
     """What a kept object file depends on beside its text: the headers, and this file, which has the flags."""
     times = sorted((str(f), f.stat().st_mtime_ns) for folder in compiler.includes(lib) for f in folder.rglob("*") if f.is_file())
@@ -421,7 +431,7 @@ def row(tool, compiler, lib, jobs, mistake=""):
         old.unlink()
     headers = headers_of(lib, compiler.folder(lib))
     files, more = compiler.files(lib)
-    if not headers or not files:
+    if not headers or (lib.libs and not files):
         return None
     command = [str(tool), *compiler.reading(lib), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
                *(a for h in headers for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)), *(a for o in lib.own for a in ("--own", o)),
@@ -436,7 +446,7 @@ def row(tool, compiler, lib, jobs, mistake=""):
     first = ask()
     absent = sorted({d["symbol"] for d in first["all"] if d["how"] == "symbol" and not {d["symbol"], "__imp_" + d["symbol"]} & has})
     (where / "absent.txt").write_text("\n".join(absent), encoding="utf-8")
-    answer = ask("--absent", str(where / "absent.txt"), "--wrappers", str(where / "part"), "--part", str(PART)) if lib.std != "c" else first
+    answer = ask("--absent", str(where / "absent.txt"), "--wrappers", str(where / "part"), "--part", str(PART), "--first", "headers.hpp") if lib.std != "c" else first
     if lib.std == "c":  # nothing of it can be written as a C++ wrapper: the header itself is all there is
         for d in answer["all"]:
             if d.get("symbol") in absent and d["how"] == "symbol":
@@ -498,7 +508,7 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # Planted in the row of a library: what a method of the compiler does then, and what the row has to say.
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
-MISTAKES = {"field_further": "zlib", "slots_swapped": "sfml", "answer_dropped": "sfml"}
+MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt")]
 
 
 def scenario(compiler, lib, mistake=""):
@@ -533,7 +543,10 @@ def scenario(compiler, lib, mistake=""):
     for name in objects:
         if why := compiler.program(objects[name], files, where / f"{name}.exe"):
             return f"{name} does not link: {why}"
-        code, text = compiler.run(where / f"{name}.exe")
+        try:
+            code, text = compiler.run(where / f"{name}.exe")
+        except subprocess.TimeoutExpired as late:
+            code, text = "none, it was stopped", (late.stdout or b"").decode("utf-8", "replace").replace("\r\n", "\n")
         (where / f"{name}.txt").write_text(text, encoding="utf-8")
         codes[name] = code
         printed[name] = text.splitlines()
@@ -543,7 +556,7 @@ def scenario(compiler, lib, mistake=""):
             return f"line {i}: {a!r}, and by hand {b!r}"
     for name, code in codes.items():
         if code:
-            return f"{name}: exit code {code & 0xffffffff:#x} after line {len(printed[name])}"
+            return f"{name}: exit code {code if isinstance(code, str) else hex(code & 0xffffffff)} after line {len(printed[name])}"
     if len(ours) != len(theirs) or count["lines"] not in (None, len(ours)) or not ours:
         return f"{len(ours)} lines, by hand {len(theirs)}, and {count['lines']} in the steps"
     return "equal"
@@ -553,7 +566,7 @@ def tell(result):
     all_of_it = result["all"]
     c = collections.Counter(d["how"] for d in all_of_it if d["kind"] in ("function", "variable"))
     public = sum(c.values()) - c["private"]
-    nobody = sum(d["how"] != "private" and d["kind"] in ("function", "variable") and bool(NOBODY.search(d.get("why", ""))) for d in all_of_it)
+    nobody = sum(d["how"] != "private" and d["kind"] in ("function", "variable") and is_nobody(d) for d in all_of_it)
     ours = public - c["symbol"] - c["table"] - c["wrapper"] - c["value"] - nobody
     print(f"{result['library']} {result['compiler']}: {public} public functions and variables: {c['symbol']} by a symbol that is in the library, {c['table']} by the table, {c['wrapper']} by a wrapper, {c['value']} constants by their value, "
           f"{nobody} that C++ cannot use either, {ours} not; {result['absent']} symbols not in the library; wrappers linked: {result['linked'] or '-'}")
@@ -609,7 +622,7 @@ def main():
     compilers = {place: [c for c in some if options.compiler in c.name] for place, some in (("microsoft", [] if options.debug else microsoft), ("source", microsoft + mixed + gnu))}
     table, failed = [], 0
     if options.self_test:
-        for mistake, name in MISTAKES.items():
+        for mistake, name in MISTAKES:
             for lib in LIBRARIES:
                 for compiler in compilers.get(lib.place, []) if lib.name == name else []:
                     said = scenario(compiler, lib, mistake)
@@ -632,7 +645,7 @@ def main():
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {method}: {said[:200]}")
         sys.exit(1 if failed or len(table) < len(MISTAKES) + len(WRONG_ROWS) else 0)
     for lib in LIBRARIES:
-        if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not lib.libs:
+        if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not (lib.libs or lib.place == "source"):
             continue
         for compiler in compilers.get(lib.place, []):
             try:
