@@ -152,8 +152,7 @@ int main(int argc, char** argv) {
 cmake_minimum_required(VERSION 3.15)
 project(shop CXX)
 set(CMAKE_CXX_STANDARD 17)
-set(LINKRULE_HEADERS ON)
-add_subdirectory(${LINKRULE} linkrule)
+find_package(linkrule CONFIG REQUIRED COMPONENTS headers)
 add_executable(call_shop call_shop.cpp)
 target_link_libraries(call_shop PRIVATE linkrule::headers)
 
@@ -162,11 +161,11 @@ add_custom_command(OUTPUT call.ll wrappers.cpp COMMAND call_shop ${header} ${BUI
 add_custom_command(OUTPUT call.o COMMAND clang -c call.ll -o call.o DEPENDS call.ll)
 add_executable(shop shop.cpp wrappers.cpp call.o)
 ```
-It needs the libraries of Clang 18 or 20 and `clang` in the `PATH`. `LINKRULE` is this repository, and `BUILT_BY` your C++ compiler: for
-example `x86_64-windows-msvc;msvc;19.43` or `aarch64-macos;appleclang;21.0`. LLVM's own archives for Windows also need
+It needs `clang` in the `PATH`, and in `CMAKE_PREFIX_PATH` the libraries of Clang 18 or 20 and where linkrule was [installed](#use-it-in-your-project)
+with `-DLINKRULE_HEADERS=ON`. `BUILT_BY` is your C++ compiler: for example `x86_64-windows-msvc;msvc;19.43` or `aarch64-macos;appleclang;21.0`. LLVM's own archives for Windows also need
 `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`.
 ```console
-$ cmake -S . -B build -G Ninja -DLINKRULE=../liblinkrule "-DBUILT_BY=x86_64-linux-gnu;gcc;13.3"
+$ cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=$HOME/linkrule "-DBUILT_BY=x86_64-linux-gnu;gcc;13.3"
 $ cmake --build build
 $ build/shop
 12
@@ -279,6 +278,37 @@ this in register 7
 
 Every answer is a `Result`: check it before you use it, `error().message` says why there is none. A class may not change once a
 `Session` was asked about it, and one thread at a time may ask. For a single question, pass the `Abi` itself.
+
+## Use it in your project
+With CMake 3.15 or later, in one of three ways:
+
+```cmake
+# installed
+find_package(linkrule CONFIG REQUIRED)
+```
+```cmake
+# a folder of your project
+add_subdirectory(liblinkrule)
+```
+```cmake
+# downloaded by CMake
+include(FetchContent)
+FetchContent_Declare(linkrule GIT_REPOSITORY https://github.com/KosmosisDire/liblinkrule GIT_TAG main)
+FetchContent_MakeAvailable(linkrule)
+```
+To install it, name a folder, and give the same one to your project as `CMAKE_PREFIX_PATH`:
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --config Release
+    cmake --install build --config Release --prefix $HOME/linkrule
+
+| Link | For | Needs |
+|---|---|---|
+| `linkrule::linkrule` | C++11 and later | |
+| `linkrule::c` | C, and a host that loads one library: `-DLINKRULE_C_LIBRARY=SHARED` | static: C++ among the languages of your `project()` |
+| `linkrule::headers` | reading headers, in C++ | `-DLINKRULE_HEADERS=ON` and the libraries of Clang 18 or 20, also where you link it |
+
+On Windows Debug and Release can be installed into one folder.
 
 ## Build
 

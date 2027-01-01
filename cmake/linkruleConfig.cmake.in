@@ -1,0 +1,47 @@
+# find_package(linkrule CONFIG [COMPONENTS linkrule c headers]): a component is the target linkrule:: with its name. Without COMPONENTS there
+# is each that can be linked here, and a message about the others.
+@PACKAGE_INIT@
+
+set(linkrule_wanted ${linkrule_FIND_COMPONENTS})
+if(NOT linkrule_wanted)
+  set(linkrule_wanted linkrule c headers)
+endif()
+
+# Why there is no such target, or empty.
+set(linkrule_no_linkrule "")
+set(linkrule_no_c "")
+set(linkrule_no_headers "")
+if(NOT CMAKE_CXX_COMPILER_LOADED)
+  set(linkrule_no_linkrule "it is a static C++ library, so your project() needs the language CXX, too")
+endif()
+if(NOT "@LINKRULE_HEADERS@")
+  set(linkrule_no_headers "it was not built: that needs -DLINKRULE_HEADERS=ON and the libraries of Clang")
+elseif(linkrule_no_linkrule)
+  set(linkrule_no_headers "${linkrule_no_linkrule}")
+elseif("headers" IN_LIST linkrule_wanted OR ("c" IN_LIST linkrule_wanted AND NOT "@LINKRULE_C_LIBRARY@" STREQUAL "SHARED"))
+  set(linkrule_clang_major "@LLVM_VERSION_MAJOR@")
+  set(linkrule_clang_hint "@Clang_DIR@")
+  include(${CMAKE_CURRENT_LIST_DIR}/clang.cmake)
+  set(linkrule_no_headers "${linkrule_no_clang}")
+endif()
+if(NOT "@LINKRULE_C_LIBRARY@" STREQUAL "SHARED") # then the others are not in it
+  set(linkrule_no_c "${linkrule_no_linkrule}")
+  if("@LINKRULE_HEADERS@" AND NOT linkrule_no_c)
+    set(linkrule_no_c "${linkrule_no_headers}")
+  endif()
+endif()
+
+foreach(linkrule_one linkrule headers c) # each after those it links
+  if(NOT linkrule_no_${linkrule_one})
+    include(${CMAKE_CURRENT_LIST_DIR}/target-${linkrule_one}.cmake)
+    set(linkrule_${linkrule_one}_FOUND TRUE)
+  else()
+    set(linkrule_${linkrule_one}_FOUND FALSE)
+    if(linkrule_FIND_REQUIRED_${linkrule_one})
+      string(APPEND linkrule_NOT_FOUND_MESSAGE "There is no linkrule::${linkrule_one}: ${linkrule_no_${linkrule_one}}. ")
+    elseif(linkrule_one IN_LIST linkrule_wanted AND NOT linkrule_FIND_QUIETLY)
+      message(STATUS "There is no linkrule::${linkrule_one}: ${linkrule_no_${linkrule_one}}")
+    endif()
+  endif()
+endforeach()
+check_required_components(linkrule)
