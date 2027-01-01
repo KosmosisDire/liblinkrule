@@ -913,7 +913,7 @@ objects are alive after the value was ended, and that nothing beside the parts o
 - Classes that nothing needed before the call: one of a template by value, which the call fills in, and one that is only declared, by reference and pointer.
   By value a class that is only declared is refused.
 - Private and protected types in the signatures of public functions, from C++14 on: classes, a class template's specialization, enumerations, one
-  inside another, and a private function's address as a template argument. C++11 has to refuse them.
+  inside another, and a private function's address as a template argument. C++11 has to refuse them, and Clang 7, which does not take the text for it.
 - Eleven texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
   a function, another type of a variable, another parameter of a constructor or one more, another parameter or result of a friend. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
   `ResultLayout` alone as well (`refusals()`).
