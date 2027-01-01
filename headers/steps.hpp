@@ -19,6 +19,7 @@
 //   give VALUE                   the last step
 // PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, or &PLACE.
 #pragma once
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <fstream>
@@ -619,7 +620,10 @@ private:
             all += " " + text;
             if (params.empty() || text == params) found.push_back(&d);
         }
-        if (found.size() == 2) { // as C++ does with an object that is not const
+        // As C++ does with an object that has a name: never one for `&&`, and that without const if there are both.
+        const auto moves = [this](const lr_declaration* d) { return look(d->function).type.ref_qual == LR_REF_RVALUE; };
+        if (!std::all_of(found.begin(), found.end(), moves)) found.erase(std::remove_if(found.begin(), found.end(), moves), found.end());
+        if (found.size() == 2) {
             const auto is_const = [this](const lr_declaration* d) { return (look(d->function).type.this_quals & LR_QUAL_CONST) != 0; };
             if (is_const(found[0]) != is_const(found[1])) found.erase(found.begin() + (is_const(found[0]) ? 0 : 1));
         }
