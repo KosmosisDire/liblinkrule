@@ -437,12 +437,22 @@ arguments stay as they were:
 | `template <class T, T...>` with `int` alone | `IiTpTnT_JEE`, declined | `IiJEE` | `IiJEE` |
 | `template <template <class...> class>` with `template <class T> struct V` | `ITtTpTyE1VE`, declined | the same, declined | `I1VE` |
 | `template <C T>` with `int` | `ITk1CiE`, declined | the same, declined | `IiE` |
-| `template <auto>` with 1 | declined | declined | declined |
+| `template <class T, T>` with `int`, 1 | `IiTnT_Li1EE`, declined | `IiLi1EE` | `IiLi1EE` |
+| `template <class T, enable_if_t<(sizeof(T) > 2), int> = 0>` with `int` | the whole expression, declined | `IiLi0EE` | `IiLi0EE` |
+| `template <auto>` with 1 | `ITnDaLi1EE` | the same | `ILi1EE` |
+| `template <auto*>`, `<auto&>`, `<decltype(auto)>` | `TnPDa`, `TnRDa`, `TnDc`, declined | the same, declined | as with `auto` |
+
+Microsoft names have the type of the value if the parameter is declared with `auto`, in class templates, too: `$MH00` for 1 and `$MPEAH1?v@@3HA` for
+`&v`. A type that depends on another parameter changes nothing there. cl 19.43 and 19.50 do the same for `auto*`, `auto&` and `decltype(auto)`, without the
+`&` of a reference, and write `$M$$VS` for an empty pack; Clang 20 writes `$S`, and for the others sometimes the type and sometimes not, so they are declined
+for it. Clang 18 leaves the type of addresses out. Declined as well: `auto` with cl before 19.29 and Clang before 20, null pointers to members, an array
+for `auto&` or as a pointer to its first element, and with cl a function with a `const` parameter: cl writes those in several ways.
 
 What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
-A front end has to set it, as `deduced_type`: the library cannot see that it is missing, and would answer with the older name. The rule is
-from the source of both compilers. The names check makes each kind but `auto` for every compiler, as functions with names inside of them, and the
-first also as members. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
+A front end has to set it, and `deduced_type` for `auto`: the library cannot see that it is missing, and would answer with the older name. The rule is
+from the source of both compilers. The names check makes each kind for every compiler, as functions with names inside of them, and the
+first also as members; `params_of_open_type` puts values of every type behind `auto` and behind a type that depends on another, in every place of a name. What both write for values was seen with GCC 14, 15 and 16, too (which also
+define the older name as an alias), and with Clang 18.1. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
 
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
@@ -970,9 +980,9 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 
 ### What Clang shows and the model cannot say
 
-With a reason, also for everything that has it by value: variable templates; template parameters declared `auto` or with a type that
-depends on others, in a function's pattern; template arguments that are alias templates, class values, floating-point numbers or wider
-than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
+With a reason, also for everything that has it by value: variable templates; template arguments that are alias templates, class values, floating-point numbers or wider
+than 64 bits; signatures that depend on a parameter through an expression; signatures with `void_t<typename T::x>*`, which GCC abbreviates as `void*` and Clang does not;
+`requires` and `enable_if` on a function; `consteval`; `this`
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; an assignment that is itself
 `const` or `volatile`, unless it is deleted, or that only temporaries have (`operator=(...) &&`); a constructor from `volatile T&&`; a class whose copies or moves `requires` rules out;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
@@ -1097,7 +1107,8 @@ and C++ program from Clang, and the other way around. Clang on Linux (with GNU's
 seen calling anything there, so the library declines its constructors.
 
 What was ours and why, before and after private types got a name in wrappers and functions without a name of ours got a wrapper, too: C++
-knows what it calls, so a declined symbol or call is none of its business.
+knows what it calls, so a declined symbol or call is none of its business. The library names most of those with `auto` or a dependent type itself by now
+([above](#checks-of-symbols)); the numbers count both.
 
 | Reason | LLVM, cl | spdlog, cl | spdlog, MinGW | yaml-cpp, cl | yaml-cpp, MinGW |
 |---|---|---|---|---|---|

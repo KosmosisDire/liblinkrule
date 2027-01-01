@@ -138,6 +138,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "longest_name") f.longest_name = 4095 + 4096 - f.longest_name;
     else if (fact == "deduced_results")
         f.deduced_results = f.deduced_results == DeducedResults::Word ? DeducedResults::AsWritten : DeducedResults::Word;
+    else if (fact == "auto_args") f.auto_args = f.auto_args == AutoArgs::Plain ? AutoArgs::All : AutoArgs::Plain;
     else if (fact == "windows_entry_points") f.windows_entry_points = !f.windows_entry_points;
     else if (fact == "null_data_member_by_class") f.null_data_member_by_class = !f.null_data_member_by_class;
     else if (fact == "null_data_member_by_template") f.null_data_member_by_template = !f.null_data_member_by_template;
@@ -167,6 +168,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "tags_on_template_args") f.tags_on_template_args = !f.tags_on_template_args;
     else if (fact == "declares_empty_packs") f.declares_empty_packs = !f.declares_empty_packs;
     else if (fact == "declares_unlike_params") f.declares_unlike_params = !f.declares_unlike_params;
+    else if (fact == "declares_dependent_types") f.declares_dependent_types = !f.declares_dependent_types;
     else if (fact == "tags_on_unscoped_templates") f.tags_on_unscoped_templates = !f.tags_on_unscoped_templates;
     else if (fact == "anonymous_names_marked") f.anonymous_names_marked = !f.anonymous_names_marked;
     else if (fact == "long_double_is_float128") f.long_double_is_float128 = !f.long_double_is_float128;

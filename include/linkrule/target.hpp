@@ -112,6 +112,10 @@ enum class BaseInField {
 // is not a template. Word: always ?<auto>. Unknown: no compiler of that version was seen.
 enum class DeducedResults { AsWritten, Word, Unknown };
 
+// Of which template parameters with `auto` a Microsoft name says the type of the value, $MH04 and not $04 for 5. Plain: of `auto`
+// itself, not of `auto*`, `auto&` or an empty pack. Unknown: no compiler of that version was seen.
+enum class AutoArgs { All, Plain, Unknown };
+
 // AArch64: how a homogeneous class is aligned on the stack. Natural: as AAPCS64 5.6 says, see bases_align_args. Elements: as
 // one of its elements. Larger: as whichever of the two asks for more. va_arg always looks for the natural one.
 enum class HomogeneousAlign { Natural, Elements, Larger };
@@ -390,6 +394,7 @@ struct AbiFacts {
     unsigned longest_name;         // a longer symbol is replaced by its hash
     bool reference_args_differ;    // a variable that a template argument refers to is $E, not $1 as for a pointer to it
     DeducedResults deduced_results;
+    AutoArgs auto_args;
     bool null_data_member_by_template; // as an argument of a function template a null pointer to a data member is always 0
     bool operators_name_their_thunks;  // the thunk behind a pointer to a virtual operator starts with its name, not with ??_9
     bool compiler_names_counted;       // $TSS0 and $RT1 are names that later ones refer back to, as they do to any other
@@ -435,9 +440,11 @@ struct AbiFacts {
     bool member_template_args_new; // a member template as an argument is not the component it is in front of its own
                                    // arguments, so neither replaces the other
     bool tags_on_template_args;    // a template as an argument is written with its ABI tags
-    // In front of an argument of a function template: its parameter, if the argument does not show it (TemplateArg::unlike_param).
+    // In front of an argument of a function template: its parameter, if the argument does not show it (TemplateArg::deduced_type
+    // and unlike_param).
     bool declares_empty_packs;     // of an empty pack, unless it is one of plain types: TpTni for `int...`
-    bool declares_unlike_params;   // of others
+    bool declares_unlike_params;   // of others: TnDa for `auto`
+    bool declares_dependent_types; // also of a value whose type depends on another parameter; GCC writes those as ever
     bool tags_on_unscoped_templates; // so is a function template directly in the global namespace or std
     ConstructionBase construction_base;
     bool temporaries_guarded;      // the temporary of a reference has a guard variable of its own

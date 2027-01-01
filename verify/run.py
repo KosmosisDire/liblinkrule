@@ -189,10 +189,12 @@ CHECKS = {
                          "static_members_start_over", "deduced_results", "null_data_member_by_class",
                          "null_data_member_by_template",
                          "reference_args_differ", "longest_name", "intel_vectors_in_names"], MICROSOFT),
+        "auto_args": "^x86_64-windows-msvc (msvc (19[.](29|[3-9])|[2-9][0-9])|clang [2-9][0-9])",  # breaking it for those before only makes the library answer
         **dict.fromkeys(["nullptr_arg_has_zero", "unified_structor_locals",
                          "long_double_is_float128", "linkage_in_names", "tags_by_declaration",
                          "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",
                          "anonymous_names_marked", "declares_empty_packs"], ITANIUM),
+        "declares_dependent_types": "^(?!.*-msvc).* clang (1[89]|2[0-9])[.]",  # so here
         "declares_unlike_params": "^(?!.*-msvc).* (clang (1[89]|2[0-9])|gcc 1[4-9])[.]",  # breaking it for the others only makes the library refuse more
         **dict.fromkeys(["converted_args_written", "auto_is_component"], ITANIUM),
         "unaligned_follows_spelling": MICROSOFT,

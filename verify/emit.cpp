@@ -67,9 +67,14 @@ std::string template_header(const std::vector<TemplateArg>& args) {
         s += i ? ", " : "";
         const bool empty = a.kind == TemplateArg::Pack;
         if (a.kind == TemplateArg::Template) s += a.unlike_param ? "template <class...> class" : "template <class> class";
-        else if (empty && a.unlike_param) s += a.type.type ? "T0" : "template <class> class"; // `class T0, T0... T1`
+        else if (empty && a.unlike_param && !a.deduced_type) s += a.type.type ? "T0" : "template <class> class"; // `class T0, T0... T1`
         else if (a.kind == TemplateArg::TypeArg) s += a.unlike_param ? "lr_any" : "class";
-        else if (!a.type.type) s += "class";
+        else if (a.deduced_type) {
+            const TypeKind kind = a.type.type ? a.type.type->kind : TypeKind::Int;
+            s += !a.unlike_param ? "auto" : kind == TypeKind::LValueRef ? "auto&" : kind == TypeKind::Pointer ? "auto*" : "decltype(auto)";
+        } else if (!a.type.type) s += "class";
+        else if (a.unlike_param) // `class T0, T0 T1`, or as enable_if does it
+            s += same_type(a.type, args[0].type) ? "T0" : "typename lr_if<sizeof(T0*) != 0, " + spell(a.type) + ">::type";
         else s += spell(a.type);
         s += (pack ? "... T" : " T") + std::to_string(i);
     }

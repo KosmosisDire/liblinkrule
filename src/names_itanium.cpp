@@ -653,8 +653,15 @@ private:
     void param_declaration(const TemplateArg& a) {
         const bool pack = a.kind == TemplateArg::Pack, empty = pack && a.pack.empty();
         if (empty ? !abi_.facts.declares_empty_packs : !abi_.facts.declares_unlike_params) return;
-        if ((pack && !empty ? a.pack[0] : a).unlike_param)
+        const TemplateArg& one = pack && !empty ? a.pack[0] : a;
+        const bool value = one.kind != TemplateArg::TypeArg && one.kind != TemplateArg::Template && one.kind != TemplateArg::Pack;
+        if (value && one.unlike_param && !one.deduced_type && !abi_.facts.declares_dependent_types) return;
+        if (one.unlike_param)
             return fail(unsupported("a function template with an argument that does not show its parameter, which this compiler writes into the name"));
+        if (one.deduced_type) {
+            out_ += pack ? "TpTnDa" : "TnDa";
+            return;
+        }
         if (!empty || !a.type.type) return;
         out_ += "TpTn";
         type(QualType(a.type.type));
@@ -694,7 +701,6 @@ private:
         if (!reference || converted) out_ += "E";
     }
     void template_arg(const TemplateArg& a, bool of_function = false) {
-        if (a.deduced_type) return fail(unsupported("a template parameter declared auto, or whose type depends on another"));
         switch (a.kind) {
         case TemplateArg::TypeArg: return type(a.type);
         case TemplateArg::Integral: {

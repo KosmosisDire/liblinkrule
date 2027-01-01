@@ -95,7 +95,8 @@ std::string Speller::convention(CallConv conv) {
     return fail(invalid("a calling convention that does not exist"));
 }
 
-// An argument for a reference is the thing itself, and an array becomes a pointer to its first element.
+// An argument for a reference is the thing itself, and an array becomes a pointer to its first element. In parentheses it is a
+// reference for decltype(auto), too.
 std::string Speller::address_of(const TemplateArg& a) {
     if (a.kind == TemplateArg::FunctionAddress ? !a.function || !a.function->type : !a.variable || !a.variable->type.type)
         return fail(invalid("a template argument is the address of nothing"));
@@ -103,6 +104,8 @@ std::string Speller::address_of(const TemplateArg& a) {
     const bool decays = to && a.variable && a.variable->type.type->kind == TypeKind::Array &&
                         same_type(QualType(to->element.type), QualType(a.variable->type.type->element.type));
     const std::string sign = decays || (to && to->kind == TypeKind::LValueRef) ? "" : "&";
+    if (a.kind == TemplateArg::VariableAddress && a.deduced_type && to && to->kind == TypeKind::LValueRef)
+        return "(" + scope(a.variable->scope) + named(a.variable->name, "a variable") + ")";
     if (a.kind == TemplateArg::VariableAddress) return sign + scope(a.variable->scope) + named(a.variable->name, "a variable");
     const Function& f = *a.function;
     if (f.friend_of) return fail(unsupported("the address of a friend that only its class declares"));
@@ -119,7 +122,7 @@ std::string Speller::args(const std::vector<TemplateArg>& args) {
         case TemplateArg::Integral: s += "static_cast<" + type(a.type) + ">(" + number_text(a.value) + ")"; break;
         case TemplateArg::FunctionAddress:
         case TemplateArg::VariableAddress: s += address_of(a); break;
-        case TemplateArg::NullPointer: s += "nullptr"; break;
+        case TemplateArg::NullPointer: s += a.deduced_type ? "(" + type(a.type) + ")nullptr" : "nullptr"; break;
         case TemplateArg::Template: s += scope(a.scope) + named(a.name, "a template"); break;
         case TemplateArg::Pack: s += this->args(a.pack); break;
         case TemplateArg::ParamValue:

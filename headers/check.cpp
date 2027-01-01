@@ -167,6 +167,11 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
              for (TemplateArg& a : f.template_args) any |= a.unlike_param, a.unlike_param = false;
              return any;
          }},
+        {"lost_deduced_type", [](Function& f) {
+             bool any = false;
+             for (TemplateArg& a : f.template_args) any |= a.deduced_type, a.deduced_type = false;
+             return any;
+         }},
         {"lost_ref_qualifier", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.ref_qual != RefQual::None && (t.ref_qual = RefQual::None, true); }); }},
         {"lost_dots", [&](Function& f) { return retyped(f, [](FunctionType& t) { return t.variadic && (t.variadic = false, true); }); }},
         {"lost_final_of_a_function", [](Function& f) { return f.is_final && (f.is_final = false, true); }},

@@ -180,7 +180,13 @@ ODD = [
     Odd("arguments that do not show their parameter", EVERY, "template <class T> struct V {}; template <class... T> struct M {}; template <template <class...> class T> void a(); extern template void a<V>(); extern template void a<M>(); "
         "template <class T, T... N> void b(T); extern template void b(int); extern template void b<int, 1>(int); template <template <class> class... T> void c(); extern template void c<>(); extern template void c<V>(); "
         "template <auto... N> void d(); extern template void d<>(); template <int... N> void e(); extern template void e<>(); extern template void e<1, 2>(); template <class... T> void g(T...); extern template void g(); extern template void g(int); "
-        "template <class T, T... N> struct Seq { T t; }; void h(Seq<int>);", reasons={**dict.fromkeys((GNU, CLANG), (UNLIKE, "a template parameter declared auto, or whose type depends on another")), MICROSOFT: ("a template parameter declared auto, or whose type depends on another",)}),
+        "template <class T, T... N> struct Seq { T t; }; void h(Seq<int>); template <class T, T N> struct Is { T t; }; void i(Is<bool, true>, Is<const int*, nullptr>); "
+        "template <bool, class T> struct If { typedef T type; }; template <class T, typename If<sizeof(T) == 4, int>::type = 0> void j(T); extern template void j(int);", reasons=dict.fromkeys((GNU, CLANG), (UNLIKE,))),
+    Odd("parameters declared with auto", EVERY, "extern int x; void f(int); struct S { void m(); int i; }; enum class E : char { a, b }; template <auto N> struct An { int i; }; void a(An<5>, An<5u>, An<E::b>, An<&x>, An<&f>, An<&S::m>, An<nullptr>, An<5>); "
+        "template <auto N> void b(); extern template void b<5>(); extern template void b<&x>(); extern template void b<true>(); template <auto... N> struct Ap { int i; }; void c(Ap<>, Ap<1, 2u>);"),
+    Odd("an alias that drops its arguments", EVERY, "template <class...> using Void = void; struct S { typedef int a; typedef int b; }; template <class T> void f(Void<typename T::a>*, Void<typename T::b>*); extern template void f<S>(void*, void*); "
+        "template <class T> Void<typename T::a> g(T*, void*, void*); extern template void g(S*, void*, void*); template <class T> void h(Void<int>*, Void<int>*, T); extern template void h(void*, void*, S);",
+        reasons=dict.fromkeys((GNU, CLANG), ("the signature of this function cannot be expressed as it is written",))),
     Odd("arguments with a concept", (GNU, CLANG), "template <class T> concept C = sizeof(T) > 0; template <C T> void a(T); extern template void a(int); template <C... T> void b(T...); extern template void b(); extern template void b(int); template <class T> void c(T); extern template void c(int);", 20,
         reasons=dict.fromkeys((GNU, CLANG), ("the signature of this function cannot be expressed as it is written",))),
     Odd("who has the symbol", EVERY, "int lib(int); inline int own(int) { return 1; } constexpr int con(int i) { return i; } int all(int) { return 2; } inline int nowhere(); void gone() = delete; struct S { S(); S(const S&) = default; ~S(); void lib(); void own() {} void out(); static int count; static const int value = 3; virtual void pure() = 0; void all(); }; inline void S::out() {} void S::all() {} "
@@ -312,7 +318,7 @@ struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu
 struct Or { template <class T> void f(T); virtual void g(); virtual void f(int); };
 struct Rq { void l() &; void r() &&; }; struct Re { void r() __restrict; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
 class Hd { struct Pc { int i; }; template <class T> struct Pt { T t; }; protected: enum Pe { pe }; public: Pc a(Pe); Pt<int> b(); }; struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };
-template <int N> struct Tv { int a; }; void tv(Tv<-3>);
+template <int N> struct Tv { int a; }; void tv(Tv<-3>); template <auto N> void da(); extern template void da<5>();
 """
 _C = """struct s { int a; char b; unsigned bits : 3; }; typedef struct s s; typedef struct { char b[3]; int i; } t;
 #pragma pack(push, 1)
