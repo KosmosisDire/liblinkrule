@@ -715,7 +715,7 @@ private:
         f.type = c_.function(type)->function;
         Declaration::Model m;
         m.function = &f;
-        made_.push_back(Declaration{Declaration::Function, r.name, "", 0, false, true, Declaration::InUsers, {}, {}, {}, m});
+        made_.push_back(Declaration{Declaration::Function, r.name, "", 0, false, true, false, Declaration::InUsers, {}, {}, {}, m});
         return made_.back();
     }
 

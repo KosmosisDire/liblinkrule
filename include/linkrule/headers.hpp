@@ -88,6 +88,10 @@ struct Declaration {
     bool dll_import;
     // Whether code outside can name it: neither it nor a class around it is private or protected. A public function of a private class is not.
     bool is_public;
+    // Class: its members are not among the declarations, though it has some. It is made from a template and only there because a function of
+    // another class that is only there for a function takes or returns it: in <valarray> of GNU's library that goes on without end. What is
+    // in it is in `model` all the same. To have its members, mention it in `code`.
+    bool members_left_out;
     // Function and Variable: who has the symbol, as far as the headers say. Nobody for the other kinds.
     enum Symbol {
         InLibrary,   // whoever made the library, so link with it: only declared here, instantiated by `extern template`, or dllimport
@@ -136,7 +140,8 @@ struct Message {
 
 struct Headers {
     // Each once, in the order of the source, but what a template makes behind the template, and at the end the classes that are only there
-    // because a function takes or returns them. Classes that those would need in turn stay incomplete until `code` asks for them.
+    // because a function takes or returns them. The classes that functions of those take or return are there, too, but without their members
+    // (Declaration::members_left_out).
     std::vector<Declaration> declarations;
     std::vector<Macro> macros; // if HeaderRequest::macros asks for them, in the order of the source
     // With errors the declarations are what Clang understood in spite of them: do not rely on them.

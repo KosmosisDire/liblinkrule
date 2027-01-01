@@ -35,8 +35,8 @@ variable (also of a thread-local one), and one specialization of a template, all
 - Taking the address of a member of the standard library is not promised by the standard, though it works everywhere we look. The check wraps some
   members of `std::string` and `std::vector`.
 - Refused, with the reason: what is private, protected or deleted; making an abstract class; `...`; names in functions or unnamed namespaces;
-  types without a name; parameters that can be neither moved nor copied; a friend that only its class declares if it is a template, does not take
-  the class itself, or is to be implemented.
+  types without a name; parameters that can be neither moved nor copied; a friend that only its class declares if it is a template, takes neither
+  the class nor one derived from it or inside it, or is to be implemented.
 
 **3. Writing C++.** `src/spelling.cpp` (`Speller`) spells a type, a scope, template arguments and a function's name, and refuses what has no spelling.
 `define()`, `declare()` and the preludes stay in `verify/emit.cpp` and use it. The aliases (`Id`, `Vec`, `MemberPtr`) and the macros for calling conventions

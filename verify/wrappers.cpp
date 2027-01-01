@@ -235,6 +235,7 @@ public:
         part_of_an_object();
         constructor_template();
         friends();
+        unfinished();
         variables();
         standard_library();
         // What the seed draws: anything as anything.
@@ -595,7 +596,9 @@ private:
                  "template <class T> char operator<(const T&, const T&) { return 'x'; }\n"
                  "struct Long {\n    unsigned n;\n    friend Long operator*(const Long& a, unsigned b) { return Long{a.n * b}; }\n    friend int compare(const Long& a, const Long& b) { return a.n < b.n ? -1 : a.n > b.n; }\n"
                  "    friend void reset(Long* a) { a->n = 9; }\n};\n"
-                 "inline Long operator*(const Long& a, double) { return a; }\ntemplate <class T> char compare(const T&, const T&) { return 'x'; }\n} }\n";
+                 "inline Long operator*(const Long& a, double) { return a; }\ntemplate <class T> char compare(const T&, const T&) { return 'x'; }\n} }\n"
+                 "template <class D> struct Facade {\n    friend D operator+(int n, const D& d) { D r = d; r.n += n; return r; }\n};\nstruct Index : Facade<Index> {\n    int n;\n};\n"
+                 "struct Holder {\n    struct Part { int n; };\n    friend int more_of(const Part& p, int more) { return p.n + more; }\n    int n;\n};\n";
         Scope* const text = c_.new_scope();
         text->name = "text";
         Scope* const inside = c_.new_scope();
@@ -612,7 +615,7 @@ private:
             Field field;
             field.name = "n";
             field.type = field_type;
-            r.fields.push_back(field);
+            if (field_type.type) r.fields.push_back(field);
             return &r;
         };
         TemplateArg type, size;
@@ -638,6 +641,49 @@ private:
         wrap(wide, "", Operator::Star, c_.record(wide), {constant(wide), number}, numbers, "&a, b.n", "lr_number(r.value, 4) == 4u * static_cast<unsigned>(attempt)");
         wrap(wide, "compare", Operator::None, integer, {constant(wide), constant(wide)}, numbers, "&a, &b", "static_cast<int>(lr_number(r.value, 4)) == (attempt < 4 ? -1 : attempt > 4)");
         wrap(wide, "reset", Operator::None, c_.scalar(TypeKind::Void), {c_.pointer(c_.record(wide))}, numbers, "&a", "a.n == 9 && b.n == 4");
+        // Found through a class derived from the one that declares it (LLVM's iterator_facade_base), or inside it.
+        Record* const index = made("Index", nullptr, integer, {});
+        type.type = c_.record(index);
+        Base facade;
+        facade.record = made("Facade", nullptr, QualType(), {type});
+        index->bases.push_back(facade);
+        const Record* const holder = made("Holder", nullptr, integer, {});
+        const Record* const piece = made("Part", c_.scope_of(holder), integer, {});
+        wrap(facade.record, "", Operator::Plus, c_.record(index), {integer, constant(index)}, "Index a; a.n = attempt;", "3, &a", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+        wrap(holder, "more_of", Operator::None, integer, {constant(piece), integer}, "Holder::Part a = {attempt};", "&a, 3", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+    }
+    // Classes that nothing has needed yet. By value one of a template, which the call fills in (LLVM's reverse_iterator, fmt's named_arg);
+    // by reference and pointer one that is only declared.
+    void unfinished() {
+        const QualType integer = c_.scalar(TypeKind::Int);
+        made_ += "template <class T> struct Later { T n; };\nLater<int> later_of(int n);\nint of_later(Later<int> l);\nstruct Never;\n"
+                 "inline int of_never(const Never& n, int more) { return static_cast<int>(reinterpret_cast<const unsigned char&>(n)) + more; }\n"
+                 "inline Never& never_of(Never* p) { return *p; }\n";
+        Record& later = *c_.new_record();
+        later.name = "Later";
+        later.complete = later.is_template = true;
+        TemplateArg number;
+        number.type = integer;
+        later.template_args.push_back(number);
+        Field field;
+        field.name = "n";
+        field.type = integer;
+        later.fields.push_back(field);
+        Record& never = *c_.new_record();
+        never.name = "Never";
+        const QualType whole = c_.record(&later), part = c_.record(&never);
+        const auto wrap = [&](const char* name, QualType result, const std::vector<QualType>& params, const std::string& start, const std::string& call, const std::string& right) {
+            Item& i = item(function(name, nullptr, FunctionKind::Free, result, params));
+            i.by_hand = start + "\n        lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size) && " + right + ");\n";
+            i.judged = false;
+        };
+        // Defined behind the wrappers, so that these are the first to need the class.
+        behind_ = "#ifndef LR_STATIC\nLater<int> later_of(int n) { return {n}; }\nint of_later(Later<int> l) { return l.n; }\n#endif\n";
+        wrap("later_of", whole, {integer}, "", "attempt", "lr_number(r.value, 4) == static_cast<unsigned>(attempt)");
+        wrap("of_later", integer, {whole}, "Later<int> l = {attempt};", "&l", "lr_number(r.value, 4) == static_cast<unsigned>(attempt)");
+        const std::string byte = "unsigned char byte = static_cast<unsigned char>(attempt); Never* const never = reinterpret_cast<Never*>(&byte);";
+        wrap("never_of", c_.lvalue_ref(part), {c_.pointer(part)}, byte, "never", "lr_number(r.value, sizeof(void*)) == reinterpret_cast<size_t>(never)");
+        wrap("of_never", integer, {c_.lvalue_ref(QualType(part.type, QualConst)), integer}, byte, "never, 3", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
     }
     void made_class(bool is_explicit, const std::vector<std::vector<QualType>>& all, bool neighbours) {
         Record& r = *c_.new_record();
@@ -781,6 +827,10 @@ private:
         stuck->name = "Stuck";
         stuck->complete = true;
         stuck->dtor = Special::Deleted;
+        Record* const unknown = c_.new_record();
+        unknown->name = "Unknown";
+        ask("a class by value that is only declared", function("x", nullptr, FunctionKind::Free, none, {c_.record(unknown)}));
+        ask("a result of a class that is only declared", function("x", nullptr, FunctionKind::Free, c_.record(unknown), {}));
         ask("a deleted destructor", function("", c_.scope_of(stuck), FunctionKind::Destructor, none, {}));
         const auto friendly = [&](const QualType& param) -> Function& {
             Function& f = function("x", nullptr, FunctionKind::Free, integer, {param});
@@ -1036,7 +1086,7 @@ private:
         program_.source = prelude() + world + text + "#ifndef LR_STATIC\n"
             "template <class T> struct LrEnd { static void end(void* at) { static_cast<T*>(at)->~T(); } };\n"
             "static unsigned long long lr_number_of(long long n, size_t size) { return static_cast<unsigned long long>(n) & (size == 8 ? ~0ull : (1ull << 8 * size) - 1); }\n#endif\n" + kDriver +
-            "#ifndef LR_STATIC\n" + tests + "#endif\n";
+            behind_ + "#ifndef LR_STATIC\n" + tests + "#endif\n";
         std::vector<std::string> all = signatures;
         std::string first = "    std::set_terminate(lr_left_wrapper);\n    lr_catch_crashes(lr_crashed);\n";
         // In one function, but what only a program can do is left out where none runs.
@@ -1116,7 +1166,7 @@ private:
     std::vector<const Record*> classes_;
     Record* const host_ = host();
     const Scope* const space_ = space();
-    std::string world_, made_, variables_;
+    std::string world_, made_, behind_, variables_;
     std::vector<const Function*> free_functions_, host_functions_, unmovable_;
     std::map<const Function*, int> ids_;
     std::vector<Item> items_;
