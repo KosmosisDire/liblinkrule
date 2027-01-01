@@ -115,6 +115,9 @@ inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
             if (value && clangs_own != std::string::npos) out.erase(clangs_own, out.find('\n', clangs_own) + 1 - clangs_own);
             if (value) out += line + std::to_string(value) + "L\n";
         }
+        // GCC says yes to the attributes of the standard here, too, and has none of those that only Clang has: `trivial_abi` changes calls.
+        // no_unique_address came with version 9.
+        out += std::string("#define __has_attribute(x) (") + (gcc < 9 ? "" : "__has_cpp_attribute(x) ? __has_cpp_attribute(x) : ") + "__has_cpp_attribute(gnu::x))\n";
     }
     // -fabi-version, the newest that each has.
     const int abi = gcc <= 7 ? gcc + 4 : gcc <= 9 ? 13 : gcc + 5;
