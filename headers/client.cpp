@@ -885,7 +885,7 @@ private:
             say("unreachable");
             body_ += "fine" + n + ":\n";
             if (fails) thrown("@.text, "), count_line();
-            out = moved(out, room.value_offset);
+            out = moved(out, mistake == "result_misplaced" && plain_kind(f.type.result) < LR_TYPE_NULLPTR ? room.state_offset : room.value_offset);
         } else if (plan.returns_this || plan.result.mode == LR_MODE_IGNORE) {
             out.clear();
         } else if (plan.result.mode == LR_MODE_DIRECT && !result.empty()) {
