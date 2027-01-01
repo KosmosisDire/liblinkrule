@@ -363,8 +363,8 @@ bool same_type(QualType a, QualType b);
 bool same_parameters(const FunctionType& a, const FunctionType& b);
 
 // The type as C++ writes it, for messages and to find a type or an overload: `char const*`, `int (*)(ns::S&)`, `std::vector<int>`. Names
-// are said from outside of everything, without `::` in front; what is in an unnamed namespace or a function, by its name alone, so there
-// two types can have one text. same_type() compares types. Without an answer: a class or enumeration that has no name.
+// are said from outside of everything, without `::` in front and without inline namespaces, as Declaration::name has them; what is in an
+// unnamed namespace or a function, by its name alone, so there two types can have one text. same_type() compares types. Without an answer: a class or enumeration that has no name.
 Result<std::string> type_name(QualType type);
 
 // Owns everything a description points to. Not thread safe while being built; read-only afterwards.

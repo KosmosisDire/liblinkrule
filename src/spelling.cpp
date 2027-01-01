@@ -197,6 +197,7 @@ std::string Speller::scope(const Scope* scope) {
     case ScopeKind::InlineNamespace:
         if (scope->name.empty())
             return place_.beside_declarations ? s : fail(unsupported("no other file can name what is in an unnamed namespace"));
+        if (plain_ && scope->kind == ScopeKind::InlineNamespace) return s; // absl::Time, not absl::lts_20250512::Time
         return s + scope->name + "::";
     case ScopeKind::Record: return scope->record ? record(*scope->record) + "::" : fail(invalid("the scope of a class has no class"));
     case ScopeKind::Enum:

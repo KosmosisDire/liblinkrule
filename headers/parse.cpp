@@ -110,7 +110,9 @@ std::string as_cl(std::string clangs) {
     const std::string line = "#define __cplusplus ";
     const size_t at = clangs.find(line);
     if (at != std::string::npos) clangs.replace(at, clangs.find('\n', at) - at, line + "199711L");
-    return clangs;
+    // cl has none, and headers ask with #ifdef: Abseil then puts enable_if on functions, others trivial_abi on classes. Neither Clang's own
+    // headers nor Microsoft's library needs it.
+    return clangs.insert(std::min(clangs.find("# 1 \"<command line>\""), clangs.size()), "#undef __has_attribute\n");
 }
 
 // Only what cannot change an answer of the core, beside -D and -U, which the headers themselves ask about. What the others change is said in
@@ -142,7 +144,13 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     const std::string version = std::to_string(t.compiler_major) + "." + std::to_string(t.compiler_minor);
     if (t.compiler == Compiler::Msvc) args.push_back("-fms-compatibility-version=" + version);
     if (t.compiler == Compiler::Gcc) args.push_back("-fgnuc-version=" + version);
-    if (t.compiler == Compiler::Gcc && !request.c && gcc_has_sized_deallocation(t.compiler_major, t.cxx_std)) args.push_back("-fsized-deallocation");
+    // Said for every compiler: Clang's own default depends on its version, and headers ask by __cpp_sized_deallocation (Abseil's TrivialDeleter has a
+    // field then). libstdc++'s new_allocator.h is an error if the macro is there and Clang does not do it.
+    if (!request.c) {
+        const Result<AbiFacts> facts = facts_for(t);
+        if (!facts) return facts.error();
+        args.push_back(facts->has_sized_delete ? "-fsized-deallocation" : "-fno-sized-deallocation");
+    }
     const std::string own = request.clang_headers.empty() ? LINKRULE_CLANG_HEADERS : request.clang_headers;
     // Without them Clang goes on with headers of the same name from other compilers.
     if (!llvm::sys::fs::exists(own + "/include/stddef.h")) return invalid("Clang's own headers are not in '" + own + "': it has no include/stddef.h");

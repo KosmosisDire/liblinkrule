@@ -51,6 +51,18 @@ LIBRARIES = [
                  "template double nlohmann::json::get<double>() const;"
                  "template std::string nlohmann::json::get<std::string>() const;",
             own=["/nlohmann/"]),
+    Library("abseil", "source", 17, ["absl/*/*.h"],
+            code="typedef absl::strings_internal::Splitter<absl::ByChar, absl::AllowEmpty, std::string_view> Pieces; typedef absl::strings_internal::SplitIterator<Pieces> Piece;"
+                 "template Pieces absl::StrSplit<char>(absl::strings_internal::ConvertibleToStringView, char); template class absl::strings_internal::SplitIterator<Pieces>;"
+                 "typedef absl::flat_hash_map<std::string, int> Stock; typedef Stock::raw_hash_map StockMap; typedef Stock::raw_hash_set StockSet; typedef Stock::iterator StockIterator;"
+                 "template class absl::flat_hash_map<std::string, int>;"
+                 "template int& Stock::raw_hash_map::operator[]<std::string>(const std::string&);"
+                 "template StockIterator Stock::raw_hash_set::find<std::string>(const std::string&);"
+                 "template size_t Stock::raw_hash_set::erase<std::string>(const std::string&);"
+                 "template class absl::StatusOr<int>; template absl::StatusOr<int>::StatusOr(const absl::Status&); template absl::StatusOr<int>::StatusOr(int&&);",
+            own=["/absl/"], libs=["absl_*"],
+            without=[f"absl/{h}.h" for h in ("container/btree_test", "hash/hash_testing", "log/scoped_mock_log", "random/mock_distributions", "random/mocking_bit_gen", "status/status_matchers",
+                                             "strings/cord_test_helpers", "strings/cordz_test_helpers")]),  # for tests, most with GoogleMock
 ]
 
 

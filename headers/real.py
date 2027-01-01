@@ -250,7 +250,7 @@ class Gnu(Compiler):
                 by = inside[1]
             elif wanted := re.search(r"undefined reference to [`']([^`']+)'", line):
                 # Or the section that it is in, which has the function's name.
-                section = re.search(r"\(\.text[$.]([^+)]+)\+", line)
+                section = re.search(r"\(\.text[$.]([^+)\[]+)[^+)]*\+", line)  # `[its group]` behind it
                 lost.append((wanted[1], section[1] if section else by))
         return lost
 
@@ -360,6 +360,28 @@ def leave_out(lines, first, end):
         lines[i] = ""
         if last:
             break
+
+
+def wrappers_behind(objects, wanted, wrappers):
+    """The wrappers that lead to the function `wanted`, through any number of functions of the headers."""
+    users = collections.defaultdict(set)
+    for o in objects:
+        by = None
+        for line in subprocess.run(["llvm-objdump", "-dr", "--no-show-raw-insn", str(o)], capture_output=True, text=True, errors="replace").stdout.splitlines():
+            if label := re.match(r"[0-9a-f]+ <(.+)>:$", line):
+                by = label[1]
+            elif by and (use := re.match(r"\s+[0-9a-f]+:\s+(?:IMAGE_REL|R_|ARM64_RELOC|X86_64_RELOC)\w*\s+(\S+)", line)):
+                users[re.sub(r"[-+]0x[0-9a-f]+$", "", use[1])].add(by)
+    found, seen, left = set(), {wanted}, [wanted]
+    while left:
+        for by in users[left.pop()] - seen:
+            seen.add(by)
+            name = by[1:] if by.startswith("_lr") else by
+            if name in wrappers:
+                found.add(name)
+            else:
+                left.append(by)
+    return found
 
 
 def alone(compiler, lib, source, lines, starts, ends):
@@ -496,7 +518,9 @@ def row(tool, compiler, lib, jobs, mistake=""):
         gone = {}
         for symbol, by in lost:
             name = by if by in by_wrapper else by_symbol.get(by) or by_symbol.get(symbol)  # or the function of the headers that it calls, or the one that is wrapped
-            if name and by_wrapper[name]["how"] == "wrapper":
+            for name in [name] if name else wrappers_behind(objects, by, by_wrapper) if by else []:
+                if by_wrapper[name]["how"] != "wrapper":
+                    continue
                 wanted = by_wrapper[name].get("symbol")  # without one we have no name for it: then it is what its wrapper calls and is called like it
                 own = symbol.replace("__imp_", "") == wanted if wanted else by == name and last_name(by_wrapper[name]["name"]) in symbol
                 by_wrapper[name].update(how="not in the library", why="the library does not have the symbol") if own else by_wrapper[name].update(
@@ -526,7 +550,7 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # Planted in the row of a library: what a method of the compiler does then, and what the row has to say.
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
-MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json")]
+MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("result_misplaced", "abseil")]
 
 
 def scenario(compiler, lib, mistake=""):
