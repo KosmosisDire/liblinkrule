@@ -1153,6 +1153,9 @@ compiled by the C compiler that belongs to it, and prints the same everywhere, s
 looks at status and reason, and with the headers module in the library also once rightly. That the answers are all there shows `headers/client.cpp`, which
 knows the library only by this interface: the clients of the real libraries above are made through it.
 
+`python verify/c_names.py` compiles nothing: it looks for every field, enumerator and function of the public C++ headers in the C interface, and plants
+six mistakes that it has to notice. What C leaves out on purpose is listed there with the reason.
+
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
 and from Docker images, and all go through one `Toolchain` and the place it runs in, so a check never knows the difference.

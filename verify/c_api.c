@@ -28,6 +28,8 @@ static const char code[] =
     "struct Made { int& bound; };\n"
     "enum Color { red, green = 7 };\n"
     "extern int counter;\n"
+    "struct Held { ~Held(); void* operator new(decltype(sizeof 0) size); int n; };\n"
+    "struct Under : Shape { int area(int scale) const override; int depth; };\n"
     "class Safe { struct Key { int n; }; protected: enum Kind { one }; };\n"
     "int printed(const char* format, ...);\n"
     "template <class T> struct Box { T value; };\n"
@@ -61,6 +63,18 @@ static void without_headers(lr_session* s) {
     lr_size_align size;
     lr_wrapper_request wrap;
     lr_wrapper_item item;
+    lr_special_symbol special = LR_SPECIAL_SYMBOL_INIT;
+    lr_record_traits traits;
+    lr_array_cookie cookie;
+    lr_seen seen;
+    const lr_allocation* memory = NULL;
+    const lr_type_info* info = NULL;
+    const lr_member_pointer_layout* pointer = NULL;
+    const lr_member_pointer_use* use = NULL;
+    const lr_member_pointer_value* value = NULL;
+    const lr_member_pointer_conversion* conversion = NULL;
+    const lr_confirmed* rows;
+    size_t i, count = 0, known = 0;
     const char* text = "kept";
 
     number.type = lr_scalar_type(s, LR_TYPE_LONG);
@@ -89,6 +103,7 @@ static void without_headers(lr_session* s) {
     NO_ANSWER("no type", lr_array_type(s, none, 3));
     NO_ANSWER("no class", lr_record_type(s, NULL));
     NO_ANSWER("no enumeration", lr_enumeration_type(s, NULL));
+    NO_ANSWER("no class", lr_member_pointer_type(s, NULL, number));
     NO_ANSWER("no signature", lr_function_type_of(s, NULL));
     NO_ANSWER("no type", lr_type(s, NULL));
     NO_ANSWER("no class", lr_record(s, NULL));
@@ -128,6 +143,47 @@ static void without_headers(lr_session* s) {
     WRONG(LR_INVALID_INPUT, "no class", lr_structor_call_of(s, NULL, LR_FUNCTION_DESTRUCTOR, LR_ROLE_BASE, &structor));
     WRONG(LR_INVALID_INPUT, "no class", lr_unwritten_structor(s, NULL, LR_FUNCTION_DESTRUCTOR, &function));
 
+    WRONG(LR_INVALID_INPUT, "no class", lr_record_traits_of(s, NULL, &traits));
+    WRONG(LR_INVALID_INPUT, "no symbol", lr_special_symbol_name(s, NULL, &text));
+    special.kind = (lr_special_kind)99;
+    WRONG(LR_INVALID_INPUT, "kind of symbol", lr_special_symbol_name(s, &special, &text));
+    special.kind = LR_SPECIAL_TYPE_INFO;
+    special.path_count = 1;
+    WRONG(LR_INVALID_INPUT, "no path", lr_special_symbol_name(s, &special, &text));
+    special.path_count = 0;
+    special.type = number;
+    FINE(lr_special_symbol_name(s, &special, &text));
+    HOLDS(strcmp(text, "_ZTIl") == 0);
+    FINE(lr_array_cookie_of(s, number, &cookie));
+    HOLDS(cookie.size == 0 && cookie.count_offset == -1);
+    WRONG(LR_INVALID_INPUT, "no type", lr_array_cookie_of(s, none, &cookie));
+    FINE(lr_allocation_of(s, number, LR_OP_DELETE, &memory));
+    HOLDS(lr_function(s, memory->function)->op == LR_OP_DELETE);
+    WRONG(LR_INVALID_INPUT, "operator", lr_allocation_of(s, number, (lr_operator)99, &memory));
+    WRONG(LR_INVALID_INPUT, "", lr_allocation_of(s, number, LR_OP_PLUS, &memory));
+    FINE(lr_type_info_of(s, number, &info));
+    HOLDS(info->object_count > 0 && info->objects[0].linking == LR_LINKING_RUNTIME && info->objects[0].symbol.kind == LR_SPECIAL_TYPE_INFO);
+    WRONG(LR_INVALID_INPUT, "no type", lr_type_info_of(s, none, &info));
+    WRONG(LR_INVALID_INPUT, "", lr_member_pointer_layout_of(s, number, &pointer));
+    WRONG(LR_INVALID_INPUT, "", lr_member_pointer_use_of(s, number, &use));
+    WRONG(LR_INVALID_INPUT, "no function", lr_member_pointer_to_function(s, number, NULL, &value));
+    WRONG(LR_INVALID_INPUT, "no class", lr_member_pointer_to_field(s, number, NULL, 0, &value));
+    WRONG(LR_INVALID_INPUT, "no pointer", lr_member_pointer_symbol(s, NULL, &text));
+    WRONG(LR_INVALID_INPUT, "", lr_member_pointer_conversion_of(s, number, number, &conversion));
+
+    FINE(lr_target_name(s, &text));
+    HOLDS(strcmp(text, "x86_64-linux-gnu") == 0);
+    FINE(lr_how_seen(s, LR_QUESTION_CALLS, &seen));
+    HOLDS(seen == LR_SEEN_RAN);
+    WRONG(LR_INVALID_INPUT, "question", lr_how_seen(s, (lr_question)99, &seen));
+    HOLDS(strcmp(lr_question_name(LR_QUESTION_CALLS), "function calls") == 0);
+    HOLDS(lr_question_name((lr_question)-1) == NULL && *lr_message(NULL));
+    rows = lr_confirmed_rows(&count);
+    HOLDS(rows != NULL && count > 1 && rows == lr_confirmed_rows(&count));
+    for (i = 0; i < count; ++i) known += strcmp(rows[i].target, text) == 0 && rows[i].compiler == LR_COMPILER_GCC && rows[i].first <= 13 && rows[i].last >= 13 && rows[i].ran_count && rows[i].standard_count;
+    HOLDS(known > 0);
+    HOLDS(lr_confirmed_rows(NULL) == NULL && strstr(lr_message(NULL), "no place") != NULL);
+
     WRONG(LR_INVALID_INPUT, "no request", lr_write_wrappers(s, NULL, &wrappers));
     memset(&wrap, 0, sizeof wrap);
     WRONG(LR_INVALID_INPUT, "no unit", lr_write_wrappers(s, &wrap, &wrappers));
@@ -142,6 +198,72 @@ static void without_headers(lr_session* s) {
     wrap.item_count = 1;
     FINE(lr_write_wrappers(s, &wrap, &wrappers)); /* one that cannot be written stops no other */
     HOLDS(wrappers->item_count == 1 && wrappers->items[0].status == LR_INVALID_INPUT && *wrappers->items[0].message && !wrappers->items[0].function);
+}
+
+/* Traits, memory, type info and pointers to members. */
+static void more_with_headers(lr_session* s, const lr_headers* h) {
+    const lr_record_id* shape = find(h, "shop::Shape")->record;
+    const lr_record_id* point = find(h, "shop::Point")->record;
+    const lr_record_id* under = find(h, "shop::Under")->record;
+    const lr_function_id* plain = find(h, "shop::Shape::plain")->function;
+    lr_special_symbol special = LR_SPECIAL_SYMBOL_INIT;
+    lr_record_traits traits;
+    lr_array_cookie cookie;
+    lr_qual_type held, number, to_field, to_function, to_under;
+    const lr_allocation* memory = NULL;
+    const lr_type_info* info = NULL;
+    const lr_member_pointer_layout* pointer = NULL;
+    const lr_member_pointer_use* use = NULL;
+    const lr_member_pointer_value* value = NULL;
+    const lr_member_pointer_conversion* conversion = NULL;
+    const char* text = NULL;
+
+    FINE(lr_record_traits_of(s, shape, &traits));
+    HOLDS(traits.abstract && traits.polymorphic && !traits.trivial_for_calls && traits.dtor.state == LR_MEMBER_USABLE && !traits.dtor.trivial);
+    FINE(lr_record_traits_of(s, point, &traits));
+    HOLDS(!traits.abstract && traits.trivial_for_calls && traits.standard_layout && traits.copy_ctor.trivial);
+
+    special.record = shape;
+    FINE(lr_special_symbol_name(s, &special, &text));
+    HOLDS(strcmp(text, "_ZTVN4shop5ShapeE") == 0);
+    special.kind = LR_SPECIAL_THUNK;
+    special.function = find(h, "shop::Under::area")->function;
+    special.offset = -16;
+    FINE(lr_special_symbol_name(s, &special, &text));
+    HOLDS(strcmp(text, "_ZThn16_NK4shop5Under4areaEi") == 0);
+
+    held.type = lr_record_type(s, find(h, "shop::Held")->record);
+    held.quals = 0;
+    FINE(lr_array_cookie_of(s, held, &cookie));
+    HOLDS(cookie.size == 8 && cookie.count_offset == 0 && cookie.element_size_offset == -1);
+    FINE(lr_allocation_of(s, held, LR_OP_NEW, &memory));
+    HOLDS(memory->function == find(h, "shop::Held::operator new")->function && memory->fixed_size + memory->size_per_element == 4);
+
+    held.type = lr_record_type(s, under);
+    FINE(lr_type_info_of(s, held, &info));
+    HOLDS(strcmp(info->objects[0].fields[0].symbol.record ? lr_record(s, info->objects[0].fields[0].symbol.record)->name : "", "__si_class_type_info") == 0);
+    HOLDS(strcmp(info->objects[1].text, "N4shop5UnderE") == 0 && info->objects[1].text_length == 13);
+
+    number.type = lr_scalar_type(s, LR_TYPE_INT);
+    number.quals = 0;
+    to_field = to_function = to_under = number;
+    to_field.type = lr_member_pointer_type(s, shape, number);
+    to_under.type = lr_member_pointer_type(s, under, number);
+    FINE(lr_member_pointer_layout_of(s, to_field, &pointer));
+    HOLDS(pointer->field_count == 1 && pointer->fields[0].kind == LR_MEMBER_POINTER_OFFSET && pointer->fields[0].size == 8 && pointer->fields[0].null == -1);
+    FINE(lr_member_pointer_to_field(s, to_field, shape, 8, &value));
+    HOLDS(value->number_count == 1 && value->numbers[0] == 8 && value->function == NULL);
+    WRONG(LR_INVALID_INPUT, "", lr_member_pointer_symbol(s, value->id, &text)); /* a number, no address */
+    FINE(lr_member_pointer_conversion_of(s, to_field, to_under, &conversion));
+    HOLDS(conversion->case_count == 1 && conversion->cases[0].add == 0);
+    held.type = lr_function_type_of(s, &lr_function(s, plain)->type);
+    to_function.type = lr_member_pointer_type(s, shape, held);
+    FINE(lr_member_pointer_use_of(s, to_function, &use));
+    HOLDS(use->virtual_field == 0 && use->skip_unless == -1 && use->way_count == 1 && use->way[0].field == 1);
+    FINE(lr_member_pointer_to_function(s, to_function, plain, &value));
+    HOLDS(value->number_count == 2 && value->function == plain);
+    FINE(lr_member_pointer_symbol(s, value->id, &text));
+    HOLDS(strcmp(text, "_ZN4shop5Shape5plainEv") == 0);
 }
 
 static void with_headers(lr_session* s, const lr_headers* h) {
@@ -283,6 +405,7 @@ int main(void) {
         if (read == LR_OK) {
             HOLDS(!headers->has_errors);
             with_headers(s, headers);
+            more_with_headers(s, headers);
         }
         request.header_count = 1;
         WRONG(LR_INVALID_INPUT, "no list", lr_read_headers(s, &request, NULL, &headers));
