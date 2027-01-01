@@ -98,6 +98,9 @@ std::string first_for_gcc(const HeaderRequest& request) {
         const std::string head = std::string("int ") + b.name + "(" + b.takes + " x)";
         text += request.c ? head + ";\n" : "constexpr " + head + " noexcept { return " + b.by + "(x); }\n";
     }
+    for (const GccVector& v : kGccArm64Vectors)
+        if (request.target.arch == Arch::AArch64 && v.gcc <= request.target.compiler_major)
+            text += std::string("typedef __attribute__((neon_") + (v.poly ? "poly" : "") + "vector_type(" + std::to_string(v.count) + "))) " + v.element + (request.target.os == OS::Windows && llvm::StringRef(v.element).ends_with("long") ? " long " : " ") + v.name + ";\n";
     if (request.c || request.target.compiler_major < 13) return text;
     for (const GccFloat& f : kGccFloats)
         text += "struct __attribute__((annotate(\"" + std::string(kOnlyGccHasIt) + "\"))) " + f.name + " { " + f.name + "() = default; constexpr " + f.name +

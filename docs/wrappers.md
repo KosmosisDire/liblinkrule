@@ -4,6 +4,11 @@
 library, and for each item the wrapper as a `Function`, which has its name and C signature, and its `ResultLayout`. `call_plan()`, `llvm_call()` and
 `layout_of()` answer everything else, so there is no second rule and no new kind of evidence.
 
+A library without type info, as LLVM's own build: GCC and Clang need `-fno-rtti` for its wrappers, as for any C++ that uses it. A wrapper that makes an
+object of a class whose virtual functions are all inline writes the class's table, too, and with type info that asks for the base's, which the library
+does not have: the linker says so. No answer changes: the place for the type info stays in the table and holds 0. cl needs nothing, each object
+file has the type info that it asks for.
+
 **1. The result.** The caller gives memory; the wrapper writes a state (0 value, 1 C++ exception, 2 anything else thrown) and in the same
 room either the value, constructed in place, or the error: `char* text; size_t length`, a copy of `what()`, null for state 2 or without memory.
 - The value belongs to the caller, who ends it with the wrapped destructor, only in state 0. It needs no default constructor. A type that can

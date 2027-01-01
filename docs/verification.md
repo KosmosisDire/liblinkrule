@@ -1016,6 +1016,8 @@ each version: GCC 12.1 and the like can have an older one. A header that then us
 only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) are functions in front of the header, with
 the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is given the meaning of `__builtin_isinf_sign` (minus infinity is -1 for GCC), and
 the attribute `__assume__` (libstdc++ from 13) is one that says nothing. In C `_Float32` and its like are words for `float`, `double`, `long double` and `__float128`.
+On arm64 GCC has 30 vector types built in (`__Float32x4_t`, `__Int8x16_t`...), and glibc's `bits/math-vector.h` uses two of them, so every `<math.h>` does: each is a
+typedef of Clang's own NEON type in front of the headers, which has the same name in symbols.
 None of these is a macro, or `#ifdef`, `#` and `##` would show it. In C the four builtins have no value: the size of an array that needs one is an error. So is, once `_Float32` or
 its like was used, `_Generic` or `__builtin_types_compatible_p` outside of the body of a function: they are types of their own for GCC.
 Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
@@ -1085,33 +1087,46 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
 |---|---|---|---|---|---|---|---|---|
 | LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 54139 | 1221 | 2665 | 836 |
+| LLVM 18.1.6, core and passes | cl 19.43 | 17726 | 2193 | 47 | 13971 | 397 | 899 | 219 |
+| LLVM 20.1.8, the same, static runtime | cl 19.43 | 15954 | 2244 | 38 | 12388 | 402 | 591 | 291 |
+| | Clang 20 for Windows | 15954 | 2244 | 38 | 12561 | 402 | 515 | 194 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
 | | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
 | | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
-| | GCC 11 on Linux, before friends that only a class declares | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| | GCC 11 on Linux | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
 | spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 463 | 17 | 29 | 4 |
 | | Clang 20 for Windows | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
 | | GCC 13 for MinGW | 726 | 149 | 6 | 512 | 17 | 25 | 17 |
-| | GCC 11 and 13 on Linux, before those friends and private types | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| | GCC 11 on Linux | 726 | 148 | 6 | 513 | 17 | 25 | 17 |
 | yaml-cpp 0.8.0 | cl, the same three | 539 | 96 | 9 | 365 | 55 | 11 | 3 |
 | | Clang 20 for Windows | 541 | 96 | 9 | 367 | 55 | 11 | 3 |
 | | GCC 13 for MinGW | 547 | 96 | 9 | 373 | 55 | 11 | 3 |
-| | GCC 11 and 13 on Linux, before private types | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
+| | GCC 11 on Linux | 547 | 96 | 9 | 373 | 55 | 11 | 3 |
 | RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
-| | GCC 11 and 13 on Linux, before private types | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 11 on Linux | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 16664 | 306 | 766 | 19 |
+| | cl 19.43 `/MDd`, with `JPH_DEBUG` | 20319 | 2360 | 170 | 16664 | 308 | 798 | 19 |
 | | Clang 20 for Windows | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 |
-| | GCC 13 for MinGW | 20289 | 2358 | 170 | 16975 | 306 | 458 | 22 |
-| nlohmann/json 3.12.0 | cl 19.43 and 19.50 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 |
+| | GCC 13 for MinGW, GCC 11 on Linux | 20289 | 2358 | 170 | 16975 | 306 | 458 | 22 |
+| nlohmann/json 3.12.0 | cl, the same three as for bullet | 1086 | 0 | 15 | 800 | 175 | 56 | 40 |
 | | Clang 20 for Windows | 1086 | 0 | 15 | 777 | 175 | 79 | 40 |
 | | GCC 13 for MinGW | 1044 | 0 | 17 | 784 | 144 | 61 | 38 |
+| | GCC 11 on Linux | 1044 | 0 | 17 | 783 | 144 | 62 | 38 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp, RE2, Jolt and nlohmann/json with every compiler of their rows. LLVM and Clang have no client.
+SFML and FLAC++ with cl 19.43, LLVM as in its three rows, and spdlog, bullet, yaml-cpp, RE2, Jolt and nlohmann/json with every compiler of their rows. The row with Clang's own headers has no client.
 
-The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. Jolt's client makes a class of its own for each interface that Jolt
+LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
+its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
+none of our answers ([wrappers](wrappers.md)). Reading its headers takes about 7 seconds for 18 and 5 for 20, and from the saved model (19 and 17 MB) about
+one; the computer was busy with other work. The place `ours` in `libraries.py` is the LLVM that linkrule itself was built with: on Linux that is the
+distribution's, and that row runs only on GitHub and has not run yet. Ours with cl are mostly overloads of `isa` that the text of a wrapper cannot tell
+apart (64), arrays of debug info classes that these headers only declare (77), and with LLVM 20 iterators over a lambda (76).
+
+The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. A debug build can have
+more of them (`debug` in `libraries.py`): with `/MDd` Jolt has `JPH_DEBUG`, which gives some classes more members, and a client that was not told so stops before its first line. Jolt's client makes a class of its own for each interface that Jolt
 leaves to its user, and lets a ball fall onto a floor. Ours with cl: 8 sort functions called with a lambda,
 8 that are `static` in the header, and 3 constructors of an allocator that can be neither copied nor moved. With GCC also 3 that take a vector class
 without a name. What C++ cannot use either is mostly members of Jolt's arrays, whose elements or allocators cannot be compared or assigned.

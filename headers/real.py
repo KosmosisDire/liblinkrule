@@ -35,6 +35,16 @@ VCPKG = pathlib.Path("C:/tools/vcpkg/installed/x64-windows")
 PART = 400  # wrappers in one file
 
 
+def own_llvm():
+    """The LLVM that linkrule-real is built with, and whether that has the static runtime of cl."""
+    for cache in ROOT.glob("build*/CMakeCache.txt"):
+        kept = dict(re.findall(r"^(\w+):\w+=(.*)$", cache.read_text(encoding="utf-8", errors="replace"), re.M))
+        if "LLVM_DIR" in kept and next(cache.parent.glob("linkrule-real*"), None):
+            # Resolved: Ubuntu has llvm-18/cmake, a link to llvm-18/lib/cmake/llvm, and CMake finds that first.
+            return pathlib.Path(kept["LLVM_DIR"]).resolve().parents[2], kept.get("CMAKE_MSVC_RUNTIME_LIBRARY") == "MultiThreaded"
+    return pathlib.Path("no LLVM"), False
+
+
 def symbols_of(files):
     """Everything that these files give to a linker. Kept beside the list of files, as LLVM's take minutes."""
     kept = OUT / f"symbols-{abs(hash_of(files))}.txt"
@@ -60,7 +70,7 @@ class Compiler:
 
     def at(self, lib):
         """The folder with its include, lib and bin."""
-        return VCPKG if lib.place != "source" else self.built(lib.name)
+        return VCPKG if lib.place == "microsoft" else own_llvm()[0] if lib.place == "ours" else self.built(lib.name)
 
     def built(self, name):
         if self.builder:
@@ -76,16 +86,17 @@ class Compiler:
 
     def files(self, lib):
         """What it was built to, and what else it needs."""
-        if lib.place != "source":
+        if lib.place == "microsoft":
             return sorted({f for pattern in lib.libs for f in (VCPKG / "lib").glob(pattern)}), [VCPKG / "lib" / n for n in lib.needs]
 
         def find(folder, patterns):
             return {f for pattern in patterns for f in (folder / "lib").glob(self.prefix + pattern + self.suffix)}
-        return sorted(find(self.at(lib), lib.libs)), sorted({f for o in self.others(lib) for f in find(o, lib.needs)})
+        system = [pathlib.Path(n) for n in lib.needs if n.startswith("-l") and self.suffix == ".a"]  # words for the linker, which a list of files takes, too
+        return sorted(find(self.at(lib), lib.libs)), sorted({f for o in self.others(lib) for f in find(o, lib.needs)}) + system
 
     def loaded(self, lib):
         """The DLLs that belong to import libraries among files()."""
-        return sorted({f for pattern in lib.libs for f in (VCPKG / "bin").glob(pattern.removesuffix(".lib").rstrip("*") + "*.dll")}) if lib.place != "source" else []
+        return sorted({f for pattern in lib.libs for f in (VCPKG / "bin").glob(pattern.removesuffix(".lib").rstrip("*") + "*.dll")}) if lib.place == "microsoft" else []
 
     def includes(self, lib):
         return [self.folder(lib), *(o / "include" for o in self.others(lib))]
@@ -94,10 +105,16 @@ class Compiler:
         return [a for i in self.includes(lib) for a in ("--include", str(i))]
 
     def run(self, exe, *words):
-        """Without what the library itself says on stderr."""
-        done = subprocess.run([str(exe), *words], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=60)
-        return done.returncode, done.stdout.decode("utf-8", "replace")
+        """Its exit code, what it prints, and apart from that what it or the library says on stderr."""
+        command = [*(self.place.prefix if self.place else []), self.path(exe), *words]
+        done = subprocess.run(command, env=self.surroundings(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        return done.returncode, *(text.decode("utf-8", "replace") for text in (done.stdout, done.stderr))
+
+    def path(self, file):
+        return str(file)
+
+    def surroundings(self):
+        return {**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}
 
     def first_file(self, headers, where):
         first = where / "headers.hpp"
@@ -109,9 +126,10 @@ class Compiler:
 class Cl(Compiler):
     """cl with the libraries that vcpkg built. Or, with `clang`, its path and version, Clang with cl's command line, library and linker."""
     suffix, triple = ".lib", "x86_64-pc-windows-msvc"
+    SYSTEM = [f"{n}.lib" for n in "user32 advapi32 shell32 ole32 uuid ws2_32 version ntdll psapi".split()]
 
-    def __init__(self, version, cl, env, debug=False, clang=None, builder=None):
-        self.name, self.cl, self.env, self.debug, self.builder = f"cl {version}{' debug' if debug else ''}", cl, env, debug, builder
+    def __init__(self, version, cl, env, debug=False, clang=None, builder=None, static=False):
+        self.name, self.cl, self.env, self.debug, self.builder, self.static = f"cl {version}{' debug' if debug else ''}", cl, env, debug, builder, static
         self.linker, self.words_to_read = str(pathlib.Path(cl).with_name("link.exe")), ["--compiler", "msvc", "--version", version]
         if clang:
             self.cl, number = clang
@@ -119,13 +137,15 @@ class Cl(Compiler):
         cl = self.cl
         if builder:
             self.name += f", libraries of {builder.name}"
+        if static:
+            self.name += " static"
         self.cmake = [f"-DCMAKE_{language}_COMPILER={pathlib.Path(cl).as_posix()}" for language in ("CXX", "C")] + ["-DCMAKE_BUILD_TYPE=Debug"] * debug
         d = "d" * debug
-        self.runtime = [f"msvcrt{d}.lib", f"msvcprt{d}.lib", f"vcruntime{d}.lib", f"ucrt{d}.lib", "kernel32.lib"]
+        self.runtime = ["libcmt.lib", "libcpmt.lib", "libvcruntime.lib", "libucrt.lib", "kernel32.lib"] if static else [f"msvcrt{d}.lib", f"msvcprt{d}.lib", f"vcruntime{d}.lib", f"ucrt{d}.lib", "kernel32.lib"]
 
     def reading(self, lib):
         paths = [*self.own_paths(lib), *(a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p))]
-        return ["--target", "x86_64-windows-msvc", *self.words_to_read, *paths, "--define", "_DLL", "--define", "_MT", *(["--define", "_DEBUG"] if self.debug else [])]
+        return ["--target", "x86_64-windows-msvc", *self.words_to_read, *paths, *([] if self.static else ["--define", "_DLL"]), "--define", "_MT", *(["--define", "_DEBUG"] if self.debug else [])]
 
     def read_before(self, lib, headers, where):
         """Reads the headers once for all files with wrappers, which is most of the time that each of them takes."""
@@ -140,7 +160,7 @@ class Cl(Compiler):
     def compile(self, lib, source, out, precompiled=None):
         first = source.parent / "headers.hpp"  # `precompiled`: "" for a file that reads its own headers
         before = [] if precompiled == "" else [f"/FI{first}", precompiled or f"/Yu{first}", f"/Fp{source.parent / 'headers.pch'}"]
-        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MDd" if self.debug else "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *(f"/I{i}" for i in self.includes(lib)),
+        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MDd" if self.debug else "/MT" if self.static else "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *(f"/I{i}" for i in self.includes(lib)),
                               *(f"/D{d}" for d in lib.defines), f"/Fo{out}", str(source)], env=self.env, timeout=1500)
 
     def program(self, objects, files, out):
@@ -153,15 +173,14 @@ class Cl(Compiler):
             if code:
                 return text[-900:]
             objects = [quiet.with_suffix(".obj"), *objects]
-        code, text = run.output_of([self.linker, "/NOLOGO", "/SUBSYSTEM:CONSOLE", f"/OUT:{out}", *map(str, [*objects, *files]), *self.runtime, "legacy_stdio_definitions.lib"], env=self.env, timeout=300)
+        code, text = run.output_of([self.linker, "/NOLOGO", "/SUBSYSTEM:CONSOLE", f"/OUT:{out}", *map(str, [*objects, *files]), *self.runtime, *self.SYSTEM, "legacy_stdio_definitions.lib"], env=self.env, timeout=300)
         return "" if code == 0 else text[-900:]
 
     def link(self, objects, files, out):
         """What the linker does not find: (symbol, the function that wants it)."""
         listed = out.with_suffix(".rsp")
         listed.write_text("\n".join(f'"{f}"' for f in [*objects, *files]), encoding="utf-8")
-        code, text = run.output_of([self.linker, "/NOLOGO", "/DLL", "/IGNORE:4099,4217,4286", f"/OUT:{out}", f"@{listed}", *self.runtime,
-                                    "user32.lib", "advapi32.lib", "shell32.lib", "ole32.lib", "uuid.lib", "ws2_32.lib", "version.lib", "ntdll.lib", "psapi.lib"], env=self.env, timeout=1500)
+        code, text = run.output_of([self.linker, "/NOLOGO", "/DLL", "/IGNORE:4099,4217,4286", f"/OUT:{out}", f"@{listed}", *self.runtime, *self.SYSTEM], env=self.env, timeout=1500)
         lost = re.findall(r"unresolved external symbol (?:\"[^\"]*\" \()?([^\s)]+)\)?(?: referenced in function (?:\"[^\"]*\" \()?([^\s)]+))?", text)
         return code, lost, text
 
@@ -240,8 +259,12 @@ class Gnu(Compiler):
         """As Cl.loadable(). The linker takes from a static library only what somebody asks for, as `-u` does."""
         listed = out.with_suffix(".def")
         listed.write_text("EXPORTS\n" + "".join(f"  {s}\n" for s in symbols), encoding="utf-8", newline="\n")
-        code, text = self.linked(["-shared", *(f"-Wl,-u,{s}" for s in symbols)], [*objects, *([listed] if run.WINDOWS else [])], files, out)
+        code, text = self.linked(["-shared", *self.private(listed, symbols), *(f"-Wl,-u,{s}" for s in symbols)], [*objects, *([listed] if run.WINDOWS else [])], files, out)
         return "" if code == 0 else text[-600:]
+
+    def private(self, listed, symbols):
+        """Words for a library that gives out only these, as the list does on Windows."""
+        return []
 
     def missing(self, text):
         lost, by = [], None
@@ -285,6 +308,12 @@ class LinuxGnu(Gnu):
     def reading(self, lib):
         return [*self.words_to_read, *self.own_paths(lib), *self.paths]
 
+    def private(self, listed, symbols):
+        """And that uses its own: linkrule-vm can have another LLVM inside, and what a program has comes first."""
+        kept = listed.with_suffix(".map")
+        kept.write_text("{ global: " + "".join(f"{s}; " for s in symbols) + "local: *; };\n", encoding="utf-8", newline="\n")
+        return ["-Wl,-Bsymbolic", f"-Wl,--version-script={self.path(kept)}"]
+
     def built(self, name):
         folder = super().built(name)
         if self.place:
@@ -313,9 +342,8 @@ class LinuxGnu(Gnu):
             self.place.push([f for f in objects if f.stat().st_size])  # LLVM's, made here
         return super().linked(words, objects, files, out)
 
-    def run(self, exe, *words):
-        done = subprocess.run([*(self.place.prefix if self.place else []), self.path(exe), *words], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
-        return done.returncode, done.stdout.decode("utf-8", "replace")
+    def surroundings(self):
+        return None  # those of this program
 
 
 class Apple(LinuxGnu):
@@ -330,6 +358,9 @@ class Apple(LinuxGnu):
 
     def linked(self, words, objects, files, out):
         return super().linked([*self.words, *words], objects, files, out)
+
+    def private(self, listed, symbols):
+        return []  # its linker takes none of these words, and a symbol is bound to the library that it was linked with
 
     def missing(self, text):
         """Apple's linker says each symbol, and below it who wants it."""
@@ -526,7 +557,7 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # Planted in the row of a library: what a method of the compiler does then, and what the row has to say.
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
-MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json")]
+MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm")]
 
 
 def scenario(compiler, lib, mistake=""):
@@ -558,13 +589,14 @@ def scenario(compiler, lib, mistake=""):
         code, text = compiler.compile(lib, source, made, "")
         if code:
             return f"{source.name}: {run.why_not(code, text)[:600]}"
-    printed, codes = {}, {}
+    printed, codes, last = {}, {}, {}
 
     def ran(name, program):
         try:
-            code, text = compiler.run(*program)
+            code, text, said = compiler.run(*program)
         except subprocess.TimeoutExpired as late:
-            code, text = "none, it was stopped", (late.stdout or b"").decode("utf-8", "replace").replace("\r\n", "\n")
+            code, text, said = "none, it was stopped", *((all_of_it or b"").decode("utf-8", "replace").replace("\r\n", "\n") for all_of_it in (late.stdout, late.stderr))
+        last[name] = " / ".join(said.splitlines()[-4:])[-500:]
         (where / f"{name}.txt").write_text(text, encoding="utf-8")
         codes[name], printed[name] = code, text.splitlines()
     for name in objects:
@@ -582,7 +614,7 @@ def scenario(compiler, lib, mistake=""):
                 return f"line {i}{' of vm' if name == 'vm' else ''}: {a!r}, and by hand {b!r}"
     for name, code in codes.items():
         if code:
-            return f"{name}: exit code {code if isinstance(code, str) else hex(code & 0xffffffff)} after line {len(printed[name])}"
+            return f"{name}: exit code {code if isinstance(code, str) else hex(code & 0xffffffff)} after line {len(printed[name])}{': ' + last[name] if last[name] else ''}"
     for name, ours in printed.items():
         if len(ours) != len(theirs) or count["lines"] not in (None, len(ours)) or not ours:
             return f"{name}: {len(ours)} lines, by hand {len(theirs)}, and {count['lines']} in the steps"
@@ -624,6 +656,7 @@ def main():
     options = parser.parse_args()
     if run.WINDOWS:  # a crash is an exit code, not a window on somebody's screen
         ctypes.windll.kernel32.SetErrorMode(0x8003)
+    every = [lib._replace(defines=[*lib.defines, *lib.debug]) for lib in LIBRARIES] if options.debug else LIBRARIES
     OUT.mkdir(parents=True, exist_ok=True)
     tool = next(f for f in ROOT.glob("build*/linkrule-real*") if f.suffix in ("", ".exe"))
     microsoft = [Cl(v, cl, env, options.debug) for cl, v, env in run.msvc_toolchains() if env and v == options.version] if run.WINDOWS else []
@@ -646,11 +679,14 @@ def main():
         for c in list(microsoft):
             ours = Cl(options.version, c.cl, c.env, clang=(str(clang), number))
             mixed += [ours, Cl(options.version, c.cl, c.env, clang=(str(clang), number), builder=c), Cl(options.version, c.cl, c.env, builder=ours)]
-    compilers = {place: [c for c in some if options.compiler in c.name] for place, some in (("microsoft", [] if options.debug else microsoft), ("source", microsoft + mixed + gnu))}
+    # LLVM as linkrule has it: on Windows with the runtime that it was built for, on Linux from the distribution, which builds with GNU's library.
+    with_ours = [Cl(options.version, c.cl, c.env, clang=by, static=own_llvm()[1]) for c in microsoft for by in [None, (str(clang), number)][:1 + bool(mixed)]] if run.WINDOWS else [c for c in gnu if not c.library]
+    compilers = {place: [c for c in some if options.compiler in c.name] for place, some in (("microsoft", [] if options.debug else microsoft), ("ours", [] if options.debug else with_ours),
+                                                                                              ("source", microsoft + mixed + gnu))}
     table, failed = [], 0
     if options.self_test:
         for mistake, name in MISTAKES:
-            for lib in LIBRARIES:
+            for lib in every:
                 for compiler in compilers.get(lib.place, []) if lib.name == name else []:
                     said = scenario(compiler, lib, mistake)
                     noticed = said.startswith("line ")
@@ -658,7 +694,7 @@ def main():
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}")
         for name, method, planted, words in WRONG_ROWS:
-            for lib in LIBRARIES:
+            for lib in every:
                 for compiler in compilers.get(lib.place, []) if lib.name == name else []:
                     real_one = getattr(compiler, method)
                     setattr(compiler, method, planted(real_one))
@@ -671,7 +707,7 @@ def main():
                     table.append(method)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {method}: {said[:200]}")
         sys.exit(1 if failed or len(table) < len(MISTAKES) + len(WRONG_ROWS) else 0)
-    for lib in LIBRARIES:
+    for lib in every:
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not (lib.libs or lib.place == "source"):
             continue
         for compiler in compilers.get(lib.place, []):

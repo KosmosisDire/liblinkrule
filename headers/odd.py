@@ -51,6 +51,12 @@ def aligned(typedef, own, kinds):
 
 ALIGNED = {MICROSOFT: aligned("typedef __declspec(align({n})) {base} {name};", "__declspec(align({}))", [("int", 4), ("int", 8), ("int", 32), ("int", 2), ("double", 4), ("C", 4), ("C", 16), ("C", 2), ("int*", 8)]),
            GNU: aligned("typedef {base} {name} __attribute__((aligned({n})));", "__attribute__((aligned({})))", [("int", 4), ("int", 8), ("int", 32), ("C", 4), ("C", 16), ("int*", 8)])}
+MATH_VECTOR = ("#define __vpcs __attribute__((__aarch64_vector_pcs__))\ntypedef __Float32x4_t __f32x4_t; typedef __Float64x2_t __f64x2_t; typedef __SVFloat32_t __sv_f32_t; typedef __SVBool_t __sv_bool_t;\n"
+               "#ifdef __cplusplus\nextern \"C\" {\n#endif\n__vpcs __f32x4_t _ZGVnN4v_cosf(__f32x4_t); __vpcs __f64x2_t _ZGVnN2v_cos(__f64x2_t); __sv_f32_t _ZGVsMxv_cosf(__sv_f32_t, __sv_bool_t);\n"
+               "#ifdef __cplusplus\n}\n#endif\n")
+ARM64_VECTORS = ("__Int8x8_t __Int8x16_t __Int16x4_t __Int16x8_t __Int32x2_t __Int32x4_t __Int64x1_t __Int64x2_t __Uint8x8_t __Uint8x16_t __Uint16x4_t __Uint16x8_t __Uint32x2_t __Uint32x4_t "
+                 "__Uint64x1_t __Uint64x2_t __Poly8x8_t __Poly8x16_t __Poly16x4_t __Poly16x8_t __Poly64x1_t __Poly64x2_t __Float16x4_t __Float16x8_t __Float32x2_t __Float32x4_t __Float64x1_t "
+                 "__Float64x2_t __Bfloat16x4_t __Bfloat16x8_t").split()
 TABLE_ORDER = (pathlib.Path(__file__).parent / "table_order.hpp").read_text(encoding="utf-8")
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
 ODD = [
@@ -157,6 +163,9 @@ ODD = [
            f"{word}(sizeof(STR(__builtin_isinff(0))) == 20 && sizeof(STR(_Float64x)) == 10 && sizeof(STR(__assume__(0))) == 14, \"\"); void __assume__(int); void d(int (__assume__(int)));", std, needs="gcc") for std, word in ((14, "static_assert"), ("c", "_Static_assert"))),
     Odd("a builtin in parentheses", GNU, 'void f(char (*)[3 + (__builtin_isinff)(-1e100)]); static_assert(sizeof(char[3 + (__builtin_isinff)(-1e100)]) == 2, "");', 14, needs="gcc"),
     Odd("a builtin without a value", GNU, "extern char a[3 + __builtin_isinff(1.0f)];", "c", refused="array", needs="gcc"),
+    # glibc's bits/math-vector.h, which every <math.h> includes, and then every type of the kind.
+    *(Odd(f"vectors that GCC for arm64 has built in{how}", GNU, MATH_VECTOR + "void one(__Float32x4_t); void other(const __Float64x2_t*); " + " ".join(f"struct S{i} {{ char c; {name} v; {name} two[2]; }}; struct S{i} f{i}(struct S{i});" for i, name in enumerate(ARM64_VECTORS)), std,
+          {GNU: ("the model has no type like", "the calling convention aarch64_vector_pcs")}, target="aarch64-linux-gnu", version="13.0", needs="gcc") for how, std in (("", 17), (" in C", "c"))),
     Odd("words of GCC in C", GNU, "extern _Float32 a; _Float64 b(_Float32x); _Complex _Float64x c(_Float64x*, _Complex _Float32); struct S { _Float128 q; const _Float64x x; unsigned char c; }; typedef _Float64x X; X d(X, _Float128);", "c", needs="gcc"),
     Odd("a question that tells _Float32 from float", GNU, "extern char a[_Generic((_Float32)0, float: 4, default: 2)];", "c", refused="types of their own for GCC", needs="gcc"),
     Odd("a question that tells _Float32 from float, by a typedef", GNU, "typedef _Float32 F; struct S { unsigned b : __builtin_types_compatible_p(F, float) ? 4 : 2; };", "c", refused="types of their own for GCC", needs="gcc"),

@@ -17,6 +17,7 @@ jobs:
           - {with: Clang, os: ubuntu-24.04, compiler: Linux Clang} # with GNU's library, then with LLVM's
           - {with: Apple arm64, os: macos-26, compiler: Apple Clang} # macos-15 has version 17, which was never seen calling anything on arm64
           - {with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
+          - {library: llvm, with: GCC, os: ubuntu-24.04, compiler: Linux GCC} # Ubuntu's own build, the one that linkrule has here
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120  # RE2 on an Intel Mac took more than 60

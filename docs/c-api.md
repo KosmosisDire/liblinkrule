@@ -34,6 +34,11 @@ For good: the other `AbiFacts`, which change with every release, and the fields 
 - Lists are an address and a count. Strings end with a zero; where one can contain a zero, its length is beside it.
 - One thread at a time for each session, as in C++.
 
+## A host with a library inside that it also loads
+A host can be linked with LLVM itself and load a library that holds another copy of it. On Linux the host's symbols come first, so the two copies mix, and LLVM
+aborts because its options are registered twice: link what you load with `-Wl,-Bsymbolic` and a version script that gives out only the symbols you look up
+(`LinuxGnu.private()` in `headers/real.py`). Windows keeps the two apart by itself; macOS was not tried.
+
 ## How errors come back
 What can fail returns an `lr_status` and writes `*out` only with `LR_OK`. The others are `LR_UNSUPPORTED`, `LR_UNVERIFIED` and `LR_INVALID_INPUT`, as in
 `Errc`, and `LR_NO_MEMORY` and `LR_INTERNAL`. `lr_message(session)` is the reason, until the next call; `lr_message(NULL)` is that of `lr_open` and
