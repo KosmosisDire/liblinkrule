@@ -1,0 +1,21 @@
+# A project that is not ours and uses the library: verify/install.cmake copies it and adds way.cmake, which is a block of README.md.
+cmake_minimum_required(VERSION 3.15)
+project(host LANGUAGES ${HOST_LANGUAGES})
+include(way.cmake)
+
+if("CXX" IN_LIST HOST_LANGUAGES)
+  add_executable(host-cxx ask.cpp)
+  set_target_properties(host-cxx PROPERTIES CXX_STANDARD 11 CXX_EXTENSIONS OFF)
+  target_link_libraries(host-cxx PRIVATE linkrule::linkrule)
+  add_custom_target(run-cxx ALL COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:host-cxx> -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/ask.txt -P ${COMPARE} VERBATIM)
+endif()
+if("C" IN_LIST HOST_LANGUAGES)
+  add_executable(host-c c_api.c)
+  set_target_properties(host-c PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+  target_link_libraries(host-c PRIVATE linkrule::c)
+  get_target_property(type linkrule::c TYPE)
+  if(type STREQUAL "SHARED_LIBRARY") # Windows looks for a DLL beside the program
+    add_custom_command(TARGET host-c POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:linkrule::c> $<TARGET_FILE_DIR:host-c>)
+  endif()
+  add_custom_target(run-c ALL COMMAND host-c)
+endif()

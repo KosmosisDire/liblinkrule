@@ -1148,8 +1148,15 @@ before it includes the header with the class.
 ## The examples in the README
 `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
 `LINKRULE_HEADERS` also the project that goes from a header to a call, configured on its own as by somebody who copies it, with the compiler of the
-build. Only the values of `LINKRULE` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed. The C example is
+build and the library that the build installs for it. Only the values of `CMAKE_PREFIX_PATH` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed. The C example is
 compiled by the C compiler that belongs to it, and prints the same everywhere, since it asks for GCC on Linux.
+
+## In somebody's project
+`cmake --build build --target linkrule-install-check` installs the library into an empty folder below the build, static and shared, on Windows Release
+and Debug into the same one. Projects in folders of their own (`verify/project`), in C++11 and in C11, then find it, take it as a folder and take it by
+FetchContent, here from this checkout in place of GitHub; each is built and run. The lines for that are the blocks of `README.md`. Two projects that ask
+for what the package cannot give have to be refused with the reason. It builds without the headers module: an installed `linkrule::headers`
+is used by the project of `linkrule-readme`.
 
 ## The C interface
 `cmake --build build --target linkrule-c-check` builds and runs `verify/c_api.c`, a host in C11: it asks every function of `linkrule.h` once wrongly and
