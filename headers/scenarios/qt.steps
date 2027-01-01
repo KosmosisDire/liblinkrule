@@ -283,8 +283,8 @@ call t = QMetaObject::className meta
 text t
 call is = QObject::inherits one "QObject"
 print is
-call first = QMetaObject::methodOffset &speaker
-call n = QMetaObject::indexOfSignal &speaker "said(int)"
+call first = QMetaObject::methodOffset speaker
+call n = QMetaObject::indexOfSignal speaker "said(int)"
 let n = n - first
 print n
 call c = `QObject::connect(QObject const*, char const*, QObject const*, char const*, Qt::ConnectionType)` &one "2said(int)" &other "1hear(int)" Qt::AutoConnection
