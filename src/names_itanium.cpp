@@ -466,7 +466,7 @@ private:
                 e.absorb(overload);
                 e.out_ += "#" + overload.out_ + "#";
             });
-            template_args(f.template_args, true, abi_.facts.declares_params_of_members || !f.scope || f.scope->kind != ScopeKind::Record);
+            template_args(f.template_args, true, abi_.facts.declares_params_in_nested_names || !nested);
         } else {
             prefix(f.scope);
             own_name(*this);
