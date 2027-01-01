@@ -427,10 +427,11 @@ Declined: a class, complex number, vector or pointer to member that is itself `_
 target (cl's ABI: one argument for each field); a 16-byte number so passed, which no program confirmed (reading one takes libatomic); and T without a size (`int x[0]`), which gets one byte on Linux. T has to be trivially copyable.
 
 **Template parameters that the argument does not show.** Clang from 18 on writes the parameter in front of the argument in names of function
-templates, because two templates can differ in that alone; GCC from 14 on does so for some. Class templates cannot be overloaded, and their
+templates, because two templates can differ in that alone; GCC from 14 on does so for some, and only for a template outside of every namespace
+and class or directly in std: a name with `N...E` is as it ever was there, so the column for GCC is about the others alone. Class templates cannot be overloaded, and their
 arguments stay as they were:
 
-| Function template | Clang 18 and later | GCC 14 and later | Before, and Apple's Clang |
+| Function template | Clang 18 and later | GCC 14 and later, not nested | Before, and Apple's Clang |
 |---|---|---|---|
 | `template <int...>` with none | `ITpTniJEE` | `IJEE` | `IJEE` |
 | `template <template <class> class...>` with none | `ITpTtTyEJEE`, declined | `IJEE` | `IJEE` |
@@ -450,9 +451,9 @@ for `auto&` or as a pointer to its first element, and with cl a function with a 
 
 What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
 A front end has to set it, and `deduced_type` for `auto`: the library cannot see that it is missing, and would answer with the older name. The rule is
-from the source of both compilers. The names check makes each kind for every compiler, as functions with names inside of them, and the
-first also as members; `params_of_open_type` puts values of every type behind `auto` and behind a type that depends on another, in every place of a name. What both write for values was seen with GCC 14, 15 and 16, too (which also
-define the older name as an alias), and with Clang 18.1. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
+from the source of both compilers. The names check makes each kind for every compiler, as functions with names inside of them: global, in a namespace, in an inline one
+and in std, and as members; `params_of_open_type` puts values of every type behind `auto` and behind a type that depends on another, in every place of a name. What both write for values was seen with GCC 14, 15 and 16, too
+(which also define the older name as an alias), and with Clang 18.1. That GCC leaves nested names alone was seen with all three, too. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
 
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
@@ -1098,24 +1099,24 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 11 and 13 on Linux, before private types | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
-| JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 15012 | 306 | 2397 | 40 |
-| | Clang 20 for Windows | 20283 | 2358 | 170 | 15160 | 306 | 2249 | 40 |
-| | GCC 13 for MinGW | 20289 | 2358 | 170 | 15161 | 306 | 2249 | 45 |
-| nlohmann/json 3.12.0 | cl 19.43 and 19.50 | 1086 | 0 | 15 | 744 | 175 | 56 | 96 |
-| | Clang 20 for Windows | 1086 | 0 | 15 | 719 | 175 | 81 | 96 |
-| | GCC 13 for MinGW | 1044 | 0 | 17 | 673 | 144 | 59 | 151 |
+| JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 16664 | 306 | 766 | 19 |
+| | Clang 20 for Windows | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 |
+| | GCC 13 for MinGW | 20289 | 2358 | 170 | 16975 | 306 | 458 | 22 |
+| nlohmann/json 3.12.0 | cl 19.43 and 19.50 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 |
+| | Clang 20 for Windows | 1086 | 0 | 15 | 777 | 175 | 79 | 40 |
+| | GCC 13 for MinGW | 1044 | 0 | 17 | 784 | 144 | 61 | 38 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp, RE2, Jolt and nlohmann/json with every compiler of their rows. LLVM and Clang have no client.
 
 The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. Jolt's client makes a class of its own for each interface that Jolt
-leaves to its user, and lets a ball fall onto a floor. Ours with cl: 12 functions whose template parameter's type depends on another, 9 that take a
-class of a template with a private class as its argument, 8 sort functions called with a lambda, 8 that are `static` in the header, and single ones.
-What C++ cannot use either is mostly the same thing, a private class as an argument, where no typedef that C++ can reach names the whole.
+leaves to its user, and lets a ball fall onto a floor. Ours with cl: 8 sort functions called with a lambda,
+8 that are `static` in the header, and 3 constructors of an allocator that can be neither copied nor moved. With GCC also 3 that take a vector class
+without a name. What C++ cannot use either is mostly members of Jolt's arrays, whose elements or allocators cannot be compared or assigned.
 
-nlohmann/json is only headers, so its client has nothing but wrappers to call, for the instantiations that its row names. Ours with cl: 94 functions whose
-template parameter's type depends on another, as with `std::enable_if_t<..., int> = 0`, and 2 that are `static` in the header. With GCC those are 79 and 2, and 70
-more have an expression in their signature that Itanium's names spell out and the model does not have.
+nlohmann/json is only headers, so its client has nothing but wrappers to call, for the instantiations that its row names. Ours with cl: 33 overloads of
+`concat_into` that the text of a wrapper cannot tell apart, 3 that are the same function as another, 2 whose classes cannot be copied, and 2 that are
+`static` in the header. With GCC 33, 2, 1 and 2.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
