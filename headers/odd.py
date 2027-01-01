@@ -219,6 +219,9 @@ ODD = [
     Odd("__restrict as a macro behind the header, as in Apple's sys/cdefs.h", EVERY, "struct S { void r() __restrict; void c() const __restrict; virtual void w() __restrict; };\n#define __restrict"),
     Odd("__restrict in a type", EVERY, "struct S; void f(void (S::*)() __restrict); void g(void (S::*)() const __restrict);", reasons={p: ("a type of a member function, or a template of one, with __restrict",) if p == MICROSOFT else ("a type of a member function with __restrict",) for p in BOTH}),
     Odd("a class that only using names", EVERY, "using X = struct { int a; }; void f(X*); using E = enum { e }; void g(E); typedef struct { int a; } Y; void h(Y*); struct O { using I = struct { int b; }; void m(I*); void n(); I i; }; void k(O);", reasons={GNU: ("the name of something that has none",)}),
+    Odd("__has_attribute, as nlohmann/json asks for no_unique_address", (GNU, CLANG), "#if __has_attribute(no_unique_address)\n#define EMPTY [[no_unique_address]]\n#else\n#define EMPTY\n#endif\n#if __has_attribute(trivial_abi)\n"
+        "#define TRIVIAL __attribute__((trivial_abi))\n#else\n#define TRIVIAL\n#endif\n#if __has_attribute(packed) && __has_attribute(__aligned__)\n#define PACKED __attribute__((packed, aligned(2)))\n#endif\n"
+        "struct E {}; struct S { int* p; EMPTY E e; }; struct TRIVIAL T { int i; ~T(); }; struct PACKED P { char c; int i; }; void f(S, T, P);"),
     Odd("what is private of templates", EVERY, "class C { template <class T> class B { public: void m(); int i; }; template <class T> static void f(T); struct P { void p(); }; "
         "public: struct D : B<int> { void d(); }; template <class T> struct Q { void q(); }; Q<int> o; protected: template <class T> struct R { void r(); }; R<int> x; }; template <> void C::f<int>(int);",
         values={f"not public: C::{name}": "yes" for name in "B B<int> B<int>::m P P::p R R<int> R<int>::r f f<int>".split()}),
