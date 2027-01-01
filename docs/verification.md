@@ -1204,7 +1204,7 @@ compiled by the C compiler that belongs to it, and prints the same everywhere, s
 and Debug into the same one. Projects in folders of their own (`verify/project`), in C++11 and in C11, then find it, take it as a folder and take it by
 FetchContent, here from this checkout in place of GitHub; each is built and run. The lines for that are the blocks of `README.md`. Two projects that ask
 for what the package cannot give have to be refused with the reason. It builds without the headers module: an installed `linkrule::headers`
-is used by the project of `linkrule-readme`.
+is used by the project of `linkrule-readme`, which is not told where LLVM is.
 
 ## The C interface
 `cmake --build build --target linkrule-c-check` builds and runs `verify/c_api.c`, a host in C11: it asks every function of `linkrule.h` once wrongly and

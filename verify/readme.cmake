@@ -84,8 +84,9 @@ if(LINKRULE_HEADERS)
     set(path "${clang_folder}:$ENV{PATH}")
   endif()
   # A cache file, since lists do not survive a command line.
+  # Nothing says where LLVM is: the installed package has to find what linkrule::headers needs of it.
   file(WRITE ${readme}/shop.cmake "set(BUILT_BY [[${processor}-${system};${compiler};${CMAKE_CXX_COMPILER_VERSION}]] CACHE STRING \"\")
-set(CMAKE_PREFIX_PATH [[${readme}/installed;${CMAKE_PREFIX_PATH};${LLVM_INSTALL_PREFIX}]] CACHE STRING \"\")
+set(CMAKE_PREFIX_PATH [[${readme}/installed]] CACHE STRING \"\")
 set(CMAKE_CXX_COMPILER [[${CMAKE_CXX_COMPILER}]] CACHE FILEPATH \"\")
 set(CMAKE_BUILD_TYPE [[${CMAKE_BUILD_TYPE}]] CACHE STRING \"\")\n")
   if(CMAKE_MSVC_RUNTIME_LIBRARY)
