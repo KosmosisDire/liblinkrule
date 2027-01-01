@@ -64,7 +64,9 @@ place catches every exception: none leaves the library.
 - **Two files:** `src/c_api.cpp`, and `headers/c_api.cpp` for the reader. Each function calls one public C++ function. An `if` about a target, a compiler or
   a kind of type is a mistake there.
 - **Enumerations** have the C++ values, each held by a `static_assert`.
-- **It can grow.** The library makes all outputs, so new fields go at the end of a struct. Inputs begin with their size, which an `..._INIT` macro sets.
+- **Header and library belong together.** Until 1.0 a host is compiled with the header of its library, and no struct promises to stay. `LR_TARGET_INIT` has
+  `LR_VERSION` of the header, and `lr_open` refuses another number than its own with the reason. So bindings written by hand get an error, and never wrong
+  places.
 
 **Checked** by moving `headers/client.cpp`, the largest host there is, to this API alone: then every library of `headers/real.py` that has a client runs
 through it and has to print the same. A small check compares the names in the C++ headers with `linkrule.h` and fails for one that is missing without a
@@ -105,6 +107,6 @@ lr_close(session); // and all of the above with it
 
 ## To decide
 1. **Structs or getters?** Proposed: structs that the host reads. Getters would need a function for every field, to write, to bind and to call; the
-   rules for growing make structs safe enough.
+   version makes structs safe enough.
 2. **`type_name()` in the C++ API?** Proposed: yes, first, as a commit of its own.
 3. **Order:** then the calls shown above with `client.cpp` on them, then the remaining questions. Each step passes alone.

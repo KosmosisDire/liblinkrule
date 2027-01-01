@@ -42,7 +42,19 @@ const char* operator_text(Operator op) {
 }
 // The lowest number has no literal of its own.
 std::string number_text(int64_t n) { return n == INT64_MIN ? "(-9223372036854775807LL - 1)" : std::to_string(n) + "LL"; }
+
+SpellingPlace for_people() {
+    SpellingPlace place = SpellingPlace();
+    place.beside_declarations = place.noexcept_in_types = true;
+    return place;
+}
+std::string qualifiers_of(unsigned quals) {
+    return std::string(quals & QualConst ? " const" : "") + (quals & QualVolatile ? " volatile" : "") + (quals & QualRestrict ? " __restrict" : "") +
+           (quals & QualUnaligned ? " __unaligned" : "");
+}
 } // namespace
+
+Speller::Speller() : place_(for_people()), pattern_of_(nullptr), plain_(true) {}
 
 std::string Speller::fail(const Error& error) {
     if (ok_) error_ = error;
@@ -61,6 +73,10 @@ bool Speller::in_pattern(uint64_t index) {
 }
 
 std::string Speller::convention(CallConv conv) {
+    if (plain_) {
+        static const char* const kText[] = {"", "__cdecl ", "__stdcall ", "__fastcall ", "__thiscall ", "__vectorcall ", "__attribute__((sysv_abi)) ", "__attribute__((ms_abi)) "};
+        return kText[static_cast<int>(conv)];
+    }
     switch (conv) {
     case CallConv::Default: return "";
     case CallConv::Cdecl: return place_.macros + "CDECL ";
@@ -98,7 +114,7 @@ std::string Speller::args(const std::vector<TemplateArg>& args) {
         if (!s.empty() && !(a.kind == TemplateArg::Pack && a.pack.empty())) s += ", ";
         switch (a.kind) {
         case TemplateArg::TypeArg: s += type(a.type); break;
-        case TemplateArg::Integral: s += "static_cast<" + type(a.type) + ">(" + number_text(a.value) + ")"; break;
+        case TemplateArg::Integral: s += plain_ ? number(a) : "static_cast<" + type(a.type) + ">(" + number_text(a.value) + ")"; break;
         case TemplateArg::FunctionAddress:
         case TemplateArg::VariableAddress: s += address_of(a); break;
         case TemplateArg::NullPointer: s += a.deduced_type ? "(" + type(a.type) + ")nullptr" : "nullptr"; break;
@@ -110,6 +126,16 @@ std::string Speller::args(const std::vector<TemplateArg>& args) {
         }
     }
     return s;
+}
+
+// With its type only where the parameter does not say it.
+std::string Speller::number(const TemplateArg& a) {
+    if (!a.type.type) return fail(invalid("a template argument has no type"));
+    const TypeKind kind = a.type.type->kind;
+    if (kind == TypeKind::Bool) return a.value ? "true" : "false";
+    const bool is_unsigned = kind == TypeKind::ULong || kind == TypeKind::ULongLong;
+    const std::string digits = is_unsigned ? std::to_string(static_cast<uint64_t>(a.value)) : a.value == INT64_MIN ? number_text(a.value) : std::to_string(a.value);
+    return kind == TypeKind::Enum || (a.deduced_type && kind != TypeKind::Int) ? "(" + type(a.type) + ")" + digits : digits;
 }
 
 // A space where < or > would become one word with the end of an operator's name: operator<, operator>.
@@ -127,7 +153,7 @@ std::string Speller::record(const Record& r) {
 }
 
 std::string Speller::scope(const Scope* scope) {
-    if (!scope) return "::";
+    if (!scope) return plain_ ? "" : "::";
     const std::string s = this->scope(scope->parent);
     switch (scope->kind) {
     case ScopeKind::Namespace:
@@ -196,7 +222,9 @@ std::string Speller::unqualified(const Type& t) {
         return place_.aliases + "Id<" + result_and_convention(*t.function) + params(*t.function) + qualifiers(*t.function, place_.noexcept_in_types) + ">";
     case TypeKind::Complex: return "_Complex " + type(t.element);
     case TypeKind::Atomic: return "_Atomic(" + type(t.element) + ")";
-    case TypeKind::Vector: return place_.aliases + "Vec<" + type(t.element) + ", " + std::to_string(t.count) + ">";
+    case TypeKind::Vector:
+        if (plain_) return "__attribute__((vector_size(" + std::to_string(t.count) + " * sizeof(" + type(t.element) + ")))) " + type(t.element);
+        return place_.aliases + "Vec<" + type(t.element) + ", " + std::to_string(t.count) + ">";
     case TypeKind::Record:
         if (!t.record) break;
         return record(*t.record);
@@ -217,14 +245,45 @@ std::string Speller::unqualified(const Type& t) {
 }
 
 std::string Speller::type(QualType type) {
+    if (plain_) return declared(type, "");
     if (!type.type) return fail(invalid("a type is missing"));
-    std::string s = unqualified(*type.type);
     // After the type, so that it applies to a pointer itself and not to what it points to.
-    if (type.quals & QualConst) s += " const";
-    if (type.quals & QualVolatile) s += " volatile";
-    if (type.quals & QualRestrict) s += " __restrict";
-    if (type.quals & QualUnaligned) s += " __unaligned";
-    return s;
+    return unqualified(*type.type) + qualifiers_of(type.quals);
+}
+
+// From the outside in, as a declaration is written: `int (*)(char)` is a pointer, around it a function, around that its result.
+std::string Speller::declared(QualType t, std::string inner) {
+    if (!t.type) return fail(invalid("a type is missing"));
+    const char* sign = nullptr;
+    switch (t.type->kind) {
+    case TypeKind::Pointer: sign = "*"; break;
+    case TypeKind::LValueRef: sign = "&"; break;
+    case TypeKind::RValueRef: sign = "&&"; break;
+    case TypeKind::MemberPointer: sign = "::*"; break;
+    case TypeKind::Array:
+        return declared(QualType(t.type->element.type, t.type->element.quals | t.quals), inner + "[" + (t.type->unsized ? "" : std::to_string(t.type->count)) + "]");
+    case TypeKind::FunctionProto: {
+        if (!t.type->function) break;
+        const FunctionType& f = *t.type->function;
+        return declared(f.result, (inner.empty() ? convention(f.conv) : inner) + params(f) + qualifiers(f));
+    }
+    default: break;
+    }
+    const std::string quals = qualifiers_of(t.quals);
+    const bool apart = !inner.empty() && (!sign || !quals.empty() || inner[0] == '(') && (!quals.empty() || (inner[0] != '*' && inner[0] != '&'));
+    const std::string behind = quals + (apart ? " " : "") + inner;
+    if (!sign) return unqualified(*t.type) + behind;
+    if (t.type->kind == TypeKind::MemberPointer && !t.type->member_of) return fail(invalid("a type that says nothing"));
+    inner = (t.type->kind == TypeKind::MemberPointer ? record(*t.type->member_of) : "") + sign + behind;
+    const Type* const to = t.type->element.type;
+    if (to && to->kind == TypeKind::FunctionProto && to->function) inner = "(" + convention(to->function->conv) + inner + ")";
+    if (to && to->kind == TypeKind::Array) inner = "(" + inner + ")";
+    return declared(t.type->element, inner);
+}
+
+Result<std::string> type_name(QualType type) {
+    Speller speller;
+    return speller.finish(speller.type(type));
 }
 
 namespace {

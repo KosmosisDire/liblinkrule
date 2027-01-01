@@ -224,6 +224,12 @@ private:
         if (!can(question.empty() ? "a type that C spells differently with each compiler" : "")) return;
         Asked a;
         a.ask(question, 1);
+        if (!c_ && abi_.target.cxx_std >= 17) { // before, noexcept is not part of a type
+            const Result<std::string> name = type_name(d.model->type);
+            if (!name) std::fprintf(stderr, "no type_name(): %s: %s\n", d.name.c_str(), name.error().message.c_str()), std::exit(1);
+            // cl has vectors only as classes of <immintrin.h>.
+            if (abi_.target.compiler != Compiler::Msvc || name->find("vector_size") == std::string::npos) a.ask("std::is_same<LrT, " + *name + ">::value", 1);
+        }
         add(d, (c_ ? "" : "::") + d.name, a);
     }
 

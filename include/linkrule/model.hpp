@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "linkrule/result.hpp"
+
 namespace linkrule {
 
 struct Type;
@@ -357,6 +359,11 @@ bool same_type(QualType a, QualType b);
 // Whether two functions take the same parameters, which is what overloading and overriding look at: qualifiers of a
 // parameter itself do not count, also not in the function types it refers to [dcl.fct].
 bool same_parameters(const FunctionType& a, const FunctionType& b);
+
+// The type as C++ writes it, for messages and to find a type or an overload: `char const*`, `int (*)(ns::S&)`, `std::vector<int>`. Names
+// are said from outside of everything, without `::` in front; what is in an unnamed namespace or a function, by its name alone, so there
+// two types can have one text. same_type() compares types. Without an answer: a class or enumeration that has no name.
+Result<std::string> type_name(QualType type);
 
 // Owns everything a description points to. Not thread safe while being built; read-only afterwards.
 class Context {
