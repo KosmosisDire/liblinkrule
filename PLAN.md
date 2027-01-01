@@ -38,7 +38,8 @@ and platforms, so a language can link to C++ and be linked from it. Correctness 
   Clang, link and run. A shape that no real library's headers have is declined and nobody looks for its rule: never a wrong answer, but no
   probes, random cases or stricter checks for it either. What stops the most real functions is repaired first.
 - **A model is asked many times** (the human, 31 Dec): what was worked out about a class stays for the next question, in one object that the
-  caller keeps as long as the model.
+  caller keeps as long as the model (`Session`). What was read from headers can stay in a file; it is taken again only if every header, the request, our reader's own sources and Clang's
+  version are the same, by their contents and not by dates (coordinator, 31 Dec).
 - **Wrappers in the other direction**, C++ that calls the language: the same writer with a second head; the language implements the same C
   function. `noexcept` functions are refused, and the original exception is not kept: what is thrown is always the user's type.
 - **Finished branches go to main together** with one full run on GitHub, not one each (coordinator, 31 Dec).
@@ -52,9 +53,8 @@ arm32, riscv64.
 2. [x] Record layout · call plans · symbol names
 3. [x] Names of compiler-made symbols · virtual tables · type info · LLVM view · object lifetime · member pointers
 4. [x] Evidence table that turns unverified answers into errors
-5. [ ] Headers module, wrappers, exceptions as results, standard library types: written, being merged
-6. [ ] Real C++ libraries end to end, begun before 5 is merged: first every name of the libraries built by Visual Studio on this computer (LLVM and
-   Clang, SFML, FLAC++, freetype...), then programs that use zlib, spdlog, bullet and others of another kind, by LLVM IR. Then the C API, from
+5. [x] Headers module, `Session` · [ ] wrappers, exceptions as results, standard library types: done, go to main with 6
+6. [ ] Real C++ libraries end to end: seven run with Visual Studio, four of them with GCC and Clang, too; Macs being tested. Then the C API, from
    what these programs called
 7. [ ] Remaining platforms
 

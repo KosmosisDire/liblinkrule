@@ -1,18 +1,17 @@
 # Backlog
 
 ## Working now
-- **Real libraries** (`t/real-libraries`): the names of every public function looked up in libraries that Visual Studio and GCC built, then
-  programs that use them. The result is a table, and a list of what is declined, ordered by how many real functions it stops
-- **Many questions, one model** (`t/many-questions-one-model-3b4c`): layouts and traits are worked out once for a model, not for each question
-- **One branch with everything that is finished**, for one full run: Clang 18's names, all of Visual Studio 2022 (cl 19.30 to 19.42), and the
-  class rules that real headers needed: order of cl's virtual tables, what is trivial, `#pragma vtordisp`, `volatile` and `__restrict`,
-  `/permissive-`, `_Atomic`, `__unaligned`, GCC 5's `explicit`
-- **Headers module** (`t/headers-module-9d5e`): done, goes to main behind that branch. Next in it: which functions have a symbol, values of enumerators, then
-  default arguments and macros
-- **Wrappers** (`t/wrappers`, the other direction `t/wrappers-back`): pass on every system, go to main behind the headers module
+- **Real libraries** (`t/real-libraries`, with the wrappers): zlib, SFML, FLAC++, spdlog, Bullet, yaml-cpp and RE2 are used by a program that knows
+  no C++ and prints the same as a C++ one. Goes to main when the full run on it has passed
+- **The same with Clang and on Macs, and a saved model** (`t/real-clang-mac`, contains `t/saved-model`, `t/friends-in-classes`): Windows done, Linux and Macs
+  run on GitHub. Behind the one above
+- What stops functions of several libraries: template parameters that are `auto` or whose type depends on another (`t/auto-template-params`), classes
+  that are incomplete in a call, and friends reached through a derived class (`t/incomplete-in-calls`)
+- An example in the README that a check compiles and runs (`t/readme-example`)
 
 ## Next
-- What the table of real libraries shows, the reason that stops most functions first
+- The rest of the table of real libraries, the reason that stops most functions first: signatures with an expression in GCC's names, private and protected types
+- The wrappers in the other direction, C++ that calls the language (`t/wrappers-back`), and a check for them
 - C API, from what the programs with real libraries called
 - "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
