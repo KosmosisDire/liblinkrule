@@ -1073,6 +1073,9 @@ Without one, because sizes, places and names do not depend on it, but whoever li
   `__clang_major__`, and builtins like `__is_trivially_relocatable`. One answer is set right: Apple's Clang says no to `__has_feature(modules)` in C++20,
   LLVM's yes, and `__darwin_wchar_t` depends on it. Where Clang itself is the compiler of the library, `check.py`
   leaves out the private typedefs in `BY_VERSION` when it asks that compiler.
+- What a function calls itself in `__PRETTY_FUNCTION__` and `__FUNCSIG__`: cl, GCC and Clang each write another text, and headers that want the name of a
+  type count its characters (Qt's `QMetaType`, for one). Where that decides a type or a constant, it is a reason, unless the library was made with Clang. In a
+  function that does so, what Clang finds wrong is no error of the headers: with GCC's macros Qt looks for GCC's text. In a message it matters to nobody.
 - For cl Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl. The questions to the real compiler find
   differences in what both sides declare; what only one side declares is counted as refused.
 

@@ -53,6 +53,8 @@ def symbols_of(files):
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             for text in pool.map(lambda f: subprocess.run(["llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols", *["--dynamic"] * (f.suffix == ".so"), str(f)], capture_output=True, text=True, errors="replace").stdout, files):
                 found.update(line for line in text.splitlines() if line and not line.endswith(":"))
+            if any(f.suffix == ".so" for f in files):  # `_ZN7QString4sizeEv@@Qt_6`: with the version
+                found = {symbol.partition("@")[0] for symbol in found}
         kept.write_text("\n".join(sorted(found)), encoding="utf-8")
     return set(kept.read_text(encoding="utf-8").splitlines())
 
@@ -328,6 +330,9 @@ class LinuxGnu(Gnu):
 
     def files(self, lib):
         return super().files(lib) if lib.place != "prebuilt" else ([f for name in lib.libs for f in pathlib.Path("/usr/lib").glob(f"*/lib{name}.so")], [])
+
+    def loaded(self, lib):
+        return self.files(lib)[0] if lib.place == "prebuilt" else super().loaded(lib)
 
     def built(self, name):
         folder = super().built(name)

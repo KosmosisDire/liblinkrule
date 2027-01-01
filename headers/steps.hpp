@@ -287,7 +287,7 @@ private:
                 if (e.kind == LR_ENTRY_VCALL_OFFSET || e.kind == LR_ENTRY_VBASE_OFFSET || e.kind == LR_ENTRY_OFFSET_TO_TOP) {
                     entries.push_back(m_.offset_entry(e.value));
                 } else if (e.kind == LR_ENTRY_FUNCTION && (bodies.count(e.function) || look(e.function).kind == LR_FUNCTION_DESTRUCTOR)) {
-                    if (e.this_way_count || e.result_way_count) throw Wrong("a thunk");
+                    if (e.result_way_count) throw Wrong("an override with another result"); // the way to `this` is no matter: the steps know the object by its name
                     entries.push_back(handler(e, bodies.count(e.function) ? bodies[e.function] : 0, lines));
                 } else if (e.kind == LR_ENTRY_FUNCTION) {
                     entries.push_back(m_.inherited(ask<const char*>("what a table holds", lr_vtable_entry_symbol, e.id), object, t.vptr_offset, e.offset));
