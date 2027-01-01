@@ -1,5 +1,5 @@
 // A client that knows no C++: LLVM IR that does the steps of a file with a real library. Every address, size, name and call in it comes from
-// liblinkrule's answers about the headers. headers/real.py compiles it, links it with the library and compares what it prints.
+// liblinkrule's answers about the headers, by its C interface (linkrule.h) alone. headers/real.py compiles it, links it with the library and compares what it prints.
 //
 //   # a comment. Words end at spaces; `...` is one word, too. A name of a function is the reader's, with its parameters if there are several:
 //   # `sf::Vector2<int>::length` or `compress(Bytef *, uLongf *, const Bytef *, uLong)`
@@ -21,28 +21,68 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
-#include <list>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 
 #include "headers/arguments.hpp"
-#include "linkrule/abi.hpp"
-#include "linkrule/wrappers.hpp"
-#include "src/records.hpp"
-#include "src/spelling.hpp"
+#include "linkrule/linkrule.h"
 #include "verify/check.hpp"
-
-using namespace linkrule;
 
 namespace {
 
 struct Wrong : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
-template <class T> const T& need(const Result<T>& r, const std::string& what) {
-    if (!r) throw Wrong(what + ": " + r.error().message);
-    return *r;
+template <class T> struct List {
+    const T* first;
+    size_t count;
+    const T* begin() const { return first; }
+    const T* end() const { return first + count; }
+};
+template <class T> List<T> list(const T* first, size_t count) { return {first, count}; }
+
+// ---- add_llvm() of the llvm check takes the C++ structs. They are filled from those of C and nothing else, field by field.
+
+linkrule::Part cxx(const lr_part& p) {
+    return {static_cast<linkrule::Part::Place>(p.place), static_cast<linkrule::RegClass>(p.reg_class), p.reg, p.stack_offset, p.value_offset, p.size,
+            static_cast<linkrule::Part::Extend>(p.extend), p.extend_to};
+}
+linkrule::ArgPlan cxx(const lr_arg_plan& a) {
+    linkrule::ArgPlan to;
+    to.mode = static_cast<linkrule::ArgPlan::Mode>(a.mode);
+    for (const lr_part& p : list(a.parts, a.part_count)) to.parts.push_back(cxx(p));
+    to.temporary_align = a.temporary_align;
+    to.temporary_size = a.temporary_size;
+    to.callee_destroys = a.callee_destroys;
+    return to;
+}
+linkrule::CallPlan cxx(const lr_call_plan& p) {
+    linkrule::CallPlan to;
+    for (const lr_hidden_arg& h : list(p.hidden, p.hidden_count)) to.hidden.push_back({static_cast<linkrule::CallPlan::Hidden>(h.what), cxx(h.part)});
+    for (const lr_arg_plan& a : list(p.args, p.arg_count)) to.args.push_back(cxx(a));
+    to.result = cxx(p.result);
+    to.returns_this = p.returns_this;
+    to.stack_size = p.stack_size;
+    to.stack_used = p.stack_used;
+    to.stack_align = p.stack_align;
+    to.callee_pops = p.callee_pops;
+    to.set_vector_count = p.set_vector_count;
+    return to;
+}
+linkrule::LlvmValue cxx(const lr_llvm_value& v) {
+    return {static_cast<linkrule::LlvmValue::What>(v.what), v.arg, {static_cast<linkrule::LlvmType::Kind>(v.type.kind), v.type.bits}, v.count, v.offset,
+            v.size, v.align, static_cast<linkrule::Part::Extend>(v.extend), v.inreg, v.sret, v.byval};
+}
+linkrule::LlvmCall cxx(const lr_llvm_call& c) {
+    linkrule::LlvmCall to;
+    to.conv = static_cast<linkrule::LlvmCall::Conv>(c.conv);
+    for (const lr_llvm_value& v : list(c.params, c.param_count)) to.params.push_back(cxx(v));
+    to.variadic = c.variadic;
+    to.fixed = c.fixed;
+    for (const lr_llvm_value& v : list(c.result, c.result_count)) to.result.push_back(cxx(v));
+    return to;
 }
 
 std::string quoted(const std::string& s) {
@@ -73,16 +113,23 @@ std::string plain(std::string s) {
     return out;
 }
 
+// What the session made for the client, which reads its steps twice.
+struct Made {
+    std::map<std::string, const lr_derived_class*> classes;
+    std::map<std::pair<const lr_record_id*, lr_function_kind>, lr_declaration> structors;
+};
+
 class Client {
 public:
-    Client(Context& context, const Headers& headers, const Session& session) : c_(context), headers_(headers), session_(session), abi_(session.abi()) {
-        for (const Declaration& d : headers.declarations) {
-            for (const Declaration::Constant& k : d.constants) constants_[d.name.substr(0, scope_end(d.name)) + k.name] = constants_[d.name + "::" + k.name] = constants_[k.name] = k.value;
-            if (d.kind == Declaration::Variable && d.value.kind == Value::Integer) constants_[d.name] = d.value.integer;
+    Client(lr_session* session, const lr_headers& headers, Made& made) : s_(session), declarations_(list(headers.declarations, headers.declaration_count)), made_(made) {
+        for (const lr_declaration& d : declarations_) {
+            const std::string name = d.name;
+            for (const lr_constant& k : list(d.constants, d.constant_count)) constants_[name.substr(0, scope_end(name)) + k.name] = constants_[name + "::" + k.name] = constants_[k.name] = k.value;
+            if (d.kind == LR_DECLARATION_VARIABLE && d.value.kind == LR_VALUE_INTEGER) constants_[name] = d.value.integer;
         }
-        for (const Macro& m : headers.macros)
-            if (m.value.kind == Value::Integer) constants_[m.name] = m.value.integer;
-            else if (m.value.kind == Value::String) texts_[m.name] = m.value.text;
+        for (const lr_macro& m : list(headers.macros, headers.macro_count))
+            if (m.value.kind == LR_VALUE_INTEGER) constants_[m.name] = m.value.integer;
+            else if (m.value.kind == LR_VALUE_STRING) texts_[m.name].assign(m.value.text, m.value.text_length);
     }
 
     void read(std::istream& in) {
@@ -94,10 +141,10 @@ public:
     std::string mistake; // planted, for the self-test
     unsigned printed = 0;    // lines, if it is known here:
     bool in_methods = false; // nobody knows how often the library calls a method that prints
-    std::vector<WrapperItem> wrapped;
+    std::vector<lr_wrapper_item> wrapped;
 
     // After the wrappers are written: which each of them became is only known then, so the steps are read twice.
-    const Wrappers* wrappers = nullptr;
+    const lr_wrappers* wrappers = nullptr;
 
     std::string ir() const {
         std::string prelude = verify::llvm_prelude();
@@ -114,14 +161,40 @@ public:
     }
 
 private:
+    // ---- Asking the library
+
+    // What a function gives by its last parameter.
+    template <class T, class... Takes, class... Args> T ask(const std::string& what, lr_status (*function)(lr_session*, Takes...), Args... args) const {
+        T out;
+        if (function(s_, args..., &out) != LR_OK) throw Wrong(what + ": " + lr_message(s_));
+        return out;
+    }
+    const lr_type_view& look(lr_qual_type t) const { return *lr_type(s_, t.type); }
+    const lr_record_view& look(const lr_record_id* r) const { return *lr_record(s_, r); }
+    const lr_function_view& look(const lr_function_id* f) const { return *lr_function(s_, f); }
+    const lr_record_id* class_of(const lr_function_view& f) const { return f.scope ? lr_scope(s_, f.scope)->record : nullptr; }
+    lr_qual_type scalar(lr_type_kind kind) const { return {lr_scalar_type(s_, kind), 0}; }
+    lr_qual_type pointer(lr_qual_type to) const { return {lr_pointer_type(s_, to), 0}; }
+    lr_qual_type type_of(const lr_record_id* r) const { return {lr_record_type(s_, r), 0}; }
+    static const lr_declaration& declared(const lr_declaration& d) {
+        if (d.status != LR_OK) throw Wrong(std::string(d.name) + ": " + d.message);
+        return d;
+    }
+    const lr_call_plan& plan_of(const lr_function_id* f, lr_structor_variant variant, const std::string& name) const {
+        return *ask<const lr_call_plan*>(name, lr_function_call_plan, f, variant, nullptr, 0);
+    }
+    const lr_llvm_call& llvm_of(const lr_function_view& f, const lr_call_plan& plan, const std::string& name) const {
+        return *ask<const lr_llvm_call*>(name, lr_llvm_call_of, f.type.id, &plan);
+    }
+
     struct Place {
         std::string address; // an operand of type ptr
-        QualType type;
+        lr_qual_type type;
         bool constant = false; // no place, but the value itself, of the type
     };
     struct Var {
         std::string address;
-        QualType type;
+        lr_qual_type type;
         uint64_t count;
     };
 
@@ -129,12 +202,12 @@ private:
     std::map<std::string, uint64_t>::const_iterator constant(const std::string& word) const {
         auto k = constants_.find(word);
         const size_t last = scope_end(word);
-        for (const Declaration& d : headers_.declarations) {
+        for (const lr_declaration& d : declarations_) {
             if (k != constants_.end() || last < 3) break;
-            if (d.kind != Declaration::Class || !d.model || d.name != word.substr(0, last - 2)) continue;
-            for (const Base& b : d.model->record->bases)
-                for (const Declaration& of : headers_.declarations)
-                    if (k == constants_.end() && of.kind == Declaration::Class && of.model && of.model->record == b.record) k = constant(of.name + "::" + word.substr(last));
+            if (d.kind != LR_DECLARATION_CLASS || d.status != LR_OK || d.name != word.substr(0, last - 2)) continue;
+            for (const lr_base& b : list(look(d.record).bases, look(d.record).base_count))
+                for (const lr_declaration& of : declarations_)
+                    if (k == constants_.end() && of.kind == LR_DECLARATION_CLASS && of.record == b.record) k = constant(std::string(of.name) + "::" + word.substr(last));
         }
         return k;
     }
@@ -227,64 +300,55 @@ private:
 
     void derive(const std::vector<std::vector<std::string>>& lines, size_t from, size_t to) {
         const std::string& name = lines[from].at(1);
-        const Record& base = *type_named(lines[from].at(2)).type->record;
-        Record& r = *c_.new_record();
-        r.name = "client_" + name;
-        r.tag = Tag::Class;
-        r.complete = true;
-        Base b;
-        b.record = &base;
-        r.bases.push_back(b);
-        std::map<const Function*, size_t> bodies;
+        const lr_record_id* const base = look(type_named(lines[from].at(2))).record;
+        std::vector<const lr_function_id*> replaced;
+        std::vector<size_t> at;
         for (size_t i = from + 1; i < to; ++i) {
             if (lines[i].empty()) continue;
             if (lines[i][0] != "method") throw Wrong("only methods are in a class");
-            Function& f = *c_.new_function();
-            f = *function(lines[i].at(1)).model->function;
-            f.scope = c_.scope_of(&r);
-            f.is_pure = f.is_inline = false;
-            f.is_virtual = true;
-            r.methods.push_back(&f);
-            bodies[&f] = i;
+            replaced.push_back(function(lines[i].at(1)).function);
+            at.push_back(i);
             i = block_end(lines, i);
         }
-        const VirtualTables& tables = kept_.emplace_back(need(virtual_tables(session_, r), "the tables of " + name));
-        const SizeAlign size = size_of(c_.record(&r));
+        const lr_derived_class*& own = made_.classes[name];
+        if (!own) own = ask<const lr_derived_class*>(name, lr_derived_class_of, ("client_" + name).c_str(), base, replaced.data(), replaced.size());
+        std::map<const lr_function_id*, size_t> bodies;
+        for (size_t i = 0; i < at.size(); ++i) bodies[own->functions[i]] = at[i];
+        const lr_virtual_tables& tables = *ask<const lr_virtual_tables*>("the tables of " + name, lr_virtual_tables_of, own->record);
+        const lr_size_align size = size_of(type_of(own->record));
         const std::string object = memory(size.size, size.align);
-        vars_[name] = {object, c_.record(&r), 1};
+        vars_[name] = {object, type_of(own->record), 1};
         // The base comes first, then our tables over its own.
-        const Declaration* const constructor = structor(base, FunctionKind::Constructor);
-        call(constructor ? *constructor : unwritten(base, FunctionKind::Constructor), "the constructor of the base", {name}, "", false, true);
-        for (const Vtable& t : tables.vtables) {
+        call(structor(base, LR_FUNCTION_CONSTRUCTOR), "the constructor of the base", {name}, "", false, true);
+        for (const lr_vtable& t : list(tables.vtables, tables.vtable_count)) {
             std::string entries;
-            std::vector<VtableEntry> all = t.entries;
+            std::vector<lr_vtable_entry> all(t.entries, t.entries + t.entry_count);
             if (mistake == "slots_swapped" && all.size() > 3) std::swap(all[all.size() - 3], all[all.size() - 2]);
-            for (const VtableEntry& e : all) {
+            for (const lr_vtable_entry& e : all) {
                 std::string entry = "null";
-                if (e.kind == VtableEntry::VcallOffset || e.kind == VtableEntry::VbaseOffset || e.kind == VtableEntry::OffsetToTop) {
+                if (e.kind == LR_ENTRY_VCALL_OFFSET || e.kind == LR_ENTRY_VBASE_OFFSET || e.kind == LR_ENTRY_OFFSET_TO_TOP) {
                     entry = "inttoptr (i64 " + std::to_string(e.value) + " to ptr)";
-                } else if (e.kind == VtableEntry::Function && (bodies.count(e.function) || e.function->kind == FunctionKind::Destructor)) {
-                    if (!e.this_way.empty() || !e.result_way.empty()) throw Wrong("a thunk");
+                } else if (e.kind == LR_ENTRY_FUNCTION && (bodies.count(e.function) || look(e.function).kind == LR_FUNCTION_DESTRUCTOR)) {
+                    if (e.this_way_count || e.result_way_count) throw Wrong("a thunk");
                     entry = handler(e, bodies.count(e.function) ? bodies[e.function] : 0, lines);
-                } else if (e.kind == VtableEntry::Function) {
-                    const std::string symbol = need(symbol_name(session_, e), "what a table holds");
-                    entry = external(symbol); // of a DLL the stub, and of an inline function what the constructor's wrapper brings
+                } else if (e.kind == LR_ENTRY_FUNCTION) {
+                    entry = external(ask<const char*>("what a table holds", lr_vtable_entry_symbol, e.id)); // of a DLL the stub, and of an inline function what the constructor's wrapper brings
                 } // no type info: only dynamic_cast and typeid would ask for it
                 entries += (entries.empty() ? "ptr " : ", ptr ") + entry;
             }
             const std::string table = "@table" + std::to_string(count_++);
-            globals_ += table + " = internal constant [" + std::to_string(t.entries.size()) + " x ptr] [" + entries + "]\n";
-            say("store ptr getelementptr (i8, ptr " + table + ", i64 " + std::to_string(-t.entries.front().offset) + "), ptr " + moved(object, t.vptr_offset));
+            globals_ += table + " = internal constant [" + std::to_string(t.entry_count) + " x ptr] [" + entries + "]\n";
+            say("store ptr getelementptr (i8, ptr " + table + ", i64 " + std::to_string(-t.entries[0].offset) + "), ptr " + moved(object, t.vptr_offset));
         }
     }
 
     // A function for a table: the one of the llvm check that is called, with our steps in the middle. Line 0: a destructor that does nothing.
-    std::string handler(const VtableEntry& e, size_t at, const std::vector<std::vector<std::string>>& lines) {
-        const Function& f = *e.function;
-        const CallPlan plan = need(call_plan(session_, f, e.variant, {}), f.name);
-        const LlvmCall how = need(llvm_call(session_, *f.type, plan), f.name);
+    std::string handler(const lr_vtable_entry& e, size_t at, const std::vector<std::vector<std::string>>& lines) {
+        const lr_function_view& f = look(e.function);
+        const lr_call_plan& plan = plan_of(e.function, e.variant, f.name);
+        const lr_llvm_call& how = llvm_of(f, plan, f.name);
         const size_t before = calls_.llvm.size();
-        const std::string give = trampoline(*f.type, plan, how), id = give.substr(give.find("_give_") + 6), own = "@client_" + id;
+        const std::string give = trampoline(f, plan, how), id = give.substr(give.find("_give_") + 6), own = "@client_" + id;
         const std::string asked = "call void @lr_taken()";
         calls_.llvm.replace(calls_.llvm.find(asked, before), asked.size(), "call void " + own + "()");
 
@@ -295,14 +359,14 @@ private:
         if (plan.returns_this) say("store ptr " + self + ", ptr " + slot("lr_taken_at", 69 * 8));
         const Inside before_this = inside_;
         inside_ = {&f, &plan, &how};
-        for (size_t i = 0; at && i < f.type->params.size(); ++i) {
+        for (size_t i = 0; at && i < f.type.param_count; ++i) {
             const std::string& name = lines[at].at(2 + i);
-            const QualType type = f.type->params[i];
+            const lr_qual_type type = f.type.params[i];
             bool by_address = false, from_addresses = false;
-            for (const LlvmValue& p : how.params) {
-                if (p.arg != i || (p.what != LlvmValue::Address && p.what != LlvmValue::Value)) continue;
-                by_address |= p.what == LlvmValue::Address || p.byval;
-                from_addresses |= p.type.kind == LlvmType::Pointer;
+            for (const lr_llvm_value& p : list(how.params, how.param_count)) {
+                if (p.arg != i || (p.what != LR_LLVM_ADDRESS && p.what != LR_LLVM_VALUE)) continue;
+                by_address |= p.what == LR_LLVM_ADDRESS || p.byval;
+                from_addresses |= p.type.kind == LR_LLVM_POINTER;
             }
             const std::string room = from_addresses ? slot("lr_taken_at", i * 8) : slot("lr_taken_room", i * 64);
             if (by_address) {
@@ -323,23 +387,24 @@ private:
     }
 
     void give(Place v) {
-        const CallPlan& plan = *inside_.plan;
-        const QualType type = inside_.function->type->result;
+        const lr_call_plan& plan = *inside_.plan;
+        const lr_qual_type type = inside_.function->type.result;
         if (mistake == "answer_dropped") {
-            const SizeAlign s = size_of(v.type);
+            const lr_size_align s = size_of(v.type);
             v.address = memory(s.size, s.align); // zeros
         }
-        if (plan.result.mode == ArgPlan::Pointer) return put(v, type, line("load ptr, ptr " + slot("lr_taken_at", 64 * 8)));
-        const LlvmValue& first = inside_.how->result.at(0);
-        const std::string to = first.type.kind == LlvmType::Pointer ? slot("lr_taken_at", first.arg * 8) : slot("lr_taken_room", 64 * 64);
-        if (is_reference(type)) say("store ptr " + address(v, type.type->element) + ", ptr " + to);
+        if (plan.result.mode == LR_MODE_POINTER) return put(v, type, line("load ptr, ptr " + slot("lr_taken_at", 64 * 8)));
+        if (!inside_.how->result_count) throw Wrong("the method returns nothing");
+        const lr_llvm_value& first = inside_.how->result[0];
+        const std::string to = first.type.kind == LR_LLVM_POINTER ? slot("lr_taken_at", first.arg * 8) : slot("lr_taken_room", 64 * 64);
+        if (is_reference(type)) say("store ptr " + address(v, look(type).element) + ", ptr " + to);
         else put(v, type, to);
     }
 
     void step(const std::vector<std::string>& w) {
         const std::string& what = w[0];
         if (what == "room") {
-            const QualType type = w.at(2) == "result" && inside_.function ? inside_.function->type->result : type_named(w[2]);
+            const lr_qual_type type = w.at(2) == "result" && inside_.function ? inside_.function->type.result : type_named(w[2]);
             const uint64_t count = w.size() > 3 ? std::stoull(w[3]) : 1;
             vars_[w[1]] = {memory(size_of(type).size * count, size_of(type).align), type, count};
         } else if (what == "set") {
@@ -354,7 +419,7 @@ private:
             const std::string n = op == "min" ? line("call i64 @llvm.umin.i64(i64 " + a + ", i64 " + b + ")") : line((op == "+" ? "add i64 " : "sub i64 ") + a + ", " + b);
             const std::string at = memory(8, 8); // a new one, so that the old value could be read
             say("store i64 " + n + ", ptr " + at);
-            vars_[w.at(1)] = {at, c_.scalar(TypeKind::LongLong), 1};
+            vars_[w.at(1)] = {at, scalar(LR_TYPE_LONG_LONG), 1};
         } else if (what == "copy") {
             const std::string to = as_pointer(value(w.at(1))), from = as_pointer(value(w.at(2)));
             say("call void @llvm.memcpy.p0.p0.i64(ptr " + to + ", ptr " + from + ", i64 " + wide(value(w.at(3))) + ", i1 false)");
@@ -363,17 +428,17 @@ private:
             give(value(w.at(1)));
         } else if (what == "end") {
             const Place p = place(w.at(1));
-            if (p.type.type->kind != TypeKind::Record) throw Wrong("no class");
-            const Record* r = p.type.type->record;
-            const bool own = r->name.compare(0, 7, "client_") == 0 && !r->scope; // it has nothing but its base
-            if (own) r = r->bases[0].record;
-            call(destructor(*r), "the destructor", {w[1]}, "", false, own);
+            const lr_record_id* r = look(p.type).record;
+            if (!r) throw Wrong("no class");
+            const bool own = std::string(look(r).name).compare(0, 7, "client_") == 0 && !look(r).scope; // it has nothing but its base
+            if (own) r = look(r).bases[0].record;
+            call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {w[1]}, "", false, own);
         } else if (what == "print") {
             const Place v = value(w.at(1));
-            const TypeKind k = plain_kind(v.type);
+            const lr_type_kind k = plain_kind(v.type);
             count_line();
-            if (k == TypeKind::Float) say("call i32 (ptr, ...) @printf(ptr @.bits, i64 " + line("zext i32 " + load(v, "i32") + " to i64") + ")");
-            else if (k == TypeKind::Double) say("call i32 (ptr, ...) @printf(ptr @.bits, i64 " + load(v, "i64") + ")");
+            if (k == LR_TYPE_FLOAT) say("call i32 (ptr, ...) @printf(ptr @.bits, i64 " + line("zext i32 " + load(v, "i32") + " to i64") + ")");
+            else if (k == LR_TYPE_DOUBLE) say("call i32 (ptr, ...) @printf(ptr @.bits, i64 " + load(v, "i64") + ")");
             else say("call i32 (ptr, ...) @printf(ptr @.int, i64 " + wide(v) + ")");
         } else if (what == "text") {
             const std::string at = as_pointer(value(w.at(1)));
@@ -412,25 +477,23 @@ private:
 
     // ---- Types and values
 
-    struct SizeAlign { uint64_t size, align; };
-    SizeAlign size_of(QualType t) const {
-        const auto l = need(session_.records().size_of(t), "a size");
-        return {l.size, l.align};
-    }
+    lr_size_align size_of(lr_qual_type t) const { return ask<lr_size_align>("a size", lr_layout_of, t); }
     // An enumeration as its integer.
-    static TypeKind plain_kind(QualType t) {
-        return t.type->kind == TypeKind::Enum ? plain_kind(t.type->enumeration->underlying) : t.type->kind;
+    lr_type_kind plain_kind(lr_qual_type t) const {
+        const lr_type_view& v = look(t);
+        return v.kind == LR_TYPE_ENUMERATION ? plain_kind(lr_enumeration(s_, v.enumeration)->underlying) : v.kind;
     }
-    static bool is_pointer(QualType t) { return t.type->kind == TypeKind::Pointer || t.type->kind == TypeKind::NullPtr || is_reference(t); }
+    bool is_reference(lr_qual_type t) const { return look(t).kind == LR_TYPE_LVALUE_REF || look(t).kind == LR_TYPE_RVALUE_REF; }
+    bool is_pointer(lr_qual_type t) const { return look(t).kind == LR_TYPE_POINTER || look(t).kind == LR_TYPE_NULLPTR || is_reference(t); }
 
-    QualType type_named(const std::string& name) {
-        static const std::map<std::string, TypeKind> simple = {{"char", TypeKind::Char}, {"int", TypeKind::Int}, {"long", TypeKind::Long}, {"i64", TypeKind::LongLong},
-                                                               {"u64", TypeKind::ULongLong}, {"float", TypeKind::Float}, {"double", TypeKind::Double}};
+    lr_qual_type type_named(const std::string& name) {
+        static const std::map<std::string, lr_type_kind> simple = {{"char", LR_TYPE_CHAR}, {"int", LR_TYPE_INT}, {"long", LR_TYPE_LONG}, {"i64", LR_TYPE_LONG_LONG},
+                                                                   {"u64", LR_TYPE_ULONG_LONG}, {"float", LR_TYPE_FLOAT}, {"double", LR_TYPE_DOUBLE}};
         const auto s = simple.find(name);
-        if (s != simple.end()) return c_.scalar(s->second);
-        if (name == "ptr") return c_.pointer(c_.scalar(TypeKind::Void));
-        for (const Declaration& d : headers_.declarations)
-            if ((d.kind == Declaration::Class || d.kind == Declaration::Typedef || d.kind == Declaration::Enumeration) && plain(d.name) == plain(name)) return need(d.model, name).type;
+        if (s != simple.end()) return scalar(s->second);
+        if (name == "ptr") return pointer(scalar(LR_TYPE_VOID));
+        for (const lr_declaration& d : declarations_)
+            if ((d.kind == LR_DECLARATION_CLASS || d.kind == LR_DECLARATION_TYPEDEF || d.kind == LR_DECLARATION_ENUMERATION) && plain(d.name) == plain(name)) return declared(d).type;
         throw Wrong("no type " + name);
     }
 
@@ -439,62 +502,64 @@ private:
         const auto known = vars_.find(path.substr(0, at));
         const Var v = known == vars_.end() ? library_variable(path.substr(0, at)) : known->second;
         Place p{v.address, v.type};
-        if (v.count > 1) p.type = c_.array(p.type, v.count);
-        if (is_reference(p.type)) p = {line("load ptr, ptr " + p.address), p.type.type->element}; // it stands for what it leads to
+        if (v.count > 1) p.type = {lr_array_type(s_, p.type, v.count), 0};
+        if (is_reference(p.type)) p = {line("load ptr, ptr " + p.address), look(p.type).element}; // it stands for what it leads to
         while (at < path.size()) {
             const size_t next = std::min(path.find('.', at + 1), path.size());
             const std::string name = path.substr(at + 1, next - at - 1);
             at = next;
             if (std::isdigit(static_cast<unsigned char>(name[0]))) { // of an array, or behind a pointer
-                const QualType one = p.type.type->element;
+                const lr_qual_type one = look(p.type).element;
                 p = {moved(as_pointer(p), std::stoull(name) * size_of(one).size), one};
                 continue;
             }
-            if (is_pointer(p.type)) p = {line("load ptr, ptr " + p.address), p.type.type->element};
-            if (p.type.type->kind != TypeKind::Record) throw Wrong("no class in front of ." + name);
+            if (is_pointer(p.type)) p = {line("load ptr, ptr " + p.address), look(p.type).element};
+            if (!look(p.type).record) throw Wrong("no class in front of ." + name);
             if (name == "*") continue;
             uint64_t offset = 0;
-            const Field* const f = field(*p.type.type->record, name, offset);
+            const lr_field* const f = field(look(p.type).record, name, offset);
             if (!f) throw Wrong("no field " + name);
             p = {moved(p.address, offset + (mistake == "field_further" ? size_of(f->type).size : 0)), f->type};
         }
         return p;
     }
     Var library_variable(const std::string& name) {
-        for (const Declaration& d : headers_.declarations) {
-            if (d.kind != Declaration::Variable || plain(d.name) != plain(name)) continue;
-            const QualType type = need(d.model, name).variable->type;
-            if (d.symbol != Declaration::InLibrary) throw Wrong(name + " is not in the library, and a client does not wrap variables yet");
-            const std::string symbol = need(symbol_name(session_, *d.model->variable), name);
+        for (const lr_declaration& d : declarations_) {
+            if (d.kind != LR_DECLARATION_VARIABLE || plain(d.name) != plain(name)) continue;
+            const lr_qual_type type = lr_variable(s_, declared(d).variable)->type;
+            if (d.symbol != LR_SYMBOL_IN_LIBRARY) throw Wrong(name + " is not in the library, and a client does not wrap variables yet");
+            const std::string symbol = ask<const char*>(name, lr_variable_symbol, d.variable);
             return {d.dll_import ? line("load ptr, ptr " + external(symbol, "__imp_")) : external(symbol), type, 1};
         }
         throw Wrong("no variable " + name);
     }
-    const Field* field(const Record& r, const std::string& name, uint64_t& offset) {
-        const RecordLayout l = need(record_layout(session_, r), r.name);
-        for (size_t i = 0; i < r.fields.size(); ++i) {
+    const lr_field* field(const lr_record_id* of, const std::string& name, uint64_t& offset) {
+        const lr_record_view& r = look(of);
+        const lr_record_layout& l = *ask<const lr_record_layout*>(r.name, lr_record_layout_of, of);
+        for (size_t i = 0; i < r.field_count; ++i) {
+            const lr_field& one = r.fields[i];
             const uint64_t at = offset + l.field_bit_offsets[i] / 8;
-            if (r.fields[i].name == name && !r.fields[i].is_bitfield) return offset = at, &r.fields[i];
-            if (!r.fields[i].name.empty() || r.fields[i].type.type->kind != TypeKind::Record) continue;
+            if (one.name == name && !one.is_bitfield) return offset = at, &one;
+            if (*one.name || !look(one.type).record) continue;
             uint64_t inner = at;
-            if (const Field* const f = field(*r.fields[i].type.type->record, name, inner)) return offset = inner, f;
+            if (const lr_field* const f = field(look(one.type).record, name, inner)) return offset = inner, f;
         }
-        for (size_t i = 0; i < r.bases.size(); ++i) {
+        for (size_t i = 0; i < r.base_count; ++i) {
             uint64_t inner = offset + l.base_offsets[i];
-            if (const Field* const f = field(*r.bases[i].record, name, inner)) return offset = inner, f;
+            if (const lr_field* const f = field(r.bases[i].record, name, inner)) return offset = inner, f;
         }
         return nullptr;
     }
 
     Place value(const std::string& word) {
-        if (word[0] == '"') return {literal(word.substr(1)), c_.pointer(c_.scalar(TypeKind::Char)), true};
-        if (word == "null") return {"null", c_.pointer(c_.scalar(TypeKind::Void)), true};
+        if (word[0] == '"') return {literal(word.substr(1)), pointer(scalar(LR_TYPE_CHAR)), true};
+        if (word == "null") return {"null", pointer(scalar(LR_TYPE_VOID)), true};
         if (word[0] == '&') {
             const Place p = place(word.substr(1));
-            return {p.address, c_.pointer(p.type), true};
+            return {p.address, pointer(p.type), true};
         }
         if (std::isdigit(static_cast<unsigned char>(word[0])) || (word[0] == '-' && word.size() > 1)) {
-            if (word.find_first_of(".") == std::string::npos) return {std::to_string(std::stoll(word, nullptr, 0)), c_.scalar(TypeKind::LongLong), true};
+            if (word.find_first_of(".") == std::string::npos) return {std::to_string(std::stoll(word, nullptr, 0)), scalar(LR_TYPE_LONG_LONG), true};
             std::ostringstream bits;
             const double d = std::stod(word);
             uint64_t n;
@@ -503,54 +568,54 @@ private:
             bits.width(16);
             bits.fill('0');
             bits << n;
-            return {bits.str(), c_.scalar(TypeKind::Double), true};
+            return {bits.str(), scalar(LR_TYPE_DOUBLE), true};
         }
-        if (word.compare(0, 7, "sizeof:") == 0) return {std::to_string(size_of(type_named(word.substr(7))).size), c_.scalar(TypeKind::LongLong), true};
+        if (word.compare(0, 7, "sizeof:") == 0) return {std::to_string(size_of(type_named(word.substr(7))).size), scalar(LR_TYPE_LONG_LONG), true};
         const std::string first = word.substr(0, word.find('.'));
         if (!vars_.count(first)) {
             const auto k = constant(word);
-            if (k != constants_.end()) return {std::to_string(static_cast<int64_t>(k->second)), c_.scalar(TypeKind::LongLong), true};
+            if (k != constants_.end()) return {std::to_string(static_cast<int64_t>(k->second)), scalar(LR_TYPE_LONG_LONG), true};
             const auto t = texts_.find(word);
-            if (t != texts_.end()) return {literal(t->second), c_.pointer(c_.scalar(TypeKind::Char)), true};
+            if (t != texts_.end()) return {literal(t->second), pointer(scalar(LR_TYPE_CHAR)), true};
         }
         return place(word);
     }
 
     std::string load(const Place& v, const std::string& type) {
         if (!v.constant) return line("load " + type + ", ptr " + v.address + ", align 1");
-        return type == "i64" && v.type.type->kind == TypeKind::Double ? line("bitcast double " + v.address + " to i64") : v.address;
+        return type == "i64" && look(v.type).kind == LR_TYPE_DOUBLE ? line("bitcast double " + v.address + " to i64") : v.address;
     }
     // An integer as 64 bits; an address, too.
     std::string wide(const Place& v) {
         if (is_pointer(v.type)) return line("ptrtoint ptr " + as_pointer(v) + " to i64");
         if (v.constant) return v.address;
-        const TypeKind k = plain_kind(v.type);
+        const lr_type_kind k = plain_kind(v.type);
         const uint64_t bits = size_of(v.type).size * 8;
-        if (k < TypeKind::Bool || k > TypeKind::ULongLong) throw Wrong("no integer");
+        if (k < LR_TYPE_BOOL || k > LR_TYPE_ULONG_LONG) throw Wrong("no integer");
         const std::string n = load(v, "i" + std::to_string(bits));
-        const bool sign = k == TypeKind::SChar || (k == TypeKind::Char && abi_.facts.char_signed) || k == TypeKind::Short || k == TypeKind::Int || k == TypeKind::Long || k == TypeKind::LongLong;
+        const bool sign = k == LR_TYPE_SCHAR || (k == LR_TYPE_CHAR && lr_char_is_signed(s_)) || k == LR_TYPE_SHORT || k == LR_TYPE_INT || k == LR_TYPE_LONG || k == LR_TYPE_LONG_LONG;
         return bits == 64 ? n : line((sign ? "sext i" : "zext i") + std::to_string(bits) + " " + n + " to i64");
     }
     // An array is its address, as in C.
     std::string as_pointer(const Place& v) {
-        if (v.type.type->kind == TypeKind::Array || v.constant) return v.address;
+        if (look(v.type).kind == LR_TYPE_ARRAY || v.constant) return v.address;
         if (!is_pointer(v.type)) return line("inttoptr i64 " + wide(v) + " to ptr"); // what `let` made
         return line("load ptr, ptr " + v.address);
     }
 
-    void put(const Place& v, QualType type, const std::string& to) {
-        const TypeKind k = plain_kind(type);
+    void put(const Place& v, lr_qual_type type, const std::string& to) {
+        const lr_type_kind k = plain_kind(type);
         if (is_pointer(type)) return say("store ptr " + as_pointer(v) + ", ptr " + to);
-        if (k == TypeKind::Float || k == TypeKind::Double) {
-            const TypeKind from = plain_kind(v.type);
-            if (from != TypeKind::Float && from != TypeKind::Double) throw Wrong("no floating point number");
+        if (k == LR_TYPE_FLOAT || k == LR_TYPE_DOUBLE) {
+            const lr_type_kind from = plain_kind(v.type);
+            if (from != LR_TYPE_FLOAT && from != LR_TYPE_DOUBLE) throw Wrong("no floating point number");
             const char* const names[] = {"float", "double"};
-            std::string n = load(v, names[from == TypeKind::Double]);
-            if (from != k) n = line(std::string(from == TypeKind::Double ? "fptrunc double " : "fpext float ") + n + " to " + names[k == TypeKind::Double]);
-            return say(std::string("store ") + names[k == TypeKind::Double] + " " + n + ", ptr " + to + ", align 1");
+            std::string n = load(v, names[from == LR_TYPE_DOUBLE]);
+            if (from != k) n = line(std::string(from == LR_TYPE_DOUBLE ? "fptrunc double " : "fpext float ") + n + " to " + names[k == LR_TYPE_DOUBLE]);
+            return say(std::string("store ") + names[k == LR_TYPE_DOUBLE] + " " + n + ", ptr " + to + ", align 1");
         }
         const uint64_t size = size_of(type).size;
-        if (k >= TypeKind::Bool && k <= TypeKind::ULongLong) {
+        if (k >= LR_TYPE_BOOL && k <= LR_TYPE_ULONG_LONG) {
             const std::string n = wide(v), bits = std::to_string(size * 8);
             return say("store i" + bits + " " + (size == 8 ? n : line("trunc i64 " + n + " to i" + bits)) + ", ptr " + to + ", align 1");
         }
@@ -559,32 +624,38 @@ private:
     }
 
     // Where a value of this type is, for whoever wants its address: the place itself, or a new one for a number.
-    std::string address(const Place& v, QualType type) {
-        if (v.type.type->kind == TypeKind::Record && type.type->kind == TypeKind::Record && v.type.type->record != type.type->record) {
+    std::string address(const Place& v, lr_qual_type type) {
+        const lr_record_id *const from = look(v.type).record, *const wanted = look(type).record;
+        if (from && wanted && from != wanted) {
             uint64_t offset = 0;
-            if (!base(*v.type.type->record, type.type->record, offset)) throw Wrong("not of this class");
+            if (!base(from, wanted, offset)) throw Wrong("not of this class");
             return moved(v.address, offset);
         }
         if (!v.constant && plain_kind(v.type) == plain_kind(type)) return v.address;
         if (!v.constant && is_pointer(v.type) && !is_pointer(type)) return as_pointer(v); // a reference that a call gave
-        const SizeAlign s = size_of(type);
+        const lr_size_align s = size_of(type);
         const std::string at = memory(s.size, s.align);
         put(v, type, at);
         return at;
     }
 
-    bool base(const Record& r, const Record* wanted, uint64_t& offset) {
-        if (&r == wanted) return true;
-        const RecordLayout l = need(record_layout(session_, r), r.name);
-        for (size_t i = 0; i < r.bases.size(); ++i) {
+    bool base(const lr_record_id* of, const lr_record_id* wanted, uint64_t& offset) {
+        if (of == wanted) return true;
+        const lr_record_view& r = look(of);
+        const lr_record_layout& l = *ask<const lr_record_layout*>(r.name, lr_record_layout_of, of);
+        for (size_t i = 0; i < r.base_count; ++i) {
             uint64_t inner = offset + l.base_offsets[i];
-            if (base(*r.bases[i].record, wanted, inner)) return offset = inner, true;
+            if (base(r.bases[i].record, wanted, inner)) return offset = inner, true;
         }
         return false;
     }
 
     // ---- Calls
 
+    std::string spelled(lr_qual_type type) const {
+        const char* name;
+        return lr_type_name(s_, type, &name) == LR_OK ? plain(name) : "?"; // a class without a name
+    }
     std::string spelled(std::string type) {
         std::string behind;
         for (bool more = true; more;) {
@@ -598,8 +669,8 @@ private:
                     more = true;
                 }
         }
-        for (const Declaration& d : headers_.declarations)
-            if (d.kind == Declaration::Typedef && d.model && plain(d.name) == plain(type)) return plain(Speller(SpellingPlace{"", "", true, true}).type(d.model->type)) + behind;
+        for (const lr_declaration& d : declarations_)
+            if (d.kind == LR_DECLARATION_TYPEDEF && d.status == LR_OK && plain(d.name) == plain(type)) return spelled(d.type) + behind;
         return plain(type) + behind;
     }
 
@@ -608,7 +679,7 @@ private:
         return name == wanted || (wanted.back() == '>' && name.compare(0, wanted.size() - 1, wanted, 0, wanted.size() - 1) == 0 && name.size() > wanted.size() && name[wanted.size() - 1] == ',');
     }
 
-    const Declaration& function(const std::string& name) {
+    const lr_declaration& function(const std::string& name) {
         const size_t open = name.back() == ')' ? parameters_at(name) : std::string::npos;
         const std::string bare = plain(name.substr(0, open));
         std::string params;
@@ -625,33 +696,35 @@ private:
             }
             params += ")";
         }
-        std::vector<const Declaration*> found;
+        std::vector<const lr_declaration*> found;
         std::string all;
         // `std::string::size`: a class may be named by a typedef.
-        const Record* self = nullptr;
+        const lr_record_id* self = nullptr;
         const std::string last = bare.substr(scope_end(bare));
-        for (const Declaration& d : headers_.declarations)
-            if (d.kind == Declaration::Typedef && d.model && d.model->type.type->kind == TypeKind::Record && plain(d.name) + "::" + last == bare) self = d.model->type.type->record;
-        for (const Declaration& d : headers_.declarations) {
-            if (d.kind != Declaration::Function || (!is_called(plain(d.name), bare) && !(self && d.model && d.model->function->scope && d.model->function->scope->record == self && (d.model->function->kind == FunctionKind::Constructor ? self->name : d.model->function->name) == last))) continue;
-            if (!d.model) {
-                all += " (declined: " + d.model.error().message + ")";
+        for (const lr_declaration& d : declarations_)
+            if (d.kind == LR_DECLARATION_TYPEDEF && d.status == LR_OK && look(d.type).record && plain(d.name) + "::" + last == bare) self = look(d.type).record;
+        for (const lr_declaration& d : declarations_) {
+            if (d.kind != LR_DECLARATION_FUNCTION) continue;
+            const lr_function_view* const f = d.status == LR_OK && (self || is_called(plain(d.name), bare)) ? &look(d.function) : nullptr;
+            if (!is_called(plain(d.name), bare) && !(self && f && class_of(*f) == self && (f->kind == LR_FUNCTION_CONSTRUCTOR ? look(self).name : f->name) == last)) continue;
+            if (!f) {
+                all += std::string(" (declined: ") + d.message + ")";
                 continue;
             }
-            Speller s(SpellingPlace{"", "", true, true});
-            FunctionType type = *d.model->function->type;
-            for (QualType& p : type.params) p.quals = QualNone;
-            const std::string text = plain(s.params(type) + "");
+            std::string text;
+            for (const lr_qual_type& p : list(f->type.params, f->type.param_count)) text += (text.empty() ? "" : ",") + spelled(lr_qual_type{p.type, 0});
+            if (f->type.variadic) text += text.empty() ? "..." : ",...";
+            text = "(" + text + ")";
             all += " " + text;
             if (params.empty() || text == params) found.push_back(&d);
         }
         if (found.size() == 2) { // as C++ does with an object that is not const
-            const auto is_const = [](const Declaration* d) { return (d->model->function->type->this_quals & QualConst) != 0; };
+            const auto is_const = [this](const lr_declaration* d) { return (look(d->function).type.this_quals & LR_QUAL_CONST) != 0; };
             if (is_const(found[0]) != is_const(found[1])) found.erase(found.begin() + (is_const(found[0]) ? 0 : 1));
         }
         if (all.empty()) // what the steps may have meant
-            for (const Declaration& d : headers_.declarations)
-                if (d.kind == Declaration::Function && plain(d.name).compare(0, bare.find('<', scope_end(bare)), bare, 0, bare.find('<', scope_end(bare))) == 0) all += " " + d.name + ";";
+            for (const lr_declaration& d : declarations_)
+                if (d.kind == LR_DECLARATION_FUNCTION && plain(d.name).compare(0, bare.find('<', scope_end(bare)), bare, 0, bare.find('<', scope_end(bare))) == 0) all += std::string(" ") + d.name + ";";
         if (found.size() != 1) throw Wrong((found.empty() ? "no function " : "several functions ") + name + ":" + all);
         return *found[0];
     }
@@ -663,16 +736,16 @@ private:
         return std::string::npos;
     }
 
-    std::string walked(std::string at, const PointerWay& way) {
-        for (const PointerStep& s : way) {
-            if (s.kind == PointerStep::Add) {
+    std::string walked(std::string at, const List<lr_pointer_step>& way) {
+        for (const lr_pointer_step& s : way) {
+            if (s.kind == LR_STEP_ADD) {
                 at = line("getelementptr i8, ptr " + at + ", i64 " + std::to_string(s.offset));
                 continue;
             }
-            const std::string from = s.kind == PointerStep::AddLoaded ? line("load ptr, ptr " + at) : at, type = "i" + std::to_string(s.size * 8);
+            const std::string from = s.kind == LR_STEP_ADD_LOADED ? line("load ptr, ptr " + at) : at, type = "i" + std::to_string(s.size * 8);
             std::string n = line("load " + type + ", ptr " + line("getelementptr i8, ptr " + from + ", i64 " + std::to_string(s.offset)));
             if (s.size != 8) n = line("sext " + type + " " + n + " to i64");
-            if (s.kind == PointerStep::SubStored) n = line("sub i64 0, " + n);
+            if (s.kind == LR_STEP_SUB_STORED) n = line("sub i64 0, " + n);
             at = line("getelementptr i8, ptr " + at + ", i64 " + n);
         }
         return at;
@@ -681,9 +754,9 @@ private:
     static std::string slot(const char* room, uint64_t offset) { return "getelementptr (i8, ptr @" + std::string(room) + ", i64 " + std::to_string(offset) + ")"; }
 
     // The function through the trampoline of the llvm check, which takes everything from two rooms.
-    std::string trampoline(const FunctionType& type, const CallPlan& plan, const LlvmCall& how) {
+    std::string trampoline(const lr_function_view& f, const lr_call_plan& plan, const lr_llvm_call& how) {
         const std::string id = "s" + std::to_string(trampolines_++);
-        verify::add_llvm(id, plan, type.params.size(), how, calls_);
+        verify::add_llvm(id, cxx(plan), f.type.param_count, cxx(how), calls_);
         return "@lr_give_" + id;
     }
 
@@ -693,119 +766,108 @@ private:
         return name;
     }
 
-    // The destructor, or the constructor without parameters, that the headers have.
-    const Declaration* structor(const Record& r, FunctionKind kind) const {
-        for (const Declaration& d : headers_.declarations)
-            if (d.kind == Declaration::Function && d.model && d.model->function->kind == kind && d.model->function->scope && d.model->function->scope->record == &r && d.model->function->type->params.empty()) return &d;
-        return nullptr;
-    }
-    // That of the headers, or the one that nobody wrote.
-    const Declaration& destructor(const Record& r) {
-        const Declaration* const d = structor(r, FunctionKind::Destructor);
-        return d ? *d : unwritten(r, FunctionKind::Destructor);
-    }
-    const Declaration& unwritten(const Record& r, FunctionKind kind) {
-        for (const Declaration& d : made_)
-            if (d.model->function->scope->record == &r && d.model->function->kind == kind) return d;
-        Function& f = *c_.new_function();
-        f.kind = kind;
-        f.scope = c_.scope_of(&r);
-        FunctionType type;
-        type.result = c_.scalar(TypeKind::Void);
-        f.type = c_.function(type)->function;
-        Declaration::Model m;
-        m.function = &f;
-        made_.push_back(Declaration{Declaration::Function, r.name, "", 0, false, true, false, Declaration::InUsers, {}, {}, {}, m});
-        return made_.back();
+    // The destructor, or the constructor without parameters: that of the headers, or the one that nobody wrote.
+    const lr_declaration& structor(const lr_record_id* r, lr_function_kind kind) {
+        for (const lr_declaration& d : declarations_)
+            if (d.kind == LR_DECLARATION_FUNCTION && d.status == LR_OK && look(d.function).kind == kind && class_of(look(d.function)) == r && !look(d.function).type.param_count) return d;
+        lr_declaration& d = made_.structors[{r, kind}];
+        if (!d.function) {
+            d.function = ask<const lr_function_id*>(look(r).name, lr_unwritten_structor, r, kind);
+            d.symbol = LR_SYMBOL_IN_USERS;
+        }
+        return d;
     }
 
     void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) {
-        const Record* const r = without_constructor(name);
-        call(r ? unwritten(*r, FunctionKind::Constructor) : function(name), name, words, result, fails);
+        const lr_record_id* const r = without_constructor(name);
+        call(r ? structor(r, LR_FUNCTION_CONSTRUCTOR) : function(name), name, words, result, fails);
     }
     // The class, if this names a constructor and nobody wrote any.
-    const Record* without_constructor(const std::string& name) const {
-        const Record* r = nullptr;
-        for (const Declaration& d : headers_.declarations)
-            if (d.kind == Declaration::Class && d.model && plain(d.name + "::" + d.model->record->name) == plain(name)) r = d.model->record;
-        for (const Declaration& d : headers_.declarations)
-            if (r && d.kind == Declaration::Function && d.model && d.model->function->kind == FunctionKind::Constructor && d.model->function->scope->record == r) return nullptr;
+    const lr_record_id* without_constructor(const std::string& name) const {
+        const lr_record_id* r = nullptr;
+        for (const lr_declaration& d : declarations_)
+            if (d.kind == LR_DECLARATION_CLASS && d.status == LR_OK && plain(std::string(d.name) + "::" + look(d.record).name) == plain(name)) r = d.record;
+        for (const lr_declaration& d : declarations_)
+            if (r && d.kind == LR_DECLARATION_FUNCTION && d.status == LR_OK && look(d.function).kind == LR_FUNCTION_CONSTRUCTOR && class_of(look(d.function)) == r) return nullptr;
         return r;
     }
-    void call(const Declaration& d, const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails,
+    void call(const lr_declaration& d, const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails,
               bool part = false) {
-        const Function& f = *d.model->function;
-        const bool on_object = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor || f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
-        if (words.size() != f.type->params.size() + on_object) throw Wrong(name + " takes " + std::to_string(f.type->params.size() + on_object) + " values");
+        const lr_function_view& f = look(d.function);
+        const bool structs = f.kind == LR_FUNCTION_CONSTRUCTOR || f.kind == LR_FUNCTION_DESTRUCTOR;
+        const bool on_object = structs || f.kind == LR_FUNCTION_METHOD || f.kind == LR_FUNCTION_CONVERSION;
+        if (words.size() != f.type.param_count + on_object) throw Wrong(name + " takes " + std::to_string(f.type.param_count + on_object) + " values");
         // First all values: working one out may need the memory of another call.
-        const Function* made = &f;
-        ResultLayout room;
-        if (fails || d.symbol != Declaration::InLibrary) {
-            const auto known = numbers_.emplace(std::make_pair(&f, part), wrapped.size());
-            if (known.second) wrapped.push_back(WrapperItem(&f, nullptr, part ? WrapperItem::CallsForPart : WrapperItem::Calls));
+        const lr_function_id* made = d.function;
+        lr_result_layout room = {};
+        if (fails || d.symbol != LR_SYMBOL_IN_LIBRARY) {
+            const auto known = numbers_.emplace(std::make_pair(d.function, part), wrapped.size());
+            if (known.second) wrapped.push_back({d.function, nullptr, nullptr, part ? LR_WAY_CALLS_FOR_PART : LR_WAY_CALLS});
             const size_t number = known.first->second;
             if (!wrappers) { // the first time, only what they are is asked for
-                if (!result.empty()) vars_[result] = {memory(1, 1), f.type->result, 1};
+                if (!result.empty()) vars_[result] = {memory(1, 1), f.type.result, 1};
                 return;
             }
-            const Wrapper& w = need(wrappers->items.at(number), name);
+            if (number >= wrappers->item_count) throw Wrong("other wrappers than the first time");
+            const lr_wrapper& w = wrappers->items[number];
+            if (w.status != LR_OK) throw Wrong(name + ": " + w.message);
             made = w.function;
             room = w.result;
         }
-        const bool wraps = made != &f;
-        StructorCall structor;
-        if (!wraps && (f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor)) {
-            structor = need(structor_call(session_, *f.scope->record, f.kind, part ? ObjectRole::Base : ObjectRole::Complete), name);
+        const bool wraps = made != d.function;
+        lr_structor_call structor = {LR_COMPLETE, 0, -1, false};
+        if (!wraps && structs) {
+            structor = ask<lr_structor_call>(name, lr_structor_call_of, class_of(f), f.kind, part ? LR_ROLE_BASE : LR_ROLE_COMPLETE);
             if (structor.leaves_virtual_bases) throw Wrong(name + " leaves the virtual bases to the caller, which a client does not do yet");
         }
         const size_t before = wraps ? 1 + on_object : 0; // parameters of a wrapper that are not the function's
-        const FunctionType& type = *made->type;
-        const CallPlan plan = need(call_plan(session_, *made, structor.variant, {}), name);
-        const LlvmCall how = need(llvm_call(session_, type, plan), name);
-        const std::string self = on_object ? address(value(words[0]), c_.record(f.scope->record)) : "";
+        const lr_function_type& type = look(made).type;
+        const lr_call_plan& plan = plan_of(made, structor.variant, name);
+        const lr_llvm_call& how = llvm_of(look(made), plan, name);
+        const std::string self = on_object ? address(value(words[0]), type_of(class_of(f))) : "";
         std::string out;
         if (wraps) {
             out = memory(room.size, room.align);
             const auto give = [&](size_t at, const std::string& address) { // an address that is a plain parameter
-                for (const LlvmValue& p : how.params)
-                    if (p.arg == at) say("store ptr " + address + ", ptr " + (p.type.kind == LlvmType::Pointer ? slot("lr_given_at", at * 8) : slot("lr_given_room", at * 64)));
+                for (const lr_llvm_value& p : list(how.params, how.param_count))
+                    if (p.arg == at) say("store ptr " + address + ", ptr " + (p.type.kind == LR_LLVM_POINTER ? slot("lr_given_at", at * 8) : slot("lr_given_room", at * 64)));
             };
             give(0, out);
             if (on_object) give(1, self);
         } else {
             if (on_object) say("store ptr " + moved(self, static_cast<uint64_t>(structor.this_offset)) + ", ptr " + slot("lr_given_at", 65 * 8));
             if (structor.most_derived >= 0) say("store i64 " + std::to_string(structor.most_derived) + ", ptr " + slot("lr_given_at", 67 * 8));
-            if (plan.result.mode == ArgPlan::Pointer) {
-                const SizeAlign s = size_of(type.result);
+            if (plan.result.mode == LR_MODE_POINTER) {
+                const lr_size_align s = size_of(type.result);
                 out = memory(s.size, std::max<uint64_t>(s.align, plan.result.temporary_align));
                 say("store ptr " + out + ", ptr " + slot("lr_given_at", 64 * 8));
             }
         }
-        for (size_t i = 0; i < f.type->params.size(); ++i) {
+        for (size_t i = 0; i < f.type.param_count; ++i) {
             const Place v = value(words[i + on_object]);
-            const QualType wanted = f.type->params[i], passed = type.params[i + before];
+            const lr_qual_type wanted = f.type.params[i], passed = type.params[i + before];
             const size_t at = i + before;
             bool by_address = is_reference(wanted) || (is_pointer(passed) && !is_pointer(wanted));
             bool from_addresses = false; // which room the trampoline takes it from
-            for (const LlvmValue& p : how.params) {
-                if (p.arg != at || (p.what != LlvmValue::Address && p.what != LlvmValue::Value)) continue;
-                by_address |= p.what == LlvmValue::Address || p.byval;
-                from_addresses |= p.type.kind == LlvmType::Pointer;
+            for (const lr_llvm_value& p : list(how.params, how.param_count)) {
+                if (p.arg != at || (p.what != LR_LLVM_ADDRESS && p.what != LR_LLVM_VALUE)) continue;
+                by_address |= p.what == LR_LLVM_ADDRESS || p.byval;
+                from_addresses |= p.type.kind == LR_LLVM_POINTER;
             }
             const std::string to = from_addresses ? slot("lr_given_at", at * 8) : slot("lr_given_room", at * 64);
-            if (by_address) say("store ptr " + address(v, is_reference(wanted) ? wanted.type->element : wanted) + ", ptr " + to);
-            else put(v, mistake == "float_widened" && plain_kind(passed) == TypeKind::Float ? c_.scalar(TypeKind::Double) : passed, to);
+            if (by_address) say("store ptr " + address(v, is_reference(wanted) ? look(wanted).element : wanted) + ", ptr " + to);
+            else put(v, mistake == "float_widened" && plain_kind(passed) == LR_TYPE_FLOAT ? scalar(LR_TYPE_DOUBLE) : passed, to);
         }
         std::string target;
-        if (f.is_virtual && !wraps && f.kind != FunctionKind::Destructor) { // by the object's table, as C++ does
-            const VirtualCall v = need(virtual_call(session_, *f.scope->record, &f), name);
-            target = line("load ptr, ptr " + moved(line("load ptr, ptr " + walked(self, v.to_vptr)), static_cast<uint64_t>(v.slot)));
-            say("store ptr " + walked(self, v.to_this) + ", ptr " + slot("lr_given_at", 65 * 8));
+        if (f.is_virtual && !wraps && !structs) { // by the object's table, as C++ does
+            const lr_virtual_call& v = *ask<const lr_virtual_call*>(name, lr_virtual_call_of, class_of(f), made, LR_COMPLETE);
+            target = line("load ptr, ptr " + moved(line("load ptr, ptr " + walked(self, list(v.to_vptr, v.to_vptr_count))), static_cast<uint64_t>(v.slot)));
+            say("store ptr " + walked(self, list(v.to_this, v.to_this_count)) + ", ptr " + slot("lr_given_at", 65 * 8));
         } else {
-            const std::string symbol = need(symbol_name(session_, *made, structor.variant), name);
+            const std::string symbol = ask<const char*>(name, lr_function_symbol, made, structor.variant);
             target = d.dll_import && !wraps ? line("load ptr, ptr " + external(symbol, "__imp_")) : external(symbol);
         }
-        say("call void " + trampoline(type, plan, how) + "(ptr " + target + ")");
+        say("call void " + trampoline(look(made), plan, how) + "(ptr " + target + ")");
 
         if (wraps) {
             const std::string state = line("load i32, ptr " + moved(out, room.state_offset));
@@ -824,35 +886,32 @@ private:
             body_ += "fine" + n + ":\n";
             if (fails) thrown("@.text, "), count_line();
             out = moved(out, room.value_offset);
-        } else if (plan.returns_this || plan.result.mode == ArgPlan::Ignore) {
+        } else if (plan.returns_this || plan.result.mode == LR_MODE_IGNORE) {
             out.clear();
-        } else if (plan.result.mode == ArgPlan::Direct && !result.empty()) {
-            const SizeAlign s = size_of(type.result);
+        } else if (plan.result.mode == LR_MODE_DIRECT && !result.empty()) {
+            const lr_size_align s = size_of(type.result);
             out = memory(s.size, s.align);
-            const bool pointer = how.result.size() == 1 && how.result[0].type.kind == LlvmType::Pointer;
+            const bool pointer = how.result_count == 1 && how.result[0].type.kind == LR_LLVM_POINTER;
             say("call void @llvm.memcpy.p0.p0.i64(ptr " + out + ", ptr " + (pointer ? slot("lr_given_at", how.result[0].arg * 8) : slot("lr_given_room", 64 * 64)) + ", i64 " +
                 std::to_string(s.size) + ", i1 false)");
         }
         if (result.empty()) return;
-        if (f.type->result.type->kind == TypeKind::Void) throw Wrong(name + " returns nothing");
-        vars_[result] = {out, f.type->result, 1};
+        if (look(f.type.result).kind == LR_TYPE_VOID) throw Wrong(name + " returns nothing");
+        vars_[result] = {out, f.type.result, 1};
     }
 
-    Context& c_;
-    const Headers& headers_;
-    const Session& session_;
-    const Abi& abi_;
+    lr_session* const s_;
+    const List<lr_declaration> declarations_;
+    Made& made_;
     std::map<std::string, uint64_t> constants_;
     std::map<std::string, std::string> texts_;
     std::map<std::string, Var> vars_;
     std::set<std::string> declared_;
-    std::map<std::pair<const Function*, bool>, size_t> numbers_; // in `wrapped`
-    std::list<Declaration> made_;
-    std::list<VirtualTables> kept_;
+    std::map<std::pair<const lr_function_id*, bool>, size_t> numbers_; // in `wrapped`
     struct Inside { // the method whose steps these are
-        const Function* function;
-        const CallPlan* plan;
-        const LlvmCall* how;
+        const lr_function_view* function;
+        const lr_call_plan* plan;
+        const lr_llvm_call* how;
     } inside_ = {nullptr, nullptr, nullptr};
     std::string handlers_;
     verify::Program calls_;
@@ -861,34 +920,64 @@ private:
     size_t line_ = 0;
 };
 
+std::vector<const char*> texts(const std::vector<std::string>& all) {
+    std::vector<const char*> to;
+    for (const std::string& s : all) to.push_back(s.c_str());
+    return to;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    Arguments arguments;
+    linkrule::Arguments arguments;
     if (const int wrong = arguments.take(argc, argv, {"--steps", "--out", "--mistake", "--saved"})) return wrong > 0 ? wrong : 0;
-    arguments.request.macros = true;
-    Context context;
-    const Result<Headers> headers = read_headers(context, arguments.request, arguments.texts["--saved"]);
-    if (!headers) return std::cerr << headers.error().message << "\n", 1;
-    const Result<Abi> abi = make_abi(arguments.request.target);
-    if (!abi) return std::cerr << abi.error().message << "\n", 2;
-    const Session session(*abi);
+    const linkrule::HeaderRequest& asked = arguments.request;
+    lr_target target = LR_TARGET_INIT;
+    target.arch = static_cast<lr_arch>(asked.target.arch);
+    target.os = static_cast<lr_os>(asked.target.os);
+    target.env = static_cast<lr_env>(asked.target.env);
+    target.compiler = static_cast<lr_compiler>(asked.target.compiler);
+    target.compiler_major = asked.target.compiler_major;
+    target.compiler_minor = asked.target.compiler_minor;
+    target.cxx_std = asked.target.cxx_std;
+    lr_session* session;
+    if (lr_open(&target, &session) != LR_OK) return std::cerr << lr_message(nullptr) << "\n", 2;
+    const std::unique_ptr<lr_session, void (*)(lr_session*)> closes(session, lr_close);
+
+    const std::vector<const char*> names = texts(asked.headers), includes = texts(asked.include_paths), library = texts(asked.cxx_library_paths),
+                                   system = texts(asked.system_include_paths), defines = texts(asked.defines), flags = texts(asked.flags);
+    lr_header_request request = LR_HEADER_REQUEST_INIT;
+    request.headers = names.data(), request.header_count = names.size();
+    request.include_paths = includes.data(), request.include_path_count = includes.size();
+    request.cxx_library_paths = library.data(), request.cxx_library_path_count = library.size();
+    request.system_include_paths = system.data(), request.system_include_path_count = system.size();
+    request.defines = defines.data(), request.define_count = defines.size();
+    request.flags = flags.data(), request.flag_count = flags.size();
+    request.code = asked.code.c_str();
+    request.c = asked.c;
+    request.c_std = asked.c_std;
+    request.macros = true;
+    const lr_headers* headers;
+    if (lr_read_headers(session, &request, arguments.texts["--saved"].c_str(), &headers) != LR_OK) return std::cerr << lr_message(session) << "\n", 1;
     const std::string out = arguments.texts["--out"];
     std::ifstream file(arguments.texts["--steps"]);
     std::stringstream steps;
     steps << file.rdbuf();
     try {
-        Client first(context, *headers, session);
+        Made made;
+        Client first(session, *headers, made);
         std::istringstream once(steps.str()), again(steps.str());
         first.read(once);
-        const Result<Wrappers> text = write_wrappers(session, context, "lr", arguments.request.headers, first.wrapped);
+        const lr_wrapper_request wanted = {"lr", names.data(), names.size(), first.wrapped.data(), first.wrapped.size(), nullptr};
+        const lr_wrappers* text = nullptr;
         if (!first.wrapped.empty()) {
-            if (!text) throw Wrong("wrappers: " + text.error().message);
-            std::ofstream(out + ".cpp", std::ios::binary) << text->source;
+            if (lr_write_wrappers(session, &wanted, &text) != LR_OK) throw Wrong(std::string("wrappers: ") + lr_message(session));
+            std::ofstream(out + ".cpp", std::ios::binary).write(text->source, static_cast<std::streamsize>(text->source_length));
         }
-        Client client(context, *headers, session);
+        Client client(session, *headers, made);
         client.mistake = arguments.texts["--mistake"];
-        client.wrappers = &*text;
+        const lr_wrappers none = {};
+        client.wrappers = text ? text : &none;
         client.read(again);
         std::ofstream(out + ".ll", std::ios::binary) << client.ir();
         std::cout << "{\"lines\": " << (client.in_methods ? "null" : std::to_string(client.printed)) << ", \"wrappers\": " << client.wrapped.size() << "}\n";

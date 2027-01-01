@@ -1119,7 +1119,13 @@ before it includes the header with the class.
 ## The examples in the README
 `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
 `LINKRULE_HEADERS` also the project that goes from a header to a call, configured on its own as by somebody who copies it, with the compiler of the
-build. Only the values of `LINKRULE` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed.
+build. Only the values of `LINKRULE` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed. The C example is
+compiled by the C compiler that belongs to it, and prints the same everywhere, since it asks for GCC on Linux.
+
+## The C interface
+`cmake --build build --target linkrule-c-check` builds and runs `verify/c_api.c`, a host in C11: it asks every function of `linkrule.h` once wrongly and
+looks at status and reason, and with the headers module in the library also once rightly. That the answers are all there shows `headers/client.cpp`, which
+knows the library only by this interface: the clients of the real libraries above are made through it.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

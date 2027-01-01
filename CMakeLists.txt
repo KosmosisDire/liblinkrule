@@ -14,7 +14,7 @@ option(LINKRULE_HEADERS "Build linkrule-headers, which reads C and C++ headers w
 add_library(linkrule
             src/model.cpp src/target.cpp src/evidence.cpp src/layout.cpp src/layout_itanium.cpp src/layout_microsoft.cpp src/traits.cpp
             src/overriders.cpp src/vtables.cpp src/vtables_itanium.cpp src/vtables_microsoft.cpp
-            src/member_pointers.cpp src/type_info.cpp src/lifetime.cpp
+            src/member_pointers.cpp src/type_info.cpp src/lifetime.cpp src/derived.cpp
             src/call.cpp src/llvm_view.cpp src/names.cpp src/names_itanium.cpp src/names_microsoft.cpp src/special_names.cpp
             src/spelling.cpp src/wrappers.cpp)
 add_library(linkrule::linkrule ALIAS linkrule)
@@ -36,6 +36,19 @@ function(linkrule_strict target)
 endfunction()
 linkrule_strict(linkrule)
 
+# The C interface, for hosts in other languages: with the headers module in it, if that is built.
+set(LINKRULE_C_LIBRARY STATIC CACHE STRING "What linkrule-c is: STATIC, or SHARED for a host that loads it")
+add_library(linkrule-c ${LINKRULE_C_LIBRARY} src/c_api.cpp headers/c_api.cpp)
+add_library(linkrule::c ALIAS linkrule-c)
+target_include_directories(linkrule-c PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(linkrule-c PUBLIC linkrule)
+linkrule_strict(linkrule-c)
+if(LINKRULE_C_LIBRARY STREQUAL "SHARED")
+  target_compile_definitions(linkrule-c PRIVATE LR_BUILDS_SHARED INTERFACE LR_SHARED)
+  set_target_properties(linkrule-c PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+  set_target_properties(linkrule PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
 if(LINKRULE_BUILD_VERIFY)
   add_executable(linkrule-gen verify/main.cpp verify/emit.cpp verify/generate.cpp verify/stubs.cpp verify/scalars.cpp
                  verify/records.cpp verify/calls.cpp verify/llvm.cpp verify/names.cpp verify/special.cpp
@@ -48,6 +61,19 @@ if(LINKRULE_BUILD_VERIFY)
   add_executable(linkrule-repeat verify/repeat.cpp)
   target_link_libraries(linkrule-repeat PRIVATE linkrule)
   linkrule_strict(linkrule-repeat)
+
+  # The C interface from C: mistakes of a host come back as a status. `cmake --build build --target linkrule-c-check` runs it.
+  enable_language(C)
+  add_executable(linkrule-c-test verify/c_api.c)
+  target_link_libraries(linkrule-c-test PRIVATE linkrule-c)
+  set_target_properties(linkrule-c-test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+  if(top_level)
+    target_compile_options(linkrule-c-test PRIVATE $<IF:$<BOOL:${MSVC}>,/W4;/WX,-Wall;-Wextra;-pedantic;-Werror>)
+    if(NOT MSVC)
+      target_compile_options(linkrule-c PRIVATE -pedantic)
+    endif()
+  endif()
+  add_custom_target(linkrule-c-check COMMAND linkrule-c-test)
 endif()
 
 if(LINKRULE_HEADERS)
@@ -103,6 +129,11 @@ if(LINKRULE_HEADERS)
   linkrule_with_clang(linkrule-headers)
   target_compile_definitions(linkrule-headers PRIVATE LINKRULE_CLANG_HEADERS="${LINKRULE_CLANG_HEADERS}")
   target_link_libraries(linkrule-headers PUBLIC linkrule PRIVATE clangFrontend clangSema clangAST clangBasic)
+  target_compile_definitions(linkrule-c PRIVATE LINKRULE_HEADERS)
+  target_link_libraries(linkrule-c PRIVATE linkrule-headers)
+  if(LINKRULE_C_LIBRARY STREQUAL "SHARED")
+    set_target_properties(linkrule-headers PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  endif()
 
   if(LINKRULE_BUILD_VERIFY)
     add_executable(linkrule-headers-check headers/check.cpp headers/check_clang.cpp headers/check_compilers.cpp headers/check_saved.cpp headers/check_types.cpp verify/emit.cpp)
@@ -113,7 +144,7 @@ if(LINKRULE_HEADERS)
     target_link_libraries(linkrule-real PRIVATE linkrule-headers clangBasic)
     add_executable(linkrule-client headers/client.cpp verify/llvm.cpp)
     linkrule_with_clang(linkrule-client)
-    target_link_libraries(linkrule-client PRIVATE linkrule-headers clangBasic)
+    target_link_libraries(linkrule-client PRIVATE linkrule-c)
   endif()
 endif()
 

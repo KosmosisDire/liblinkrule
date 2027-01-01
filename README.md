@@ -172,6 +172,62 @@ $ build/shop
 12
 ```
 
+## From C, and from every language that can call C
+The same questions are in [`linkrule.h`](include/linkrule/linkrule.h), one function and one struct for each of the C++ ones. This asks for the same
+`shop.hpp`, as if GCC 13 on Linux had compiled the library:
+
+```c
+// ask_shop.c
+#include <stdio.h>
+#include "linkrule/linkrule.h"
+
+int main(int argc, char** argv) {
+    lr_target target = LR_TARGET_INIT; // with the version of the header, which lr_open() compares with the library's
+    lr_session* session;
+    if (argc != 2) return puts("ask_shop .../shop.hpp"), 1;
+    target.compiler = LR_COMPILER_GCC;
+    target.compiler_major = 13;
+    if (lr_parse_target("x86_64-linux-gnu", &target) != LR_OK || lr_open(&target, &session) != LR_OK) return puts(lr_message(NULL)), 1;
+
+    const char* names[] = {argv[1]};
+    lr_header_request request = LR_HEADER_REQUEST_INIT;
+    request.headers = names;
+    request.header_count = 1;
+    const lr_headers* headers;
+    if (lr_read_headers(session, &request, NULL, &headers) != LR_OK) return puts(lr_message(session)), lr_close(session), 1;
+
+    for (size_t i = 0; i < headers->declaration_count; ++i) {
+        const lr_declaration* d = &headers->declarations[i];
+        const char* symbol;
+        const lr_call_plan* plan;
+        if (d->kind != LR_DECLARATION_FUNCTION) continue;
+        if (d->symbol != LR_SYMBOL_IN_LIBRARY) printf("%s needs a wrapper\n", d->name);
+        else if (d->status != LR_OK) printf("%s: %s\n", d->name, d->message);
+        else if (lr_function_symbol(session, d->function, LR_COMPLETE, &symbol) != LR_OK ||
+                 lr_function_call_plan(session, d->function, LR_COMPLETE, NULL, 0, &plan) != LR_OK)
+            printf("%s: %s\n", d->name, lr_message(session));
+        else {
+            printf("%s is %s, called with", d->name, symbol);
+            for (size_t k = 0; k < plan->args[0].part_count; ++k) { // the pieces of its first argument
+                const lr_part* part = &plan->args[0].parts[k];
+                if (part->place == LR_PLACE_REGISTER) printf(" %s%u", part->reg_class == LR_REG_FLOAT ? "xmm" : "r", part->reg); // r7 is rdi
+            }
+            printf("\n");
+        }
+    }
+    lr_close(session); // and all of the above with it
+    return 0;
+}
+```
+```console
+$ ask_shop shop.hpp
+shop::total is _ZN4shop5totalENS_4ItemE, called with xmm0 r7
+shop::print is _ZN4shop5printEd, called with xmm0
+shop::with_tax needs a wrapper
+```
+Link `linkrule::c`; with `-DLINKRULE_C_LIBRARY=SHARED` it is one library to load, with everything in it. What a field means is written at the same
+name in the C++ headers.
+
 ## Without Clang
 The core has no dependencies: you describe the declarations yourself.
 

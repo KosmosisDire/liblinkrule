@@ -45,6 +45,15 @@ add_custom_target(linkrule-readme COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FI
 add_dependencies(linkrule-readme linkrule-readme-ask)
 
 if(LINKRULE_HEADERS)
+  linkrule_from_readme("// ask_shop.c\n" ON ${readme}/ask_shop.c)
+  linkrule_from_readme("$ ask_shop shop.hpp\n" OFF ${readme}/ask_shop.txt)
+  add_executable(linkrule-readme-c EXCLUDE_FROM_ALL ${readme}/ask_shop.c)
+  target_link_libraries(linkrule-readme-c PRIVATE linkrule-c)
+  set_target_properties(linkrule-readme-c PROPERTIES C_STANDARD 11)
+  add_custom_target(linkrule-readme-ask-shop COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:linkrule-readme-c>\;${readme}/shop/shop.hpp"
+                    -DEXPECTED=${readme}/ask_shop.txt ${compare} VERBATIM)
+  add_dependencies(linkrule-readme linkrule-readme-ask-shop)
+
   # A project of its own, as for somebody who copies it, with the compiler of this build.
   foreach(name shop.hpp shop.cpp call_shop.cpp)
     linkrule_from_readme("// ${name}\n" ON ${readme}/shop/${name})

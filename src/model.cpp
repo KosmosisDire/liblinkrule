@@ -150,6 +150,12 @@ Function* Context::new_function() { return own(store_->functions); }
 Variable* Context::new_variable() { return own(store_->variables); }
 Scope* Context::new_scope() { return own(store_->scopes); }
 
+const Record* Context::find_record(const Scope* scope, const std::string& name) const {
+    for (const std::unique_ptr<Record>& r : store_->records)
+        if (r->scope == scope && !r->is_template && r->name == name) return r.get();
+    return nullptr;
+}
+
 const Scope* Context::scope_of(const Record* r) {
     const Scope*& slot = store_->record_scopes[r];
     if (!slot) {

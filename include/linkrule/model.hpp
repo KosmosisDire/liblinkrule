@@ -397,6 +397,8 @@ public:
     Scope* new_scope();
     // The scope for the members of a record; the same pointer each time.
     const Scope* scope_of(const Record* r);
+    // The class of this name there that is not made from a template, or null.
+    const Record* find_record(const Scope* scope, const std::string& name) const;
 
 private:
     struct Store;

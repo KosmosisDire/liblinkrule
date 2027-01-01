@@ -1,48 +1,30 @@
-# C API: a proposal
+# The C interface
 
-For hosts that are not written in C++: `include/linkrule/linkrule.h`, plain C11, in a static or shared library. Nothing of it exists yet. It is
-one thin layer over the public C++ headers: it asks their functions, shows their answers, and decides nothing.
+For hosts that are not written in C++: [`include/linkrule/linkrule.h`](../include/linkrule/linkrule.h), plain C, in the CMake target `linkrule::c`, a
+static library or, with `LINKRULE_C_LIBRARY=SHARED`, one to load. It is one thin layer over the public C++ headers: it asks their functions, shows
+their answers, and decides nothing. An example is in the [README](../README.md); the largest host is `headers/client.cpp`.
 
-## What a host calls
-In the order of `headers/client.cpp`, `headers/real.cpp` and the README's example:
-
-```c
-// 1. Who built the library, and what its headers declare
-lr_status lr_parse_target(const char* name, lr_target* out);       // the host adds compiler, version and standard
-lr_status lr_open(const lr_target*, lr_session** out);             // an Abi, a Context and a Session in one
-void      lr_close(lr_session*);
-lr_status lr_read_headers(lr_session*, const lr_header_request*, const char* saved, const lr_headers** out);
-
-// 2. The declarations; the same for variables, enumerations, scopes and the types of functions
-const lr_type_view*     lr_type(lr_session*, const lr_type_id*);         // kind, element, count, record...
-const lr_function_view* lr_function(lr_session*, const lr_function_id*); // name, kind, type, scope, is_virtual...
-const lr_record_view*   lr_record(lr_session*, const lr_record_id*);     // fields, bases, methods...
-
-// 3. The questions, for example
-lr_status lr_function_symbol(lr_session*, const lr_function_id*, lr_structor_variant, const char** out);
-lr_status lr_function_call_plan(lr_session*, const lr_function_id*, lr_structor_variant, const lr_qual_type* variadic, size_t count,
-                                const lr_call_plan** out);
-
-// 4. What needs a C++ compiler
-lr_status lr_write_wrappers(lr_session*, const lr_wrapper_request*, const lr_wrappers** out);
-```
-
+## What is there
 | Public C++ | C |
 |---|---|
-| `layout_of`, `record_layout`, `record_traits`, `type_info_of`, `virtual_tables`, `virtual_call` | one each |
-| `call_plan` (two), `llvm_call` | one each |
-| `symbol_name` (six) | for a function, a variable, and for what an answer names itself (tables and their entries, type info, pointers to members) |
-| `structor_call`, `array_cookie`, `allocation` | one each |
-| `member_pointer_layout`, `_use`, `_to` (two), `_conversion` | one each |
-| `how_seen`, `confirmed`, `question_name`, `target_name` | one each |
-| `Context`: scalars, pointers, references, arrays, function types | one each, for variadic arguments and callbacks |
-| `read_headers`, `write_wrappers` | one each. Built without Clang, `lr_read_headers` answers `LR_UNSUPPORTED` |
+| `parse_target`, `make_abi` with a `Context` and a `Session` | `lr_parse_target`, `lr_open` |
+| `read_headers`, `write_wrappers` | `lr_read_headers`, which says `LR_UNSUPPORTED` if the library was built without Clang, and `lr_write_wrappers` |
+| `Record`, `Function`, `Type`... | `lr_record`, `lr_function`, `lr_type`...: what there is to say of a declaration |
+| `Context`: types that no header wrote | `lr_scalar_type`, `lr_pointer_type`, `lr_array_type`, `lr_function_type_of`..., for variadic arguments and callbacks |
+| `type_name` | `lr_type_name` |
+| `layout_of`, `record_layout` | `lr_layout_of`, `lr_record_layout_of` |
+| `call_plan` (two), `llvm_call` | `lr_function_call_plan`, `lr_type_call_plan`, `lr_llvm_call_of` |
+| `symbol_name` | `lr_function_symbol`, `lr_variable_symbol`, `lr_vtable_entry_symbol` |
+| `virtual_tables`, `virtual_call`, `derived_class` | `lr_virtual_tables_of`, `lr_virtual_call_of`, `lr_derived_class_of` |
+| `structor_call`, `unwritten_structor` | `lr_structor_call_of`, `lr_unwritten_structor` |
+| `AbiFacts::char_signed` | `lr_char_is_signed` |
 
-**Left out:** describing classes by hand, until a host without headers asks for it; it can be added without changing the rest. And `AbiFacts`, for
-good: they change with every release.
+**Not yet:** `record_traits`, `type_info_of`, `symbol_name` of a `SpecialSymbol` and of a pointer to a member, `array_cookie`, `allocation`, the five questions
+about pointers to members, `how_seen`, `confirmed`, `question_name` and `target_name`.
 
-**Missing in C++ too:** a type as C++ writes it. `client.cpp` takes the internal `Speller` for that, to find the types and overloads that its steps
-name. Proposed: a small public `type_name()` that asks `Speller`, and `lr_type_name` for it.
+**Left out:** describing classes by hand, until a host without headers asks for it; it can be added without changing the rest. The one exception is a class
+of the host's own, which implements a C++ interface: `lr_derived_class_of` takes a base and the functions to override, and nothing else can be set.
+For good: the other `AbiFacts`, which change with every release, and the fields of a declaration that only the rules read.
 
 ## Who owns memory
 - The session owns all it gives out. It is `const` and stays where it is until `lr_close()`; the host frees nothing else. `lr_forget(session)` ends
@@ -54,59 +36,22 @@ name. Proposed: a small public `type_name()` that asks `Speller`, and `lr_type_n
 ## How errors come back
 What can fail returns an `lr_status` and writes `*out` only with `LR_OK`. The others are `LR_UNSUPPORTED`, `LR_UNVERIFIED` and `LR_INVALID_INPUT`, as in
 `Errc`, and `LR_NO_MEMORY` and `LR_INTERNAL`. `lr_message(session)` is the reason, until the next call; `lr_message(NULL)` is that of `lr_open` and
-`lr_parse_target`, for each thread. A declaration or wrapper without an answer carries its own status and message, so it stops no other. One
-place catches every exception: none leaves the library.
+`lr_parse_target`, for each thread. What returns an address returns null instead. A declaration or wrapper without an answer carries its own status and
+message, so it stops no other. One place, `guarded()`, catches every exception: none leaves the library.
 
 ## How it stays thin
 - **Handles are the C++ objects.** An `lr_function_id*` is a `const linkrule::Function*`, cast and not copied: one class has one address everywhere.
 - **The session keeps the C++ answer.** The C struct beside it has the same field names and points into it for strings and numbers. Each struct has one
-  function that fills it.
+  function that fills it, `view()`.
 - **Two files:** `src/c_api.cpp`, and `headers/c_api.cpp` for the reader. Each function calls one public C++ function. An `if` about a target, a compiler or
-  a kind of type is a mistake there.
+  a kind of type is a mistake there: it belongs into the C++ function, where C++ hosts get it, too.
 - **Enumerations** have the C++ values, each held by a `static_assert`.
 - **Header and library belong together.** Until 1.0 a host is compiled with the header of its library, and no struct promises to stay. `LR_TARGET_INIT` has
   `LR_VERSION` of the header, and `lr_open` refuses another number than its own with the reason. So bindings written by hand get an error, and never wrong
-  places.
+  places. Whoever changes `linkrule.h` adds one to it.
 
-**Checked** by moving `headers/client.cpp`, the largest host there is, to this API alone: then every library of `headers/real.py` that has a client runs
-through it and has to print the same. A small check compares the names in the C++ headers with `linkrule.h` and fails for one that is missing without a
-reason. The header is compiled as C11 and C++11 with cl, GCC and Clang.
-
-## Example
-Every function that the library has a symbol for, and the register of its first argument. Written for this page, not compiled:
-
-```c
-lr_target target = LR_TARGET_INIT;
-lr_session* session;
-if (lr_parse_target("x86_64-linux-gnu", &target) != LR_OK) return puts(lr_message(NULL)), 1;
-target.compiler = LR_GCC;
-target.compiler_major = 13;
-if (lr_open(&target, &session) != LR_OK) return puts(lr_message(NULL)), 1;
-
-const char* names[] = {"shop.hpp"};
-lr_header_request request = LR_HEADER_REQUEST_INIT; // read for the session's target
-request.headers = names;
-request.header_count = 1;
-const lr_headers* headers;
-if (lr_read_headers(session, &request, "shop.model", &headers) != LR_OK) return puts(lr_message(session)), lr_close(session), 1;
-
-for (size_t i = 0; i < headers->declaration_count; ++i) {
-    const lr_declaration* d = &headers->declarations[i];
-    const char* symbol;
-    const lr_call_plan* plan;
-    if (d->kind != LR_DECLARATION_FUNCTION || d->symbol != LR_IN_LIBRARY) continue;
-    if (d->status != LR_OK) printf("%s: %s\n", d->name, d->message);
-    else if (lr_function_symbol(session, d->function, LR_COMPLETE, &symbol) != LR_OK ||
-             lr_function_call_plan(session, d->function, LR_COMPLETE, NULL, 0, &plan) != LR_OK) printf("%s: %s\n", d->name, lr_message(session));
-    else if (plan->arg_count && plan->args[0].part_count && plan->args[0].parts[0].place == LR_IN_REGISTER)
-        printf("%s: register %u\n", symbol, plan->args[0].parts[0].reg);
-    else printf("%s\n", symbol);
-}
-lr_close(session); // and all of the above with it
-```
-
-## To decide
-1. **Structs or getters?** Proposed: structs that the host reads. Getters would need a function for every field, to write, to bind and to call; the
-   version makes structs safe enough.
-2. **`type_name()` in the C++ API?** Proposed: yes, first, as a commit of its own.
-3. **Order:** then the calls shown above with `client.cpp` on them, then the remaining questions. Each step passes alone.
+## How it is checked
+- `headers/client.cpp` uses this interface alone: every library of `headers/real.py` that has a client runs through it and has to print the same as C++.
+  It writes its LLVM IR with `add_llvm()` of the llvm check, whose C++ structs it fills from those of C, field by field: one that is missing would show.
+- `verify/c_api.c` (target `linkrule-c-check`) is a host in C11 that asks every function wrongly and looks at status and reason.
+- The header is compiled as C11 and as C++11 with all warnings as errors, and the README's example by a C compiler (target `linkrule-readme`).
