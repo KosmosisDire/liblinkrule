@@ -92,8 +92,10 @@ public:
         for (void* library : libraries_) {
 #ifdef _WIN32
             if (const auto at = GetProcAddress(static_cast<HMODULE>(library), name.c_str())) return address(reinterpret_cast<void*>(at));
+#elif defined(__APPLE__)
+            if (void* const at = dlsym(library, name.c_str() + 1)) return address(at); // it adds the '_' itself
 #else
-            if (void* const at = dlsym(library, name.c_str() + kPrefix)) return address(at);
+            if (void* const at = dlsym(library, name.c_str())) return address(at);
 #endif
         }
         throw steps::Wrong("no library has the symbol " + name);
@@ -173,11 +175,6 @@ public:
     }
 
 private:
-#ifdef __APPLE__
-    static constexpr size_t kPrefix = 1; // dlsym() adds the '_' itself
-#else
-    static constexpr size_t kPrefix = 0;
-#endif
     static Byte* pointer(Value at) { return reinterpret_cast<Byte*>(at); }
     static Value address(const void* at) { return reinterpret_cast<Value>(at); }
     template <class T> static Value bits(T real) {
