@@ -123,10 +123,10 @@ bool has_new_function_in_moved_table(const Abi& abi, const Record& r) {
     return false;
 }
 
-Result<VirtualTables> whole_tables(const Abi& abi, const Record& record) {
-    Result<VirtualTables> tables = virtual_tables(abi, record);
+Result<VirtualTables> whole_tables(const Session& session, const Record& record) {
+    Result<VirtualTables> tables = virtual_tables(session, record);
     if (!tables) return tables;
-    Abi all = abi;
+    Abi all = session.abi();
     all.facts.vtordisp_thunks_are_partial = false;
     Result<VirtualTables> whole = tables;
     for (size_t t = 0; t < tables->vtables.size(); ++t)
@@ -207,12 +207,12 @@ bool forgotten(const Request& request, const VirtualTables& tables, Asking& aski
 
 class Tables {
 public:
-    Tables(const Request& request, Program& program) : request_(request), abi_(request.abi), program_(program) {}
+    Tables(const Request& request, Program& program) : request_(request), session_(request.session), abi_(request.abi), program_(program) {}
 
     // Of a class that is `asked` for the compiler has to have every table that an object of it needs.
     void add(const Record& r, bool abstract, bool asked) {
         Asking asking(program_, "the tables of " + r.name);
-        const Result<VirtualTables> tables = virtual_tables(abi_, r);
+        const Result<VirtualTables> tables = virtual_tables(session_, r);
         if (!tables) return asking.declined(tables.error());
         if (forgotten(request_, *tables, asking)) return;
         const size_t before = program_.tables.size();
@@ -224,6 +224,7 @@ public:
 
 private:
     const Request& request_;
+    const Session& session_;
     const Abi& abi_;
     Program& program_;
     bool counts_ = true;
@@ -241,18 +242,18 @@ private:
         add_group(tables->vtables, asking);
         for (const ConstructionVtables& c : tables->constructions) add_group(c.tables, asking);
         for (const VbTable& t : tables->vbtables) {
-            const std::string table = name(symbol_name(abi_, t.symbol));
+            const std::string table = name(symbol_name(session_, t.symbol));
             for (size_t i = 0; i < t.entries.size(); ++i) add_word(table, static_cast<int64_t>(i * 4), std::to_string(t.entries[i]));
         }
         if (!itanium || !has_virtual_bases(r)) return;
         SpecialSymbol vtt;
         vtt.kind = SpecialKind::Vtt;
         vtt.record = &r;
-        const std::string table = name(symbol_name(abi_, vtt));
+        const std::string table = name(symbol_name(session_, vtt));
         for (size_t i = 0; i < tables->vtt.size(); ++i) {
             const VttEntry& e = tables->vtt[i];
             const Vtable& to = e.construction < 0 ? tables->vtables[e.table] : tables->constructions[static_cast<size_t>(e.construction)].tables[e.table];
-            add_word(table, static_cast<int64_t>(i * abi_.facts.pointer_size), name(symbol_name(abi_, to.symbol)) + "+" + std::to_string(to.address_point));
+            add_word(table, static_cast<int64_t>(i * abi_.facts.pointer_size), name(symbol_name(session_, to.symbol)) + "+" + std::to_string(to.address_point));
         }
         if (!asked || abstract) unused(vtt);
     }
@@ -268,25 +269,25 @@ private:
         SpecialSymbol some = e.symbol;
         some.unknown = false;
         some.vtordisp_offset = -4; // any
-        const std::string plain = name(symbol_name(abi_, *e.function, e.variant)), thunk = name(symbol_name(abi_, some));
+        const std::string plain = name(symbol_name(session_, *e.function, e.variant)), thunk = name(symbol_name(session_, some));
         const size_t length = std::min(plain.size(), thunk.size());
         return plain.substr(0, static_cast<size_t>(std::mismatch(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(length), thunk.begin()).first - plain.begin())) + "*";
     }
-    void unused(const SpecialSymbol& s) { program_.unused_tables.push_back(name(symbol_name(abi_, s))); }
+    void unused(const SpecialSymbol& s) { program_.unused_tables.push_back(name(symbol_name(session_, s))); }
     void add_group(const std::vector<Vtable>& tables, Asking& asking) {
         for (const Vtable& t : tables) {
-            const std::string table = name(symbol_name(abi_, t.symbol));
+            const std::string table = name(symbol_name(session_, t.symbol));
             bool stopped = false;
             for (const VtableEntry& e : t.entries) {
                 std::string value = std::to_string(e.value);
-                if (e.kind >= VtableEntry::TypeInfo && e.kind != VtableEntry::Zero) value = name(symbol_name(abi_, e));
+                if (e.kind >= VtableEntry::TypeInfo && e.kind != VtableEntry::Zero) value = name(symbol_name(session_, e));
                 // A bug of Clang: behind a pure or deleted function whose thunk it leaves out, it forgets the other thunks.
                 stopped |= abi_.facts.cxx_abi == CxxAbi::Microsoft && abi_.target.compiler == Compiler::Clang &&
                            (e.kind == VtableEntry::Pure || e.kind == VtableEntry::Deleted);
                 if (stopped && e.symbol.function) value = "unknown:Clang forgets the thunks behind a pure or deleted function";
                 if (e.symbol.unknown) { // compared as far as it is known, and not counted as compared
                     value = thunk_of(e);
-                    asking.declined(symbol_name(abi_, e).error());
+                    asking.declined(symbol_name(session_, e).error());
                     ++partly_;
                 }
                 add_word(table, static_cast<int64_t>(t.address_point) + e.offset, value);
@@ -723,7 +724,7 @@ int64_t point_of(const Vtable& t, int64_t pointer) { return -t.entries.front().o
 class Calls {
 public:
     Calls(const Request& request, Program& program)
-        : most_slots_(request.mistake == "tables_too_small" ? 8 : kSlots), request_(request), abi_(request.abi), real_(request.real), program_(program) {
+        : most_slots_(request.mistake == "tables_too_small" ? 8 : kSlots), request_(request), session_(request.session), abi_(request.abi), real_(request.real), program_(program) {
         way(PointerWay());
     }
 
@@ -736,6 +737,7 @@ public:
         if (!known.second) return number;
         const Record& r = *f.scope->record;
         const bool returns = f.type->result.type->kind == TypeKind::Pointer;
+        // Fresh: forget() may still change the class, and then no Session may know it. The calls to compare are asked in add_call().
         const Result<VirtualCall> call = virtual_call(abi_, r, &f);
         functions_ += "    {" + std::to_string(call ? call->this_in_class : 0) + ", ";
         const std::string result = returns ? spell(f.type->result.type->element) : "";
@@ -756,7 +758,7 @@ public:
 
     void add(const Record& r) {
         Asking asking(program_, "an object of " + r.name);
-        const Result<VirtualTables> tables = whole_tables(abi_, r);
+        const Result<VirtualTables> tables = whole_tables(session_, r);
         const Result<RecordLayout> layout = record_layout(real_, r);
         if (!tables || !layout) return asking.declined(tables ? layout.error() : tables.error());
         if (forgotten(request_, *tables, asking)) return;
@@ -816,7 +818,7 @@ public:
         if (!found) return asking.skipped("no function to call through the tables");
         for (const VtorDisp& v : tables->vtordisps) vtordisps += std::to_string(v.offset) + ", ";
         code_ += "static void lr_make_" + n + "(void* p) { new (LrPlace{p}) " + n + "; }\n";
-        const Result<VirtualCall> destructor = virtual_call(abi_, r, nullptr, StructorVariant::Complete);
+        const Result<VirtualCall> destructor = virtual_call(session_, r, nullptr, StructorVariant::Complete);
         const std::string parts = parts_of(r, *tables, times, asking), builts = builts_of(*tables, asking);
         const int part_count = static_cast<int>(std::count(parts.begin(), parts.end(), '\n')), built_count = static_cast<int>(std::count(builts.begin(), builts.end(), '\n'));
         std::string vtt = "nullptr";
@@ -825,7 +827,7 @@ public:
             SpecialSymbol s;
             s.kind = SpecialKind::Vtt;
             s.record = &r;
-            const Result<std::string> symbol = symbol_name(abi_, s);
+            const Result<std::string> symbol = symbol_name(session_, s);
             code_ += "LR_VTT(lr_vtt_" + n + ", \"" + (symbol ? *symbol : symbol.error().message) + "\")\n";
             if (request_.mistake != "vtt_not_compared") vtt = "LR_VTT_OF(lr_vtt_" + n + ")";
         }
@@ -891,6 +893,7 @@ private:
     const int most_slots_;
     static const int kSlots = 512, kWords = 4096, kSize = 65536, kBuilts = 1024;
     const Request& request_;
+    const Session& session_;
     const Abi &abi_, &real_;
     Program& program_;
     std::map<const Function*, int> ids_;
@@ -961,7 +964,7 @@ private:
     }
 
     void add_call(const Record& r, const Record& from, const Function* f, StructorVariant variant) {
-        const Result<VirtualCall> call = virtual_call(abi_, r, f, variant);
+        const Result<VirtualCall> call = virtual_call(session_, r, f, variant);
         if (!call) return Asking(program_, "a call of a function of " + r.name).declined(call.error());
         const bool destructor = !f || f->kind == FunctionKind::Destructor, returns = f && f->type->result.type->kind == TypeKind::Pointer;
         const bool takes = !destructor && !f->type->params.empty();

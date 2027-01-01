@@ -172,7 +172,7 @@ Result<Inheritance> member_pointer_form(Records& all, const Record& of) {
     Record bases = of;
     bases.fields.clear();
     bases.methods.clear();
-    Records alone(all.abi());
+    Records alone(all.abi()); // `bases` is gone after this, and `all` may know nothing by its address
     if (!alone.layout(bases)) return unsupported("a member pointer into a class whose layout is not known");
     if (!bases_at_zero(alone, bases)) return kind;
     return Inheritance::Single;
@@ -265,11 +265,12 @@ Result<MemberPointerValue> member_pointer_value(TableContext& context, const Rec
     return converted(context, value, in, of, false);
 }
 
-Result<MemberPointerLayout> member_pointer_layout(const Abi& abi, QualType type) {
+Result<MemberPointerLayout> member_pointer_layout(const Session& session, QualType type) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::MemberPointers)) return unverified(abi.target, Question::MemberPointers);
     const Result<bool> function = points_to_function(type);
     if (!function) return function.error();
-    Records all(abi);
+    Records& all = session.records();
     const Result<std::vector<MemberPointerField>> fields = member_pointer_fields(all, *type.type->member_of, *function);
     if (!fields) return fields.error();
     MemberPointerLayout out;
@@ -277,12 +278,13 @@ Result<MemberPointerLayout> member_pointer_layout(const Abi& abi, QualType type)
     return out;
 }
 
-Result<MemberPointerUse> member_pointer_use(const Abi& abi, QualType type) {
+Result<MemberPointerUse> member_pointer_use(const Session& session, QualType type) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::MemberPointerUse)) return unverified(abi.target, Question::MemberPointerUse);
     typedef MemberPointerField Field;
     const Result<bool> function = points_to_function(type);
     if (!function) return function.error();
-    TableContext context(abi);
+    TableContext context(session.records());
     const Record& of = *type.type->member_of;
     const Result<std::vector<Field>> fields = member_pointer_fields(context.records, of, *function);
     if (!fields) return fields.error();
@@ -307,7 +309,8 @@ Result<MemberPointerUse> member_pointer_use(const Abi& abi, QualType type) {
     return out;
 }
 
-Result<MemberPointerValue> member_pointer_to(const Abi& abi, QualType type, const Function& function) {
+Result<MemberPointerValue> member_pointer_to(const Session& session, QualType type, const Function& function) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::MemberPointers)) return unverified(abi.target, Question::MemberPointers);
     const Result<bool> to_function = points_to_function(type);
     if (!to_function) return to_function.error();
@@ -316,32 +319,34 @@ Result<MemberPointerValue> member_pointer_to(const Abi& abi, QualType type, cons
     if (function.type && (!same_type(wanted.result, function.type->result) || !same_parameters(wanted, *function.type) ||
                           wanted.this_quals != function.type->this_quals || wanted.ref_qual != function.type->ref_qual))
         return invalid("the function '" + function.name + "' has another type than this pointer points to");
-    TableContext context(abi);
+    TableContext context(session.records());
     return member_pointer_value(context, *type.type->member_of, function);
 }
 
-Result<MemberPointerValue> member_pointer_to(const Abi& abi, QualType type, const Record& in, uint64_t offset) {
+Result<MemberPointerValue> member_pointer_to(const Session& session, QualType type, const Record& in, uint64_t offset) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::MemberPointers)) return unverified(abi.target, Question::MemberPointers);
     const Result<bool> to_function = points_to_function(type);
     if (!to_function) return to_function.error();
     if (*to_function) return invalid("a pointer to member function does not point to a field");
-    TableContext context(abi);
+    TableContext context(session.records());
     return member_pointer_value(context, *type.type->member_of, in, offset);
 }
 
-Result<std::string> symbol_name(const Abi& abi, const MemberPointerValue& value) {
+Result<std::string> symbol_name(const Session& session, const MemberPointerValue& value) {
     if (!value.function) return invalid("this pointer to member holds no address");
-    if (value.thunk.function) return symbol_name(abi, value.thunk);
-    return symbol_name(abi, *value.function, StructorVariant::Complete);
+    if (value.thunk.function) return symbol_name(session, value.thunk);
+    return symbol_name(session, *value.function, StructorVariant::Complete);
 }
 
-Result<MemberPointerConversion> member_pointer_conversion(const Abi& abi, QualType from, QualType to) {
+Result<MemberPointerConversion> member_pointer_conversion(const Session& session, QualType from, QualType to) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::MemberPointers)) return unverified(abi.target, Question::MemberPointers);
     const Result<bool> function = points_to_function(from), same = points_to_function(to);
     if (!function) return function.error();
     if (!same) return same.error();
     if (*function != *same) return invalid("pointers to data members and to functions do not convert to each other");
-    TableContext context(abi);
+    TableContext context(session.records());
     const MemberPointerConversion out = conversion(context, *from.type->member_of, *to.type->member_of, *function);
     if (context.failed) return context.error;
     return out;

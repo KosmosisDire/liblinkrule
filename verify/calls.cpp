@@ -106,7 +106,7 @@ LlvmCall mistaken(LlvmCall call, const std::string& mistake) {
 class Calls {
 public:
     Calls(const Request& request, bool llvm)
-        : request_(request), llvm_(llvm), mistake_(request.mistake), abi_(request.abi), real_(request.real), random_(request.seed), generator_(context_, request.real, request.seed) {}
+        : request_(request), llvm_(llvm), mistake_(request.mistake), session_(request.session), abi_(request.abi), real_(request.real), random_(request.seed), generator_(context_, request.real, request.seed) {}
 
     Context& context() { return context_; }
     Random& random() { return random_; }
@@ -169,8 +169,8 @@ public:
             f->scope = context_.scope_of(r);
             self = r;
         }
-        const Result<CallPlan> plan = s.structor ? call_plan(abi_, *s.structor, s.variant, s.extra) : f ? call_plan(abi_, *f, StructorVariant::Complete, s.extra) : call_plan(abi_, s.type, nullptr, s.extra);
-        const Result<LlvmCall> written = plan && llvm_ ? llvm_call(abi_, s.type, *plan) : Result<LlvmCall>(LlvmCall());
+        const Result<CallPlan> plan = s.structor ? call_plan(session_, *s.structor, s.variant, s.extra) : f ? call_plan(session_, *f, StructorVariant::Complete, s.extra) : call_plan(session_, s.type, nullptr, s.extra);
+        const Result<LlvmCall> written = plan && llvm_ ? llvm_call(session_, s.type, *plan) : Result<LlvmCall>(LlvmCall());
         if (!plan || !written) {
             if (!asked) return;
             Asking asking(program_, "a call of " + spell(context_.function(s.type)) + extra_text(s));
@@ -437,7 +437,7 @@ private:
 
     Value value_of(QualType type) {
         Value v;
-        const size_t size = static_cast<size_t>(layout_of(abi_, type)->size);
+        const size_t size = static_cast<size_t>(layout_of(session_, type)->size);
         v.bytes.assign(size, '\0');
         v.mask.assign(size, '\0');
         fill(type, 0, v);
@@ -449,14 +449,14 @@ private:
     void fill(QualType type, size_t at, Value& v) {
         const Type& t = *type.type;
         if (t.kind == TypeKind::Atomic) return fill(t.element, at, v);
-        const size_t size = static_cast<size_t>(layout_of(abi_, type)->size);
+        const size_t size = static_cast<size_t>(layout_of(session_, type)->size);
         if (t.kind == TypeKind::Array || t.kind == TypeKind::Complex) {
             const size_t count = t.kind == TypeKind::Complex ? 2 : static_cast<size_t>(t.count);
             for (size_t i = 0; i < count; ++i) fill(t.element, at + i * (size / count), v);
             return;
         }
         if (t.kind == TypeKind::Record) {
-            const Result<RecordLayout> l = record_layout(abi_, *t.record);
+            const Result<RecordLayout> l = record_layout(session_, *t.record);
             for (size_t i = 0; i < t.record->bases.size(); ++i)
                 fill(context_.record(t.record->bases[i].record), at + static_cast<size_t>(l->base_offsets[i]), v);
             for (size_t i = 0; i < t.record->fields.size(); ++i) {
@@ -576,6 +576,7 @@ private:
     size_t question_ = 0;
     const bool llvm_;
     const std::string mistake_;
+    const Session& session_;
     const Abi& abi_;  // asked for the answers under test
     const Abi& real_; // asked for what the compiler accepts
     Random random_;
@@ -826,7 +827,7 @@ Program check(const Request& request, bool llvm) {
         Signature s;
         s.type.result = t;
         s.type.params.push_back(t);
-        if (call_plan(request.abi, s.type, nullptr, s.extra)) known.push_back(t);
+        if (call_plan(request.session, s.type, nullptr, s.extra)) known.push_back(t);
         calls.add(s);
     }
 
@@ -863,7 +864,7 @@ Program check(const Request& request, bool llvm) {
                 s.type.result = t;
                 s.type.params.push_back(integer);
                 s.discarded = true;
-                const Result<CallPlan> plan = call_plan(request.abi, s.type, nullptr, s.extra);
+                const Result<CallPlan> plan = call_plan(request.session, s.type, nullptr, s.extra);
                 if (plan && plan->result.temporary_align > 16 && calls.returnable(t)) calls.add(s);
             }
     };
@@ -1184,7 +1185,7 @@ Program check(const Request& request, bool llvm) {
             else s.type.params.clear();
             for (unsigned i = random.below(8); i; --i) {
                 const QualType t = any();
-                if (calls.variadic(t) && call_plan(request.abi, for_ellipsis(t).type, nullptr, for_ellipsis(t).extra)) s.extra.push_back(t);
+                if (calls.variadic(t) && call_plan(request.session, for_ellipsis(t).type, nullptr, for_ellipsis(t).extra)) s.extra.push_back(t);
             }
         }
         calls.add(s);

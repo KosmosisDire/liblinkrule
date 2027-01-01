@@ -20,9 +20,9 @@ struct Shift {
 // known for, is remembered in `error`; the first one wins, and what comes out after it does not matter.
 class TableContext {
 public:
-    explicit TableContext(const Abi& abi) : records(abi), abi(abi), owned(new Owned()) {}
+    explicit TableContext(Records& all) : records(all), abi(all.abi()), owned(new Owned()) {}
 
-    Records records;
+    Records& records;
     const Abi& abi;
     bool failed = false;
     Error error = Error();
@@ -39,6 +39,7 @@ public:
     // last: it is made here.
     const std::vector<const Function*>& functions(const Record& r);
     std::shared_ptr<const void> made() const { return owned; }
+    bool has_made(const Function& f) const; // one of those, which is gone after the question unless the answer has made()
     QualType type_of(const Record& r); // the same
     // A class of the C++ runtime, of which nothing but the name is known.
     const Record& runtime_class(const char* space, const char* name);
@@ -97,7 +98,7 @@ VirtualCall call_of(TableContext& context, const Record& record, const Function&
                     StructorVariant variant = StructorVariant::Complete, bool for_pointer = false);
 
 // What virtual_call() answers, for rules that need it themselves.
-Result<VirtualCall> way_to_call(const Abi& abi, const Record& record, const Function* function, StructorVariant variant);
+Result<VirtualCall> way_to_call(Records& all, const Record& record, const Function* function, StructorVariant variant);
 
 // One per ABI. `record` has virtual functions or bases, and its layout is known.
 VirtualTables itanium_tables(TableContext& context, const Record& record);

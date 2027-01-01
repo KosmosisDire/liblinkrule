@@ -258,7 +258,8 @@ Result<Pieces> microsoft_thunk(const Abi& abi, const SpecialSymbol& s, Function&
     return Pieces{NamePiece(NamePiece::FunctionName, f, s.variant), adjusts, NamePiece(NamePiece::FunctionType, f, s.variant)};
 }
 
-Result<std::string> microsoft_special(const Abi& abi, const SpecialSymbol& s) {
+Result<std::string> microsoft_special(Records& all, const SpecialSymbol& s) {
+    const Abi& abi = all.abi();
     Function function;
     FunctionType type;
     Result<Pieces> pieces = only_in("Itanium");
@@ -267,7 +268,7 @@ Result<std::string> microsoft_special(const Abi& abi, const SpecialSymbol& s) {
     case SpecialKind::VirtualBaseTable: pieces = table("?_8", "7B", s); break;
     case SpecialKind::ObjectLocator: {
         // The hash of a long one is that of the vtable, which is as long.
-        const Result<std::string> vtable = symbol_of(abi, table("?_7", "6B", s));
+        const Result<std::string> vtable = symbol_of(all, table("?_7", "6B", s));
         if (vtable && vtable->compare(0, 3, "??@") == 0) return *vtable + "??_R4@";
         pieces = table("?_R4", "6B", s);
         break;
@@ -296,7 +297,7 @@ Result<std::string> microsoft_special(const Abi& abi, const SpecialSymbol& s) {
     case SpecialKind::PureVirtual:
     case SpecialKind::DeletedVirtual: break;
     }
-    return pieces ? symbol_of(abi, *pieces) : Result<std::string>(pieces.error());
+    return pieces ? symbol_of(all, *pieces) : Result<std::string>(pieces.error());
 }
 } // namespace
 
@@ -307,12 +308,14 @@ QualType typeid_type(const Abi& abi, QualType type, std::deque<Type>& made) {
     return without_quals(type, made);
 }
 
-Result<std::string> symbol_name(const Abi& abi, const SpecialSymbol& symbol) {
+Result<std::string> symbol_name(const Session& session, const SpecialSymbol& symbol) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::SpecialNames)) return unverified(abi.target, Question::SpecialNames);
-    return name_of(abi, symbol);
+    return name_of(session.records(), symbol);
 }
 
-Result<std::string> name_of(const Abi& abi, const SpecialSymbol& symbol) {
+Result<std::string> name_of(Records& all, const SpecialSymbol& symbol) {
+    const Abi& abi = all.abi();
     SpecialSymbol s = symbol;
     std::deque<Type> made;
     for (const Record* r : s.path)
@@ -385,16 +388,16 @@ Result<std::string> name_of(const Abi& abi, const SpecialSymbol& symbol) {
         nothing.kind = TypeKind::Void;
         type.result = QualType(&nothing);
         f.type = &type;
-        return name_of(abi, f, StructorVariant::Complete);
+        return name_of(all, f, StructorVariant::Complete);
     }
     }
     if (s.kind == SpecialKind::Guard || s.kind == SpecialKind::ReferenceTemporary || s.kind == SpecialKind::ReferenceTemporaryGuard) {
         const Result<bool> known = check_thread_local(abi, *s.variable);
         if (!known) return known.error();
     }
-    if (abi.facts.cxx_abi == CxxAbi::Microsoft) return microsoft_special(abi, s);
+    if (abi.facts.cxx_abi == CxxAbi::Microsoft) return microsoft_special(all, s);
     const Result<Pieces> pieces = itanium_pieces(abi, s);
-    return pieces ? symbol_of(abi, *pieces) : Result<std::string>(pieces.error());
+    return pieces ? symbol_of(all, *pieces) : Result<std::string>(pieces.error());
 }
 
 } // namespace linkrule

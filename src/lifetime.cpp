@@ -8,11 +8,12 @@
 
 namespace linkrule {
 
-Result<StructorCall> structor_call(const Abi& abi, const Record& record, FunctionKind kind, ObjectRole role) {
+Result<StructorCall> structor_call(const Session& session, const Record& record, FunctionKind kind, ObjectRole role) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::Lifetime)) return unverified(abi.target, Question::Lifetime);
     const bool constructor = kind == FunctionKind::Constructor, complete = role == ObjectRole::Complete;
     if (!constructor && kind != FunctionKind::Destructor) return invalid("only constructors and destructors have variants");
-    const Result<RecordTraits> traits = traits_of(abi, record);
+    const Result<RecordTraits> traits = traits_of(session.records(), record);
     if (!traits) return traits.error();
     if (complete && traits->abstract) return invalid("'" + record.name + "' is abstract: it is only a base");
     if (!complete && (record.is_final || record.tag == Tag::Union)) return invalid("'" + record.name + "' cannot be a base");
@@ -31,7 +32,7 @@ Result<StructorCall> structor_call(const Abi& abi, const Record& record, Functio
     call.variant = StructorVariant::Base;
     call.leaves_virtual_bases = complete && virtual_bases;
     if (virtual_bases && has_virtual_dtor(record)) {
-        const Result<VirtualCall> how = way_to_call(abi, record, nullptr, StructorVariant::Complete);
+        const Result<VirtualCall> how = way_to_call(session.records(), record, nullptr, StructorVariant::Complete);
         if (!how) return how.error();
         call.this_offset = how->this_in_class;
     }
@@ -114,20 +115,20 @@ struct Asked {
     bool destroyed = false; // by code
     bool abstract = false;
 };
-Result<Asked> ask(const Abi& abi, QualType type) {
+Result<Asked> ask(Records& all, QualType type) {
     Asked a;
     a.type = element_of(type);
     if (!a.type.type) return invalid("a type is missing");
     if (a.type.type->kind == TypeKind::Void || a.type.type->kind == TypeKind::FunctionProto || is_reference(a.type))
         return invalid("only objects are made with new");
-    if (abi.facts.pointer_size != 8) return unsupported("operators new and delete of 32-bit targets");
-    const Result<SizeAlign> size = Records(abi).size_of(a.type);
+    if (all.facts().pointer_size != 8) return unsupported("operators new and delete of 32-bit targets");
+    const Result<SizeAlign> size = all.size_of(a.type);
     if (!size) return size.error();
     a.size = *size;
-    a.over_aligned = abi.facts.aligned_new_above && size->align > abi.facts.aligned_new_above;
+    a.over_aligned = all.facts().aligned_new_above && size->align > all.facts().aligned_new_above;
     if (a.type.type->kind != TypeKind::Record) return a;
     a.record = a.type.type->record;
-    const Result<RecordTraits> traits = traits_of(abi, *a.record);
+    const Result<RecordTraits> traits = traits_of(all, *a.record);
     if (!traits) return traits.error();
     a.abstract = traits->abstract;
     a.destroyed = traits->dtor.state != RecordTraits::Member::Usable || !traits->dtor.trivial;
@@ -156,19 +157,21 @@ Result<ArrayCookie> cookie_of(const AbiFacts& f, const Asked& a) {
 }
 } // namespace
 
-Result<ArrayCookie> array_cookie(const Abi& abi, QualType element) {
+Result<ArrayCookie> array_cookie(const Session& session, QualType element) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::Lifetime)) return unverified(abi.target, Question::Lifetime);
-    const Result<Asked> a = ask(abi, element);
+    const Result<Asked> a = ask(session.records(), element);
     if (!a) return a.error();
     return cookie_of(abi.facts, *a);
 }
 
-Result<Allocation> allocation(const Abi& abi, QualType type, Operator which) {
+Result<Allocation> allocation(const Session& session, QualType type, Operator which) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::Lifetime)) return unverified(abi.target, Question::Lifetime);
     const AbiFacts& f = abi.facts;
     const bool deletes = which == Operator::Delete || which == Operator::DeleteArray;
     if (!deletes && which != Operator::New && which != Operator::NewArray) return invalid("only new and delete are about memory");
-    const Result<Asked> a = ask(abi, type);
+    const Result<Asked> a = ask(session.records(), type);
     if (!a) return a.error();
     Allocation answer;
     answer.size_per_element = a->size.size;

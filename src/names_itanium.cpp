@@ -117,7 +117,7 @@ const Scope* enclosing_function(const Scope* s) {
 // substitutions, and it also shows which ABI tags a name already contains.
 class Itanium : public NameWriter {
 public:
-    explicit Itanium(const Abi& abi, bool raw = false) : abi_(abi), raw_(raw), derive_(!raw) {}
+    explicit Itanium(Records& all, bool raw = false) : all_(all), abi_(all.abi()), raw_(raw), derive_(!raw) {}
 
     // Writes the name as compilers do that have not seen yet what functions with a deduced result return, other than `known`.
     void before_returns(const Function* known) {
@@ -256,6 +256,7 @@ private:
         if (nested) out_ += "E";
     }
 
+    Records& all_;
     const Abi& abi_;
     const bool raw_;
     // What holds for the whole name, so also in the encoders for its parts.
@@ -276,7 +277,7 @@ private:
 
     // An encoder for a part of this name.
     Itanium inner(bool raw) const {
-        Itanium e(abi_, raw);
+        Itanium e(all_, raw);
         e.shared_ = shared_;
         e.template_ = template_;
         return e;
@@ -699,7 +700,7 @@ private:
         case TemplateArg::Integral: {
             if (!a.type.type) return fail(invalid("a template argument has no type"));
             const Type* t = a.type.type->kind == TypeKind::Enum ? a.type.type->enumeration->underlying.type : a.type.type;
-            const Result<bool> fits = check_integral(abi_, a);
+            const Result<bool> fits = check_integral(all_, a);
             if (!fits) return fail(fits.error());
             out_ += "L";
             type(QualType(a.type.type));
@@ -750,8 +751,8 @@ std::string itanium_sequence(size_t index) {
 }
 
 namespace {
-Result<std::string> write(const Abi& abi, const std::vector<NamePiece>& pieces, bool before_returns) {
-    Itanium e(abi);
+Result<std::string> write(Records& all, const std::vector<NamePiece>& pieces, bool before_returns) {
+    Itanium e(all);
     for (const NamePiece& p : pieces) {
         // Clang makes the variables of a function only after all of its body.
         const Scope* around = p.variable ? p.variable->scope : nullptr;
@@ -771,10 +772,10 @@ Result<std::string> write(const Abi& abi, const std::vector<NamePiece>& pieces, 
 }
 } // namespace
 
-Result<std::string> itanium_name(const Abi& abi, const std::vector<NamePiece>& pieces) {
-    const Result<std::string> name = write(abi, pieces, false);
+Result<std::string> itanium_name(Records& all, const std::vector<NamePiece>& pieces) {
+    const Result<std::string> name = write(all, pieces, false);
     if (!name) return name;
-    const Result<std::string> early = write(abi, pieces, true);
+    const Result<std::string> early = write(all, pieces, true);
     if (early && *early == *name) return name;
     return unsupported("a deduced result with ABI tags: whether they are in this name depends on what the body does before its return; "
                        "write the result type; for a function or variable a link_name helps, too");

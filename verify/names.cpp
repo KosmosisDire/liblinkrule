@@ -14,7 +14,7 @@ const char kBody[] = " { for (;;) {} }"; // no result needed, no other symbol us
 class Names : private Declarations {
 public:
     explicit Names(const Request& request)
-        : abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
+        : session_(request.session), abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
           msvc_(abi_.target.compiler == Compiler::Msvc), random_(1), seed_(request.seed), count_(request.count), drop_templates_(request.mistake == "templates_dropped"), drops_group_(request.drops_group()) {}
 
     Program run() {
@@ -45,6 +45,7 @@ public:
     }
 
 private:
+    const Session& session_;
     const Abi& abi_;
     const bool itanium_;
     const int std_;
@@ -578,7 +579,7 @@ private:
     }
     static bool is_internal(const std::string& symbol) { return symbol.find("_GLOBAL__N_1") != std::string::npos; }
     std::vector<Result<std::string>> symbols(const Function& f) {
-        const auto name = [&](StructorVariant v) { return symbol_name(abi_, f, v); };
+        const auto name = [&](StructorVariant v) { return symbol_name(session_, f, v); };
         // Where no other file can call it, only the base variant is made if both are the same code: by Clang except for
         // macOS, also of a class in a function, and by GCC for templates, before 10 for all but virtual destructors.
         const bool same_code = abi_.target.compiler == Compiler::Gcc ? f.is_template || (before(Compiler::Gcc, 10) && !f.is_virtual) : !is_apple(abi_.target);
@@ -599,7 +600,7 @@ private:
         if (!f.is_template) return true;
         if (drop_templates_ && asked_templates_++ % 2) return lost();
         if (!itanium_ || abi_.target.compiler == Compiler::Gcc) return true;
-        const Result<std::string> name = symbol_name(abi_, f, StructorVariant::Complete);
+        const Result<std::string> name = symbol_name(session_, f, StructorVariant::Complete);
         return !name || !is_internal(*name) || lost();
     }
     bool lost() {
@@ -700,10 +701,10 @@ private:
         v->abi_tags = some_tags();
         if (type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef) {
             // It refers to something undefined, which cannot be of a type that only this file knows.
-            const Result<std::string> spelled = symbol_of(abi_, {NamePiece(NamePiece::Type, type)});
+            const Result<std::string> spelled = symbol_of(session_.records(), {NamePiece(NamePiece::Type, type)});
             if (spelled && is_internal(*spelled)) return Asking(program_, v->name).skipped("a reference to something of a type that only this file knows needs a definition");
         }
-        if (!expect({symbol_name(abi_, *v)})) return;
+        if (!expect({symbol_name(session_, *v)})) return;
         text_ += in_namespaces(scope, variable_text(*v, false));
     }
 
@@ -732,7 +733,7 @@ private:
             after += definition(*f, body);
         }
         for (Variable* v : variables) {
-            if (!expect({symbol_name(abi_, *v)})) continue;
+            if (!expect({symbol_name(session_, *v)})) continue;
             inside += kAccess[static_cast<int>(v->access)] + ("static " + attributes(v->abi_tags)) + spell(v->type) + " " + v->name + "; ";
             Variable plain = *v;
             plain.abi_tags.clear();
@@ -742,14 +743,14 @@ private:
             SpecialSymbol table;
             table.kind = SpecialKind::Vtable;
             table.record = r;
-            std::vector<Result<std::string>> tables = {symbol_name(abi_, table)};
-            const Result<TypeInfo> info = type_info_of(abi_, c_.record(r));
+            std::vector<Result<std::string>> tables = {symbol_name(session_, table)};
+            const Result<TypeInfo> info = type_info_of(session_, c_.record(r));
             if (!info) tables.push_back(info.error());
-            else for (const TypeInfoObject& o : info->objects) tables.push_back(symbol_name(abi_, o.symbol));
+            else for (const TypeInfoObject& o : info->objects) tables.push_back(symbol_name(session_, o.symbol));
             expect(tables);
             for (const Function* f : methods) // Clang from 22 on defines it, cl only gives another function this name
                 if (!itanium_ && abi_.target.compiler == Compiler::Clang && abi_.target.compiler_major >= 22 && f->is_virtual && f->kind == FunctionKind::Destructor)
-                    program_.allowed["a destructor for delete[]"].push_back(*symbol_name(abi_, *f, StructorVariant::VectorDeleting));
+                    program_.allowed["a destructor for delete[]"].push_back(*symbol_name(session_, *f, StructorVariant::VectorDeleting));
         }
         const std::string head = keyword(r->tag) + attributes(r->abi_tags) + r->name;
         text_ += in_namespaces(r->scope, r->is_template ? "template <class> " + head + "; template <> " + keyword(r->tag) + r->name + "<int> { " + inside + "};"
@@ -1077,7 +1078,7 @@ private:
             v->scope = scope;
             v->type = scalar(TypeKind::Int);
             v->extern_c = true;
-            if (expect({symbol_name(abi_, *v)})) text_ += in_namespaces(scope, "extern \"C\" { int " + v->name + "; }");
+            if (expect({symbol_name(session_, *v)})) text_ += in_namespaces(scope, "extern \"C\" { int " + v->name + "; }");
         }
         FunctionType main_type;
         main_type.result = scalar(TypeKind::Int);
@@ -1146,7 +1147,7 @@ private:
         FunctionType type;
         type.result = scalar(TypeKind::Void);
         type.params = {t};
-        for (const Result<std::string>& name : {symbol_name(abi_, *v), symbols(*new_function(nullptr, FunctionKind::Free, fresh("f"), type)).front()}) {
+        for (const Result<std::string>& name : {symbol_name(session_, *v), symbols(*new_function(nullptr, FunctionKind::Free, fresh("f"), type)).front()}) {
             ++program_.cases;
             if (name || name.error().code != Errc::Unsupported)
                 program_.symbols.push_back("<" + (name ? *name + ", which depends on how the type is written" : name.error().message) + ">");
@@ -1706,7 +1707,7 @@ private:
             Variable* v = c_.new_variable();
             v->name = fresh("v");
             v->type = one.first;
-            if (expect({symbol_name(abi_, *v)})) text_ += one.second + " " + v->name + "{};\n";
+            if (expect({symbol_name(session_, *v)})) text_ += one.second + " " + v->name + "{};\n";
             type.result = one.first;
             const Function* returns = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
             if (expect(symbols(*returns))) text_ += one.second + " " + returns->name + "() { return {}; }\n";
@@ -1744,8 +1745,8 @@ private:
         info.kind = SpecialKind::TypeInfo;
         info_name.kind = SpecialKind::TypeInfoName;
         info.type = info_name.type = c_.record(thrown);
-        if (expect({symbol_name(abi_, *kept), symbol_name(abi_, guard)})) body += "static int kept = ::lr_start(); lr_touch(&kept); ";
-        if (expect({symbol_name(abi_, info), symbol_name(abi_, info_name)})) body += "if (::lr_start()) throw Thrown(); ";
+        if (expect({symbol_name(session_, *kept), symbol_name(session_, guard)})) body += "static int kept = ::lr_start(); lr_touch(&kept); ";
+        if (expect({symbol_name(session_, info), symbol_name(session_, info_name)})) body += "if (::lr_start()) throw Thrown(); ";
 
         const TemplateArg arg = type_arg(c_.record(local));
         FunctionType taken = nothing;
@@ -1765,10 +1766,10 @@ private:
         Function* call = new_function(constant->scope, FunctionKind::StaticMethod, "call", nothing);
         if (expect(symbols(*taker))) body += "lr_touch((const void*)&::taker<Local>); ";
         if (expect(symbols(*call))) body += "lr_touch((const void*)&::Holds<Local>::call); ";
-        if (expect({symbol_name(abi_, *constant)})) body += "static_assert(::Holds<Local>::constant == 1, \"\"); lr_touch(&::Holds<Local>::constant); ";
+        if (expect({symbol_name(session_, *constant)})) body += "static_assert(::Holds<Local>::constant == 1, \"\"); lr_touch(&::Holds<Local>::constant); ";
         SpecialSymbol of_started = guard;
         of_started.variable = started;
-        if (expect({symbol_name(abi_, *started), symbol_name(abi_, of_started)})) body += "lr_touch(&::Holds<Local>::started); ";
+        if (expect({symbol_name(session_, *started), symbol_name(session_, of_started)})) body += "lr_touch(&::Holds<Local>::started); ";
 
         // A friend has the class in its parameters only. A constant is made at once with what its initializer uses, here type info.
         FunctionType of_near = nothing;
@@ -1786,8 +1787,8 @@ private:
         SpecialSymbol of_id = guard;
         of_id.variable = id;
         info.type = info_name.type = c_.record(registered);
-        if (expect({symbol_name(abi_, *id), symbol_name(abi_, info), symbol_name(abi_, info_name)})) {
-            const Result<std::string> guarded = symbol_name(abi_, of_id); // a guard has the name of the variable in spite of a label
+        if (expect({symbol_name(session_, *id), symbol_name(session_, info), symbol_name(session_, info_name)})) {
+            const Result<std::string> guarded = symbol_name(session_, of_id); // a guard has the name of the variable in spite of a label
             if (expect({guarded})) --program_.cases; // a part of the case of its function
             body += "if (::" + registers + "<Registered>::id) lr_touch(&::" + registers + "<Registered>::id); ";
         }
@@ -1905,13 +1906,13 @@ private:
             Variable* v = c_.new_variable();
             v->name = "v";
             v->type = t;
-            program_.reject(one.first + " as the type of a variable", symbol_name(abi_, *v));
+            program_.reject(one.first + " as the type of a variable", symbol_name(session_, *v));
             SpecialSymbol info;
             info.type = t;
             for (SpecialKind kind : {SpecialKind::TypeInfo, SpecialKind::TypeInfoName}) {
                 if (kind == SpecialKind::TypeInfoName && !itanium_) continue; // it has no symbol there
                 info.kind = kind;
-                program_.reject(one.first + " with type info", symbol_name(abi_, info));
+                program_.reject(one.first + " with type info", symbol_name(session_, info));
             }
             // Around it is a template, but that one's arguments are no part of its signature.
             Function* f = function(signature(i, {i}));
@@ -1941,14 +1942,14 @@ private:
         below->bases.push_back(base);
         for (Record* of : {r, below}) {
             const Function *const dtor = method(of, FunctionKind::Destructor, type), *const ctor = method(of, FunctionKind::Constructor, type);
-            const Result<std::string> complete = symbol_name(abi_, *dtor, StructorVariant::Complete);
+            const Result<std::string> complete = symbol_name(session_, *dtor, StructorVariant::Complete);
             if (!itanium_) program_.reject("the complete destructor of a class that is not known", complete);
             else if (!complete) program_.symbols.push_back("<" + complete.error().message + ">");
-            for (const Result<std::string>& known : {symbol_name(abi_, *dtor, StructorVariant::Base), symbol_name(abi_, *dtor, StructorVariant::Deleting),
-                                                     symbol_name(abi_, *ctor, StructorVariant::Complete)})
+            for (const Result<std::string>& known : {symbol_name(session_, *dtor, StructorVariant::Base), symbol_name(session_, *dtor, StructorVariant::Deleting),
+                                                     symbol_name(session_, *ctor, StructorVariant::Complete)})
                 if (!known) program_.symbols.push_back("<" + known.error().message + ">");
             for (StructorVariant deleting : {StructorVariant::Deleting, StructorVariant::VectorDeleting})
-                program_.reject("a constructor that deletes", symbol_name(abi_, *ctor, deleting));
+                program_.reject("a constructor that deletes", symbol_name(session_, *ctor, deleting));
         }
     }
     Function* pointer_to_atomic() {
@@ -2070,11 +2071,11 @@ private:
         Function* f = method(r, FunctionKind::Destructor, type);
         Function* of_base = method(base, FunctionKind::Destructor, type);
         close_class(base, {of_base}, {});
-        if (!expect({symbol_name(abi_, *f, StructorVariant::Complete), symbol_name(abi_, *f, StructorVariant::Base)})) return;
+        if (!expect({symbol_name(session_, *f, StructorVariant::Complete), symbol_name(session_, *f, StructorVariant::Base)})) return;
         SpecialSymbol table; // Clang makes it together with the destructor
         table.kind = SpecialKind::VirtualBaseTable;
         table.record = r;
-        if (itanium_ || abi_.target.compiler == Compiler::Clang) program_.allowed["a virtual table"].push_back(*symbol_name(abi_, table));
+        if (itanium_ || abi_.target.compiler == Compiler::Clang) program_.allowed["a virtual table"].push_back(*symbol_name(session_, table));
         text_ += in_namespaces(r->scope, "struct " + r->name + " : virtual ::" + base->name + " { ~" + r->name + "(); };");
         text_ += definition(*f, kBody);
         type.params = {c_.pointer(c_.record(r))};
@@ -2101,7 +2102,7 @@ private:
         Function* m = method(r, FunctionKind::StaticMethod, type);
         if (!result.type) m->abi_tags = some_tags();
         std::string body = " { ";
-        if (expect({symbol_name(abi_, *v)}))
+        if (expect({symbol_name(session_, *v)}))
             body += "static " + attributes(v->abi_tags) + spell(v->type) + " kept{}; lr_touch(&kept); ";
         std::string declared = declare(*m, Spelling::InClass);
         declared.replace(declared.find("Local::Inner"), 12, "Inner"); // the full name needs typename in a template

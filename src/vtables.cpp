@@ -67,6 +67,12 @@ const std::vector<const Function*>& TableContext::functions(const Record& r) {
     return all;
 }
 
+bool TableContext::has_made(const Function& f) const {
+    for (const Function& m : owned->functions)
+        if (&m == &f) return true;
+    return false;
+}
+
 QualType TableContext::type_of(const Record& r) {
     owned->types.push_back(Type());
     owned->types.back().kind = TypeKind::Record;
@@ -181,6 +187,9 @@ Result<bool> check(TableContext& context, const Record& record) {
 } // namespace
 
 VirtualCall call_of(TableContext& context, const Record& record, const Function& function, StructorVariant variant, bool for_pointer) {
+    const Records::CallKey key(&record, context.has_made(function) ? nullptr : &function, variant, for_pointer);
+    const auto known = context.records.virtual_calls.find(key);
+    if (known != context.records.virtual_calls.end()) return known->second;
     const PlacedSubobjects all(context, record, 0, record);
     size_t found = 0, times = 0;
     for (size_t n = 0; n < all.nodes.size(); ++n)
@@ -189,30 +198,44 @@ VirtualCall call_of(TableContext& context, const Record& record, const Function&
     if (!times) context.fail(invalid("no virtual function of '" + record.name + "' or its bases"));
     if (times > 1) context.fail(invalid("a function of a base that '" + record.name + "' has more than once: ask for that base"));
     if (context.failed) return VirtualCall();
-    return is_microsoft(context.abi) ? microsoft_call(context, all, found, function, variant, for_pointer)
-                                     : itanium_call(context, all, found, function, variant);
+    const VirtualCall call = is_microsoft(context.abi) ? microsoft_call(context, all, found, function, variant, for_pointer)
+                                                       : itanium_call(context, all, found, function, variant);
+    // Not why there is none: the function may be of no class here, and another could get its address.
+    if (!context.failed) context.records.virtual_calls.insert(std::make_pair(key, call));
+    return call;
 }
 
-Result<VirtualTables> virtual_tables(const Abi& abi, const Record& record) {
-    if (!may_answer(abi, Question::VirtualTables)) return unverified(abi.target, Question::VirtualTables);
-    TableContext context(abi);
+namespace {
+Result<VirtualTables> tables_of(Records& records, const Record& record) {
+    TableContext context(records);
     const Result<bool> good = check(context, record);
     if (!good) return good.error();
     VirtualTables tables;
-    if (context.records.traits(record)->dynamic)
-        tables = is_microsoft(abi) ? microsoft_tables(context, record) : itanium_tables(context, record);
+    if (records.traits(record)->dynamic)
+        tables = is_microsoft(records.abi()) ? microsoft_tables(context, record) : itanium_tables(context, record);
     if (context.failed) return context.error;
     tables.owned = context.made();
     return tables;
 }
+} // namespace
 
-Result<VirtualCall> virtual_call(const Abi& abi, const Record& record, const Function* function, StructorVariant variant) {
-    if (!may_answer(abi, Question::VirtualCalls)) return unverified(abi.target, Question::VirtualCalls);
-    return way_to_call(abi, record, function, variant);
+Result<VirtualTables> virtual_tables(const Session& session, const Record& record) {
+    const Abi& abi = session.abi();
+    if (!may_answer(abi, Question::VirtualTables)) return unverified(abi.target, Question::VirtualTables);
+    std::unique_ptr<Result<VirtualTables>>& known = session.records().virtual_tables[&record];
+    if (!known) known.reset(new Result<VirtualTables>(tables_of(session.records(), record)));
+    return *known;
 }
 
-Result<VirtualCall> way_to_call(const Abi& abi, const Record& record, const Function* function, StructorVariant variant) {
-    TableContext context(abi);
+Result<VirtualCall> virtual_call(const Session& session, const Record& record, const Function* function, StructorVariant variant) {
+    const Abi& abi = session.abi();
+    if (!may_answer(abi, Question::VirtualCalls)) return unverified(abi.target, Question::VirtualCalls);
+    return way_to_call(session.records(), record, function, variant);
+}
+
+Result<VirtualCall> way_to_call(Records& records, const Record& record, const Function* function, StructorVariant variant) {
+    const Abi& abi = records.abi();
+    TableContext context(records);
     const Result<bool> good = check(context, record);
     if (!good) return good.error();
     if (!function)
@@ -229,14 +252,14 @@ Result<VirtualCall> way_to_call(const Abi& abi, const Record& record, const Func
     return call;
 }
 
-Result<std::string> symbol_name(const Abi& abi, const VtableEntry& entry) {
+Result<std::string> symbol_name(const Session& session, const VtableEntry& entry) {
     switch (entry.kind) {
     case VtableEntry::Function:
-        if (!entry.symbol.function) return symbol_name(abi, *entry.function, entry.variant);
-        return symbol_name(abi, entry.symbol);
+        if (!entry.symbol.function) return symbol_name(session, *entry.function, entry.variant);
+        return symbol_name(session, entry.symbol);
     case VtableEntry::TypeInfo:
     case VtableEntry::Pure:
-    case VtableEntry::Deleted: return symbol_name(abi, entry.symbol);
+    case VtableEntry::Deleted: return symbol_name(session, entry.symbol);
     default: return invalid("this entry of a virtual table holds no address");
     }
 }

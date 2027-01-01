@@ -18,6 +18,42 @@ the whole table.
 
 **Status: early.** Layouts, calls, symbol names, virtual tables and type info work; the interface may still change. [PLAN.md](PLAN.md) has the order of work.
 
+## Ask
+
+    #include "linkrule/abi.hpp"
+    using namespace linkrule;
+
+    Context c;                                   // struct Shape { virtual void draw(); int id; };
+    Record* shape = c.new_record();
+    shape->name = "Shape";
+    shape->complete = true;
+    FunctionType draws;
+    draws.result = c.scalar(TypeKind::Void);
+    Function* draw = c.new_function();
+    draw->name = "draw";
+    draw->kind = FunctionKind::Method;
+    draw->scope = c.scope_of(shape);
+    draw->type = c.function(draws)->function;
+    draw->is_virtual = true;
+    shape->methods.push_back(draw);
+    Field id;
+    id.name = "id";
+    id.type = c.scalar(TypeKind::Int);
+    shape->fields.push_back(id);
+
+    Target target = *parse_target("x86_64-linux-gnu");
+    target.compiler = Compiler::Gcc;
+    target.compiler_major = 13;
+
+    const Session session(*make_abi(target));    // keep it as long as the classes: it remembers what it worked out
+    record_layout(session, *shape)->size;        // 16
+    *symbol_name(session, *draw, StructorVariant::Complete);   // _ZN5Shape4drawEv
+    virtual_call(session, *shape, draw)->slot;   // 0
+    call_plan(session, *draw, StructorVariant::Complete, {});  // where `this` travels
+
+Every answer is a `Result`: check it before you use it, `error().message` says why there is none. A class may not change once a
+`Session` was asked about it, and one thread at a time may ask. For a single question, pass the `Abi` itself.
+
 ## Build
 
     cmake -S . -B build -G Ninja

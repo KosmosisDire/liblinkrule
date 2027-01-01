@@ -281,10 +281,15 @@ int main(int argc, char** argv) {
         abi = make_abi(*target);
         if (!abi) return fail(abi.error().message);
     }
-    verify::Request request = {*abi, std::strtoull(options["--seed"].c_str(), nullptr, 10),
+    // Each check makes its own classes, and so gets a Session of its own.
+    const auto request_of = [&](const Session& session, const std::string& planted) {
+        return verify::Request{session.abi(), session, std::strtoull(options["--seed"].c_str(), nullptr, 10),
                                static_cast<unsigned>(std::atoi(options["--count"].c_str())), real,
                                static_cast<unsigned>(std::atoi(options["--part"].c_str())),
-                               static_cast<unsigned>(std::atoi(options["--parts"].c_str())), mistake};
+                               static_cast<unsigned>(std::atoi(options["--parts"].c_str())), planted};
+    };
+    const Session session(*abi), honest(real);
+    const verify::Request request = request_of(session, mistake);
     if (request.part >= request.parts) return fail("--part must be below --parts");
     verify::Program program = checks.at(argv[1])(request);
     const std::set<std::string> unused(program.unused_tables.begin(), program.unused_tables.end());
@@ -303,10 +308,7 @@ int main(int argc, char** argv) {
     if (mistake == "allowed_misnamed")
         for (auto& names : program.allowed)
             for (std::string& name : names.second) name += "_not";
-    verify::Request honest = request;
-    honest.abi = real;
-    honest.mistake.clear();
-    const verify::Program right = options.count("--sabotage") || !mistake.empty() ? checks.at(argv[1])(honest) : verify::Program();
+    const verify::Program right = options.count("--sabotage") || !mistake.empty() ? checks.at(argv[1])(request_of(honest, "")) : verify::Program();
     const bool same = right.source == program.source && right.llvm == program.llvm;
 
     if (!program.wrong.empty()) return fail("the library is wrong about " + program.wrong);
