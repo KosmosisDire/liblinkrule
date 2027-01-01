@@ -100,10 +100,7 @@ private:
                        const std::string& body = "") {
         Record* r = new_record(scope, tag, name, tags);
         world_ += in_namespaces(scope, keyword(tag) + attributes(tags) + name + " { public: int value; " + body + "};");
-        Field value;
-        value.name = "value";
-        value.type = scalar(TypeKind::Int);
-        r->fields.push_back(value);
+        add_field(*r, "value", scalar(TypeKind::Int));
         types_.push_back(c_.record(r));
         return r;
     }
@@ -143,10 +140,7 @@ private:
         }
     }
     void add_int(const Scope* scope, const std::string& name, bool extern_c, bool member = false) {
-        Variable* v = c_.new_variable();
-        v->name = name;
-        v->scope = scope;
-        v->type = scalar(TypeKind::Int);
+        Variable* v = new_variable(scope, name, scalar(TypeKind::Int));
         v->extern_c = extern_c;
         if (!member) world_ += in_namespaces(scope, std::string("extern ") + (extern_c ? "\"C\" " : "") + "int " + name + ";");
         ints_.push_back(v);
@@ -165,9 +159,7 @@ private:
             }
             scalars_.push_back(scalar(kind));
         }
-        FunctionType takes_int;
-        takes_int.result = scalar(TypeKind::Void);
-        takes_int.params = {scalar(TypeKind::Int), QualType(c_.pointer(scalar(TypeKind::Int)), QualConst)};
+        FunctionType takes_int = signature({scalar(TypeKind::Int), QualType(c_.pointer(scalar(TypeKind::Int)), QualConst)});
 
         const Scope* alpha = add_scope(nullptr, "alpha");
         const Scope* beta = add_scope(alpha, "beta");
@@ -451,8 +443,7 @@ private:
     // In types of member functions. GCC and cl do it in some places only.
     bool compiler_writes_restrict() const { return abi_.target.compiler == Compiler::Clang || abi_.target.compiler == Compiler::AppleClang; }
     FunctionType function_type(int depth, bool member) {
-        FunctionType f;
-        f.result = chance(35) ? QualType(scalar(TypeKind::Void)) : chance(20) ? reference(depth) : value(depth);
+        FunctionType f = signature({}, chance(35) ? QualType(scalar(TypeKind::Void)) : chance(20) ? reference(depth) : value(depth));
         if (f.result.type->kind != TypeKind::Void && f.result.type->kind != TypeKind::LValueRef &&
             f.result.type->kind != TypeKind::RValueRef && chance(10))
             f.result.quals |= QualConst;
@@ -635,9 +626,7 @@ private:
         define(*f);
     }
     void free_function(const std::vector<QualType>& params, QualType result = QualType()) {
-        FunctionType type;
-        type.result = result.type ? result : QualType(scalar(TypeKind::Void));
-        type.params = params;
+        FunctionType type = signature(params, result);
         free_function(nullptr, type);
     }
 
@@ -695,10 +684,7 @@ private:
         return before + "extern " + type + v.name + "; LR_USED " + spell(v.type) + " " + v.name + value + ";";
     }
     void variable(const Scope* scope, QualType type) {
-        Variable* v = c_.new_variable();
-        v->name = fresh("v");
-        v->scope = scope;
-        v->type = type;
+        Variable* v = new_variable(scope, fresh("v"), type);
         v->abi_tags = some_tags();
         if (is_reference(type)) {
             // It refers to something undefined, which cannot be of a type that only this file knows.
@@ -766,8 +752,7 @@ private:
         return f;
     }
     Function* default_constructor(Record* r) {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
+        FunctionType type = signature();
         return method(r, FunctionKind::Constructor, type);
     }
 
@@ -792,14 +777,11 @@ private:
             methods.push_back(f);
         }
         if (chance(50)) {
-            FunctionType type;
-            type.result = scalar(TypeKind::Void);
-            type.params = {scalar(TypeKind::Int), param(2)};
+            FunctionType type = signature({scalar(TypeKind::Int), param(2)});
             methods.push_back(method(r, FunctionKind::Constructor, type));
         }
         if (chance(30)) { // a constructor template: every parameter must be deducible
-            FunctionType pattern;
-            pattern.result = scalar(TypeKind::Void);
+            FunctionType pattern = signature();
             const Type* t = c_.template_param(0);
             pattern.params = {t, c_.pointer(instance(templates_[pick(2)], {type_arg(t)})), c_.lvalue_ref(QualType(t, QualConst))};
             Function* f = method(r, FunctionKind::Constructor, pattern);
@@ -808,8 +790,7 @@ private:
             methods.push_back(f);
         }
         if (chance(50)) {
-            FunctionType type;
-            type.result = scalar(TypeKind::Void);
+            FunctionType type = signature();
             Function* f = method(r, FunctionKind::Destructor, type);
             f->is_virtual = can_be_virtual && chance(50);
             f->access = access();
@@ -827,8 +808,7 @@ private:
         // a template outside its class: `template <class T0> C::operator ::alpha::Box<T0>() {}`.
         const bool misread = msvc_ && std_ >= 20 && abi_.target.compiler_minor >= 30 && abi_.target.compiler_minor < 42;
         if (!misread && chance(30)) {
-            FunctionType pattern;
-            pattern.result = instance(templates_[pick(2)], {type_arg(c_.template_param(0))});
+            FunctionType pattern = signature({}, instance(templates_[pick(2)], {type_arg(c_.template_param(0))}));
             Function* f = method(r, FunctionKind::Conversion, pattern);
             f->template_args = {type_arg(value(1))};
             set_pattern(f, pattern);
@@ -887,9 +867,7 @@ private:
             all.push_back(instance(box, {type_arg(scalar(TypeKind::Char))}));
             all.push_back(instance(box, {type_arg(types_[0])}));
         }
-        FunctionType callback;
-        callback.result = scalar(TypeKind::Void);
-        callback.params = {types_[0], QualType(c_.pointer(types_[0]), QualConst)};
+        FunctionType callback = signature({types_[0], QualType(c_.pointer(types_[0]), QualConst)});
         all.push_back(c_.pointer(c_.function(nested(callback))));
         callback.params = {types_[0], c_.pointer(types_[0])};
         all.push_back(c_.pointer(c_.function(nested(callback))));
@@ -907,8 +885,7 @@ private:
                 for (unsigned quals = 0; quals < 4; ++quals)
                     for (int ref = 0; ref < 3; ++ref)
                         for (int is_virtual = 0; is_virtual < (tag == Tag::Union ? 1 : 2); ++is_virtual) {
-                            FunctionType type;
-                            type.result = scalar(results[quals % 2]);
+                            FunctionType type = signature({}, scalar(results[quals % 2]));
                             type.this_quals = quals;
                             type.ref_qual = static_cast<RefQual>(ref);
                             type.is_noexcept = quals == 1;
@@ -917,8 +894,7 @@ private:
                             f->is_virtual = is_virtual != 0;
                             methods.push_back(f);
                         }
-                FunctionType type;
-                type.result = scalar(TypeKind::Void);
+                FunctionType type = signature();
                 Function* f = method(r, FunctionKind::StaticMethod, type);
                 f->access = static_cast<Access>(a);
                 methods.push_back(f);
@@ -932,17 +908,14 @@ private:
         const Type* i = scalar(TypeKind::Int);
         if (member) {
             Record* r = open_class(random_scope(), Tag::Struct);
-            FunctionType type;
-            type.result = op == Operator::Arrow ? c_.pointer(i) : i;
+            FunctionType type = signature({}, op == Operator::Arrow ? c_.pointer(i) : i);
             if (operands == 2) type.params.push_back(op == Operator::PlusPlus || op == Operator::MinusMinus ? QualType(i) : param(1));
             close_class(r, {method(r, FunctionKind::Method, type, op)}, {});
         }
         if (free) {
             Record* r = open_class(random_scope(), Tag::Struct);
             close_class(r, {}, {});
-            FunctionType type;
-            type.result = i;
-            type.params.push_back(c_.record(r));
+            FunctionType type = signature({c_.record(r)}, i);
             if (operands == 2) type.params.push_back(i);
             Function* f = new_function(r->scope, FunctionKind::Free, "", type);
             f->op = op;
@@ -985,9 +958,7 @@ private:
         const Type* address = c_.pointer(scalar(TypeKind::Void));
         for (Operator op : {Operator::New, Operator::NewArray, Operator::Delete, Operator::DeleteArray}) {
             const bool is_new = op == Operator::New || op == Operator::NewArray;
-            FunctionType type;
-            type.result = is_new ? address : scalar(TypeKind::Void);
-            type.params = {is_new ? size : address};
+            FunctionType type = signature({is_new ? size : address}, is_new ? address : scalar(TypeKind::Void));
             Record* r = open_class(random_scope(), Tag::Struct);
             close_class(r, {method(r, FunctionKind::StaticMethod, type, op)}, {});
             type.params.push_back(c_.record(r)); // not one that a library already has
@@ -1000,9 +971,7 @@ private:
             {c_.pointer(QualType(scalar(TypeKind::Char), QualConst)), size}};
         for (const std::vector<QualType>& params : literals)
             for (const Scope* scope : scopes_) {
-                FunctionType type;
-                type.result = value(1);
-                type.params = params;
+                FunctionType type = signature(params, value(1));
                 define(*new_function(scope, FunctionKind::Literal, fresh("_x"), type));
             }
     }
@@ -1017,9 +986,7 @@ private:
             a.unlike_param = true;
             return a;
         };
-        FunctionType run;
-        run.result = scalar(TypeKind::Void);
-        run.params = {i};
+        FunctionType run = signature({i});
         std::vector<std::vector<TemplateArg>> all;
         const QualType values[] = {i, QualType(i, QualConst), scalar(TypeKind::Bool), c_.lvalue_ref(QualType(i)), c_.pointer(types_[0]), c_.pointer(c_.function(run)),
                                    c_.enumeration(scoped_), c_.member_pointer(simple_, i)};
@@ -1039,8 +1006,7 @@ private:
             all.push_back({pack({unlike(type)})});
         }
         for (const std::vector<TemplateArg>& args : all) {
-            FunctionType pattern;
-            pattern.result = scalar(TypeKind::Void);
+            FunctionType pattern = signature();
             // The type of the values again: whether the declaration takes a number for substitutions.
             pattern.params = {args.back().type.type ? QualType(args.back().type.type) : QualType(i), c_.pointer(types_[0])};
             for (const Scope* scope : open_scopes())
@@ -1055,17 +1021,14 @@ private:
         Record* r = open_class(scopes_[2], Tag::Struct);
         std::vector<Function*> methods;
         for (FunctionKind kind : {FunctionKind::Constructor, FunctionKind::Method, FunctionKind::StaticMethod}) {
-            FunctionType pattern;
-            pattern.result = scalar(TypeKind::Void);
-            pattern.params = {i, instance(Template{"Values", scopes_[3], Tag::Struct, {}, nullptr}, {pack({}, i)})};
+            FunctionType pattern = signature({i, instance(Template{"Values", scopes_[3], Tag::Struct, {}, nullptr}, {pack({}, i)})});
             Function* f = method(r, kind, pattern);
             f->template_args = {pack({}, i)};
             set_pattern(f, pattern);
             methods.push_back(f);
         }
         for (const std::vector<TemplateArg>& args : all) {
-            FunctionType pattern;
-            pattern.result = scalar(TypeKind::Void);
+            FunctionType pattern = signature();
             Function* f = method(r, FunctionKind::Method, pattern);
             f->template_args = args;
             set_pattern(f, pattern);
@@ -1076,31 +1039,24 @@ private:
 
     void plain_names() {
         for (const Scope* scope : {scopes_[0], scopes_[2], scopes_[3]}) {
-            FunctionType type;
-            type.result = scalar(TypeKind::Int);
-            type.params = {scalar(TypeKind::Int), scalar(TypeKind::Char), scalar(TypeKind::Double)};
+            FunctionType type = signature({scalar(TypeKind::Int), scalar(TypeKind::Char), scalar(TypeKind::Double)}, scalar(TypeKind::Int));
             for (int vectorcall = 0; vectorcall < (itanium_ ? 1 : 2); ++vectorcall) {
                 if (vectorcall) type.conv = CallConv::Vectorcall;
                 Function* f = new_function(scope, FunctionKind::Free, fresh("c"), type);
                 f->extern_c = true;
                 define(*f);
             }
-            Variable* v = c_.new_variable();
-            v->name = fresh("cv");
-            v->scope = scope;
-            v->type = scalar(TypeKind::Int);
+            Variable* v = new_variable(scope, fresh("cv"), scalar(TypeKind::Int));
             v->extern_c = true;
             if (expect({symbol_name(session_, *v)})) text_ += in_namespaces(scope, "extern \"C\" { int " + v->name + "; }");
         }
-        FunctionType main_type;
-        main_type.result = scalar(TypeKind::Int);
+        FunctionType main_type = signature({}, scalar(TypeKind::Int));
         define(*new_function(nullptr, FunctionKind::Free, "main", main_type));
 
         direct_function_types();
         params_not_shown();
         for (FunctionKind kind : kMembersWithLocals) locals_of_member(kind);
-        FunctionType nothing;
-        nothing.result = scalar(TypeKind::Void);
+        FunctionType nothing = signature();
         for (bool extern_c : {false, true}) locals_of_function(nothing, extern_c);
         if (itanium_) conventions_and_internal_types();
         else unaligned_types();
@@ -1119,8 +1075,7 @@ private:
     void direct_function_types() {
         if (compiler_writes_restrict())
             for (unsigned quals = 0; quals < 4; ++quals) {
-                FunctionType member;
-                member.result = scalar(TypeKind::Void);
+                FunctionType member = signature();
                 member.this_quals = quals | QualRestrict;
                 const QualType bare = c_.function(member);
                 free_function({c_.member_pointer(simple_, bare)});
@@ -1128,9 +1083,7 @@ private:
             }
         const QualType p = c_.pointer(scalar(TypeKind::Int));
         const auto pointer_to = [&](const std::vector<QualType>& params, bool is_noexcept) {
-            FunctionType f;
-            f.result = scalar(TypeKind::Void);
-            f.params = params;
+            FunctionType f = signature(params);
             f.is_noexcept = is_noexcept;
             return QualType(c_.pointer(c_.function(f)));
         };
@@ -1143,8 +1096,7 @@ private:
             {{restricted, plain}, "void (*)(int* __restrict), void (*)(int*)"},
         };
         for (const auto& one : cases) {
-            FunctionType type;
-            type.result = scalar(TypeKind::Void);
+            FunctionType type = signature();
             type.params = one.first;
             Function* f = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
             if (expect(symbols(*f))) text_ += "void " + f->name + "(" + one.second + ")" + kBody + "\n";
@@ -1153,12 +1105,8 @@ private:
 
     // A variable and a parameter of a type that the compiler names by how it is written.
     void must_be_refused(const QualType& t) {
-        Variable* v = c_.new_variable();
-        v->name = fresh("v");
-        v->type = t;
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
-        type.params = {t};
+        Variable* v = new_variable(nullptr, fresh("v"), t);
+        FunctionType type = signature({t});
         for (const Result<std::string>& name : {symbol_name(session_, *v), symbols(*new_function(nullptr, FunctionKind::Free, fresh("f"), type)).front()}) {
             ++program_.cases;
             if (name || name.error().code != Errc::Unsupported)
@@ -1168,9 +1116,7 @@ private:
 
     // Pointers to __unaligned by a typedef: cl names them as without one, Clang does not.
     void aliased_unaligned(const QualType& t) {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
-        type.params = {c_.pointer(t), c_.member_pointer(simple_, t)};
+        FunctionType type = signature({c_.pointer(t), c_.member_pointer(simple_, t)});
         Function* f = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
         const std::string alias = fresh("U");
         if (expect(symbols(*f)))
@@ -1198,8 +1144,7 @@ private:
             free_function({c_.pointer(row), pointer, c_.lvalue_ref(row), pointer});
             free_function({c_.pointer(instance(templates_[0], {type_arg(pointer)}))});
         }
-        FunctionType member;
-        member.result = scalar(TypeKind::Void);
+        FunctionType member = signature();
         member.this_quals = QualUnaligned;
         const QualType bare = c_.function(member);
         free_function({c_.member_pointer(simple_, bare), c_.pointer(instance(templates_[0], {type_arg(bare)}))});
@@ -1218,9 +1163,7 @@ private:
             free_function({c_.pointer(instance(templates_[0], {type_arg(atomic)}))});
             variable(nullptr, atomic);
             variable(nullptr, to);
-            FunctionType type;
-            type.result = atomic;
-            type.params = {to, atomic};
+            FunctionType type = signature({to, atomic}, atomic);
             free_function({c_.pointer(c_.function(type))});
         }
     }
@@ -1230,8 +1173,7 @@ private:
     void conventions_and_internal_types() {
         if (abi_.target.arch == Arch::X86_64)
             for (CallConv conv : {CallConv::SysV64, CallConv::Win64}) {
-                FunctionType f;
-                f.result = scalar(TypeKind::Void);
+                FunctionType f = signature();
                 f.conv = conv;
                 free_function({c_.pointer(c_.function(f))});
             }
@@ -1245,9 +1187,7 @@ private:
     void easily_confused() {
         const Type* i = scalar(TypeKind::Int);
         const Record* other = types_[1].type->record;
-        FunctionType f;
-        f.result = i;
-        f.params = {i};
+        FunctionType f = signature({i}, i);
         const Type* plain = c_.function(f);
         const QualType to_plain = c_.pointer(plain), in_simple = c_.member_pointer(simple_, plain),
                        in_other = c_.member_pointer(other, plain);
@@ -1275,14 +1215,11 @@ private:
             free_function({}, boxed);
             free_function({}, argument);
             variable(nullptr, boxed);
-            FunctionType both;
-            both.result = scalar(TypeKind::Void);
-            both.params = {argument, boxed};
+            FunctionType both = signature({argument, boxed});
             free_function({}, c_.pointer(c_.function(both)));
         }
 
-        FunctionType wide;
-        wide.result = i;
+        FunctionType wide = signature({}, i);
         for (TypeKind k : {TypeKind::Float, TypeKind::Double, TypeKind::LongLong})
             wide.params.push_back(c_.vector(scalar(k), k == TypeKind::Float ? 4 : 2));
         free_function(nullptr, wide);
@@ -1296,9 +1233,7 @@ private:
             for (const std::vector<std::string>& own : itanium_ ? tags : std::vector<std::vector<std::string>>{{}})
                 for (QualType result : marked)
                     for (QualType param : marked) {
-                        FunctionType type;
-                        type.result = result;
-                        type.params = {param};
+                        FunctionType type = signature({param}, result);
                         Function* g = new_function(scope, FunctionKind::Free, fresh("f"), type);
                         g->is_inline = itanium_ && pick(2);
                         g->abi_tags = own;
@@ -1356,9 +1291,7 @@ private:
         FunctionType type;
         const QualType marked = type.result = this->marked();
         Function* f = new_function(nullptr, FunctionKind::Free, "marked_run", type);
-        Variable* v = c_.new_variable();
-        v->name = "marked_variable";
-        v->type = marked;
+        Variable* v = new_variable(nullptr, "marked_variable", marked);
         world_ += declare(*f, Spelling::Definition) + ";\nextern " + spell(marked) + " marked_variable;\n";
         TemplateArg of_function, of_variable;
         of_function.kind = TemplateArg::FunctionAddress;
@@ -1394,8 +1327,7 @@ private:
             world_ += template_header(args) + "struct " + t.name + " { int value; };\n";
             return QualType(instance(t, args));
         };
-        FunctionType nothing;
-        nothing.result = scalar(TypeKind::Void);
+        FunctionType nothing = signature();
         const auto made = [&](Function* f, const std::vector<TemplateArg>& args, const FunctionType& pattern) {
             f->template_args = args;
             set_pattern(f, pattern);
@@ -1455,9 +1387,7 @@ private:
             }
         for (const Variable* v : ints_) all.push_back(address_of(c_.pointer(i), v));
         for (bool quiet : {false, true}) {
-            FunctionType type;
-            type.result = scalar(TypeKind::Void);
-            type.params = {i, types_[0]};
+            FunctionType type = signature({i, types_[0]});
             type.is_noexcept = quiet;
             const Function* f = new_function(scopes_[2], FunctionKind::Free, fresh("w"), type);
             world_ += in_namespaces(f->scope, declare(*f, Spelling::Definition) + ";");
@@ -1479,10 +1409,7 @@ private:
         return a;
     }
     const Variable* world_variable(const Scope* scope, QualType type) {
-        Variable* v = c_.new_variable();
-        v->name = fresh("w");
-        v->scope = scope;
-        v->type = type;
+        Variable* v = new_variable(scope, fresh("w"), type);
         world_ += in_namespaces(scope, "extern " + spell(type) + " " + v->name + ";");
         return v;
     }
@@ -1504,8 +1431,7 @@ private:
                 {c_.pointer(QualType(pi.type, QualConst)), pointer}};
             for (const auto& one : cases) argument_everywhere(address_of(one.first, one.second), in_pack);
         }
-        FunctionType nothing;
-        nothing.result = scalar(TypeKind::Void);
+        FunctionType nothing = signature();
         const QualType called = c_.function(nested(nothing));
         FunctionType quiet = nothing;
         quiet.is_noexcept = true;
@@ -1526,8 +1452,7 @@ private:
                               MemberPointersNeeded needed = MemberPointersNeeded::AfterClass) {
             Record* r = new_record(nullptr, Tag::Struct, fresh("W"), {});
             r->member_pointers_needed = needed;
-            FunctionType nothing;
-            nothing.result = scalar(TypeKind::Void);
+            FunctionType nothing = signature();
             Function* own = method(r, FunctionKind::Method, nothing);
             nothing.is_noexcept = true;
             Function* quiet = method(r, FunctionKind::Method, nothing);
@@ -1548,10 +1473,7 @@ private:
             }
             std::string text;
             for (const Record* b : bases) {
-                Base base;
-                base.record = b;
-                base.is_virtual = virtual_bases;
-                r->bases.push_back(base);
+                add_base(*r, b, virtual_bases);
                 text += (text.empty() ? " : " : ", ") + std::string(virtual_bases ? "virtual " : "") + b->name;
             }
             if (needed == MemberPointersNeeded::BeforeClass) world_ += "struct " + r->name + "; typedef char lr_early_" + r->name + "[sizeof(int " + r->name + "::*)];\n";
@@ -1560,8 +1482,7 @@ private:
             return r;
         };
         using Records = std::vector<const Record*>;
-        FunctionType nothing;
-        nothing.result = scalar(TypeKind::Void);
+        FunctionType nothing = signature();
         const QualType called = c_.function(nested(nothing));
         const Record *plain = with({}, false), *other = with({}, false), *dynamic = with({}, true), *empty = with({}, false, true);
         const QualType nothing_in_it = c_.record(empty);
@@ -1631,10 +1552,7 @@ private:
                 argument_everywhere(address_of(to_function, nullptr, r->methods[m]), in_pack);
             }
             if (itanium_ || r->fields.empty() || r->fields[0].name != "value") continue; // there it is the same for every class: see below
-            Variable* value = c_.new_variable();
-            value->name = "value";
-            value->scope = c_.scope_of(r);
-            value->type = i;
+            Variable* value = new_variable(c_.scope_of(r), "value", i);
             argument_everywhere(address_of(to_data, value));
         }
         if (!itanium_) { // cl gives their thunks names of their own
@@ -1650,10 +1568,7 @@ private:
             world_ += "struct " + r->name + " { " + text + "};\n";
             for (const Function* f : r->methods) argument_everywhere(address_of(c_.member_pointer(r, c_.function(nested(*f->type))), nullptr, f));
         }
-        Variable* value = c_.new_variable();
-        value->name = "value";
-        value->scope = c_.scope_of(simple_);
-        value->type = i;
+        Variable* value = new_variable(c_.scope_of(simple_), "value", i);
         argument_everywhere(address_of(c_.member_pointer(simple_, i), value));
         // Clang does not find a function template by such a conversion in a pack before C++17 either.
         argument_everywhere(address_of(c_.member_pointer(simple_, QualType(i.type, QualConst)), value),
@@ -1663,8 +1578,7 @@ private:
         for (TypeKind of : {TypeKind::Float, TypeKind::Double})
             for (unsigned quals : {0u, 1u}) {
                 const QualType t(c_.complex(scalar(of)), quals);
-                FunctionType f;
-                f.result = t;
+                FunctionType f = signature({}, t);
                 free_function({}, t);
                 free_function({t, c_.pointer(t)}, c_.pointer(t));
                 free_function({c_.pointer(c_.function(nested(f)))});
@@ -1710,8 +1624,7 @@ private:
     // What is named with a function whose result has ABI tags. Where the result is deduced, compilers leave them out of
     // what they name before the return statement, which stands behind everything else here.
     void tags_of_deduced_results() {
-        FunctionType nothing;
-        nothing.result = scalar(TypeKind::Void);
+        FunctionType nothing = signature();
         FunctionType from_int = nothing;
         from_int.params = {scalar(TypeKind::Int)};
         world_ += "namespace std { class type_info { public: virtual ~type_info(); const char* name_; }; }\n"
@@ -1751,8 +1664,7 @@ private:
         const std::string both = fresh("Both");
         world_ += "template <class A, class B> struct " + both + " { A first; B second; };\n";
         const Template pair = {both, nullptr, Tag::Struct, {}, nullptr};
-        FunctionType type;
-        type.result = scalar(TypeKind::Auto);
+        FunctionType type = signature({}, scalar(TypeKind::Auto));
         Function* f = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
         f->is_inline = true;
         if (is_template) {
@@ -1772,9 +1684,7 @@ private:
             {in, spelled}, {c_.pointer(in), spelled + "*"},
             {instance(pair, {type_arg(scalar(TypeKind::Int)), type_arg(in)}), both + "<int, " + spelled + ">"}};
         for (const auto& one : all) {
-            Variable* v = c_.new_variable();
-            v->name = fresh("v");
-            v->type = one.first;
+            Variable* v = new_variable(nullptr, fresh("v"), one.first);
             if (expect({symbol_name(session_, *v)})) text_ += one.second + " " + v->name + "{};\n";
             type.result = one.first;
             const Function* returns = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
@@ -1803,10 +1713,7 @@ private:
                            members(inner, {nested}) + "}; }; struct Thrown { int value; }; struct Registered { int value; }; ";
         if (symbols(*nested)[0]) body += "lr_touch((const void*)&Local::Inner::" + nested->name + "); "; // GCC does not see `used` there
 
-        Variable* kept = c_.new_variable();
-        kept->name = "kept";
-        kept->scope = scope;
-        kept->type = scalar(TypeKind::Int);
+        Variable* kept = new_variable(scope, "kept", scalar(TypeKind::Int));
         SpecialSymbol guard, info, info_name;
         guard.kind = SpecialKind::Guard;
         guard.variable = kept;
@@ -1824,10 +1731,7 @@ private:
         set_pattern(taker, taken);
         const Type* holds = instance({"Holds", nullptr, Tag::Struct, {}, nullptr}, {arg});
         const auto member = [&](const Type* r, const char* name) {
-            Variable* v = c_.new_variable();
-            v->name = name;
-            v->scope = c_.scope_of(r->record);
-            v->type = QualType(scalar(TypeKind::Int), QualConst);
+            Variable* v = new_variable(c_.scope_of(r->record), name, QualType(scalar(TypeKind::Int), QualConst));
             return v;
         };
         const Variable *constant = member(holds, "constant"), *started = member(holds, "started");
@@ -1887,8 +1791,7 @@ private:
             {scalar(TypeKind::DecltypeAuto), c_.lvalue_ref(i), " { return (::global_int); }"},
             {scalar(TypeKind::DecltypeAuto), i, " { return 1; }"}};
         for (const Deduced& d : all) {
-            FunctionType type;
-            type.result = d.real;
+            FunctionType type = signature({}, d.real);
             const auto deduced = [&](Function* f, FunctionType pattern) {
                 pattern.result = d.written;
                 f->pattern = c_.function(pattern)->function;
@@ -1934,28 +1837,19 @@ private:
             {"DllMain", {p, scalar(TypeKind::ULong), p}}};
         for (const Scope* scope : {scopes_[0], scopes_[2]})
             for (const auto& one : all) {
-                FunctionType type;
-                type.result = i;
+                FunctionType type = signature({}, i);
                 type.params = one.second;
                 define(*new_function(scope, FunctionKind::Free, one.first, type));
             }
     }
     Result<std::string> taking(const TemplateArg& a) {
         const Template holder = {"Holder", nullptr, Tag::Struct, {}, nullptr};
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
-        type.params = {instance(holder, {a})};
+        FunctionType type = signature({instance(holder, {a})});
         return symbols(*new_function(nullptr, FunctionKind::Free, "f", type))[0];
     }
     // Template parameters where no template has them.
     void stray_template_params() {
         const QualType i = scalar(TypeKind::Int), t0 = c_.template_param(0);
-        const auto signature = [&](QualType result, std::vector<QualType> params) {
-            FunctionType type;
-            type.result = result;
-            type.params = params;
-            return type;
-        };
         const auto function = [&](const FunctionType& type) { return new_function(nullptr, FunctionKind::Free, "f", type); };
         TemplateArg value;
         value.kind = TemplateArg::ParamValue;
@@ -1963,17 +1857,15 @@ private:
             {"a template parameter", t0},
             {"a pack expansion", c_.pack_expansion(i)},
             {"a pointer to a template parameter", c_.pointer(t0)},
-            {"a function type with a template parameter", c_.pointer(c_.function(signature(i, {t0})))},
-            {"a function type that returns a template parameter", c_.pointer(c_.function(signature(t0, {})))},
+            {"a function type with a template parameter", c_.pointer(c_.function(signature({t0}, i)))},
+            {"a function type that returns a template parameter", c_.pointer(c_.function(signature({}, t0)))},
             {"a class with a template parameter", instance({"Holder", nullptr, Tag::Struct, {}, nullptr}, {type_arg(t0)})},
             {"a class with the value of a template parameter", instance({"Holder", nullptr, Tag::Struct, {}, nullptr}, {value})}};
         for (const auto& one : all) {
             const QualType t = one.second;
-            program_.reject(one.first + " as a parameter", symbols(*function(signature(i, {t})))[0]);
-            program_.reject(one.first + " as a result", symbols(*function(signature(t, {})))[0]);
-            Variable* v = c_.new_variable();
-            v->name = "v";
-            v->type = t;
+            program_.reject(one.first + " as a parameter", symbols(*function(signature({t}, i)))[0]);
+            program_.reject(one.first + " as a result", symbols(*function(signature({}, t)))[0]);
+            Variable* v = new_variable(nullptr, "v", t);
             program_.reject(one.first + " as the type of a variable", symbol_name(session_, *v));
             SpecialSymbol info;
             info.type = t;
@@ -1983,31 +1875,28 @@ private:
                 program_.reject(one.first + " with type info", symbol_name(session_, info));
             }
             // Around it is a template, but that one's arguments are no part of its signature.
-            Function* f = function(signature(i, {i}));
+            Function* f = function(signature({i}, i));
             f->is_template = true;
             f->template_args = {type_arg(t)};
-            f->pattern = c_.function(signature(i, {t0}))->function;
+            f->pattern = c_.function(signature({t0}, i))->function;
             program_.reject(one.first + " as an argument of a template", symbols(*f)[0]);
         }
         if (!itanium_) return; // Microsoft's names have nothing of the pattern in them
-        Function* f = function(signature(i, {i}));
+        Function* f = function(signature({i}, i));
         f->is_template = true;
         f->template_args = {type_arg(i)};
         value.value = 1;
         for (QualType t : {QualType(c_.template_param(1)), QualType(instance({"Holder", nullptr, Tag::Struct, {}, nullptr}, {value}))}) {
-            f->pattern = c_.function(signature(i, {t}))->function;
+            f->pattern = c_.function(signature({t}, i))->function;
             program_.reject("the second parameter of a template that has one", symbols(*f)[0]);
         }
     }
     // A class that is only declared, alone and as a base, may have virtual bases: Microsoft's complete destructor is then ??_D, not ??1.
     void structors_of_unknown_classes() {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
+        FunctionType type = signature();
         Record *const r = new_record(nullptr, Tag::Struct, "Unknown", {}), *const below = new_record(nullptr, Tag::Struct, "Below", {});
         r->complete = false;
-        Base base;
-        base.record = r;
-        below->bases.push_back(base);
+        add_base(*below, r);
         for (Record* of : {r, below}) {
             const Function *const dtor = method(of, FunctionKind::Destructor, type), *const ctor = method(of, FunctionKind::Constructor, type);
             const Result<std::string> complete = symbol_name(session_, *dtor, StructorVariant::Complete);
@@ -2021,9 +1910,7 @@ private:
         }
     }
     Function* pointer_to_atomic() {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
-        type.params = {c_.pointer(c_.atomic(scalar(TypeKind::Int)))};
+        FunctionType type = signature({c_.pointer(c_.atomic(scalar(TypeKind::Int)))});
         return new_function(nullptr, FunctionKind::Free, "f", type);
     }
     void refusals() {
@@ -2035,8 +1922,7 @@ private:
         program_.refuse("a bool of 2", taking(number(scalar(TypeKind::Bool), 2)));
         program_.refuse("a signed char of 128", taking(number(scalar(TypeKind::SChar), 128)));
         program_.refuse("an int of 2^31", taking(number(i, static_cast<int64_t>(1) << 31)));
-        FunctionType type;
-        type.result = i;
+        FunctionType type = signature({}, i);
         Function* f = new_function(nullptr, FunctionKind::Free, "f", type);
         f->is_template = f->deduced_result = true;
         f->template_args = {type_arg(i)};
@@ -2069,9 +1955,7 @@ private:
             for (QualType param : {t0, QualType(c_.pointer(t0))}) {
                 Function* f = new_function(scope, FunctionKind::Free, name, FunctionType{});
                 f->template_args = {type_arg(i)};
-                FunctionType pattern;
-                pattern.result = scalar(TypeKind::Void);
-                pattern.params = {param};
+                FunctionType pattern = signature({param});
                 set_pattern(f, pattern);
                 world_ += in_namespaces(scope, declare(*f, Spelling::Definition) + ";");
                 TemplateArg a;
@@ -2091,9 +1975,7 @@ private:
     }
     // A function template in every namespace, and one that is a member. The last of `args` is also used inside.
     void template_in_every_scope(const std::vector<QualType>& args, const std::vector<QualType>& params, QualType result) {
-        FunctionType pattern;
-        pattern.result = result;
-        pattern.params = params;
+        FunctionType pattern = signature(params, result);
         const auto fill = [&](Function* f) {
             for (QualType a : args) f->template_args.push_back(type_arg(a));
             set_pattern(f, pattern);
@@ -2112,8 +1994,7 @@ private:
     void long_names() {
         const Scope* scope = nullptr;
         for (const char* start : {"a", "b", "c"}) scope = add_scope(scope, start + std::string(999, 'x'));
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
+        FunctionType type = signature();
         for (unsigned length = 1075; length < 1095; ++length) {
             const std::string name = fresh("f");
             define(*new_function(scope, FunctionKind::Free, name + std::string(length - name.size(), 'y'), type));
@@ -2128,14 +2009,10 @@ private:
 
     // ??_D is only made where something needs it.
     void virtual_base_destructor() {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
+        FunctionType type = signature();
         Record* base = new_record(nullptr, Tag::Struct, fresh("C"), {});
         Record* r = new_record(scopes_[2], Tag::Struct, fresh("C"), {});
-        Base b;
-        b.record = base;
-        b.is_virtual = true;
-        r->bases.push_back(b);
+        add_base(*r, base, true);
         Function* f = method(r, FunctionKind::Destructor, type);
         Function* of_base = method(base, FunctionKind::Destructor, type);
         close_class(base, {of_base}, {});
@@ -2157,10 +2034,7 @@ private:
     // Definitions for the body of `f`: a variable, and a class with a member function. Filled in after `f` is.
     std::string local_body(const Function& f, QualType kept = QualType(), QualType result = QualType()) {
         const Scope* scope = inside(f);
-        Variable* v = c_.new_variable();
-        v->name = "kept";
-        v->scope = scope;
-        v->type = kept.type ? kept : value(1);
+        Variable* v = new_variable(scope, "kept", kept.type ? kept : value(1));
         if (!kept.type) v->abi_tags = some_tags();
         Record* r = new_record(scope, Tag::Struct, "Local", {});
         Record* inner = new_record(c_.scope_of(r), Tag::Struct, "Inner", {});
@@ -2206,8 +2080,7 @@ private:
                                                 FunctionKind::Conversion};
     void locals_of_member(FunctionKind chosen) {
         Record* r = open_class(random_scope(), Tag::Struct);
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
+        FunctionType type = signature();
         if (chosen == FunctionKind::Method) type = function_type(1, true);
         if (chosen == FunctionKind::Constructor) type.params = {param(1)};
         if (chosen == FunctionKind::Conversion) type.result = value(2);

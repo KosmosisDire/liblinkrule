@@ -728,10 +728,7 @@ void structors(Calls& calls, const Request& request, const std::vector<QualType>
         r->name = of_seed ? "LrBelowSeed" : virtual_base ? "LrBelowVirtual" : "LrBelowPlain";
         r->complete = r->has_other_ctors = true;
         r->dtor = Special::UserProvided;
-        Base b;
-        b.record = base;
-        b.is_virtual = virtual_base;
-        r->bases.push_back(b);
+        add_base(*r, base, virtual_base);
         const auto each = [&](FunctionKind kind, Signature s, std::initializer_list<StructorVariant> variants) {
             Function* const f = c.new_function();
             s.type.result = none;

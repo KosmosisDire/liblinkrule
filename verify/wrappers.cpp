@@ -299,10 +299,7 @@ private:
         fields->name = "LrFields";
         fields->complete = true;
         for (const char* name : {"a", "b", "c"}) {
-            Field field;
-            field.name = name;
-            field.type = integer;
-            fields->fields.push_back(field);
+            add_field(*fields, name, integer);
         }
         types_.push_back(c_.pointer(integer));
         types_.push_back(c_.pointer(QualType(c_.scalar(TypeKind::Void), QualConst)));
@@ -333,10 +330,7 @@ private:
         r.align = v.align;
         r.copy_ctor = v.copy, r.move_ctor = v.move, r.dtor = v.dtor;
         const auto field = [&](const char* name, QualType type) {
-            Field f;
-            f.name = name;
-            f.type = type;
-            r.fields.push_back(f);
+            add_field(r, name, type);
         };
         const bool counted = v.dtor == Special::UserProvided;
         field("id", c_.scalar(TypeKind::Int));
@@ -542,10 +536,7 @@ private:
         r.complete = r.has_other_ctors = true;
         r.dtor = Special::UserProvided;
         r.dtor_access = Access::Protected;
-        Field field;
-        field.name = "kept";
-        field.type = integer;
-        r.fields.push_back(field);
+        add_field(r, "kept", integer);
         for (const char* name : {"later", "inherited"}) {
             Function& f = function(name, c_.scope_of(&r), FunctionKind::Method, integer, {});
             f.is_virtual = true;
@@ -574,10 +565,7 @@ private:
         Record& r = *c_.new_record();
         r.name = "Templated";
         r.complete = r.has_other_ctors = true;
-        Field field;
-        field.name = "got";
-        field.type = integer;
-        r.fields.push_back(field);
+        add_field(r, "got", integer);
         made_ += "struct Templated {\n    int got;\n    template <class T> explicit Templated(T n) : got(static_cast<int>(sizeof(T)) * 100 + static_cast<int>(n)) {}\n};\n";
         Function& f = function("", c_.scope_of(&r), FunctionKind::Constructor, c_.scalar(TypeKind::Void), {integer});
         f.is_template = true;
@@ -600,10 +588,7 @@ private:
         r.complete = true;
         r.is_template = !args.empty();
         r.template_args = args;
-        Field field;
-        field.name = "n";
-        field.type = field_type;
-        if (field_type.type) r.fields.push_back(field);
+        if (field_type.type) add_field(r, "n", field_type);
         return &r;
     }
     void by_hand(const Function& f, const std::string& start, const std::string& call, const std::string& right) {
@@ -733,10 +718,7 @@ private:
         r.name = "Made" + std::to_string(made_count_++);
         r.complete = r.has_other_ctors = true;
         r.dtor = Special::UserProvided;
-        Field field;
-        field.name = "id";
-        field.type = c_.scalar(TypeKind::Int);
-        r.fields.push_back(field);
+        add_field(r, "id", c_.scalar(TypeKind::Int));
         std::vector<const Function*> made;
         made_ += "struct " + r.name + " {\n    int id;\n";
         for (const std::vector<QualType>& params : all) {
@@ -1166,10 +1148,7 @@ private:
             pair.name = "Pair";
             pair.complete = true;
             for (unsigned i = 0; i < fields; ++i) {
-                Field field;
-                field.name = std::string(1, static_cast<char>('a' + i));
-                field.type = integer;
-                pair.fields.push_back(field);
+                add_field(pair, std::string(1, static_cast<char>('a' + i)), integer);
             }
             Variable& v = *c_.new_variable();
             v.name = "v";

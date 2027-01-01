@@ -29,10 +29,7 @@ public:
         closed_ = new_record(nullptr, Tag::Struct, "Closed", {});
         made_twice_ = new_record(nullptr, Tag::Struct, "MadeTwice", {});
         for (const char* field : {"a", "b"}) {
-            Field f;
-            f.name = field;
-            f.type = reference_to(made_);
-            made_twice_->fields.push_back(f);
+            add_field(*made_twice_, field, reference_to(made_));
         }
         pool_ = {scalar(TypeKind::Int), c_.pointer(QualType(scalar(TypeKind::Char), QualConst)), c_.record(made_)};
 
@@ -167,8 +164,7 @@ private:
         r->default_ctor = Special::UserProvided;
         if (methods.back()->kind == FunctionKind::Destructor) r->dtor = Special::UserProvided;
         value(r, scalar(TypeKind::Int));
-        FunctionType nothing;
-        nothing.result = scalar(TypeKind::Void);
+        FunctionType nothing = signature();
         const Function* ctor = new_function(c_.scope_of(r), FunctionKind::Constructor, "", nothing);
         std::string s = head(*r);
         for (size_t i = 0; i < bases.size(); ++i)
@@ -185,16 +181,11 @@ private:
         return Class{r, methods};
     }
     static void value(Record* r, QualType type) {
-        Field f;
-        f.name = "value";
-        f.type = type;
-        r->fields.push_back(f);
+        add_field(*r, "value", type);
     }
     // A virtual function, which the class then has.
     Function* method(Record* r, const std::string& name, Access access, QualType result, const std::vector<QualType>& params) {
-        FunctionType type;
-        type.result = result;
-        type.params = params;
+        FunctionType type = signature(params, result);
         Function* f = new_function(c_.scope_of(r), name.empty() ? FunctionKind::Destructor : FunctionKind::Method, name, type);
         f->access = access;
         f->is_virtual = true;
@@ -343,8 +334,7 @@ private:
     }
     // A function outside of everything, with this body.
     void use_all(const std::string& body) {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
+        FunctionType type = signature();
         const Function* f = new_function(nullptr, FunctionKind::Free, fresh("use"), type);
         may(*f);
         text_ += "void " + f->name + "() " + body + "\n";
@@ -354,9 +344,7 @@ private:
 
     void type_infos(const Record* r, const Record* other) {
         const QualType t = c_.record(r), i = scalar(TypeKind::Int);
-        FunctionType takes;
-        takes.result = c_.pointer(t);
-        takes.params = {t, c_.lvalue_ref(c_.record(other))};
+        FunctionType takes = signature({t, c_.lvalue_ref(c_.record(other))}, c_.pointer(t));
         const Type* function = c_.function(takes);
         std::vector<QualType> all = {t, QualType(t.type, QualConst), c_.pointer(t), QualType(c_.pointer(QualType(t.type, QualConst)), QualConst | QualVolatile),
                                      c_.array(t, 3), c_.array(QualType(t.type, QualConst), 4), c_.array(c_.array(QualType(t.type, QualConst), 5), 6),
@@ -380,10 +368,7 @@ private:
 
     const Variable* variable(const Scope* scope, const std::string& name, QualType type, bool is_thread_local = false,
                              const std::vector<std::string>& tags = {}, bool extern_c = false) {
-        Variable* v = c_.new_variable();
-        v->name = name;
-        v->scope = scope;
-        v->type = type;
+        Variable* v = new_variable(scope, name, type);
         v->is_thread_local = is_thread_local;
         v->abi_tags = tags;
         v->extern_c = extern_c;
@@ -433,8 +418,7 @@ private:
         return " { " + body + "for (;;) {} }";
     }
     void functions(const Place& p, const Record* in) {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
+        FunctionType type = signature();
         type.params = p.params;
         type.params.push_back(c_.pointer(c_.record(in)));
         const bool with_reference = !p.long_names || compiler_ != Compiler::Msvc; // cl hashes its own name of the temporary then
@@ -446,8 +430,7 @@ private:
             text_ += in_namespaces(p.scope, declare(*f, Spelling::Definition) + variables_in(*f, is_inline, with_reference));
             use += "lr_touch((const void*)&" + path(p.scope) + f->name + "); ";
         }
-        FunctionType plain;
-        plain.result = scalar(TypeKind::Void);
+        FunctionType plain = signature();
         if (!p.internal) { // in all namespaces a C function is the same one
             Function* f = new_function(p.scope, FunctionKind::Free, fresh("c"), plain);
             f->extern_c = f->is_inline = true;
@@ -489,10 +472,7 @@ private:
         use_all("{ " + use + "}");
     }
     Result<std::string> thread_local_guard(const Function& f) {
-        Variable* t = c_.new_variable();
-        t->name = "t";
-        t->scope = inside(f);
-        t->type = scalar(TypeKind::Int);
+        Variable* t = new_variable(inside(f), "t", scalar(TypeKind::Int));
         t->is_thread_local = true;
         return name(of(SpecialKind::Guard, t));
     }
@@ -659,9 +639,7 @@ private:
 
     // A class in a function.
     void locals() {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
-        type.params = {c_.pointer(pool_.back())};
+        FunctionType type = signature({c_.pointer(pool_.back())});
         Function* f = new_function(nullptr, FunctionKind::Free, fresh("f"), type);
         may(*f);
         Record* r = new_record(inside(*f), Tag::Struct, "Local", {});
@@ -688,7 +666,7 @@ private:
         Record *first = declared("First", "first"), *second = declared("Second", "second"), *shared = declared("Shared", "shared");
         for (bool is_template : {false, true})
             for (bool deduced : {false, true}) {
-                FunctionType type = plain_type(), pattern = plain_type();
+                FunctionType type = signature(), pattern = signature();
                 type.result = c_.record(result);
                 pattern.result = deduced ? QualType(scalar(TypeKind::Auto)) : type.result;
                 Function* f = new_function(nullptr, FunctionKind::Free, fresh("deduces"), type);
@@ -712,10 +690,7 @@ private:
                     if (class_known) must(name(s));
                     else program_.refuse("a class in a function with a deduced result", name(s));
                 }
-                Variable* kept = c_.new_variable();
-                kept->name = "kept";
-                kept->scope = inside(*f);
-                kept->type = scalar(TypeKind::Int);
+                Variable* kept = new_variable(inside(*f), "kept", scalar(TypeKind::Int));
                 const Result<std::string> guard = name(of(SpecialKind::Guard, kept));
                 if (!known) {
                     program_.refuse("the guard of a variable in a function with a deduced result", guard);
@@ -725,18 +700,13 @@ private:
                 may("a variable", symbol_name(session_, *kept));
                 may(*f);
                 may(*thunk.function);
-                may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", plain_type()));
+                may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", signature()));
                 text_ += std::string(is_template ? "template <class T> " : "") + "inline " + (deduced ? "auto " : "::Result ") + f->name +
                          "() { static int kept = lr_int(); lr_touch(&kept); " +
                          (class_known ? "struct Local : First, Second, virtual Shared { void second() override {} }; Local one; lr_touch(&one); " : "") +
                          "return ::Result(); }\n";
                 use_all("{ " + f->name + (is_template ? "<int>" : "") + "(); }");
             }
-    }
-    FunctionType plain_type() {
-        FunctionType type;
-        type.result = scalar(TypeKind::Void);
-        return type;
     }
     // Which functions several files share decides about the guards in them, and Clang also numbers those by it.
     void shared_functions() {
@@ -746,10 +716,7 @@ private:
             if (emulates_thread_locals()) program_.refuse("a guard that may be emulated", t);
             else if (known || itanium_) must(t);
             else program_.refuse("the guard of a thread_local variable in one file", t);
-            Variable* v = c_.new_variable();
-            v->name = "t";
-            v->scope = inside(f);
-            v->type = scalar(TypeKind::Int);
+            Variable* v = new_variable(inside(f), "t", scalar(TypeKind::Int));
             v->is_thread_local = true;
             if (!emulates_thread_locals()) may("a variable", symbol_name(session_, *v));
         };
@@ -768,20 +735,20 @@ private:
         };
         std::string use;
         for (bool is_inline : {false, true}) {
-            Function* f = new_function(nullptr, FunctionKind::Free, fresh("numbered"), plain_type());
+            Function* f = new_function(nullptr, FunctionKind::Free, fresh("numbered"), signature());
             f->is_inline = is_inline;
             may(*f);
             text_ += declare(*f, Spelling::Definition) + numbered(*f, is_inline) + "\n";
             use += f->name + "(); ";
 
             // A class in a function, and a class in a function of that one.
-            Function* outer = new_function(nullptr, FunctionKind::Free, fresh("around"), plain_type());
+            Function* outer = new_function(nullptr, FunctionKind::Free, fresh("around"), signature());
             outer->is_inline = is_inline;
             may(*outer);
             Record *k = new_record(inside(*outer), Tag::Struct, "K", {});
-            Function* in_k = new_function(c_.scope_of(k), FunctionKind::Method, "k", plain_type());
+            Function* in_k = new_function(c_.scope_of(k), FunctionKind::Method, "k", signature());
             Record* q = new_record(inside(*in_k), Tag::Struct, "Q", {});
-            Function* in_q = new_function(c_.scope_of(q), FunctionKind::Method, "q", plain_type());
+            Function* in_q = new_function(c_.scope_of(q), FunctionKind::Method, "q", signature());
             const bool known = is_inline || compiler_ == Compiler::Msvc;
             for (Function* inner : {in_k, in_q}) {
                 inner->is_inline = true;
@@ -801,7 +768,7 @@ private:
         // One template with an explicit specialization, which only this file has.
         const std::string s = fresh("special"), h = fresh("Holder");
         text_ += "template <class T> void " + s + "() {}\ntemplate <> void " + s + "<int>() { " + thread_local_t + "}\n";
-        Function* f = new_function(nullptr, FunctionKind::Free, s, plain_type());
+        Function* f = new_function(nullptr, FunctionKind::Free, s, signature());
         f->is_template = true;
         f->template_args = {type_arg(scalar(TypeKind::Int))};
         f->pattern = f->type;
@@ -814,7 +781,7 @@ private:
             Record* r = new_record(nullptr, Tag::Struct, h, {});
             r->is_template = true;
             r->template_args = {type_arg(scalar(argument))};
-            Function* m = new_function(c_.scope_of(r), FunctionKind::Method, "m", plain_type());
+            Function* m = new_function(c_.scope_of(r), FunctionKind::Method, "m", signature());
             may(*m);
             guard(*m, false);
             if (argument == TypeKind::Int || itanium_) continue;
@@ -840,7 +807,7 @@ private:
     void types_from_a_function(bool is_inline, const Numbered& numbered, const Guard& guard) {
         const std::string n = fresh(""), lm = "Lm" + n, le = "Le" + n;
         const bool shared = is_inline || compiler_ == Compiler::Msvc;
-        FunctionType makes = plain_type();
+        FunctionType makes = signature();
         Function* maker = new_function(nullptr, FunctionKind::Free, "maker" + n, makes);
         maker->is_inline = is_inline;
         maker->deduced_result = true;
@@ -859,9 +826,7 @@ private:
                  " = decltype(maker" + n + "()); using " + le + " = " + lm + "::Le;\n";
         std::string use;
         const auto made = [&](const std::string& name, QualType result, const std::vector<QualType>& params) {
-            FunctionType type;
-            type.result = result;
-            type.params = params;
+            FunctionType type = signature(params, result);
             Function* f = new_function(nullptr, FunctionKind::Free, name + n, type);
             f->is_inline = true;
             return f;
@@ -872,7 +837,7 @@ private:
             text_ += start + " " + f->name + end + ends(numbered(*f, known), last);
         };
         const auto touch = [&](const Function* f, const std::string& args = "") { use += "lr_touch((const void*)&" + f->name + args + "); "; };
-        FunctionType takes = plain_type();
+        FunctionType takes = signature();
         takes.params = {local};
         const Function *par = made("par", nothing, {pointer}), *res = made("res", local, {}), *fnp = made("fnp", nothing, {c_.pointer(c_.function(takes))});
         add(par, "inline void", "(" + lm + "*)", shared);
@@ -889,7 +854,7 @@ private:
         // Templates: a written parameter, and values of a type that the template names.
         const auto instance = [&](const std::string& name, const TemplateArg& arg, const std::vector<QualType>& params, const std::vector<QualType>& pattern) {
             Function* f = made(name, nothing, params);
-            FunctionType written = plain_type();
+            FunctionType written = signature();
             written.params = pattern;
             f->is_template = true;
             f->template_args = {arg};
@@ -950,7 +915,7 @@ private:
             Function* outer = made(extern_c ? "couter" : "outer", nothing, {pointer});
             outer->extern_c = extern_c;
             may(*outer);
-            Function* k = new_function(c_.scope_of(new_record(inside(*outer), Tag::Struct, "K", {})), FunctionKind::Method, "k", plain_type());
+            Function* k = new_function(c_.scope_of(new_record(inside(*outer), Tag::Struct, "K", {})), FunctionKind::Method, "k", signature());
             k->is_inline = true;
             may(*k);
             guard(*k, shared || extern_c);
@@ -964,11 +929,11 @@ private:
             Record* r = new_record(nullptr, Tag::Struct, (is_template ? "Tm" : "Pm") + n, {});
             r->is_template = is_template;
             if (is_template) r->template_args = {type_arg(i)};
-            FunctionType type = plain_type();
+            FunctionType type = signature();
             type.params = {pointer};
             Function *member = new_function(c_.scope_of(r), FunctionKind::Method, "m", type), *constructor = new_function(c_.scope_of(r), FunctionKind::Constructor, "", type),
                      *fixed = new_function(c_.scope_of(r), FunctionKind::StaticMethod, "s", type);
-            FunctionType adds = type, calls = plain_type(), converts = plain_type();
+            FunctionType adds = type, calls = signature(), converts = signature();
             adds.result = i;
             calls.params = {c_.enumeration(e)};
             converts.result = pointer;
@@ -1035,7 +1000,7 @@ private:
     const Function* arguments_from_a_function(bool is_inline, const Numbered& numbered, const Guard& guard) {
         const std::string n = fresh("");
         const bool shared = is_inline || compiler_ == Compiler::Msvc;
-        Function* host = new_function(nullptr, FunctionKind::Free, "host" + n, plain_type());
+        Function* host = new_function(nullptr, FunctionKind::Free, "host" + n, signature());
         host->is_inline = is_inline;
         may(*host);
         Record *loc = new_record(inside(*host), Tag::Struct, "Loc", {}), *box = new_record(nullptr, Tag::Struct, "Box" + n, {});
@@ -1047,14 +1012,14 @@ private:
         box->is_template = true;
         box->template_args = {type_arg(local)};
         const auto specialization = [&](const std::string& name, const std::vector<TemplateArg>& args) {
-            Function* f = new_function(nullptr, FunctionKind::Free, name + n, plain_type());
+            Function* f = new_function(nullptr, FunctionKind::Free, name + n, signature());
             f->is_template = f->is_inline = true;
             f->template_args = args;
             f->pattern = f->type;
             may(*f);
             return f;
         };
-        FunctionType takes = plain_type(), returns;
+        FunctionType takes = signature(), returns;
         takes.params = {local};
         returns.result = local;
         TemplateArg pack;
@@ -1088,7 +1053,7 @@ private:
         // Before C++17 Clang takes no such address.
         TemplateArg address;
         address.kind = TemplateArg::FunctionAddress;
-        address.type = c_.pointer(c_.function(plain_type()));
+        address.type = c_.pointer(c_.function(signature()));
         address.function = specialization("named", {type_arg(local)});
         if (std_ >= 17) call("calls", "named" + n + "<Loc>", {address});
         text_ += "template <class T> void named" + n + "() {}\ntemplate <void (*F)()> void calls" + n + "()" + body + "\n";
@@ -1100,7 +1065,7 @@ private:
 
         // Members of a class with such an argument, of a class in it, and of a class in a function with one.
         const auto member = [&](const Record* r, const char* name) {
-            Function* f = new_function(c_.scope_of(r), FunctionKind::Method, name, plain_type());
+            Function* f = new_function(c_.scope_of(r), FunctionKind::Method, name, signature());
             f->is_inline = true;
             may(*f);
             return f;
@@ -1146,14 +1111,14 @@ private:
             reject("a guard of a temporary of what is no reference", of(SpecialKind::ReferenceTemporaryGuard, &plain, 1));
         }
         plain.type = reference_to(closed_);
-        plain.scope = inside(*new_function(nullptr, FunctionKind::Free, "asks", plain_type()));
+        plain.scope = inside(*new_function(nullptr, FunctionKind::Free, "asks", signature()));
         reject("a guard of a temporary in a function", of(SpecialKind::ReferenceTemporaryGuard, &plain, 0));
         plain.scope = nullptr;
         plain.type = reference_to(made_);
         if (!itanium_ && !counted) reject("temporary 0", of(SpecialKind::ReferenceTemporary, &plain, 0));
         plain.type = scalar(TypeKind::Int);
         if (!itanium_) return;
-        const Function* f = new_function(nullptr, FunctionKind::Free, "asks", plain_type());
+        const Function* f = new_function(nullptr, FunctionKind::Free, "asks", signature());
         for (SpecialKind kind : {SpecialKind::ThreadWrapper, SpecialKind::ThreadInit}) {
             plain.is_thread_local = false;
             reject("a thread wrapper of an ordinary variable", of(kind, &plain));
@@ -1231,7 +1196,7 @@ private:
         program_.reject("a thunk of a function that overrides nothing", name(s));
         s.variant = itanium_ ? StructorVariant::Complete : StructorVariant::VectorDeleting;
         for (FunctionKind kind : {FunctionKind::Constructor, FunctionKind::StaticMethod, FunctionKind::Free}) {
-            Function* f = new_function(kind == FunctionKind::Free ? nullptr : c_.scope_of(r), kind, kind == FunctionKind::Constructor ? "" : "f", plain_type());
+            Function* f = new_function(kind == FunctionKind::Free ? nullptr : c_.scope_of(r), kind, kind == FunctionKind::Constructor ? "" : "f", signature());
             f->is_virtual = true;
             s.function = f;
             program_.reject("a thunk of a function that cannot be virtual", name(s));
@@ -1254,7 +1219,7 @@ private:
         std::string s = "struct " + name;
         for (size_t i = 0; i < bases.size(); ++i) s += (i ? ", " : " : ") + std::string(bases[i].access == Access::Private ? "private " : "") + (bases[i].is_virtual ? "virtual " : "") + bases[i].record->name;
         text_ += s + " { " + (with_constructor ? name + "(); " : "") + functions + (member.type ? " public: " + spell(member) + " value;" : "") + " };\n" + (with_constructor ? name + "::" + name + "() {}\n" : "");
-        may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", plain_type()));
+        may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", signature()));
         return r;
     }
     void virtual_function(Record* r, const char* name) {
@@ -1349,8 +1314,7 @@ private:
     // Microsoft: the destructor that also destroys virtual bases, with every access.
     void destructors() {
         const Record* first = pool_[3].type->record; // of the first family, with a virtual destructor
-        FunctionType nothing;
-        nothing.result = scalar(TypeKind::Void);
+        FunctionType nothing = signature();
         for (Access access : {Access::Public, Access::Protected, Access::Private}) {
             Record* r = new_record(nullptr, Tag::Struct, fresh("E"), {});
             r->bases = {base(first, true)};

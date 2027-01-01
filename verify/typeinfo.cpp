@@ -253,9 +253,7 @@ private:
         Record* r = new_record(scope, Tag::Struct, name, {});
         std::string text;
         for (const Record* b : bases) {
-            Base base;
-            base.record = b;
-            r->bases.push_back(base);
+            add_base(*r, b);
             text += (text.empty() ? " : " : ", ") + b->name;
         }
         FunctionType type;

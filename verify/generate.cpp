@@ -15,7 +15,15 @@ namespace verify {
 namespace {
 Special Record::*const kSpecials[] = {&Record::default_ctor, &Record::copy_ctor,   &Record::move_ctor,
                                       &Record::copy_assign,  &Record::move_assign, &Record::dtor};
+Access Record::*const kAccesses[] = {&Record::default_ctor_access, &Record::copy_ctor_access,   &Record::move_ctor_access,
+                                     &Record::copy_assign_access,  &Record::move_assign_access, &Record::dtor_access};
 const Special kWritten[] = {Special::Defaulted, Special::UserProvided, Special::Deleted};
+
+CopyFunction taking(int takes, Special written, bool is_template) {
+    CopyFunction f;
+    f.takes = static_cast<CopyFunction::Takes>(takes), f.written = written, f.is_template = is_template;
+    return f;
+}
 
 // Whether `base` is somewhere in the bases of `r`, inherited virtually or not as asked.
 bool inherits(const Record& r, const Record* base, bool is_virtual) {
@@ -113,26 +121,46 @@ Record* Generator::start(Tag tag) {
     return r;
 }
 
-void Generator::add_field(Record& r, QualType type) {
+Field& add_field(Record& r, const std::string& name, QualType type) {
     Field f;
-    f.name = "f" + std::to_string(r.fields.size());
+    f.name = name;
     f.type = type;
     r.fields.push_back(f);
+    return r.fields.back();
 }
-
-void Generator::add_base(Record& r, const Record* base, bool is_virtual, Access access) {
+Base& add_base(Record& r, const Record* base, bool is_virtual, Access access) {
     Base b;
     b.record = base;
     b.is_virtual = is_virtual;
     b.access = access;
     r.bases.push_back(b);
+    return r.bases.back();
+}
+
+Field& Generator::add_field(Record& r, QualType type) { return verify::add_field(r, "f" + std::to_string(r.fields.size()), type); }
+
+Field& Generator::add_bits(Record& r, QualType type, unsigned width, bool named) {
+    Field& f = add_field(r, type);
+    f.is_bitfield = true;
+    f.bit_width = width;
+    if (!named) f.name.clear();
+    return f;
+}
+
+Record* Generator::make_record(const std::vector<const Record*>& bases, const std::vector<QualType>& fields, bool is_virtual) {
+    Record* const r = start(Tag::Struct);
+    for (const Record* base : bases) add_base(*r, base, is_virtual);
+    for (const QualType& type : fields) add_field(*r, type);
+    finish(r);
+    return r;
 }
 
 // One of a few functions with the same signature, so that classes often override each other's. The last is the destructor.
-Function* Generator::add_virtual(Record& r, unsigned name) {
+Function* Generator::add_virtual(Record& r, unsigned name, unsigned quals) {
     Function* f = context_.new_function();
     FunctionType type;
     type.result = context_.scalar(TypeKind::Void);
+    type.this_quals = quals;
     if (name == 4) type.params.push_back(context_.scalar(TypeKind::Int));
     f->type = context_.function(type)->function;
     f->scope = context_.scope_of(&r);
@@ -351,22 +379,15 @@ void Generator::tell(const Request& request, Program& program) const {
 }
 
 void Generator::every_small_record() {
-    for (QualType scalar : scalars_) {
-        Record* r = start(Tag::Struct);
-        add_field(*r, context_.scalar(TypeKind::Char));
-        add_field(*r, scalar);
-        finish(r);
-    }
+    for (QualType scalar : scalars_)
+        make_record({}, {context_.scalar(TypeKind::Char), scalar});
     std::vector<QualType> types;
     const TypeKind kinds[] = {TypeKind::Char, TypeKind::Short, TypeKind::Int, TypeKind::Double, TypeKind::LongDouble};
     for (TypeKind k : kinds) types.push_back(context_.scalar(k));
     Record* empty = start(Tag::Struct);
     finish(empty);
     types.push_back(context_.record(empty));
-    Record* padded = start(Tag::Struct); // has tail padding
-    add_field(*padded, context_.scalar(TypeKind::Int));
-    add_field(*padded, context_.scalar(TypeKind::Char));
-    finish(padded);
+    Record* padded = make_record({}, {context_.scalar(TypeKind::Int), context_.scalar(TypeKind::Char)}); // has tail padding
     types.push_back(context_.record(padded));
     types.push_back(context_.array(context_.scalar(TypeKind::Short), 3));
 
@@ -431,10 +452,7 @@ void Generator::every_special_member() {
                     add_field(*r, context_.scalar(TypeKind::Char));
                     if (!finish(r)) continue;
                     wrap(r);
-                    Record* derived = start(Tag::Struct); // in the tail padding, unless the base is plain data
-                    add_base(*derived, r, false);
-                    add_field(*derived, context_.scalar(TypeKind::Char));
-                    finish(derived);
+                    make_record({r}, {context_.scalar(TypeKind::Char)}); // in the tail padding, unless the base is plain data
                 }
         }
     std::vector<Record*> with_ctors = every_other_ctor(Tag::Struct);
@@ -452,10 +470,7 @@ void Generator::every_special_member() {
         add_field(*r, context_.scalar(TypeKind::Char));
         if (!finish(r)) continue;
         wrap(r);
-        Record* derived = start(Tag::Struct);
-        add_base(*derived, r, false);
-        add_field(*derived, context_.scalar(TypeKind::Char));
-        finish(derived);
+        make_record({r}, {context_.scalar(TypeKind::Char)});
     }
     // A written member in a class around another: its own move may be gone while that of the part still needs code.
     for (Special Record::*inner_special : kSpecials) {
@@ -531,9 +546,7 @@ void Generator::every_special_member() {
                 if (shape == 2) add_virtual(*r, 1)->is_pure = true;
                 if (shape == 3) add_virtual(*r, 3);
                 if (!finish(r)) continue;
-                Record* above = start(Tag::Struct);
-                add_base(*above, r, false);
-                finish(above);
+                make_record({r});
             }
             // The first virtual destructor may be a deleted one, and then so is that of every class above.
             for (bool abstract : {false, true}) {
@@ -547,9 +560,7 @@ void Generator::every_special_member() {
                 add_virtual(*first, 3);
                 first->dtor = Special::Defaulted;
                 if (!finish(first)) continue;
-                Record* above = start(Tag::Struct);
-                add_base(*above, first, false);
-                finish(above);
+                make_record({first});
             }
         }
     // The same classes with alignas, seen in the tail padding.
@@ -562,15 +573,10 @@ void Generator::every_special_member() {
                 r->*special = written;
                 add_field(*r, integer);
                 if (!finish(r)) continue;
-                Record* derived = start(Tag::Struct);
-                add_base(*derived, r, false);
-                add_field(*derived, context_.scalar(TypeKind::Char));
-                finish(derived);
+                make_record({r}, {context_.scalar(TypeKind::Char)});
             }
     // Const members and initializers: compilers agree on little, most of all in unions.
-    Record* simple = start(Tag::Struct);
-    add_field(*simple, integer);
-    finish(simple);
+    Record* simple = make_record({}, {integer});
     const QualType members[] = {integer, QualType(integer.type, QualConst), context_.record(simple),
                                 QualType(context_.record(simple), QualConst)};
     for (Tag tag : {Tag::Struct, Tag::Union})
@@ -601,10 +607,7 @@ void Generator::every_special_member() {
         if (finish(r)) inner.push_back(r);
     }
     Record* unnamed = start(Tag::Struct);
-    add_field(*unnamed, integer);
-    unnamed->fields[0].is_bitfield = true;
-    unnamed->fields[0].bit_width = 3;
-    unnamed->fields[0].name.clear();
+    add_bits(*unnamed, integer, 3, false);
     if (finish(unnamed)) inner.push_back(unnamed);
     for (const Record* record : inner)
         for (unsigned around = 0; around < 3; ++around) {
@@ -628,10 +631,6 @@ void Generator::every_special_member() {
 }
 
 void Generator::every_unreachable() {
-    struct Function { Special Record::*written; Access Record::*access; };
-    const Function all[] = {{&Record::default_ctor, &Record::default_ctor_access}, {&Record::copy_ctor, &Record::copy_ctor_access},
-                            {&Record::move_ctor, &Record::move_ctor_access},       {&Record::copy_assign, &Record::copy_assign_access},
-                            {&Record::move_assign, &Record::move_assign_access},   {&Record::dtor, &Record::dtor_access}};
     // One of them, both constructors, both assignments, the two copies, and all four.
     const std::vector<std::vector<int>> groups = {{0}, {1}, {2}, {3}, {4}, {5}, {1, 2}, {3, 4}, {1, 3}, {1, 2, 3, 4}};
     for (const std::vector<int>& group : groups)
@@ -640,8 +639,8 @@ void Generator::every_unreachable() {
                 Record* r = start(Tag::Struct);
                 r->default_ctor = r->copy_ctor = r->copy_assign = Special::Defaulted; // a move alone would delete the copies
                 for (int which : group) {
-                    r->*all[which].written = written;
-                    r->*all[which].access = how ? Access::Private : Access::Protected;
+                    r->*kSpecials[which] = written;
+                    r->*kAccesses[which] = how ? Access::Private : Access::Protected;
                 }
                 add_field(*r, context_.scalar(TypeKind::Int));
                 Record* const holder = start(Tag::Struct);
@@ -656,26 +655,20 @@ void Generator::every_unreachable() {
                 add_field(*either, context_.record(r));
                 for (Record* user : {holder, derived, shared, either}) {
                     if (!finish(user)) continue;
-                    Record* const outer = start(Tag::Struct);
-                    add_field(*outer, context_.record(user));
-                    finish(outer);
+                    make_record({}, {context_.record(user)});
                 }
             }
 }
 
 void Generator::every_class_inside() {
-    struct Function { Special Record::*written; Access Record::*access; };
-    const Function all[] = {{&Record::default_ctor, &Record::default_ctor_access}, {&Record::copy_ctor, &Record::copy_ctor_access},
-                            {&Record::move_ctor, &Record::move_ctor_access},       {&Record::copy_assign, &Record::copy_assign_access},
-                            {&Record::move_assign, &Record::move_assign_access},   {&Record::dtor, &Record::dtor_access}};
-    for (const Function& f : all)
+    for (int which = 0; which < 6; ++which)
         for (Special written : {Special::Defaulted, Special::UserProvided})
             for (Access access : {Access::Private, Access::Protected})
                 for (bool of_friend : {false, true}) {
                     Record* const r = start(Tag::Struct);
                     r->default_ctor = r->copy_ctor = r->copy_assign = Special::Defaulted; // a move alone would delete the copies
-                    r->*f.written = written;
-                    r->*f.access = access;
+                    r->*kSpecials[which] = written;
+                    r->*kAccesses[which] = access;
                     add_field(*r, context_.scalar(TypeKind::Int));
                     Record* const around = of_friend ? start(Tag::Struct) : r;
                     Record *const one = start(Tag::Struct), *const middle = start(Tag::Struct), *const deep = start(Tag::Struct);
@@ -689,11 +682,8 @@ void Generator::every_class_inside() {
                     if (access == Access::Private && written == Special::Defaulted) add_base(*deep, r, false);
                     else add_field(*deep, context_.record(r));
                     for (Record* user : {one, middle, deep}) finish(user);
-                    for (const Record* user : {one, deep}) {
-                        Record* const outer = start(Tag::Struct);
-                        add_field(*outer, context_.record(user));
-                        finish(outer);
-                    }
+                    for (const Record* user : {one, deep})
+                        make_record({}, {context_.record(user)});
                 }
 }
 
@@ -703,10 +693,7 @@ void Generator::every_beaten_template() {
     for (bool assigns : {false, true})
         for (int takes = CopyFunction::ConstRef; takes <= CopyFunction::ConstMovedRef; ++takes)
             for (Special written : {Special::UserProvided, Special::Deleted}) {
-                CopyFunction f;
-                f.takes = static_cast<CopyFunction::Takes>(takes);
-                f.written = written;
-                f.is_template = true;
+                CopyFunction f = taking(takes, written, true);
                 if (!assigns && f.takes == CopyFunction::Value) continue;
                 Record* const r = start(Tag::Struct);
                 r->default_ctor = r->copy_ctor = r->copy_assign = Special::Defaulted; // or a move that nobody wrote beats every template
@@ -716,18 +703,11 @@ void Generator::every_beaten_template() {
                 beside(*r).beaten = {f};
                 add_field(*r, context_.scalar(TypeKind::Int));
                 if (!finish(r)) continue;
-                Record* const holder = start(Tag::Struct);
-                add_field(*holder, context_.record(r));
-                finish(holder);
+                make_record({}, {context_.record(r)});
             }
 }
 
 void Generator::every_assigned_value() {
-    const auto taking = [](CopyFunction::Takes takes, Special written, bool is_template) {
-        CopyFunction f;
-        f.takes = takes, f.written = written, f.is_template = is_template;
-        return f;
-    };
     for (int made = 0; made < 20; ++made) // from 14 on something is explicit
         for (int beside = 0; beside < 5; ++beside) {
             Record* r = start(Tag::Struct);
@@ -752,9 +732,7 @@ void Generator::every_assigned_value() {
             r->more_assigns.push_back(taking(CopyFunction::Value, Special::UserProvided, beside == 4));
             add_field(*r, context_.scalar(TypeKind::Int));
             if (!finish(r)) continue;
-            Record* holder = start(Tag::Struct);
-            add_field(*holder, context_.record(r));
-            finish(holder);
+            make_record({}, {context_.record(r)});
             for (bool is_virtual : {false, true}) {
                 Record* above = start(Tag::Struct);
                 above->default_ctor = Special::Defaulted;
@@ -783,10 +761,7 @@ void Generator::every_anonymous() {
     for (int takes = CopyFunction::ConstRef; takes <= CopyFunction::ConstMovedRef; ++takes)
         for (bool is_template : {false, true})
             for (bool assigns : {false, true}) {
-                CopyFunction f;
-                f.takes = static_cast<CopyFunction::Takes>(takes);
-                f.written = Special::UserProvided;
-                f.is_template = is_template;
+                CopyFunction f = taking(takes, Special::UserProvided, is_template);
                 if (!is_template && (f.takes == CopyFunction::ConstRef || f.takes == CopyFunction::MovedRef)) continue; // above
                 if (!assigns && f.takes == CopyFunction::Value) continue;
                 add_part([&](Record& r) {
@@ -829,10 +804,7 @@ void Generator::every_copy_function(bool pairs) {
     for (int takes = CopyFunction::ConstRef; takes <= CopyFunction::ConstMovedRef; ++takes)
         for (Special written : kWritten)
             for (bool is_template : {false, true}) {
-                CopyFunction f;
-                f.takes = static_cast<CopyFunction::Takes>(takes);
-                f.written = written;
-                f.is_template = is_template;
+                CopyFunction f = taking(takes, written, is_template);
                 const bool can_be_defaulted = f.takes == CopyFunction::ConstRef || f.takes == CopyFunction::Ref || f.takes == CopyFunction::MovedRef;
                 if (written != Special::Defaulted || (can_be_defaulted && !is_template)) all.push_back(f);
             }
@@ -894,27 +866,17 @@ void Generator::every_copy_function(bool pairs) {
                     if (i != j) add(*again, all[j], assigns);
                     turn(*again);
                     add_field(*again, context_.record(r));
-                    if (finish(again)) {
-                        Record* holder_of_both = start(Tag::Struct);
-                        add_field(*holder_of_both, context_.record(again));
-                        finish(holder_of_both);
-                    }
+                    if (finish(again))
+                        make_record({}, {context_.record(again)});
                     if (i != j) continue;
-                    Record* constant = start(Tag::Struct);
-                    add_field(*constant, QualType(context_.record(r), QualConst));
-                    finish(constant);
-                    Record* shared = start(Tag::Struct);
-                    add_base(*shared, r, true);
-                    finish(shared);
+                    make_record({}, {QualType(context_.record(r), QualConst)});
+                    make_record({r}, {}, true);
                     Record* aligned = start(Tag::Struct); // Clang asks for the members before it knows that they are trivial
                     *aligned = Record(*r);
                     aligned->name = "R" + std::to_string(names_ - 1);
                     aligned->align = 8;
                     if (!finish(aligned)) continue;
-                    Record* above = start(Tag::Struct);
-                    add_base(*above, aligned, false);
-                    add_field(*above, context_.scalar(TypeKind::Char));
-                    finish(above);
+                    make_record({aligned}, {context_.scalar(TypeKind::Char)});
                 }
             }
 }
@@ -937,8 +899,7 @@ void Generator::every_volatile_field() {
             for (bool is_template : {false, true})
                 for (bool assigns : {false, true})
                     for (bool usual : {false, true}) { // beside `const T&`
-                        CopyFunction f;
-                        f.takes = static_cast<CopyFunction::Takes>(takes), f.written = written, f.is_template = is_template;
+                        CopyFunction f = taking(takes, written, is_template);
                         if (!is_template && (f.takes == CopyFunction::ConstRef || f.takes == CopyFunction::MovedRef)) continue; // above
                         if (!assigns && f.takes == CopyFunction::Value) continue;
                         const bool only_other = !usual && !is_template && (f.takes == CopyFunction::Ref || f.takes == CopyFunction::VolatileRef);
@@ -959,9 +920,7 @@ void Generator::every_volatile_field() {
                 const QualType field(type.type, quals);
                 add_field(*holder, shape == 1 ? QualType(context_.array(field, 2)) : field);
                 if (!finish(holder)) continue;
-                Record* outer = start(Tag::Struct);
-                add_field(*outer, context_.record(holder));
-                finish(outer);
+                make_record({}, {context_.record(holder)});
                 Record* derived = start(Tag::Struct); // in the tail padding, unless the base is plain data
                 derived->default_ctor = Special::Defaulted;
                 if (shape == 2) continue;
@@ -986,17 +945,12 @@ void Generator::every_homogeneous() {
             Record* fields = start(Tag::Struct);
             for (unsigned i = 0; i < count; ++i) add_field(*fields, type);
             finish(fields);
-            Record* nested = start(Tag::Struct);
-            add_field(*nested, context_.array(type, count));
-            finish(nested);
+            Record* nested = make_record({}, {context_.array(type, count)});
             Record* choice = start(Tag::Union);
             add_field(*choice, context_.record(fields));
             add_field(*choice, type);
             finish(choice);
-            Record* mixed = start(Tag::Struct);
-            add_field(*mixed, context_.record(nested));
-            add_field(*mixed, type.type == real.type ? context_.scalar(TypeKind::Int) : real);
-            finish(mixed);
+            make_record({}, {context_.record(nested), type.type == real.type ? context_.scalar(TypeKind::Int) : real});
         }
 }
 
@@ -1004,9 +958,7 @@ void Generator::every_with_base() {
     const QualType real = context_.scalar(TypeKind::Float);
     Record* empty = start(Tag::Struct);
     finish(empty);
-    Record* above = start(Tag::Struct);
-    add_base(*above, empty, false);
-    finish(above);
+    Record* above = make_record({empty});
     std::vector<QualType> types = {real, context_.scalar(TypeKind::Double), context_.vector(real, 4),
                                    context_.scalar(TypeKind::Int), context_.scalar(TypeKind::LongLong)};
     if (abi_.facts.gnu_vectors) types.push_back(context_.vector(real, 2));
@@ -1027,9 +979,7 @@ void Generator::every_with_base() {
                 if (apart) add_base(*both, empty, false);
                 add_base(*both, other, false);
                 finish(both);
-                Record* derived = start(Tag::Struct);
-                add_base(*derived, both, false);
-                finish(derived);
+                make_record({both});
             }
             for (const Record* base : {empty, above}) {
                 Record* r = start(Tag::Struct);
@@ -1041,9 +991,7 @@ void Generator::every_with_base() {
                     add_field(*holder, context_.record(r));
                     finish(holder);
                 }
-                Record* derived = start(Tag::Struct);
-                add_base(*derived, r, false);
-                finish(derived);
+                make_record({r});
             }
             // Only a base, one more member, one more base that is empty, a virtual base. The last has its own copy: the
             // compiler's would look for the base through a vtable pointer, and the calls check makes values from bytes.
@@ -1058,8 +1006,7 @@ void Generator::every_with_base() {
             for (bool first : {false, true}) {
                 Record* r = start(Tag::Struct);
                 if (!first) add_field(*r, type);
-                add_field(*r, context_.record(empty));
-                r->fields.back().no_unique_address = true;
+                add_field(*r, context_.record(empty)).no_unique_address = true;
                 if (first) add_field(*r, type);
                 finish(r);
             }
@@ -1068,10 +1015,7 @@ void Generator::every_with_base() {
         for (const Record* other : single) {
             const auto is_vector = [](const Record* r) { return r->fields[0].type.type->kind == TypeKind::Vector; };
             if (one == other || !(is_vector(one) || is_vector(other))) continue;
-            Record* both = start(Tag::Struct);
-            add_base(*both, one, false);
-            add_base(*both, other, false);
-            finish(both);
+            make_record({one, other});
         }
     if (!abi_.facts.gnu_vectors) return;
     // Two 8-byte vectors and one of 16, all in bases, alone and behind another 16 bytes.
@@ -1085,10 +1029,7 @@ void Generator::every_with_base() {
     for (unsigned level = 0; level < 2; ++level) {
         const Record* before = level ? with(context_.vector(real, 4), 1) : with(context_.vector(real, 2), 2);
         const Record* behind = level ? inner : with(context_.vector(context_.scalar(TypeKind::Double), 2), 1);
-        Record* both = start(Tag::Struct);
-        add_base(*both, before, false);
-        add_base(*both, behind, false);
-        finish(both);
+        Record* both = make_record({before, behind});
         inner = both;
     }
 }
@@ -1096,15 +1037,10 @@ void Generator::every_with_base() {
 std::vector<const Record*> Generator::every_inheritance() {
     const Record* parts[2];
     for (const Record*& part : parts) {
-        Record* r = start(Tag::Struct);
-        add_field(*r, context_.scalar(TypeKind::Int));
-        finish(r);
+        Record* r = make_record({}, {context_.scalar(TypeKind::Int)});
         part = r;
     }
-    Record* two = start(Tag::Struct);
-    add_base(*two, parts[0], false);
-    add_base(*two, parts[1], false);
-    finish(two);
+    Record* two = make_record({parts[0], parts[1]});
     Record* shared = start(Tag::Struct);
     shared->copy_ctor = Special::UserProvided; // see every_with_base
     add_base(*shared, parts[0], true);
@@ -1116,11 +1052,8 @@ std::vector<const Record*> Generator::every_inheritance() {
     FunctionType method;
     method.result = context_.scalar(TypeKind::Int);
     for (const Record* of : all)
-        for (QualType to : {QualType(context_.scalar(TypeKind::Int)), QualType(context_.function(method))}) {
-            Record* holder = start(Tag::Struct);
-            add_field(*holder, context_.member_pointer(of, to));
-            finish(holder);
-        }
+        for (QualType to : {QualType(context_.scalar(TypeKind::Int)), QualType(context_.function(method))})
+            make_record({}, {context_.member_pointer(of, to)});
     return all;
 }
 
@@ -1229,9 +1162,7 @@ void Generator::every_copied() {
             for (unsigned i = 0; i <= form % 2; ++i) add_field(*r, type);
             finish(r);
             if (form >= 2) continue;
-            Record* holder = start(Tag::Struct);
-            add_field(*holder, context_.record(r));
-            finish(holder);
+            make_record({}, {context_.record(r)});
         }
 }
 
@@ -1247,30 +1178,21 @@ void Generator::every_almost_plain() {
                 for (bool first : {false, true}) {
                     Record* r = start(tag);
                     for (bool nameless : {first, !first}) {
-                        add_field(*r, integer);
-                        if (!nameless) continue;
-                        Field& f = r->fields.back();
-                        f.name.clear();
-                        f.is_bitfield = true;
-                        f.bit_width = width;
-                        f.access = access;
+                        if (nameless) add_bits(*r, integer, width, false).access = access;
+                        else add_field(*r, integer);
                     }
                     finish(r);
                 }
         }
         // A written move takes the copies away, so those are written as well.
-        const auto with = [&](Special Record::* member, Special value) {
-            Record* r = start(tag);
-            if (member == &Record::move_ctor || member == &Record::move_assign)
-                r->copy_ctor = r->copy_assign = Special::Defaulted;
-            r->*member = value;
-            add_field(*r, integer);
-            finish(r);
-        };
-        for (Special value : {Special::Defaulted, Special::UserProvided, Special::Deleted})
-            for (Special Record::* member : {&Record::default_ctor, &Record::copy_ctor, &Record::move_ctor,
-                                             &Record::copy_assign, &Record::move_assign, &Record::dtor})
-                with(member, value);
+        for (Special value : kWritten)
+            for (Special Record::*member : kSpecials) {
+                Record* r = start(tag);
+                if (member == &Record::move_ctor || member == &Record::move_assign) r->copy_ctor = r->copy_assign = Special::Defaulted;
+                r->*member = value;
+                add_field(*r, integer);
+                finish(r);
+            }
         for (Record* r : every_other_ctor(tag)) finish(r);
     }
 }
@@ -1339,16 +1261,9 @@ void Generator::every_small_hierarchy() {
         add_virtual(*nearly_empty[i], i);
         finish(nearly_empty[i]);
     }
-    Record* taker = start(Tag::Struct);
-    add_base(*taker, nearly_empty[0], true);
-    add_field(*taker, context_.scalar(TypeKind::Int));
-    finish(taker);
-    for (const Record* first : {taker, nearly_empty[1]}) {
-        Record* r = start(Tag::Struct);
-        add_base(*r, first, true);
-        add_base(*r, first == taker ? nearly_empty[1] : taker, true);
-        finish(r);
-    }
+    Record* taker = make_record({nearly_empty[0]}, {context_.scalar(TypeKind::Int)}, true);
+    for (const Record* first : {taker, nearly_empty[1]})
+        make_record({first, first == taker ? nearly_empty[1] : taker}, {}, true);
     // What the derived class adds: nothing, a field, a new virtual function, or an override.
     const auto derive = [&](const Record* a, bool a_virtual, const Record* b, bool b_virtual, int adds) -> const Record* {
         Record* r = start(Tag::Struct);
@@ -1479,26 +1394,18 @@ void Generator::every_small_packing() {
                     r->pack = pack / 2 * 2;
                     if (base) add_base(*r, base, false);
                     for (const Shape* s : {&a, &b}) {
-                        add_field(*r, s->type);
-                        r->fields.back().is_bitfield = s->width >= 0;
-                        if (s->width >= 0) r->fields.back().bit_width = static_cast<unsigned>(s->width);
+                        if (s->width < 0) add_field(*r, s->type);
+                        else add_bits(*r, s->type, static_cast<unsigned>(s->width));
                     }
                     finish(r);
                 }
     // The unit of the last bit-field reaches over the virtual base.
-    Record* data = start(Tag::Struct);
-    add_field(*data, context_.scalar(TypeKind::Char));
-    finish(data);
+    Record* data = make_record({}, {context_.scalar(TypeKind::Char)});
     Record* reaches = start(Tag::Struct);
     reaches->pack = 1;
     add_base(*reaches, data, true);
     add_field(*reaches, context_.scalar(TypeKind::Char));
-    for (unsigned width : {6, 0}) {
-        add_field(*reaches, context_.scalar(TypeKind::Int));
-        reaches->fields.back().is_bitfield = true;
-        reaches->fields.back().bit_width = width;
-        if (!width) reaches->fields.back().name.clear();
-    }
+    for (unsigned width : {6, 0}) add_bits(*reaches, context_.scalar(TypeKind::Int), width, width != 0);
     finish(reaches);
     if (!msvc) { // packed with a field that GCC cannot pack, in a packed class
         Record* inner = start(Tag::Struct);
@@ -1516,10 +1423,7 @@ void Generator::every_small_packing() {
     initialized->fields[0].has_initializer = true;
     add_field(*initialized, context_.scalar(TypeKind::Char));
     if (!finish(initialized)) return;
-    Record* above = start(Tag::Struct);
-    add_base(*above, initialized, false);
-    add_field(*above, context_.scalar(TypeKind::Char));
-    finish(above);
+    make_record({initialized}, {context_.scalar(TypeKind::Char)});
 }
 
 void Generator::every_small_overlap() {
@@ -1555,53 +1459,41 @@ void Generator::every_small_overlap() {
             Record* r = start(Tag::Struct);
             r->pack = pack;
             add_field(*r, context_.scalar(TypeKind::Char));
-            add_field(*r, context_.record(wide));
-            r->fields.back().no_unique_address = true;
+            add_field(*r, context_.record(wide)).no_unique_address = true;
             if (more) add_field(*r, context_.scalar(TypeKind::Char));
             finish(r);
         }
     Record* holder = start(Tag::Struct); // empty, and still a class with a field
     add(*holder, 0);
     finish(holder);
-    Record* above = start(Tag::Struct);
-    add_base(*above, holder, false);
-    finish(above);
+    Record* above = make_record({holder});
     const Record* const bases[] = {nullptr, empty, data, holder, above};
     // An empty field that is made of others, before, after and without a field with data.
-    Record* both = start(Tag::Struct);
-    add_base(*both, empty, false);
-    add_base(*both, aligned, false);
-    finish(both);
+    Record* both = make_record({empty, aligned});
     // One whose empty virtual base cannot be at the start, so that it lies behind the data.
     Record* outside = start(Tag::Struct);
     add_base(*outside, both, false);
     add_base(*outside, empty, true);
     finish(outside);
     Record* follows = start(Tag::Struct);
-    add_field(*follows, context_.record(outside));
-    follows->fields[0].no_unique_address = true;
+    add_field(*follows, context_.record(outside)).no_unique_address = true;
     add_field(*follows, context_.scalar(TypeKind::Char));
     finish(follows);
     // An empty field at the start, on top of a base with data. Clang moves it, too, when the vbtable pointer goes in.
-    Record* other = start(Tag::Struct);
-    add_field(*other, context_.scalar(TypeKind::Int));
-    finish(other);
+    Record* other = make_record({}, {context_.scalar(TypeKind::Int)});
     Record* on_top = start(Tag::Struct);
     add_base(*on_top, data, false);
     add_base(*on_top, other, true);
-    add_field(*on_top, context_.record(empty));
-    on_top->fields[0].no_unique_address = true;
+    add_field(*on_top, context_.record(empty)).no_unique_address = true;
     add_field(*on_top, context_.scalar(TypeKind::Int));
     finish(on_top);
     // Classes with a vtable pointer and otherwise only empty objects, some of them not at the start of theirs.
     Record* one = start(Tag::Struct);
-    add_field(*one, context_.record(empty));
-    one->fields[0].no_unique_address = true;
+    add_field(*one, context_.record(empty)).no_unique_address = true;
     finish(one);
     Record* two = start(Tag::Struct);
     add_base(*two, one, false);
-    add_field(*two, context_.record(one));
-    two->fields[0].no_unique_address = true;
+    add_field(*two, context_.record(one)).no_unique_address = true;
     finish(two);
     Record* pointer = start(Tag::Struct);
     add_virtual(*pointer, 1);
@@ -1612,22 +1504,17 @@ void Generator::every_small_overlap() {
         if (shape == 1) add_base(*nearly, pointer, false);
         else add_virtual(*nearly, 0);
         for (int i = 0; shape >= 2 && i < shape - 1; ++i) {
-            add_field(*nearly, context_.record(shape == 2 ? two : empty));
-            nearly->fields.back().no_unique_address = true;
+            add_field(*nearly, context_.record(shape == 2 ? two : empty)).no_unique_address = true;
         }
         if (!finish(nearly)) continue;
-        Record* r = start(Tag::Struct);
-        add_base(*r, nearly, true);
-        add_field(*r, context_.scalar(TypeKind::LongLong));
-        finish(r);
+        make_record({nearly}, {context_.scalar(TypeKind::LongLong)}, true);
     }
     for (const Record* base : {static_cast<const Record*>(nullptr), static_cast<const Record*>(empty)})
         for (unsigned shape = 0; shape < 3; ++shape) { // an array of empty objects takes room
             Record* r = start(Tag::Struct);
             if (base) add_base(*r, base, false);
             if (shape == 1) add_field(*r, context_.scalar(TypeKind::Int));
-            add_field(*r, context_.array(context_.record(empty), 2));
-            r->fields.back().no_unique_address = true;
+            add_field(*r, context_.array(context_.record(empty), 2)).no_unique_address = true;
             if (shape == 2) add_field(*r, context_.scalar(TypeKind::Int));
             if (!finish(r) || shape) continue;
             for (int as = 0; as < 5; ++as) { // a base alone, after another, virtual; a field like it, last and first
@@ -1636,8 +1523,7 @@ void Generator::every_small_overlap() {
                 if (as < 3) add_base(*below, r, as == 2);
                 if (as < 4) add_field(*below, context_.scalar(TypeKind::Char));
                 if (as >= 3) {
-                    add_field(*below, context_.record(r));
-                    below->fields.back().no_unique_address = true;
+                    add_field(*below, context_.record(r)).no_unique_address = true;
                 }
                 if (as == 4) add_field(*below, context_.scalar(TypeKind::Char));
                 finish(below);
@@ -1654,8 +1540,7 @@ void Generator::every_small_overlap() {
                 Record* r = start(Tag::Struct);
                 if (base) add_base(*r, base, false);
                 if (shape == 1) add_field(*r, context_.scalar(TypeKind::Int));
-                add_field(*r, context_.record(inner));
-                r->fields.back().no_unique_address = true;
+                add_field(*r, context_.record(inner)).no_unique_address = true;
                 if (shape == 2) add_field(*r, context_.scalar(TypeKind::Int));
                 finish(r);
             }
@@ -1669,10 +1554,7 @@ void Generator::every_small_overlap() {
                 if (base) add_base(*r, base, false);
                 for (unsigned i = 0, rest = n; i < length; ++i, rest /= shapes) add(*r, rest % shapes);
                 if (!finish(r) || length > 2) continue;
-                Record* derived = start(Tag::Struct); // in the tail padding, unless the class is plain data
-                add_base(*derived, r, false);
-                add_field(*derived, context_.scalar(TypeKind::Char));
-                finish(derived);
+                make_record({r}, {context_.scalar(TypeKind::Char)}); // in the tail padding, unless the class is plain data
             }
         }
 }
@@ -1701,13 +1583,9 @@ void Generator::every_overlapping_type(bool few) {
         types.push_back(context_.array(context_.array(context_.record(empty), 1), 1));
         types.push_back(context_.lvalue_ref(integer));
         Record* nameless = start(Tag::Struct);
-        add_field(*nameless, integer);
-        nameless->fields[0].is_bitfield = true;
-        nameless->fields[0].bit_width = 5;
-        nameless->fields[0].name.clear();
+        add_bits(*nameless, integer, 5, false);
         Record* holder = start(Tag::Struct); // empty because of the attribute
-        add_field(*holder, context_.record(empty));
-        holder->fields[0].no_unique_address = true;
+        add_field(*holder, context_.record(empty)).no_unique_address = true;
         for (Record* r : {nameless, holder}) {
             if (!finish(r)) continue;
             types.push_back(context_.record(r));
@@ -1715,8 +1593,7 @@ void Generator::every_overlapping_type(bool few) {
         }
     }
     const auto add = [&](Record& r, QualType type, unsigned bits = 0) {
-        add_field(r, type);
-        r.fields.back().no_unique_address = true;
+        add_field(r, type).no_unique_address = true;
         r.fields.back().is_bitfield = bits != 0;
         r.fields.back().bit_width = bits;
     };
@@ -1740,7 +1617,7 @@ void Generator::every_overlapping_type(bool few) {
             if (shape == 6) r->pack = 2;
             if (shape == 7) add_virtual(*r, 0);
             if (shape == 8) add(*r, context_.record(empty));
-            if (shape == 9) add_field(*r, integer), r->fields.back().is_bitfield = true, r->fields.back().bit_width = 3;
+            if (shape == 9) add_bits(*r, integer, 3);
             if (shape == 2 || shape == 3 || shape == 6 || shape == 10) add_field(*r, few ? integer : letter);
             add(*r, type);
             if (shape == 1) add(*r, type);
@@ -1761,9 +1638,7 @@ void Generator::every_overlapping_type(bool few) {
 void Generator::every_base_in_field() {
     Record* empty = start(Tag::Struct);
     finish(empty);
-    Record* above = start(Tag::Struct);
-    add_base(*above, empty, false);
-    finish(above);
+    Record* above = make_record({empty});
     const auto holder = [&](const Record* type, bool after_int, bool overlapping, Tag tag) {
         Record* r = start(tag);
         if (after_int) add_field(*r, context_.scalar(TypeKind::Int));
@@ -1778,9 +1653,7 @@ void Generator::every_base_in_field() {
         types.push_back(context_.record(inner));
         types.push_back(context_.record(holder(inner, false, (shape & 2) != 0, Tag::Struct)));
         if (shape == 4) continue;
-        Record* derived = start(Tag::Struct);
-        add_base(*derived, inner, false);
-        finish(derived);
+        Record* derived = make_record({inner});
         types.push_back(context_.record(derived));
     }
     every_row_of_empties(empty, above, types[4].type->record);
@@ -1801,10 +1674,7 @@ void Generator::every_base_in_field() {
             }
             const Record* other = type.type->kind == TypeKind::Record ? type.type->record : nullptr;
             if (!other || other == base || other->tag == Tag::Union) continue;
-            Record* r = start(Tag::Struct); // in another base
-            add_base(*r, base, false);
-            add_base(*r, other, false);
-            finish(r);
+            make_record({base, other}); // in another base
         }
 }
 
@@ -1845,8 +1715,7 @@ void Generator::every_pair_of_empties() {
             if (overlapping) {
                 Record* type = start(Tag::Struct);
                 finish(type);
-                add_field(*empty, context_.record(type));
-                empty->fields[0].no_unique_address = true;
+                add_field(*empty, context_.record(type)).no_unique_address = true;
             }
             finish(empty);
             part = empty;
@@ -1855,9 +1724,7 @@ void Generator::every_pair_of_empties() {
         for (unsigned side = 0; side < 2; ++side) {
             std::vector<const Record*>& out = side ? seconds : firsts;
             out.push_back(inner[side]);
-            Record* above = start(Tag::Struct);
-            add_base(*above, inner[side], false);
-            finish(above);
+            Record* above = make_record({inner[side]});
             out.push_back(above);
             Record* more = start(Tag::Struct);
             if (side) add_base(*more, inner[side], false);
@@ -1888,11 +1755,8 @@ void Generator::every_small_bitfield() {
                             {TypeKind::Int, 5},   {TypeKind::Int, 30},    {TypeKind::Int, 0},  {TypeKind::LongLong, 33},
                             {TypeKind::Bool, 1},  {TypeKind::LongLong, 0}};
     const auto add = [&](Record& r, const Shape& shape) {
-        add_field(r, context_.scalar(shape.kind));
-        Field& f = r.fields.back();
-        f.is_bitfield = shape.width >= 0;
-        if (f.is_bitfield) f.bit_width = static_cast<unsigned>(shape.width);
-        if (!shape.width) f.name.clear();
+        if (shape.width < 0) add_field(r, context_.scalar(shape.kind));
+        else add_bits(r, context_.scalar(shape.kind), static_cast<unsigned>(shape.width), shape.width != 0);
     };
     for (Tag tag : {Tag::Struct, Tag::Union})
         for (const Shape& a : shapes)
@@ -2036,10 +1900,7 @@ void Generator::every_small_bitfield() {
             r->fields.back().access = Access::Private;
         }
         if (!finish(r)) continue;
-        Record* below = start(Tag::Struct);
-        add_base(*below, r, false);
-        add_field(*below, context_.scalar(TypeKind::Char));
-        finish(below);
+        make_record({r}, {context_.scalar(TypeKind::Char)});
     }
     // Which of them make a class one with fields, for a class above it.
     std::vector<const Record*> bases;
@@ -2077,12 +1938,8 @@ void Generator::every_unnamed() {
     const auto make = [&](Tag tag, const Record* inner, const std::vector<Member>& members) {
         Record* r = start(tag);
         for (const Member& m : members) {
-            add_field(*r, context_.scalar(m.kind));
-            if (m.width < 0) continue;
-            Field& f = r->fields.back();
-            f.is_bitfield = true;
-            f.bit_width = static_cast<unsigned>(m.width);
-            f.name.clear();
+            if (m.width < 0) add_field(*r, context_.scalar(m.kind));
+            else add_bits(*r, context_.scalar(m.kind), static_cast<unsigned>(m.width), false);
         }
         if (inner) add_field(*r, context_.record(inner));
         finish(r);
@@ -2102,19 +1959,12 @@ void Generator::every_unnamed() {
     make(Tag::Union, nullptr, {{Int, 0}, {Double, -1}});
     make(Tag::Struct, alone, {});
     make(Tag::Union, alone, {{Float, -1}});
-    Record* derived = start(Tag::Struct);
-    add_base(*derived, alone, false);
-    add_field(*derived, context_.scalar(Float));
-    finish(derived);
+    make_record({alone}, {context_.scalar(Float)});
 }
 
 void Generator::every_null() {
-    for (TypeKind k : {TypeKind::Int, TypeKind::Double}) {
-        Record* r = start(Tag::Struct);
-        add_field(*r, context_.scalar(TypeKind::NullPtr));
-        add_field(*r, context_.scalar(k));
-        finish(r);
-    }
+    for (TypeKind k : {TypeKind::Int, TypeKind::Double})
+        make_record({}, {context_.scalar(TypeKind::NullPtr), context_.scalar(k)});
 }
 
 void Generator::every_long_double() {
@@ -2156,9 +2006,7 @@ void Generator::every_aligned() {
                 const QualType type = context_.scalar(k);
                 add_field(*r, full ? context_.array(type, align / (k == TypeKind::Int ? 4 : 8)) : type);
                 finish(r);
-                Record* derived = start(Tag::Struct);
-                add_base(*derived, r, false);
-                finish(derived);
+                make_record({r});
             }
     // Two doubles of which the first is aligned, and one long double: both homogeneous, and both also as a base.
     for (TypeKind k : {TypeKind::Double, TypeKind::LongDouble}) {
@@ -2169,9 +2017,7 @@ void Generator::every_aligned() {
             add_field(*r, context_.scalar(k));
         }
         finish(r);
-        Record* derived = start(Tag::Struct);
-        add_base(*derived, r, false);
-        finish(derived);
+        make_record({r});
     }
     Record* empty = start(Tag::Struct);
     empty->align = 16;
@@ -2236,11 +2082,8 @@ void Generator::every_trivial_abi() {
 void Generator::every_empty() {
     Record* nothing = start(Tag::Struct);
     finish(nothing);
-    for (unsigned count : {3, 8, 9, 16, 17, 40}) {
-        Record* r = start(Tag::Struct);
-        add_field(*r, context_.array(context_.record(nothing), count));
-        finish(r);
-    }
+    for (unsigned count : {3, 8, 9, 16, 17, 40})
+        make_record({}, {context_.array(context_.record(nothing), count)});
     for (unsigned align : {16, 32}) {
         Record* r = start(Tag::Struct);
         r->align = align;
@@ -2261,16 +2104,13 @@ void Generator::every_empty_base_at_end() {
     const Record* empty = holding(nullptr, nullptr);
     const Record* above = holding(empty, nullptr);
     Record* overlapping = start(Tag::Struct);
-    add_field(*overlapping, context_.record(empty));
-    overlapping->fields[0].no_unique_address = true;
+    add_field(*overlapping, context_.record(empty)).no_unique_address = true;
     finish(overlapping);
     Record* aligned = start(Tag::Struct);
     aligned->align = 4;
     add_base(*aligned, empty, false);
     finish(aligned);
-    Record* row = start(Tag::Struct);
-    add_field(*row, context_.array(context_.record(empty), 2));
-    finish(row);
+    Record* row = make_record({}, {context_.array(context_.record(empty), 2)});
     const Record* lasts[] = {empty, above, holding(above, nullptr), overlapping, holding(overlapping, nullptr), aligned};
     const Record* firsts[] = {holding(nullptr, nullptr), above, holding(nullptr, empty), holding(empty, nullptr, TypeKind::Int),
                               holding(nullptr, empty, TypeKind::Int), holding(nullptr, nullptr, TypeKind::Char), row};
@@ -2287,10 +2127,7 @@ void Generator::every_empty_base_at_end() {
     // The same empty class in a virtual base of another base, or none of them there.
     const Record* data_only = holding(nullptr, nullptr, TypeKind::Int); // as a field it ends its class, so no gap follows
     for (const Record* deep : {holding(empty, data_only), holding(holding(nullptr, nullptr), data_only)}) {
-        Record* middle = start(Tag::Struct);
-        add_base(*middle, deep, true);
-        add_field(*middle, context_.scalar(TypeKind::LongLong)); // so that the last base starts where the class ends
-        finish(middle);
+        Record* middle = make_record({deep}, {context_.scalar(TypeKind::LongLong)}, true); // so that the last base starts where the class ends
         for (const Record* last : lasts)
             for (int kind = 0; kind < 4; ++kind) { // the middle one virtual or not, with a vtable pointer or not
                 Record* r = start(Tag::Struct);
@@ -2343,20 +2180,15 @@ void Generator::every_empty_base_at_end() {
 void Generator::every_overlap_above_two_bases() {
     if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
     const auto overlap = [&](Record& r, const Record* type) {
-        add_field(r, context_.record(type));
-        r.fields.back().no_unique_address = true;
+        add_field(r, context_.record(type)).no_unique_address = true;
     };
     Record *a = start(Tag::Struct), *b = start(Tag::Struct), *fresh = start(Tag::Struct);
     for (Record* r : {a, b, fresh}) finish(r);
-    Record* above_a = start(Tag::Struct);
-    add_base(*above_a, a, false);
-    finish(above_a);
+    Record* above_a = make_record({a});
     Record* holds_a = start(Tag::Struct);
     overlap(*holds_a, a);
     finish(holds_a);
-    Record* data = start(Tag::Struct);
-    add_field(*data, context_.scalar(TypeKind::Int));
-    finish(data);
+    Record* data = make_record({}, {context_.scalar(TypeKind::Int)});
     Record* table = start(Tag::Struct);
     add_virtual(*table, 0);
     finish(table);
@@ -2364,10 +2196,7 @@ void Generator::every_overlap_above_two_bases() {
     add_base(*table_and_b, table, false);
     overlap(*table_and_b, b);
     finish(table_and_b);
-    Record* table_then_a = start(Tag::Struct);
-    add_base(*table_then_a, table, false);
-    add_base(*table_then_a, a, false);
-    finish(table_then_a);
+    Record* table_then_a = make_record({table, a});
     struct Choice {
         const Record* record;
         bool with_a, with_b, has_room, has_table;
@@ -2499,9 +2328,7 @@ void Generator::every_overlap_above_a_base() {
     zero->fields[0].is_bitfield = true;
     zero->fields[0].name.clear();
     finish(zero);
-    Record* above_zero = start(Tag::Struct);
-    add_base(*above_zero, zero, false);
-    finish(above_zero);
+    Record* above_zero = make_record({zero});
     for (const Record* holder : {overlapping, above_zero})
         for (int shape = 0; shape < 6; ++shape) // plain, virtual function, virtual base, that and a base, pack, a packed base
             for (int as = 0; as < 2; ++as) {    // a base, a field
@@ -2554,8 +2381,7 @@ void Generator::every_declared_empty_base() {
     add_field(*tail, context_.record(simple(0)));
     finish(tail);
     Record* overlapping = start(Tag::Struct);
-    add_field(*overlapping, context_.record(simple(0)));
-    overlapping->fields[0].no_unique_address = true;
+    add_field(*overlapping, context_.record(simple(0))).no_unique_address = true;
     finish(overlapping);
     const Record* field = simple(0);
     const Record* const parts[] = {one, others[0], others[1], others[2], others[3], above, two, tail, overlapping};
@@ -2576,9 +2402,7 @@ void Generator::every_declared_empty_base() {
     Record* three = start(Tag::Struct);
     for (int i = 0; i < 3; ++i) add_base(*three, simple(0), false);
     finish(three);
-    Record* again = start(Tag::Struct);
-    add_base(*again, two, false);
-    finish(again);
+    Record* again = make_record({two});
     Record* table = start(Tag::Struct);
     add_virtual(*table, 0);
     finish(table);
@@ -2593,10 +2417,7 @@ void Generator::every_declared_empty_base() {
                     if (own == 1) add_field(*r, context_.scalar(TypeKind::Char));
                     if (own == 2) add_virtual(*r, 1);
                     if (!finish(r)) continue;
-                    Record* below = start(Tag::Struct);
-                    add_base(*below, r, false);
-                    add_field(*below, context_.scalar(TypeKind::Char));
-                    finish(below);
+                    make_record({r}, {context_.scalar(TypeKind::Char)});
                 }
     const Record* last = simple(0);
     const Record* data = simple(1);
@@ -2644,12 +2465,8 @@ void Generator::every_virtual_base_in_field() {
     finish(other);
     const Record* above = derived(empty, false, false);
     const Record* data = derived(empty, false, true);
-    Record* holder = start(Tag::Struct);
-    add_field(*holder, context_.record(empty));
-    finish(holder);
-    Record* first = start(Tag::Struct); // puts the fields elsewhere
-    add_field(*first, context_.scalar(TypeKind::Short));
-    finish(first);
+    Record* holder = make_record({}, {context_.record(empty)});
+    Record* first = make_record({}, {context_.scalar(TypeKind::Short)}); // puts the fields elsewhere
     const Record* below = derived(empty, true, false); // a virtual base at second hand
     const Record* below_data = derived(empty, true, true);
     for (const Record* base : {static_cast<const Record*>(empty), above, data, static_cast<const Record*>(holder), below, below_data})
@@ -2662,8 +2479,7 @@ void Generator::every_virtual_base_in_field() {
                 add_field(*r, context_.record(type));
                 r->fields.back().no_unique_address = !(shape & 8);
                 if (shape & 2) {
-                    add_field(*r, context_.record(other));
-                    r->fields.back().no_unique_address = true;
+                    add_field(*r, context_.record(other)).no_unique_address = true;
                 }
                 if (shape & 4) add_field(*r, context_.scalar(shape & 1 ? TypeKind::Char : TypeKind::Int));
                 finish(r);
@@ -2679,18 +2495,13 @@ void Generator::every_virtual_base_in_field() {
         for (int tail = 0; tail < 4; ++tail) { // nothing, a char, bit-fields, some that fill their unit
             Record* r = start(Tag::Struct);
             add_base(*r, base, true);
-            add_field(*r, context_.record(base));
-            r->fields.back().no_unique_address = true;
+            add_field(*r, context_.record(base)).no_unique_address = true;
             if (tail == 1) add_field(*r, context_.scalar(TypeKind::Char));
             if (tail < 2) {
                 finish(r);
                 continue;
             }
-            for (TypeKind kind : {TypeKind::Short, TypeKind::Int}) {
-                add_field(*r, context_.scalar(kind));
-                r->fields.back().is_bitfield = true;
-                r->fields.back().bit_width = kind == TypeKind::Int ? 2 : tail == 2 ? 11 : 16;
-            }
+            for (TypeKind kind : {TypeKind::Short, TypeKind::Int}) add_bits(*r, context_.scalar(kind), kind == TypeKind::Int ? 2 : tail == 2 ? 11 : 16);
             finish(r);
         }
 }
@@ -2707,10 +2518,7 @@ void Generator::every_large_alignment() {
                 add_field(*r, context_.scalar(TypeKind::Char));
             }
             finish(r);
-            Record* below = start(Tag::Struct);
-            add_field(*below, context_.scalar(TypeKind::Char));
-            add_field(*below, context_.record(r));
-            finish(below);
+            make_record({}, {context_.scalar(TypeKind::Char), context_.record(r)});
         }
 }
 
@@ -2738,25 +2546,19 @@ void Generator::every_aligned_field_after_empty() {
                         if (base) add_base(*r, base, false);
                         if (before == 2) add_field(*r, context_.scalar(TypeKind::Char));
                         if (before) {
-                            add_field(*r, context_.record(before == 3 ? wide : empty));
-                            r->fields.back().no_unique_address = true;
+                            add_field(*r, context_.record(before == 3 ? wide : empty)).no_unique_address = true;
                         }
                         if (before == 4) {
-                            add_field(*r, context_.record(wide));
-                            r->fields.back().no_unique_address = true;
+                            add_field(*r, context_.record(wide)).no_unique_address = true;
                         }
                         add_field(*r, type);
                         r->fields.back().align = align;
                         if (after & 1) {
-                            add_field(*r, context_.record(other));
-                            r->fields.back().no_unique_address = true;
+                            add_field(*r, context_.record(other)).no_unique_address = true;
                         }
                         if (after & 2) add_field(*r, context_.scalar(TypeKind::Int));
                         if (!finish(r) || after) continue;
-                        Record* below = start(Tag::Struct);
-                        add_base(*below, r, false);
-                        add_field(*below, context_.scalar(TypeKind::Char));
-                        finish(below);
+                        make_record({r}, {context_.scalar(TypeKind::Char)});
                     }
             }
 }
@@ -2822,16 +2624,11 @@ void Generator::every_own_empty_array() {
     };
     Record* small = start(Tag::Struct); // text of up to 22 letters in the object itself
     Record* large = start(Tag::Struct);
-    const auto bits = [&](Record& r, QualType type, unsigned width) {
-        add_field(r, type);
-        r.fields.back().is_bitfield = true;
-        r.fields.back().bit_width = width;
-    };
     const QualType byte = context_.scalar(TypeKind::UChar), text = context_.array(letter, 23), pad = context_.array(letter, 0);
-    bits(*small, byte, 1), bits(*small, byte, 7);
+    add_bits(*small, byte, 1), add_bits(*small, byte, 7);
     add_field(*small, last_only ? text : pad);
     add_field(*small, last_only ? pad : text);
-    bits(*large, wide, 1), bits(*large, wide, 63);
+    add_bits(*large, wide, 1), add_bits(*large, wide, 63);
     add_field(*large, wide);
     add_field(*large, context_.pointer(letter));
     if (!finish(small) || !finish(large)) return;
@@ -3023,19 +2820,13 @@ void Generator::every_implicit_equality() {
 // `__restrict` behind a function says nothing about what it overrides: one with it and one without it, both ways round.
 void Generator::every_restricted_override() {
     with_tables_ = true;
-    const auto restricted = [&](Record& r, unsigned name) {
-        Function* const f = add_virtual(r, name);
-        FunctionType type = *f->type;
-        type.this_quals |= QualRestrict;
-        f->type = context_.function(type)->function;
-    };
     Record *const r = start(Tag::Struct), *const below = start(Tag::Struct);
-    restricted(*r, 0);
+    add_virtual(*r, 0, QualRestrict);
     add_virtual(*r, 2);
     add_field(*r, context_.scalar(TypeKind::Int));
     if (!finish(r)) return;
     add_base(*below, r, false);
-    restricted(*below, 2);
+    add_virtual(*below, 2, QualRestrict);
     add_virtual(*below, 0);
     if (!finish(below)) return;
     // As virtual bases, whose tables hold an offset for each function.
@@ -3048,7 +2839,7 @@ void Generator::every_restricted_override() {
         add_base(*top, way % 3 ? below : r, true);
         if (way % 3 == 2) add_base(*top, other, true);
         if (way < 3) add_virtual(*top, 0);
-        else restricted(*top, 0);
+        else add_virtual(*top, 0, QualRestrict);
         finish(top);
     }
     // An override can differ in more than that: in noexcept, in const on a parameter and in its result. None of them counts there.
@@ -3083,22 +2874,16 @@ void Generator::every_restricted_override() {
 void Generator::every_unaligned_override() {
     if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
     with_tables_ = true;
-    const auto unaligned = [&](Record& r, unsigned name) {
-        Function* const f = add_virtual(r, name);
-        FunctionType type = *f->type;
-        type.this_quals |= QualUnaligned;
-        f->type = context_.function(type)->function;
-    };
     Record *const r = start(Tag::Struct), *const below = start(Tag::Struct);
-    unaligned(*r, 0);
+    add_virtual(*r, 0, QualUnaligned);
     add_virtual(*r, 2);
-    unaligned(*r, 4);
+    add_virtual(*r, 4, QualUnaligned);
     add_field(*r, context_.scalar(TypeKind::Int));
     if (!finish(r)) return;
     add_base(*below, r, false);
-    unaligned(*below, 2);
+    add_virtual(*below, 2, QualUnaligned);
     add_virtual(*below, 0);
-    unaligned(*below, 4);
+    add_virtual(*below, 4, QualUnaligned);
     for (unsigned name : {1, 3}) add_virtual(*below, name); // or a slot too few would lead behind the table, which only crashes
     finish(below);
 }
@@ -3592,10 +3377,7 @@ void Generator::every_vector() {
 void Generator::every_unaligned_field() {
     if (abi_.facts.cxx_abi != CxxAbi::Microsoft) return;
     const QualType byte = context_.scalar(TypeKind::Char), integer = context_.scalar(TypeKind::Int);
-    Record* const small = start(Tag::Struct);
-    add_field(*small, context_.scalar(TypeKind::Short));
-    add_field(*small, integer);
-    finish(small);
+    Record* small = make_record({}, {context_.scalar(TypeKind::Short), integer});
     const std::vector<QualType> types = {integer, context_.scalar(TypeKind::Double), context_.record(small), integer}; // the last a bit-field
     for (unsigned pack : {0u, 2u})
         for (size_t only = 0; only <= types.size(); ++only) { // each alone, then all of them
@@ -3604,15 +3386,11 @@ void Generator::every_unaligned_field() {
             add_field(*r, byte);
             for (size_t i = 0; i < types.size(); ++i) {
                 if (only != i && only != types.size()) continue;
-                add_field(*r, QualType(types[i].type, QualUnaligned));
-                r->fields.back().is_bitfield = i == 3;
-                r->fields.back().bit_width = i == 3 ? 3 : 0;
+                if (i == 3) add_bits(*r, QualType(types[i].type, QualUnaligned), 3);
+                else add_field(*r, QualType(types[i].type, QualUnaligned));
             }
             if (!finish(r)) continue;
-            Record* const below = start(Tag::Struct);
-            add_base(*below, r, false);
-            add_field(*below, byte);
-            finish(below);
+            make_record({r}, {byte});
         }
 }
 
@@ -3639,10 +3417,7 @@ void Generator::every_atomic(bool for_calls) {
                 r->pack = pack;
                 for (QualType t : shape) add_field(*r, t);
                 if (!finish(r) || pack) continue;
-                Record* below = start(Tag::Struct); // in the padding at its end, or not
-                add_base(*below, r, false);
-                add_field(*below, byte);
-                finish(below);
+                make_record({r}, {byte}); // in the padding at its end, or not
             }
         Record* either = start(Tag::Union);
         add_field(*either, atomic);
@@ -4027,6 +3802,19 @@ Function* Declarations::new_function(const Scope* scope, FunctionKind kind, cons
     f->name = name;
     f->type = c_.function(type)->function;
     return f;
+}
+Variable* Declarations::new_variable(const Scope* scope, const std::string& name, QualType type) {
+    Variable* v = c_.new_variable();
+    v->scope = scope;
+    v->name = name;
+    v->type = type;
+    return v;
+}
+FunctionType Declarations::signature(const std::vector<QualType>& params, QualType result) {
+    FunctionType type;
+    type.result = result.type ? result : QualType(scalar(TypeKind::Void));
+    type.params = params;
+    return type;
 }
 const Scope* Declarations::inside(const Function& f) {
     Scope* s = c_.new_scope();
