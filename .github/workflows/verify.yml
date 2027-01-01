@@ -49,5 +49,6 @@ jobs:
       - run: cmake --build build --config Release --parallel
       - run: cmake --build build --config Release --target linkrule-readme # the example in README.md
       - run: cmake --build build --config Release --target linkrule-c-check # every function of linkrule.h, asked wrongly from C
+      - run: python3 verify/c_names.py # whether linkrule.h has all that the C++ headers have
       - run: python3 verify/run.py --list
       - run: python3 verify/run.py ${{ matrix.run }}

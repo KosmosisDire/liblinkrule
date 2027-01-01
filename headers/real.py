@@ -421,15 +421,6 @@ def compile_part(compiler, lib, source, seen=""):
 NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|" + IN_HEADERS + r"(?!.*undefined type '[^'<]*')")
 
 
-PRIVATE = re.compile(r"cannot access (?:private|protected) |is (?:private|protected) within this context|is a (?:private|protected) member of")
-
-
-def is_nobody(d):
-    """A class with a private one among its arguments can only be used where a typedef names it that C++ can reach."""
-    why = d.get("why", "")
-    return bool(NOBODY.search(why) or (PRIVATE.search(why) and not d.get("has_name")))
-
-
 def seen_by(compiler, lib):
     """What a kept object file depends on beside its text: the headers, and this file, which has the flags."""
     times = sorted((str(f), f.stat().st_mtime_ns) for folder in compiler.includes(lib) for f in folder.rglob("*") if f.is_file())
@@ -535,7 +526,7 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # Planted in the row of a library: what a method of the compiler does then, and what the row has to say.
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
-MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt")]
+MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json")]
 
 
 def scenario(compiler, lib, mistake=""):
@@ -602,7 +593,7 @@ def tell(result):
     all_of_it = result["all"]
     c = collections.Counter(d["how"] for d in all_of_it if d["kind"] in ("function", "variable"))
     public = sum(c.values()) - c["private"]
-    nobody = sum(d["how"] != "private" and d["kind"] in ("function", "variable") and is_nobody(d) for d in all_of_it)
+    nobody = sum(d["how"] != "private" and d["kind"] in ("function", "variable") and NOBODY.search(d.get("why", "")) is not None for d in all_of_it)
     ours = public - c["symbol"] - c["table"] - c["wrapper"] - c["value"] - nobody
     print(f"{result['library']} {result['compiler']}: {public} public functions and variables: {c['symbol']} by a symbol that is in the library, {c['table']} by the table, {c['wrapper']} by a wrapper, {c['value']} constants by their value, "
           f"{nobody} that C++ cannot use either, {ours} not; {result['absent']} symbols not in the library; wrappers linked: {result['linked'] or '-'}")

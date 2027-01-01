@@ -741,7 +741,14 @@ class Toolchain:
         ("static"); cl also has "assembly" files to turn into objects. Only a program is not always written to `out` itself."""
         env = self.env and {**self.env, "PATH": self.env.get("PATH", self.env.get("Path", "")) + os.pathsep + os.environ["PATH"]}
         out = self.place.program(out) if kind == "program" else self.place.path(out)
-        return self.place.execute([*self.command(self.place.path(src), out, std, kind), *flags], env=env, cwd=OUT)
+        command = [*self.command(self.place.path(src), out, std, kind), *flags]
+        for again in range(3):
+            done = self.place.execute(command, env=env, cwd=OUT)
+            # Clang 10 to 12 crash at random on the largest programs, and take the same file the next time.
+            if not (done[0] and self.compiler == "clang" and re.search("failed with exit code 139|failed due to signal", done[1])):
+                break
+            print(f"{self.name} crashed on {src.name}, try {again + 1} of 3", file=sys.stderr)
+        return done
 
     def compile_ir(self, src, out, optimize, places=False):
         """A file in LLVM IR to an object, or with `places` to LLVM's own code before it has registers. By this compiler itself

@@ -1111,14 +1111,13 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp, RE2, Jolt and nlohmann/json with every compiler of their rows. LLVM and Clang have no client.
 
-The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. Jolt's client makes a class of its own for each interface that Jolt
-leaves to its user, and lets a ball fall onto a floor. Ours with cl: 8 sort functions called with a lambda,
-8 that are `static` in the header, and 3 constructors of an allocator that can be neither copied nor moved. With GCC also 3 that take a vector class
-without a name. What C++ cannot use either is mostly members of Jolt's arrays, whose elements or allocators cannot be compared or assigned.
+The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. Jolt's client makes a class of its own for each
+interface that Jolt leaves to its user, and lets a ball fall onto a floor. Ours with cl: 8 sort functions called with a lambda, 8 that are `static` in the header, and
+3 whose body would copy what cannot be copied. With GCC 3 more, which take the struct that only `using` names.
 
 nlohmann/json is only headers, so its client has nothing but wrappers to call, for the instantiations that its row names. Ours with cl: 33 overloads of
-`concat_into` that the text of a wrapper cannot tell apart, 3 that are the same function as another, 2 whose classes cannot be copied, and 2 that are
-`static` in the header. With GCC 33, 2, 1 and 2.
+`detail::concat_into`, which C++ cannot tell apart by their type, 3 wrappers that are the same for two functions, 2 that are `static` in the header, and 2
+whose body would copy what cannot be copied. With GCC 33, 2, 2 and 1.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
@@ -1155,6 +1154,9 @@ compiled by the C compiler that belongs to it, and prints the same everywhere, s
 `cmake --build build --target linkrule-c-check` builds and runs `verify/c_api.c`, a host in C11: it asks every function of `linkrule.h` once wrongly and
 looks at status and reason, and with the headers module in the library also once rightly. That the answers are all there shows `headers/client.cpp`, which
 knows the library only by this interface: the clients of the real libraries above are made through it.
+
+`python verify/c_names.py` compiles nothing: it looks for every field, enumerator and function of the public C++ headers in the C interface, and plants
+six mistakes that it has to notice. What C leaves out on purpose is listed there with the reason.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

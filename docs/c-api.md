@@ -12,15 +12,16 @@ their answers, and decides nothing. An example is in the [README](../README.md);
 | `Record`, `Function`, `Type`... | `lr_record`, `lr_function`, `lr_type`...: what there is to say of a declaration |
 | `Context`: types that no header wrote | `lr_scalar_type`, `lr_pointer_type`, `lr_array_type`, `lr_function_type_of`..., for variadic arguments and callbacks |
 | `type_name` | `lr_type_name` |
-| `layout_of`, `record_layout` | `lr_layout_of`, `lr_record_layout_of` |
+| `layout_of`, `record_layout`, `record_traits` | `lr_layout_of`, `lr_record_layout_of`, `lr_record_traits_of` |
 | `call_plan` (two), `llvm_call` | `lr_function_call_plan`, `lr_type_call_plan`, `lr_llvm_call_of` |
-| `symbol_name` | `lr_function_symbol`, `lr_variable_symbol`, `lr_vtable_entry_symbol` |
+| `symbol_name` (five) | `lr_function_symbol`, `lr_variable_symbol`, `lr_special_symbol_name`, `lr_vtable_entry_symbol`, `lr_member_pointer_symbol` |
 | `virtual_tables`, `virtual_call`, `derived_class` | `lr_virtual_tables_of`, `lr_virtual_call_of`, `lr_derived_class_of` |
 | `structor_call`, `unwritten_structor` | `lr_structor_call_of`, `lr_unwritten_structor` |
+| `array_cookie`, `allocation` | `lr_array_cookie_of`, `lr_allocation_of` |
+| `member_pointer_layout`, `_use`, `_to` (two), `_conversion` | `lr_member_pointer_layout_of`, `lr_member_pointer_use_of`, `lr_member_pointer_to_function`, `lr_member_pointer_to_field`, `lr_member_pointer_conversion_of` |
+| `type_info_of` | `lr_type_info_of` |
+| `confirmed`, `how_seen`, `question_name`, `target_name` | `lr_confirmed_rows`, and the others for the target of the session |
 | `AbiFacts::char_signed` | `lr_char_is_signed` |
-
-**Not yet:** `record_traits`, `type_info_of`, `symbol_name` of a `SpecialSymbol` and of a pointer to a member, `array_cookie`, `allocation`, the five questions
-about pointers to members, `how_seen`, `confirmed`, `question_name` and `target_name`.
 
 **Left out:** describing classes by hand, until a host without headers asks for it; it can be added without changing the rest. The one exception is a class
 of the host's own, which implements a C++ interface: `lr_derived_class_of` takes a base and the functions to override, and nothing else can be set.
@@ -53,5 +54,7 @@ message, so it stops no other. One place, `guarded()`, catches every exception: 
 ## How it is checked
 - `headers/client.cpp` and `headers/vm.cpp` use this interface alone: every library of `headers/real.py` that has a client runs through them and has to
   print the same as C++. The first writes its LLVM IR with `add_llvm()` of the llvm check, whose C++ structs it fills from those of C, field by field: one that is missing would show.
+- `verify/c_names.py` reads the public C++ headers and fails for every field, enumerator and function that these two files do not pass on, unless
+  `LEFT_OUT` in it says why. So a new field in C++ is not forgotten in C.
 - `verify/c_api.c` (target `linkrule-c-check`) is a host in C11 that asks every function wrongly and looks at status and reason.
 - The header is compiled as C11 and as C++11 with all warnings as errors, and the README's example by a C compiler (target `linkrule-readme`).

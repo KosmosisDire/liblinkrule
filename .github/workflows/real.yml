@@ -19,7 +19,7 @@ jobs:
           - {with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 120  # RE2 on an Intel Mac took more than 60
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
