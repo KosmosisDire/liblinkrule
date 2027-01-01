@@ -1098,24 +1098,23 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 11 and 13 on Linux, before private types | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
-| JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 15012 | 306 | 2397 | 40 |
-| | Clang 20 for Windows | 20283 | 2358 | 170 | 15160 | 306 | 2249 | 40 |
-| | GCC 13 for MinGW | 20289 | 2358 | 170 | 15161 | 306 | 2249 | 45 |
-| nlohmann/json 3.12.0 | cl 19.43 and 19.50 | 1086 | 0 | 15 | 744 | 175 | 56 | 96 |
-| | Clang 20 for Windows | 1086 | 0 | 15 | 719 | 175 | 81 | 96 |
-| | GCC 13 for MinGW | 1044 | 0 | 17 | 673 | 144 | 59 | 151 |
+| JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 16664 | 306 | 766 | 19 |
+| | Clang 20 for Windows | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 |
+| | GCC 13 for MinGW | 20289 | 2358 | 170 | 16975 | 306 | 458 | 22 |
+| nlohmann/json 3.12.0 | cl 19.43 and 19.50 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 |
+| | Clang 20 for Windows | 1086 | 0 | 15 | 777 | 175 | 79 | 40 |
+| | GCC 13 for MinGW | 1044 | 0 | 17 | 784 | 144 | 61 | 38 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp, RE2, Jolt and nlohmann/json with every compiler of their rows. LLVM and Clang have no client.
 
-The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. Jolt's client makes a class of its own for each interface that Jolt
-leaves to its user, and lets a ball fall onto a floor. Ours with cl: 12 functions whose template parameter's type depends on another, 9 that take a
-class of a template with a private class as its argument, 8 sort functions called with a lambda, 8 that are `static` in the header, and single ones.
-What C++ cannot use either is mostly the same thing, a private class as an argument, where no typedef that C++ can reach names the whole.
+The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. Jolt's client makes a class of its own for each
+interface that Jolt leaves to its user, and lets a ball fall onto a floor. Ours with cl: 8 sort functions called with a lambda, 8 that are `static` in the header, and
+3 whose body would copy what cannot be copied. With GCC 3 more, which take the struct that only `using` names.
 
-nlohmann/json is only headers, so its client has nothing but wrappers to call, for the instantiations that its row names. Ours with cl: 94 functions whose
-template parameter's type depends on another, as with `std::enable_if_t<..., int> = 0`, and 2 that are `static` in the header. With GCC those are 79 and 2, and 70
-more have an expression in their signature that Itanium's names spell out and the model does not have.
+nlohmann/json is only headers, so its client has nothing but wrappers to call, for the instantiations that its row names. Ours with cl: 33 overloads of
+`detail::concat_into`, which C++ cannot tell apart by their type, 3 wrappers that are the same for two functions, 2 that are `static` in the header, and 2
+whose body would copy what cannot be copied.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub

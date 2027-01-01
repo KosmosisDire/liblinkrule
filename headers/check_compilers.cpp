@@ -144,7 +144,6 @@ private:
                 if (const auto* s = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(r)) {
                     const std::string why = unnameable(s->getTemplateArgs().asArray());
                     if (!why.empty()) return why;
-                    if (s->getSpecializedTemplate()->getAccess() == clang::AS_private || s->getSpecializedTemplate()->getAccess() == clang::AS_protected) return "private or protected"; // it has none itself
                 }
             }
             const auto* named = clang::dyn_cast<clang::NamedDecl>(at);
