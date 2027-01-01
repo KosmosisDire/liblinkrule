@@ -189,7 +189,7 @@ CHECKS = {
                          "static_members_start_over", "deduced_results", "null_data_member_by_class",
                          "null_data_member_by_template",
                          "reference_args_differ", "longest_name", "intel_vectors_in_names"], MICROSOFT),
-        "auto_args": "^x86_64-windows-msvc (msvc (19[.](4[3-9]|[5-9])|[2-9][0-9])|clang [2-9][0-9])",  # breaking it for cl before only makes the library answer
+        "auto_args": "^x86_64-windows-msvc (msvc (19[.](29|[3-9])|[2-9][0-9])|clang [2-9][0-9])",  # breaking it for those before only makes the library answer
         **dict.fromkeys(["nullptr_arg_has_zero", "unified_structor_locals",
                          "long_double_is_float128", "linkage_in_names", "tags_by_declaration",
                          "member_template_args_new", "tags_on_template_args", "tags_on_unscoped_templates",

@@ -445,7 +445,7 @@ arguments stay as they were:
 Microsoft names have the type of the value if the parameter is declared with `auto`, in class templates, too: `$MH00` for 1 and `$MPEAH1?v@@3HA` for
 `&v`. A type that depends on another parameter changes nothing there. cl 19.43 and 19.50 do the same for `auto*`, `auto&` and `decltype(auto)`, without the
 `&` of a reference, and write `$M$$VS` for an empty pack; Clang 20 writes `$S`, and for the others sometimes the type and sometimes not, so they are declined
-for it. Clang 18 leaves the type of addresses out. Declined as well: `auto` with cl before 19.43 and Clang before 20, null pointers to members, an array
+for it. Clang 18 leaves the type of addresses out. Declined as well: `auto` with cl before 19.29 and Clang before 20, null pointers to members, an array
 for `auto&` or as a pointer to its first element, and with cl a function with a `const` parameter: cl writes those in several ways.
 
 What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.

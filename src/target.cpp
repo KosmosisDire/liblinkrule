@@ -368,8 +368,8 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.deduced_results = clang_before(20) ? DeducedResults::Word
                         : old_cl         ? DeducedResults::Unknown
                                          : DeducedResults::AsWritten;
-    // Seen with cl 19.43 and 19.50 and Clang 20. Clang 18 says the type of numbers and not of addresses.
-    f.auto_args = msvc ? (msvc >= 1943 ? AutoArgs::All : AutoArgs::Unknown) : clang_before(20) ? AutoArgs::Unknown : AutoArgs::Plain;
+    // Seen with cl 19.43 and 19.50 and Clang 20; the versions of cl from 19.29 on are asked on GitHub. Clang 18 says the type of numbers and not of addresses.
+    f.auto_args = msvc ? (!old_cl ? AutoArgs::All : AutoArgs::Unknown) : clang_before(20) ? AutoArgs::Unknown : AutoArgs::Plain;
     f.operators_name_their_thunks = t.compiler == Compiler::Msvc;
     f.converted_pointers_have_vbptr = t.compiler == Compiler::Msvc;
     f.null_data_member_by_template = t.compiler == Compiler::Msvc;
