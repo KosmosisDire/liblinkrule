@@ -199,6 +199,7 @@ private:
     bool finish(linkrule::Record* r); // keeps the class if C++ allows it
     void finish(linkrule::Record* r, bool answered); // the same for a class of expected()
     void forbid(const linkrule::Record& r);
+    bool leave_out(const std::string& why); // a class that only some compilers take; counted like one that is declined. False
     bool decline(const linkrule::Error& error);
     std::vector<linkrule::Record*> every_other_ctor(linkrule::Tag tag);
     void every_row_of_empties(const linkrule::Record* empty, const linkrule::Record* above, const linkrule::Record* holder);

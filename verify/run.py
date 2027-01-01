@@ -176,8 +176,8 @@ CHECKS = {
         "msvc_overlapping_fields": NOT_OLD_CL + ".*" + MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["overlapping_fields_take_room", "overlapping_fields_see_inside"], NOT_OLD_CL + ".*" + MSVC),
     }},
-    # Clang 7, 8, 9 and 12 for Windows crash while they compile the program: docs/verification.md, "Names that crash old Clangs".
-    "names": {"targets": "^(?!x86_64-windows-msvc clang ([789]|12)\\b)", "object": True, "facts": {
+    # Clang 7 to 12 for Windows can crash while they compile the program: docs/verification.md, "Names that crash old Clangs".
+    "names": {"targets": "^(?!x86_64-windows-msvc clang ([789]|1[012])\\b)", "object": True, "facts": {
         "templates_dropped": "", "allowed_misnamed": MICROSOFT,
         **dict.fromkeys(["underscore_prefix", "noexcept_in_names"], ""),
         **dict.fromkeys(["restrict_tells_params", "array_quals_in_variables", "c_scopes_are_plain",
@@ -317,6 +317,8 @@ LIMITS = {
         ("declined", "a base with only unnamed bit-fields, by Apple's Clang", " appleclang", 0.0020),
         ("declined", "a class around an anonymous member that cannot be assigned, by Clang before 8", " clang [5-7][.]", 0.001),
         ("declined", "an empty [[no_unique_address]] field with alignas, by GCC 9", " gcc 9[.]", 0.001),
+        ("declined", "a defaulted copy or move beside another, by cl before 19.40: it refuses some of them", OLD_CL, 0.0006),
+        ("declined", "a destructor of a class that ends in an array without a size, which GCC refuses", GCC, 0.0006),
         ("declined", "a bit-field wider than its type in a packed class, by GCC for Windows", "windows-gnu gcc", 0.0025),
         ("declined", "a class with a vector, by Clang for Windows before 8: its alignment depends on how the type is written", "-msvc clang [5-7][.]", 0.021),
         ("declined", "a field with alignas after a bit-field in a packed class, by GCC for Windows", "windows-gnu gcc", 0.0022),
