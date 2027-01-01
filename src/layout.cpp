@@ -122,7 +122,7 @@ Result<SizeAlign> vector(const AbiFacts& f, SizeAlign element, uint64_t count) {
 Result<SizeAlign> Records::size_of(QualType type) {
     const AbiFacts& f = facts_;
     const auto same = [](uint64_t n) { return SizeAlign{n, n}; };
-    if (!type.type) return invalid("no type given");
+    if (!type.type) return invalid("a type is missing");
     if (!exists(f, type.type)) return unsupported("the compiler has no such type for this target");
     switch (type.type->kind) {
     case TypeKind::Bool:

@@ -600,7 +600,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     const AbiFacts& f = records.facts();
     const bool result = use == Use::Result;
     Shape s;
-    if (!type.type) return invalid("no type given");
+    if (!type.type) return invalid("a type is missing");
     if (result && type.type->kind == TypeKind::Void) {
         s.how = Shape::Nothing;
         return s;

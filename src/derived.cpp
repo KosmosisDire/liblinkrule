@@ -31,7 +31,7 @@ Result<DerivedClass> derived_class(const Session& session, Context& context, con
     const Subobjects all(base);
     std::vector<const Function*> last; // for each asked, the one that the new one replaces
     for (const Function* f : functions) {
-        if (!f) return invalid("no function given");
+        if (!f) return invalid("a function is missing");
         const std::string what = "'" + f->name + "'";
         if (f->kind == FunctionKind::Destructor) return invalid("the class has a destructor by itself");
         if (!f->is_virtual) return invalid(what + " is not virtual");
