@@ -1048,6 +1048,30 @@ Without one, because sizes, places and names do not depend on it, but whoever li
 - For cl Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl. The questions to the real compiler find
   differences in what both sides declare; what only one side declares is counted as refused.
 
+## Real libraries
+`python headers/real.py` takes the public headers of a library, asks for everything they declare, looks the symbols up in the library that
+the compiler built, and compiles and links a wrapper for the rest. Then a client in LLVM IR, made from the steps in
+`headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. 1 January 2027, functions and variables:
+
+| Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
+|---|---|---|---|---|---|---|---|---|
+| LLVM and Clang | cl 19.43 | 68822 | 9962 | 78 | 50490 | 1216 | 2426 | 4650 |
+| SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
+| bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
+| | GCC 13 for MinGW, GCC 11 on Linux | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 446 | 17 | 25 | 25 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 462 | 17 | 23 | 69 |
+| | GCC 11 on Linux | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 1 | 23 |
+| | GCC 13 for MinGW, GCC 11 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
+| RE2 2025-08-12 | cl, the same three | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 13 for MinGW | 85 | 41 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 11 on Linux | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+
+FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
+SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with all five compilers. LLVM and Clang have no client. Nothing of this
+ran with Clang as the compiler, or on macOS.
+
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
 and from Docker images, and all go through one `Toolchain` and the place it runs in, so a check never knows the difference.
