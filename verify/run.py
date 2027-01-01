@@ -747,7 +747,7 @@ class Toolchain:
             # Clang 10 to 12 crash at random on the largest programs, and take the same file the next time.
             if not (done[0] and self.compiler == "clang" and re.search("failed with exit code 139|failed due to signal", done[1])):
                 break
-            print(f"{self.name} crashed on {src.name}, try {again + 1} of 3", file=sys.stderr)
+            print(f"{self.name} crashed on {pathlib.Path(src).name}, try {again + 1} of 3", file=sys.stderr)
         return done
 
     def compile_ir(self, src, out, optimize, places=False):
