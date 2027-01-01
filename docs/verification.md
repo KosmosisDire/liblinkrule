@@ -967,7 +967,7 @@ than 64 bits; signatures that depend on a parameter through an expression; `requ
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; an assignment that is itself
 `const` or `volatile`, unless it is deleted, or that only temporaries have (`operator=(...) &&`); a constructor from `volatile T&&`; a class whose copies or moves `requires` rules out;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
-`_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
+`_Atomic` unless the compiler is Clang, vectors of `bool`, NEON's outside of a field, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
 `_Float64x`, which are types of their own for GCC from version 13 on; `regparm`; outside of Windows, a type
 inside of another that is a function with a `noescape` parameter, because Clang's name says so and GCC's does not (for a function itself, neither its name nor its calls do); C functions without a prototype;
 Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
@@ -1064,19 +1064,26 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | LLVM and Clang | cl 19.43 | 68822 | 9962 | 78 | 50490 | 1216 | 2426 | 4650 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
+| | Clang 20 for Windows | 4628 | 672 | 152 | 3666 | 4 | 82 | 52 |
 | | GCC 13 for MinGW, GCC 11 on Linux | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
 | spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 446 | 17 | 25 | 25 |
+| | Clang 20 for Windows | 669 | 150 | 6 | 425 | 17 | 27 | 44 |
 | | GCC 13 for MinGW | 726 | 149 | 6 | 462 | 17 | 23 | 69 |
 | | GCC 11 and 13 on Linux | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
 | yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 1 | 23 |
+| | Clang 20 for Windows | 541 | 96 | 9 | 359 | 55 | 10 | 12 |
 | | GCC 13 for MinGW, GCC 11 and 13 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
-| RE2 2025-08-12 | cl, the same three | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 42 | 1 | 0 | 1 |
 | | GCC 11 and 13 on Linux | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with every compiler of their rows. LLVM and Clang have no client. Nothing of this
-ran with Clang as the compiler, or on macOS.
+SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with every compiler of their rows. LLVM and Clang have no client.
+
+Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
+and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
+(`.github/workflows/real.yml`), where somebody has to start them. The row for arm64 needs `macos-26`: Apple's Clang 17 on `macos-15` was never
+seen calling anything there, so the library declines its constructors.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

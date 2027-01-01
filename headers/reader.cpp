@@ -264,6 +264,8 @@ private:
             return around(a->getElementType(), quals, [&](QualType e) { return context_.unsized_array(e); });
         if (const auto* c = clang::dyn_cast<clang::ComplexType>(bare))
             return around(c->getElementType(), quals, [&](QualType e) { return context_.complex(e); });
+        if (const auto* a = by_clang() ? clang::dyn_cast<clang::AtomicType>(bare) : nullptr) // what libc++ makes std::atomic of
+            return around(a->getValueType(), quals, [&](QualType e) { return context_.atomic(e); });
         if (const auto* v = clang::dyn_cast<clang::VectorType>(bare)) {
             // NEON's have names of their own, and those of bool a bit for each.
             if (v->getVectorKind() != clang::VectorKind::Generic || v->isExtVectorBoolType()) return cannot_say(whole);
@@ -960,12 +962,21 @@ private:
     }
 
     static constexpr const char* kFriendFunction = "a class inside a function that is a friend of a class in it";
+    // One of NEON's vectors in a class has the place of any other vector, and the class travels as with that: only names tell them apart.
+    clang::QualType without_neon(clang::QualType t) const {
+        const auto* const v = ast_.getBaseElementType(t)->getAs<clang::VectorType>();
+        if (!v || v->getVectorKind() != clang::VectorKind::Neon) return t;
+        if (const clang::ConstantArrayType* const a = ast_.getAsConstantArrayType(t))
+            return ast_.getConstantArrayType(without_neon(a->getElementType()), a->getSize(), nullptr, clang::ArraySizeModifier::Normal, 0);
+        return v == t->getAs<clang::VectorType>() ? ast_.getQualifiedType(ast_.getVectorType(v->getElementType(), v->getNumElements(), clang::VectorKind::Generic), t.getQualifiers()) : t;
+    }
+
     Result<bool> add_field(Record& r, const clang::FieldDecl& f) {
         const auto cannot = [&](const Error& e) { return Error{e.code, "field '" + f.getNameAsString() + "': " + e.message}; };
         if (f.isInvalidDecl()) return cannot(invalid("Clang found a mistake in it"));
         if (const auto why = unknown_attribute(f)) return cannot(*why);
         if (f.hasAttr<clang::PackedAttr>() && !r.packed) return cannot(unsupported("packed on a field alone"));
-        const Result<QualType> t = type(f.getType());
+        const Result<QualType> t = type(without_neon(f.getType()));
         if (!t) return cannot(t.error());
         if (const Error* why = by_value(f.getType())) return cannot(because(f.getType(), *why));
         if (let_in_by_function(ast_.getBaseElementType(f.getType())->getAsCXXRecordDecl(), *f.getDeclContext())) return cannot(unsupported(kFriendFunction));
@@ -1603,7 +1614,9 @@ private:
             if (v->getType().isConstQualified() && !v->getType().isVolatileQualified()) out.value = value_of(ast_, v->getAnyInitializer());
         if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) out.defaults = defaults_of(*f->getMostRecentDecl());
         llvm::raw_string_ostream name(out.name);
-        d.getNameForDiagnostic(name, ast_.getPrintingPolicy(), true);
+        clang::PrintingPolicy policy(ast_.getPrintingPolicy());
+        policy.UsePreferredNames = false; // libc++ asks Clang to say std::string, and the other libraries do not
+        d.getNameForDiagnostic(name, policy, true);
         name.flush();
         const clang::PresumedLoc at = ast_.getSourceManager().getPresumedLoc(ast_.getSourceManager().getExpansionLoc(d.getLocation()));
         if (at.isValid()) {

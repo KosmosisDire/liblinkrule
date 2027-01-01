@@ -126,6 +126,10 @@ std::string Types::differs(QualType ours, clang::QualType theirs) {
         const auto* c = clang::dyn_cast<clang::ComplexType>(t);
         return c ? at("complex", differs(ours.type->element, c->getElementType())) : no("a complex number");
     }
+    case TypeKind::Atomic: {
+        const auto* a = clang::dyn_cast<clang::AtomicType>(t);
+        return a ? at("_Atomic", differs(ours.type->element, a->getValueType())) : no("an _Atomic type");
+    }
     case TypeKind::Vector: {
         const auto* v = clang::dyn_cast<clang::VectorType>(t);
         return v && v->getNumElements() == ours.type->count ? at("vector of", differs(ours.type->element, v->getElementType())) : no("a vector");

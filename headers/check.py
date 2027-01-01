@@ -134,6 +134,28 @@ def gnu_place():
     return triple, "gcc", f"{gnu}.0", [*(a for p in cxx for a in ("--cxx-library", str(p))), "--system", str(linux / triple), "--system", str(linux)]
 
 
+def with_libcxx(libcxx, gnu):
+    """The paths of gnu_place() with LLVM's standard library in place of GNU's."""
+    return [*(a for p in libcxx for a in ("--cxx-library", p)), *gnu[3][-4:]]
+
+
+def apple_place():
+    """The same for Apple's Clang, its SDK and its libc++. None if this is no Mac, or has none."""
+    if sys.platform != "darwin":
+        return None
+    sdk = pathlib.Path(run.output_of(["xcrun", "--show-sdk-path"])[1].strip())
+    apple = re.search(r"Apple clang version (\d+\.\d+)", run.output_of(["xcrun", "clang++", "--version"])[1])
+    if not apple or not (sdk / "usr" / "include" / "c++" / "v1").exists():
+        return None
+    arch = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
+    return f"{arch}-macos", "appleclang", apple[1], ["--cxx-library", str(sdk / "usr" / "include" / "c++" / "v1"), "--system", str(sdk / "usr" / "include")]
+
+
+def apple_triple(target):
+    """With the system version that parse.cpp gives Clang."""
+    return f"{target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12"
+
+
 def libcxx_headers():
     """LLVM's standard library: its folder, with a __config_site as it is for an ordinary Linux in front."""
     found = sorted(glob.glob("/usr/lib/llvm-*/include/c++/v1"))
@@ -178,16 +200,12 @@ def rows(clang):
         places["gnu"] = gnu
         libcxx = libcxx_headers()
         if libcxx:
-            places["llvm"] = (gnu[0], "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + gnu[3][-4:])
+            places["llvm"] = (gnu[0], "clang", clang, with_libcxx(libcxx, gnu))
         else:
             missing.append("LLVM's standard library")
     elif sys.platform == "darwin":
-        sdk = pathlib.Path(run.output_of(["xcrun", "--show-sdk-path"])[1].strip())
-        apple = re.search(r"Apple clang version (\d+\.\d+)", run.output_of(["xcrun", "clang++", "--version"])[1])
-        if apple and (sdk / "usr" / "include" / "c++" / "v1").exists():
-            arch = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
-            places["apple"] = (f"{arch}-macos", "appleclang", apple[1],
-                               ["--cxx-library", str(sdk / "usr" / "include" / "c++" / "v1"), "--system", str(sdk / "usr" / "include")])
+        if apple := apple_place():
+            places["apple"] = apple
         else:
             missing.append("Apple's SDK")
     else:
@@ -253,8 +271,7 @@ def real_compiler(row):
         command = [*(["gcc", "-std=gnu17"] if row.std == "c" else ["g++", f"-std=c++{row.std}"]), "-c", "-w", *(f"-I{p.replace(root, '/usr/include')}".replace("\\", "/") for p in folders)]
         return lambda source, out: place.execute([*command, "-o", place.path(out), place.path(source)])
     if row.compiler == "appleclang":
-        # The system version that parse.cpp gives Clang.
-        command = ["xcrun", *(["clang", "-std=gnu17"] if row.std == "c" else ["clang++", f"-std=c++{row.std}"]), "-c", "-w", "-ferror-limit=0", "-target", f"{row.target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12",
+        command = ["xcrun", *(["clang", "-std=gnu17"] if row.std == "c" else ["clang++", f"-std=c++{row.std}"]), "-c", "-w", "-ferror-limit=0", "-target", apple_triple(row.target),
                    *(f"-I{p}" for p in folders)]
         return lambda source, out: run.output_of([*command, "-o", str(out), str(source)])
     return None
