@@ -68,7 +68,7 @@ std::string at(const char* where, const std::string& wrong) { return wrong.empty
 
 } // namespace
 
-Types::Types(const Parsed& parsed) : ast_(parsed.sema.Context) {
+Types::Types(const Parsed& parsed) : ast_(parsed.sema.Context), target_(parsed.target) {
     for (size_t i = 0; i < parsed.declarations.size(); ++i) {
         const Declaration& d = parsed.declarations[i];
         if (!d.model || (d.kind != Declaration::Class && d.kind != Declaration::Enumeration)) continue;
@@ -82,8 +82,7 @@ std::string Types::same_declaration(const void* ours, const std::string& name, c
     const clang::Decl* const canonical = d.getCanonicalDecl();
     const clang::Decl* const is = theirs_.emplace(ours, canonical).first->second;
     const void* const back = ours_.emplace(canonical, ours).first->second;
-    const std::string clangs = d.getTypedefNameForAnonDecl() ? d.getTypedefNameForAnonDecl()->getNameAsString() : d.getNameAsString();
-    return is == canonical && back == ours && name == clangs ? "" : "'" + name + "' instead of '" + ast_.getTypeDeclType(&d).getAsString() + "'";
+    return is == canonical && back == ours && name == name_of(d, target_) ? "" : "'" + name + "' instead of '" + ast_.getTypeDeclType(&d).getAsString() + "'";
 }
 
 std::string Types::differs(QualType ours, clang::QualType theirs) {

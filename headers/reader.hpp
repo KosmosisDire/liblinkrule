@@ -53,6 +53,9 @@ void read_declarations(Context& context, const std::vector<Message>& said, Parse
 // Private or protected in the class that it stands in. A class made from a template has no access of its own for Clang: that is the template's.
 bool is_hidden(const clang::Decl& d);
 
+// "" if it has none. For GCC `using X = struct {...};` does not give it one, though `typedef struct {...} X;` does.
+std::string name_of(const clang::TagDecl& d, const Target& target);
+
 // What an expression comes to, if it is a constant.
 Value value_of(const clang::ASTContext& ast, const clang::Expr* e);
 // The macros without their values, and the lines that ask Clang for those behind the same headers. read_macros() finds the answers there.

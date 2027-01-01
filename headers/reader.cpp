@@ -464,9 +464,7 @@ private:
     // `typedef struct {...} X;` gives the class this name for linking, too.
     // `using X = struct {...};` does so for Clang and cl. For GCC it has no name then, and nothing that has it in its own can be linked with.
     std::string name_of(const clang::TagDecl& d) const {
-        const clang::TypedefNameDecl* const t = d.getTypedefNameForAnonDecl();
-        if (t && cxx() && out_.target.compiler == Compiler::Gcc && clang::isa<clang::TypeAliasDecl>(t)) return "";
-        return t ? t->getName().str() : d.getName().str();
+        return linkrule::name_of(d, out_.target);
     }
 
     // Then Clang takes the word of the first declaration for what is not made yet, and cl that of the definition it would be made from.
@@ -1789,6 +1787,12 @@ private:
 
 void read_declarations(Context& context, const std::vector<Message>& said, Parsed& parsed) {
     Reader(context, said, parsed).all();
+}
+
+std::string name_of(const clang::TagDecl& d, const Target& target) {
+    const clang::TypedefNameDecl* const t = d.getTypedefNameForAnonDecl();
+    if (t && target.compiler == Compiler::Gcc && clang::isa<clang::TypeAliasDecl>(t)) return "";
+    return t ? t->getName().str() : d.getName().str();
 }
 
 bool is_hidden(const clang::Decl& d) {
