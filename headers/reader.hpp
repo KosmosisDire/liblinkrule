@@ -47,6 +47,10 @@ struct Parsed {
     std::vector<const clang::Decl*> from; // for each of them what Clang has
 };
 
+// The functions that read their own name in __PRETTY_FUNCTION__ or the like where the compiler works something out. cl, GCC and Clang each write it in
+// their own way, so headers count its characters for each, and with that of another compiler Clang can find mistakes inside. Those are none of the headers.
+std::vector<clang::SourceRange> readers_of_their_name(clang::ASTContext& ast);
+
 // Turns everything that was parsed into declarations. `said` is what Clang says, and grows if working something out for us fails.
 void read_declarations(Context& context, const std::vector<Message>& said, Parsed& parsed);
 

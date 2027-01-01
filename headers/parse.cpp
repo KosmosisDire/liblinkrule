@@ -1,5 +1,6 @@
 // Starts Clang for the target that was asked for, on one file that includes the headers.
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <set>
 
@@ -39,6 +40,7 @@ const char* const kFile = "<linkrule>/headers";
 class Messages : public clang::DiagnosticConsumer {
 public:
     std::vector<Message> all;
+    std::map<size_t, clang::SourceLocation> errors; // where, by their place in `all`
 
     void HandleDiagnostic(clang::DiagnosticsEngine::Level level, const clang::Diagnostic& info) override {
         DiagnosticConsumer::HandleDiagnostic(level, info); // counts them
@@ -53,6 +55,7 @@ public:
         }
         // __malloc__(free, 1) is GCC's from version 11 on, whose C library uses it. It says nothing about the binary interface.
         const bool harmless = what == "'__malloc__' attribute takes no arguments";
+        if (level >= clang::DiagnosticsEngine::Error && info.hasSourceManager()) errors[all.size()] = info.getSourceManager().getExpansionLoc(info.getLocation());
         all.push_back(Message{level >= clang::DiagnosticsEngine::Error && !harmless, where + std::string(what.str())});
     }
 };
@@ -470,6 +473,12 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
         for (const auto* paths : {&request.include_paths, &request.cxx_library_paths, &request.system_include_paths})
             for (const std::string& path : *paths) // Clang takes the next header of the same name without a word
                 if (!llvm::sys::fs::is_directory(path)) out.messages.push_back({false, "there is no folder '" + path + "' to look for headers in"});
+        const bool by_clang = request.target.compiler == Compiler::Clang || request.target.compiler == Compiler::AppleClang;
+        if (!messages.errors.empty() && !by_clang)
+            for (const clang::SourceRange& r : readers_of_their_name(sema.Context))
+                for (const auto& e : messages.errors)
+                    if (e.second.isValid() && !sema.getSourceManager().isBeforeInTranslationUnit(e.second, r.getBegin()) && !sema.getSourceManager().isBeforeInTranslationUnit(r.getEnd(), e.second))
+                        messages.all[e.first].is_error = false;
         out.messages.insert(out.messages.end(), messages.all.begin(), messages.all.end()); // what comes later is about our own questions
         // cl takes only one such pragma, so what holds at the end held from there on.
         const auto forms = sema.MSPointerToMemberRepresentationMethod;

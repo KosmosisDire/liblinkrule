@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
 import check  # noqa: E402  beside this file: where Linux and its headers are
 import build  # noqa: E402  beside this file
-from libraries import LIBRARIES, headers_of  # noqa: E402  beside this file
+from libraries import LIBRARIES, PREBUILT, headers_of  # noqa: E402  beside this file
 
 OUT = run.OUT / "real"
 VCPKG = pathlib.Path("C:/tools/vcpkg/installed/x64-windows")
@@ -51,7 +51,7 @@ def symbols_of(files):
     if not kept.exists():
         found = set()
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            for text in pool.map(lambda f: subprocess.run(["llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols", str(f)], capture_output=True, text=True, errors="replace").stdout, files):
+            for text in pool.map(lambda f: subprocess.run(["llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols", *["--dynamic"] * (f.suffix == ".so"), str(f)], capture_output=True, text=True, errors="replace").stdout, files):
                 found.update(line for line in text.splitlines() if line and not line.endswith(":"))
         kept.write_text("\n".join(sorted(found)), encoding="utf-8")
     return set(kept.read_text(encoding="utf-8").splitlines())
@@ -70,6 +70,8 @@ class Compiler:
 
     def at(self, lib):
         """The folder with its include, lib and bin."""
+        if lib.place == "prebuilt":
+            return build.unpacked(lib.name, self.triple, run.OUT)
         return VCPKG if lib.place == "microsoft" else own_llvm()[0] if lib.place == "ours" else self.built(lib.name)
 
     def built(self, name):
@@ -96,6 +98,8 @@ class Compiler:
 
     def loaded(self, lib):
         """The DLLs that belong to import libraries among files()."""
+        if lib.place == "prebuilt":
+            return [self.at(lib) / "bin" / f"{name}.dll" for name in lib.libs]
         return sorted({f for pattern in lib.libs for f in (VCPKG / "bin").glob(pattern.removesuffix(".lib").rstrip("*") + "*.dll")}) if lib.place == "microsoft" else []
 
     def includes(self, lib):
@@ -104,17 +108,17 @@ class Compiler:
     def own_paths(self, lib):
         return [a for i in self.includes(lib) for a in ("--include", str(i))]
 
-    def run(self, exe, *words):
+    def run(self, lib, exe, *words):
         """Its exit code, what it prints, and apart from that what it or the library says on stderr."""
         command = [*(self.place.prefix if self.place else []), self.path(exe), *words]
-        done = subprocess.run(command, env=self.surroundings(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        done = subprocess.run(command, env=self.surroundings(lib), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         return done.returncode, *(text.decode("utf-8", "replace") for text in (done.stdout, done.stderr))
 
     def path(self, file):
         return str(file)
 
-    def surroundings(self):
-        return {**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}
+    def surroundings(self, lib):
+        return {**self.env, "PATH": f"{self.at(lib) / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}
 
     def first_file(self, headers, where):
         first = where / "headers.hpp"
@@ -145,7 +149,7 @@ class Cl(Compiler):
 
     def reading(self, lib):
         paths = [*self.own_paths(lib), *(a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p))]
-        return ["--target", "x86_64-windows-msvc", *self.words_to_read, *paths, *([] if self.static else ["--define", "_DLL"]), "--define", "_MT", *(["--define", "_DEBUG"] if self.debug else [])]
+        return ["--target", "x86_64-windows-msvc", *self.words_to_read, *paths, *([] if self.static else ["--define", "_DLL"]), "--define", "_MT", *(["--define", "__cplusplus=201703L"] if lib.strict else []), *(["--define", "_DEBUG"] if self.debug else [])]
 
     def read_before(self, lib, headers, where):
         """Reads the headers once for all files with wrappers, which is most of the time that each of them takes."""
@@ -160,7 +164,7 @@ class Cl(Compiler):
     def compile(self, lib, source, out, precompiled=None):
         first = source.parent / "headers.hpp"  # `precompiled`: "" for a file that reads its own headers
         before = [] if precompiled == "" else [f"/FI{first}", precompiled or f"/Yu{first}", f"/Fp{source.parent / 'headers.pch'}"]
-        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MDd" if self.debug else "/MT" if self.static else "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *(f"/I{i}" for i in self.includes(lib)),
+        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MDd" if self.debug else "/MT" if self.static else "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *(["/Zc:__cplusplus", "/permissive-"] if lib.strict else []), *(f"/I{i}" for i in self.includes(lib)),
                               *(f"/D{d}" for d in lib.defines), f"/Fo{out}", str(source)], env=self.env, timeout=1500)
 
     def program(self, objects, files, out):
@@ -314,6 +318,17 @@ class LinuxGnu(Gnu):
         kept.write_text("{ global: " + "".join(f"{s}; " for s in symbols) + "local: *; };\n", encoding="utf-8", newline="\n")
         return ["-Wl,-Bsymbolic", f"-Wl,--version-script={self.path(kept)}"]
 
+    def at(self, lib):
+        return pathlib.Path("/usr") if lib.place == "prebuilt" else super().at(lib)
+
+    def folder(self, lib):
+        if lib.place != "prebuilt":
+            return super().folder(lib)
+        return next(iter([] if self.place else pathlib.Path("/usr/include").glob(PREBUILT[lib.name].linux)), pathlib.Path("/nowhere"))
+
+    def files(self, lib):
+        return super().files(lib) if lib.place != "prebuilt" else ([f for name in lib.libs for f in pathlib.Path("/usr/lib").glob(f"*/lib{name}.so")], [])
+
     def built(self, name):
         folder = super().built(name)
         if self.place:
@@ -342,7 +357,7 @@ class LinuxGnu(Gnu):
             self.place.push([f for f in objects if f.stat().st_size])  # LLVM's, made here
         return super().linked(words, objects, files, out)
 
-    def surroundings(self):
+    def surroundings(self, lib):
         return None  # those of this program
 
 
@@ -617,7 +632,7 @@ def scenario(compiler, lib, mistake=""):
 
     def ran(name, program):
         try:
-            code, text, said = compiler.run(*program)
+            code, text, said = compiler.run(lib, *program)
         except subprocess.TimeoutExpired as late:
             code, text, said = "none, it was stopped", *((all_of_it or b"").decode("utf-8", "replace").replace("\r\n", "\n") for all_of_it in (late.stdout, late.stderr))
         last[name] = " / ".join(said.splitlines()[-4:])[-500:]
@@ -706,7 +721,7 @@ def main():
     # LLVM as linkrule has it: on Windows with the runtime that it was built for, on Linux from the distribution, which builds with GNU's library.
     with_ours = [Cl(options.version, c.cl, c.env, clang=by, static=own_llvm()[1]) for c in microsoft for by in [None, (str(clang), number)][:1 + bool(mixed)]] if run.WINDOWS else [c for c in gnu if not c.library]
     compilers = {place: [c for c in some if options.compiler in c.name] for place, some in (("microsoft", [] if options.debug else microsoft), ("ours", [] if options.debug else with_ours),
-                                                                                              ("source", microsoft + mixed + gnu))}
+                                                                                              ("source", microsoft + mixed + gnu), ("prebuilt", [] if options.debug else [*microsoft, *(c for c in mixed if not c.builder), *gnu]))}
     table, failed = [], 0
     if options.self_test:
         for mistake, name in MISTAKES:

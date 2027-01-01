@@ -2,12 +2,13 @@
 import collections
 
 # place: whose build of it: "gnu" what Ubuntu installs, "microsoft" what vcpkg has built with cl, "ours" the LLVM
-# that linkrule itself is built with, "source" what headers/build.py builds with the compiler of the row. std: the C++ standard, or "c".
+# that linkrule itself is built with, "source" what headers/build.py builds with the compiler of the row, "prebuilt" an archive of PREBUILT
+# that its makers built, or what the Linux distribution installs. std: the C++ standard, or "c".
 # folder: what has to be searched for its headers, below the place's own. headers: a name with * stands for all such files, without those
 # in `without`. code: what templates are to be made. own: parts of the paths of its files. libs: what it was built to, below the
 # place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
-# debug: what its debug build defines besides, and its users have to.
-Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug", defaults=("", "", (), (), (), (), (), (), ()))
+# debug: what its debug build defines besides, and its users have to. strict: with cl it wants /Zc:__cplusplus and /permissive-, which its own CMake files give.
+Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug strict", defaults=("", "", (), (), (), (), (), (), (), False))
 
 # The components of LLVM that core, support and scalaropts need, by `llvm-config --link-static --libnames core scalaropts`.
 LLVM = [f"LLVM{c}" for c in ("Core Support ScalarOpts InstCombine AggressiveInstCombine TransformUtils Analysis ProfileData Symbolize DebugInfoBTF DebugInfoPDB DebugInfoMSF DebugInfoCodeView "
@@ -78,6 +79,11 @@ LIBRARIES = [
             own=["/absl/"], libs=["absl_*"],
             without=[f"absl/{h}.h" for h in ("container/btree_test", "hash/hash_testing", "log/scoped_mock_log", "random/mock_distributions", "random/mocking_bit_gen", "status/status_matchers",
                                              "strings/cord_test_helpers", "strings/cordz_test_helpers")]),  # for tests, most with GoogleMock
+    Library("qt", "prebuilt", 17, ["QtCore/QtCore", "QtGui/QtGui", "QtWidgets/QtWidgets"], 
+            code="typedef void (*Gone)(QObject*); typedef void (*Clicked)(bool);"
+                 "template QMetaObject::Connection QObject::connect<void (QObject::*)(QObject*), Gone>(const QObject*, void (QObject::*)(QObject*), const QObject*, Gone&&, Qt::ConnectionType);"
+                 "template QMetaObject::Connection QObject::connect<void (QAbstractButton::*)(bool), Clicked>(const QAbstractButton*, void (QAbstractButton::*)(bool), const QObject*, Clicked&&, Qt::ConnectionType);",
+            own=["/QtCore/", "/QtGui/", "/QtWidgets/"], libs=["Qt6Core", "Qt6Gui", "Qt6Widgets"], strict=True),
 ]
 
 
@@ -103,6 +109,21 @@ SOURCES = {
                                            "ENABLE_ALL_WARNINGS FLOATING_POINT_EXCEPTIONS_ENABLED USE_STATIC_MSVC_RUNTIME_LIBRARY JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_CPU_COMPUTE "
                                            "USE_SSE4_1 USE_SSE4_2 USE_AVX USE_AVX2 USE_LZCNT USE_TZCNT USE_F16C USE_FMADD").split()] + ["-DCPP_RTTI_ENABLED=ON"], folder="Build"),
     "json": Source("3.12.0", "https://github.com/nlohmann/json/archive/refs/tags/v3.12.0.tar.gz", "4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187", ["-DJSON_BuildTests=OFF"]),
+}
+
+
+# What its makers built, for place "prebuilt". archives: for the triple of a compiler, the URL and the SHA-256; zip, 7z or tar, with include, lib and bin.
+# linux: where a distribution's package has the headers, below /usr/include; * is the processor's folder.
+Prebuilt = collections.namedtuple("Prebuilt", "version archives linux")
+
+QT = "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_"
+PREBUILT = {
+    "qt": Prebuilt("6.8.3", {
+        "x86_64-pc-windows-msvc": (QT + "msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z",
+                                   "41688269fac0565db956c66d9eecae777d16197e0c02cd81b88640c1f5d73d3f"),
+        "x86_64-w64-windows-gnu": (QT + "mingw/6.8.3-0-202503201308qtbase-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+                                   "a2cd09053e907b161d84696ec5f1c316cfc089482c5b04de9141b949fa19acd1"),
+    }, "*/qt6"),
 }
 
 

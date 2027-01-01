@@ -7,7 +7,9 @@
 //   set PLACE VALUE
 //   call FUNCTION VALUE...       of a member function, constructor or destructor the first is the object
 //   call NAME = FUNCTION VALUE...
+//   base [NAME =] FUNCTION VALUE...   in a method: that of the class itself and not the override, as `QObject::event(e)` does
 //   fail FUNCTION VALUE...       it has to throw a std::exception, whose text is printed
+//   new NAME TYPE                memory for one from `operator new`, for C++ to delete; its constructor is a call of its own
 //   end PLACE                    its destructor
 //   print VALUE                  integers as they are, floating point by its bits
 //   text VALUE [LENGTH]          the characters there
@@ -17,7 +19,7 @@
 //   derive NAME CLASS [CONSTRUCTOR VALUE...] ... end   an object of a class of the client's own, derived from CLASS, which holds only these:
 //   method FUNCTION NAME... ... end   the steps of an override and its parameters. `room NAME result` in it is for what it returns, by
 //   give VALUE                   the last step
-// PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, or &PLACE.
+// PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, &PLACE, or &CLASS::FUNCTION for a pointer to a member.
 #pragma once
 #include <algorithm>
 #include <cctype>
@@ -336,12 +338,22 @@ private:
             const lr_qual_type type = w.at(2) == "result" && inside_ ? inside_->type.result : type_named(w[2]);
             const uint64_t count = w.size() > 3 ? std::stoull(w[3]) : 1;
             vars_[w[1]] = {m_.memory(size_of(type).size * count, size_of(type).align), type, count};
+        } else if (what == "new") {
+            const lr_qual_type type = type_named(w.at(2));
+            const lr_allocation& a = *ask<const lr_allocation*>("operator new", lr_allocation_of, type, LR_OP_NEW);
+            lr_declaration d = {};
+            d.function = a.function;
+            d.symbol = LR_SYMBOL_IN_LIBRARY; // or in the runtime, which every library is linked with
+            std::vector<std::string> values = {std::to_string(a.fixed_size + a.size_per_element)};
+            if (look(a.function).type.param_count > 1) values.push_back(std::to_string(a.align));
+            call(d, "operator new", values, w.at(1), false);
+            vars_[w[1]].type = pointer(type);
         } else if (what == "set") {
             const Place to = place(w.at(1));
             put(value(w.at(2)), to.type, to.address);
-        } else if (what == "call" || what == "fail") {
+        } else if (what == "call" || what == "fail" || what == "base") {
             const bool named = w.size() > 2 && w[2] == "=";
-            call(w.at(named ? 3 : 1), std::vector<std::string>(w.begin() + (named ? 4 : 2), w.end()), named ? w[1] : "", what == "fail");
+            call(w.at(named ? 3 : 1), std::vector<std::string>(w.begin() + (named ? 4 : 2), w.end()), named ? w[1] : "", what == "fail", what == "base");
         } else if (what == "let") {
             const Value a = wide(value(w.at(3))), b = wide(value(w.at(5)));
             const std::string& op = w[4];
@@ -465,6 +477,7 @@ private:
         if (word[0] == '"') return {m_.literal(word.substr(1)), pointer(scalar(LR_TYPE_CHAR)), true};
         if (word == "null") return {m_.null(), pointer(scalar(LR_TYPE_VOID)), true};
         if (word[0] == '&') {
+            if (!vars_.count(word.substr(1, word.find('.') - 1)) && names_function(word.substr(1))) return member_pointer(word.substr(1));
             const Place p = place(word.substr(1));
             return {p.address, pointer(p.type), true};
         }
@@ -481,6 +494,28 @@ private:
             if (t != texts_.end()) return {m_.literal(t->second), pointer(scalar(LR_TYPE_CHAR)), true};
         }
         return place(word);
+    }
+
+    bool names_function(const std::string& name) const {
+        const std::string bare = plain(name.substr(0, name.back() == ')' ? parameters_at(name) : std::string::npos));
+        return std::any_of(declarations_.begin(), declarations_.end(), [&](const lr_declaration& d) { return d.kind == LR_DECLARATION_FUNCTION && name_of(d) == bare; });
+    }
+    Place member_pointer(const std::string& name) {
+        const lr_declaration& d = function(name);
+        const lr_function_view& f = look(d.function);
+        if (f.kind != LR_FUNCTION_METHOD || d.symbol != LR_SYMBOL_IN_LIBRARY) throw Wrong(name + " is no member function in the library");
+        const lr_qual_type type = {lr_member_pointer_type(s_, class_of(f), {lr_function_type_of(s_, &f.type), 0}), 0};
+        const lr_member_pointer_layout& l = *ask<const lr_member_pointer_layout*>(name, lr_member_pointer_layout_of, type);
+        const lr_member_pointer_value& v = *ask<const lr_member_pointer_value*>(name, lr_member_pointer_to_function, type, d.function);
+        if (f.is_virtual) throw Wrong("a pointer to a virtual function, which a client does not make yet");
+        const lr_size_align s = size_of(type);
+        const Value at = m_.memory(s.size, s.align);
+        for (size_t i = 0; i < l.field_count; ++i) {
+            const Value to = m_.moved(at, l.fields[i].offset);
+            if (l.fields[i].kind == LR_MEMBER_POINTER_FUNCTION) m_.store_pointer(m_.symbol(ask<const char*>(name, lr_member_pointer_symbol, v.id), d.dll_import), to);
+            else m_.store(m_.number(v.numbers[i]), l.fields[i].size, to);
+        }
+        return {at, type};
     }
 
     // So many bytes of it, as they are.
@@ -508,7 +543,14 @@ private:
 
     void put(const Place& v, lr_qual_type type, const Value& to) {
         const lr_type_kind k = plain_kind(type);
-        if (is_pointer(type)) return m_.store_pointer(as_pointer(v), to);
+        if (is_pointer(type)) {
+            const Value at = as_pointer(v);
+            const lr_record_id *const from = is_pointer(v.type) ? look(look(v.type).element).record : nullptr, *const wanted = look(look(type).element).record;
+            uint64_t offset = 0;
+            if (!from || !wanted || !base(from, wanted, offset) || !offset) return m_.store_pointer(at, to);
+            if (!v.constant) throw Wrong("a pointer to a base elsewhere in the object, which may be null: write &NAME.*");
+            return m_.store_pointer(m_.moved(at, offset), to);
+        }
         if (k == LR_TYPE_FLOAT || k == LR_TYPE_DOUBLE) {
             const lr_type_kind from = plain_kind(v.type);
             if (from != LR_TYPE_FLOAT && from != LR_TYPE_DOUBLE) throw Wrong("no floating point number");
@@ -674,9 +716,9 @@ private:
         return d;
     }
 
-    void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) {
+    void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails, bool part = false) {
         const lr_record_id* const r = without_constructor(name);
-        call(r ? structor(r, LR_FUNCTION_CONSTRUCTOR) : function(name), name, words, result, fails);
+        call(r ? structor(r, LR_FUNCTION_CONSTRUCTOR) : function(name), name, words, result, fails, part);
     }
     // The class, if this names a constructor and nobody wrote any.
     const lr_record_id* without_constructor(const std::string& name) const {
@@ -749,7 +791,7 @@ private:
             if (is_reference(wanted) || (is_pointer(passed) && !is_pointer(wanted)) || one.takes_address(i + before)) m_.store_pointer(address(v, is_reference(wanted) ? look(wanted).element : wanted), to);
             else put(v, mistake == "float_widened" && plain_kind(passed) == LR_TYPE_FLOAT ? scalar(LR_TYPE_DOUBLE) : passed, to);
         }
-        if (f.is_virtual && !wraps && !structs) { // by the object's table, as C++ does
+        if (f.is_virtual && !wraps && !structs && !part) { // by the object's table, as C++ does
             const lr_virtual_call& v = *ask<const lr_virtual_call*>(name, lr_virtual_call_of, class_of(f), made, LR_COMPLETE);
             const Value target = m_.load_pointer(m_.moved(m_.load_pointer(walked(self, list(v.to_vptr, v.to_vptr_count))), static_cast<uint64_t>(v.slot)));
             one.self(walked(self, list(v.to_this, v.to_this_count)));

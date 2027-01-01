@@ -1,0 +1,299 @@
+# The same as qt.cpp, for a client that knows no C++.
+room words ptr 4
+set words.0 "client"
+set words.1 "-platform"
+set words.2 "offscreen"
+room count int
+set count 3
+room app QApplication
+call `QApplication::QApplication(int&, char**, int)` app count words QCoreApplication::ApplicationFlags
+print count
+call s = `QString::fromUtf8(char const*, qsizetype)` "linked" -1
+call QCoreApplication::setApplicationName s
+end s
+call s = QCoreApplication::applicationName
+call bytes = QString::toUtf8 s
+call t = QByteArray::constData bytes
+text t
+end bytes
+end s
+call s = QGuiApplication::platformName
+call bytes = QString::toUtf8 s
+call t = QByteArray::constData bytes
+text t
+end bytes
+end s
+
+call greeting = `QString::fromUtf8(char const*, qsizetype)` "Grüße, 世界" -1
+call n = QString::size greeting
+print n
+call s = `QString::fromUtf8(char const*, qsizetype)` "!" -1
+call `QString::append(QString const&)` greeting s
+end s
+call bytes = QString::toUtf8 greeting
+call n = QByteArray::size bytes
+print n
+call t = QByteArray::constData bytes
+text t
+call again = `QString::fromUtf8(char const*, qsizetype)` t -1
+call same = `operator==(QString const&, QString const&)` again greeting
+print same
+end again
+end bytes
+
+room numbers QList<int>
+call QList<int>::QList() numbers
+call `QList<int>::append(int)` numbers 7
+call `QList<int>::append(int)` numbers 35
+call a = QList<int>::at numbers 0
+call b = QList<int>::at numbers 1
+let sum = a + b
+call `QList<int>::append(int)` numbers sum
+call n = QList<int>::size numbers
+print n
+call n = QList<int>::at numbers 2
+print n
+end numbers
+room names QList<QString>
+call QList<QString>::QList() names
+call s = `QString::fromUtf8(char const*, qsizetype)` "bolt" -1
+call `QList<QString>::append(QString const&)` names s
+end s
+call s = `QString::fromUtf8(char const*, qsizetype)` "nut" -1
+call `QList<QString>::append(QString const&)` names s
+end s
+call between = `QString::fromUtf8(char const*, qsizetype)` " and " -1
+call s = `QListSpecialMethods<QString>::join(QString const&)` names between
+call bytes = QString::toUtf8 s
+call t = QByteArray::constData bytes
+text t
+end bytes
+end s
+end between
+end names
+room number QVariant
+call `QVariant::QVariant(int)` number 42
+call n = QVariant::typeId number
+print n
+call s = QVariant::toString number
+call bytes = QString::toUtf8 s
+call t = QByteArray::constData bytes
+text t
+end bytes
+end s
+end number
+room word QVariant
+call `QVariant::QVariant(QString const&)` word greeting
+call s = QVariant::toString word
+call bytes = QString::toUtf8 s
+call t = QByteArray::constData bytes
+text t
+end bytes
+end s
+end word
+end greeting
+
+# A signal of Qt's, by a pointer to it, and a function of ours. C++ deletes the children, so they come from `operator new`.
+callback gone Gone object
+call s = QObject::objectName object
+call bytes = QString::toUtf8 s
+call t = QByteArray::constData bytes
+text t
+end bytes
+end s
+end
+room parent QObject
+call `QObject::QObject(QObject*)` parent null
+new first QObject
+call `QObject::QObject(QObject*)` first &parent
+call s = `QString::fromUtf8(char const*, qsizetype)` "first" -1
+room name QAnyStringView
+call `QAnyStringView::QAnyStringView(QString const&)` name s
+call QObject::setObjectName first name
+end s
+call c = `QObject::connect<void (QObject::*)(QObject *), void (*)(QObject *)>` first &QObject::destroyed first gone Qt::AutoConnection
+end c
+new second QObject
+call `QObject::QObject(QObject*)` second &parent
+call s = `QString::fromUtf8(char const*, qsizetype)` "second" -1
+call `QAnyStringView::QAnyStringView(QString const&)` name s
+call QObject::setObjectName second name
+end s
+call c = `QObject::connect<void (QObject::*)(QObject *), void (*)(QObject *)>` second &QObject::destroyed second gone Qt::AutoConnection
+end c
+call children = QObject::children parent
+call n = `QList<QObject *>::size` children
+print n
+end parent
+
+derive listener QObject `QObject::QObject(QObject*)` null
+method QObject::event e
+call n = QEvent::type e
+print n
+base done = QObject::event listener e
+give done
+end
+end
+room own QEvent
+call `QEvent::QEvent(QEvent::Type)` own QEvent::User
+call done = QCoreApplication::sendEvent &listener &own
+print done
+end own
+new later QEvent
+let next = QEvent::User + 1
+call `QEvent::QEvent(QEvent::Type)` later next
+call QCoreApplication::postEvent &listener later 0
+
+# By the names of a signal and a slot: it ends the event loop.
+room timer QTimer
+call `QTimer::QTimer(QObject*)` timer null
+call QTimer::setSingleShot timer 1
+call c = `QObject::connect(QObject const*, char const*, QObject const*, char const*, Qt::ConnectionType)` &timer "2timeout()" &app "1quit()" Qt::AutoConnection
+end c
+call `QTimer::start(int)` timer 20
+call QCoreApplication::sendPostedEvents null 0
+call n = QCoreApplication::exec
+print n
+
+callback clicked Clicked now
+print now
+end
+room button QPushButton
+call `QPushButton::QPushButton(QWidget*)` button null
+call QAbstractButton::setCheckable button 1
+call c = `QObject::connect<void (QAbstractButton::*)(bool), void (*)(bool)>` &button &QAbstractButton::clicked &button clicked Qt::AutoConnection
+end c
+call QAbstractButton::click button
+call QAbstractButton::click button
+
+# A widget of ours paints into an image.
+room flags QFlags<Qt::WindowType>
+derive canvas QWidget `QWidget::QWidget(QWidget*, QFlags<Qt::WindowType>)` null flags
+method QWidget::paintEvent e
+room painter QPainter
+call `QPainter::QPainter(QPaintDevice*)` painter &canvas
+room color QColor
+call `QColor::QColor(int, int, int, int)` color 200 100 50 255
+call `QPainter::fillRect(int, int, int, int, QColor const&)` painter 2 1 5 3 color
+call n = QWidget::width canvas
+print n
+end painter
+end
+end
+call `QWidget::resize(int, int)` canvas 12 8
+room image QImage
+call `QImage::QImage(int, int, QImage::Format)` image 12 8 QImage::Format_RGB32
+call `QImage::fill(unsigned int)` image 4294967295
+room corner QPoint
+call `QPoint::QPoint()` corner
+room region QRegion
+call `QRegion::QRegion()` region
+room how QFlags<QWidget::RenderFlag>
+call `QWidget::render(QPaintDevice*, QPoint const&, QRegion const&, QFlags<QWidget::RenderFlag>)` canvas &image corner region how
+call at = QImage::constBits image
+room pixel int
+room sum i64
+repeat 96
+copy &pixel at 4
+let sum = sum + pixel
+let at = at + 4
+end
+print sum
+call n = `QImage::pixel(int, int)` image 2 1
+print n
+end region
+end image
+end canvas
+end button
+end timer
+end listener
+
+# What moc would write for a class with `signals: void said(int);` and `public slots: void hear(int);`.
+callback metacall QMetaObject::Data::StaticMetacallFunction object what id values
+print id
+room n int
+copy &n values.1 4
+print n
+end
+room strings uint 16
+set strings.0 40
+set strings.1 7
+set strings.2 48
+set strings.3 4
+set strings.4 53
+set strings.6 54
+set strings.7 1
+set strings.8 56
+set strings.9 4
+let at = &strings + 40
+copy at "Speaker" 8
+let at = at + 8
+copy at "said" 5
+let at = at + 6
+copy at "n" 2
+let at = at + 2
+copy at "hear" 5
+room table uint 33
+set table.0 10
+set table.4 2
+set table.5 14
+set table.13 1
+set table.14 1
+set table.15 1
+set table.16 26
+set table.17 2
+set table.18 6
+set table.19 1
+set table.20 4
+set table.21 1
+set table.22 29
+set table.23 2
+set table.24 10
+set table.25 3
+set table.26 QMetaType::Void
+set table.27 QMetaType::Int
+set table.28 3
+set table.29 QMetaType::Void
+set table.30 QMetaType::Int
+set table.31 3
+room type QMetaType
+call `QMetaType::QMetaType(int)` type QMetaType::Int
+call int = QMetaType::iface type
+room types ptr 5
+set types.2 int
+set types.4 int
+room speaker QMetaObject
+set speaker.d.superdata.direct &QObject::staticMetaObject
+set speaker.d.stringdata &strings
+set speaker.d.data &table
+set speaker.d.static_metacall metacall
+set speaker.d.metaTypes &types
+derive one QObject `QObject::QObject(QObject*)` null
+method QObject::metaObject
+give &speaker
+end
+end
+derive other QObject `QObject::QObject(QObject*)` null
+method QObject::metaObject
+give &speaker
+end
+end
+call meta = QObject::metaObject one
+call t = QMetaObject::className meta
+text t
+call is = QObject::inherits one "QObject"
+print is
+call first = QMetaObject::methodOffset &speaker
+call n = QMetaObject::indexOfSignal &speaker "said(int)"
+let n = n - first
+print n
+call c = `QObject::connect(QObject const*, char const*, QObject const*, char const*, Qt::ConnectionType)` &one "2said(int)" &other "1hear(int)" Qt::AutoConnection
+end c
+room said int
+set said 1234
+room values ptr 2
+set values.1 &said
+call `QMetaObject::activate(QObject*, QMetaObject const*, int, void**)` &one &speaker 0 &values
+end other
+end one
+end app
