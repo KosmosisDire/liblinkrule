@@ -1068,9 +1068,10 @@ named union that is all. In an anonymous one Clang and GCC look at the member it
 copied. Clang does so at some depths of anonymous members in others and not at others; that is declined
 (`nested_anonymous_unknown`). GCC 11 does it at every depth.
 
-**Names that crash old Clangs.** Clang 7, 8 and 9 for Windows crash (segmentation fault) while they compile the program of the names check, in C++11, 14
-and 17, and Clang 12 did in C++17. Which of the names does it was not looked for. The names check has no rows for these four, so nothing in it has looked
-at their names since; what verify/covered.txt says about them is from the older commit that it names. Clang 10, 11 and 13 to 22 pass.
+**Names that crash old Clangs.** Clang 7 to 12 for Windows can crash while they compile the program of the names check: 7, 8 and 9 in C++11, 14 and 17, 10 and 11
+in C++14, 12 in C++17. 10 and 11 passed with the same names in the run before, so it does not happen every time. Which of the names does it was not
+looked for. The names check has no rows for these six, so nothing in it has looked at their names since; what verify/covered.txt says about them is from
+the older commit that it names. Clang 13 to 22 pass.
 
 **An anonymous member that cannot be assigned, before Clang 8** (`anonymous_assigns_unknown`). The class around it cannot be assigned either, but
 Clang 7 says that some can and others not, among them ones that are alike: `struct { char a; struct { char b; M m; }; }` with a move constructor of `M`
@@ -1175,17 +1176,15 @@ although one that overrides both may follow: with `struct B : virtual A`, `struc
 override a function of `A`, `struct E : virtual B, virtual C, virtual D {}` is C++, and cl only takes it with `D` before `B` or `C`. The generator does
 not make such classes for cl.
 
-Before C++20 older versions of cl take two constructors or two assignments for the same one, if one of them is defaulted: `struct S { S(const S&) =
-default; S(S&); };` is refused with "multiple versions of a defaulted special member functions are not allowed" (C2580). A template never
-counts, nor a class around a refused one, and in C++20 all of them take everything:
+Before C++20 cl up to 19.38 takes two copies or two moves for the same function, if one of them is defaulted: `struct S { S(const S&); S(S&) = default; };`
+is refused with "multiple versions of a defaulted special member functions are not allowed" (C2580), and so is `S& operator=(S&&) = default` beside
+`S& operator=(const S&&)` by 19.29. Which pairs it refuses differs between the versions; 19.40 and later take all, and every version does in C++20. So the
+generator makes no class for cl before 19.40 and C++20 that has two copy constructors, two move constructors, two copy assignments or two move assignments
+(templates do not count) of which one is defaulted, and counts those it leaves out. A copy beside a move stays.
 
-| cl | Refused in C++14 and 17 |
-|---|---|
-| 19.29 | a defaulted copy constructor beside any other from an `S&`, `const S&`, `volatile S&` or `const volatile S&`, whether that is written, deleted or defaulted; the same for assignments, where one from `S` by value counts, too; `S(S&&) = default` beside `S(const S&&)`, but not for assignments |
-| 19.30 to 19.34, 19.36, 19.38 | only `S(S&) = default` together with `S(const S&) = default` |
-| 19.40, 19.42 to 19.44, 19.50, 19.52 | none |
-
-The generator does not make those classes for cl up to 19.39 (19.35, 19.37 and 19.39 like their neighbours), and records checks that they are refused.
+GCC from some version after 5 on refuses a destructor with a body in a class that ends in an array without a size, if the class of its elements has a declared
+destructor, even `= default` ("unknown array size in delete", seen in 11, 12, 13 and 16): `struct E { ~E() = default; int a; }; struct S { ~S() {} int n; E f[]; };`.
+Those are left out and counted, too, for every GCC.
 
 **Vectors with Clang for Windows.** The types of vectors have an attribute there that `#pragma pack` does not lower, and that
 the gap of a vtordisp follows. Up to version 10 an array of them has lost it (`vector_arrays_lose_alignment`). In version 7 a
