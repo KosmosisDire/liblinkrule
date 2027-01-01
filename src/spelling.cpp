@@ -74,7 +74,7 @@ bool Speller::in_pattern(uint64_t index) {
 
 bool Speller::is_hidden(Access access) {
     if (access == Access::Public || place_.hidden == SpellingPlace::Named || introducing_) return false;
-    if (place_.hidden == SpellingPlace::Refused) fail(unsupported("a private or protected type, which C++ can only name from C++14 on"));
+    if (place_.hidden == SpellingPlace::Refused) fail(unsupported("a private or protected type, which C++ can only name from C++14 on, and Clang from version 8 (Apple's from 11) on"));
     return true;
 }
 
