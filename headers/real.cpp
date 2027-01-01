@@ -2,6 +2,7 @@
 // headers/real.py, which looks the symbols up in the library and gives the wrappers to its compiler.
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 
 #include <llvm/Support/JSON.h>
@@ -21,14 +22,66 @@ std::string with_slashes(std::string s) {
     return s;
 }
 
+// Which classes C++ can name from outside: not one that is private, or inside of such a one, or has one among its arguments. Unless a
+// typedef names it that can be named itself.
+class Names {
+public:
+    explicit Names(const std::vector<Declaration>& all) {
+        std::map<std::string, const Record*> classes;
+        for (const Declaration& d : all) {
+            if (d.model && d.kind == Declaration::Class) classes[d.name] = d.model->record;
+            if (d.model && !d.is_public && d.kind == Declaration::Class) closed.insert(d.model->record);
+            if (d.model && !d.is_public && d.kind == Declaration::Enumeration) closed.insert(d.model->enumeration);
+        }
+        for (bool more = true; more;) { // one typedef can open the way to the next
+            more = false;
+            for (const Declaration& d : all) {
+                if (d.kind != Declaration::Typedef || !d.is_public || !d.model || d.model->type.type->kind != TypeKind::Record) continue;
+                const size_t end = d.name.rfind("::");
+                const auto around = end == std::string::npos ? classes.end() : classes.find(d.name.substr(0, end));
+                if (around == classes.end() || has(around->second)) more |= named.insert(d.model->type.type->record).second;
+            }
+        }
+    }
+    bool has(const Record* r) const {
+        if (named.count(r)) return true;
+        return !closed.count(r) && has(r->scope) && has(r->template_args);
+    }
+
+private:
+    bool has(const Scope* scope) const {
+        while (scope && !scope->record) scope = scope->parent;
+        return !scope || has(scope->record);
+    }
+    bool has(const std::vector<TemplateArg>& args) const {
+        for (const TemplateArg& a : args)
+            if (!has(a.type) || !has(a.pack)) return false;
+        return true;
+    }
+    bool has(QualType type) const {
+        const Type* const t = type.type;
+        if (!t) return true;
+        if (t->record) return has(t->record);
+        if (t->enumeration) return !closed.count(t->enumeration) && has(t->enumeration->scope);
+        if (t->function) {
+            for (const QualType& p : t->function->params)
+                if (!has(p)) return false;
+            return has(t->function->result);
+        }
+        return (!t->member_of || has(t->member_of)) && has(t->element);
+    }
+    std::set<const void*> closed;
+    std::set<const Record*> named;
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
     Arguments arguments;
     // --own: part of the path of the files that are the library's. --absent: a file with symbols that the library does not have, so they
     // get wrappers. --wrappers: where to write them, FILE-0.cpp and on, --part in each.
-    // --saved: the file that read_headers() keeps the model in.
-    if (const int wrong = arguments.take(argc, argv, {"--absent", "--wrappers", "--part", "--saved"}, {"--own"})) return wrong > 0 ? wrong : 0;
+    // --first: what the wrappers include, a file with all the headers. --saved: the file that read_headers() keeps the model in.
+    if (const int wrong = arguments.take(argc, argv, {"--absent", "--wrappers", "--part", "--first", "--saved"}, {"--own"})) return wrong > 0 ? wrong : 0;
     std::set<std::string> absent;
     std::ifstream file(arguments.texts["--absent"]);
     for (std::string line; std::getline(file, line);) absent.insert(line);
@@ -39,6 +92,8 @@ int main(int argc, char** argv) {
     const Result<Abi> abi = make_abi(arguments.request.target);
     if (!abi) return std::cerr << abi.error().message << "\n", 2;
     const Session session(*abi);
+
+    const Names names(read->declarations);
 
     llvm::json::Array all, errors;
     std::vector<WrapperItem> wrapped;
@@ -82,6 +137,8 @@ int main(int argc, char** argv) {
             else if (d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody || absent.count(*symbol)) f ? wrap(f) : wrap(v);
             else say("symbol");
             if (symbol) one["symbol"] = *symbol;
+            const Scope* const scope = f ? f->scope : v->scope;
+            if (scope && scope->record && names.has(scope->record)) one["has_name"] = true;
         } else {
             say("answered");
         }
@@ -92,7 +149,7 @@ int main(int argc, char** argv) {
     const size_t part = to.empty() ? 0 : std::max(1, std::atoi(arguments.texts["--part"].c_str()));
     for (size_t at = 0, number = 0; part && at < wrapped.size(); at += part, ++number) {
         const std::vector<WrapperItem> items(wrapped.begin() + at, wrapped.begin() + std::min(at + part, wrapped.size()));
-        const Result<Wrappers> text = write_wrappers(session, context, "lr" + std::to_string(number), arguments.request.headers, items);
+        const Result<Wrappers> text = write_wrappers(session, context, "lr" + std::to_string(number), {arguments.texts["--first"]}, items);
         for (size_t i = 0; i < items.size(); ++i) {
             llvm::json::Object& one = *all[wrapped_at[at + i]].getAsObject();
             const Error* const why = !text ? &text.error() : !text->items[i] ? &text->items[i].error() : nullptr;

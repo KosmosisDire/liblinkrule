@@ -455,17 +455,12 @@ private:
     }
 
     // `typedef struct {...} X;` gives the class this name for linking, too.
-    static std::string name_of(const clang::TagDecl& d) {
-        if (const clang::TypedefNameDecl* t = d.getTypedefNameForAnonDecl()) return t->getName().str();
-        return d.getName().str();
+    // `using X = struct {...};` does so for Clang and cl. For GCC it has no name then, and nothing that has it in its own can be linked with.
+    std::string name_of(const clang::TagDecl& d) const {
+        const clang::TypedefNameDecl* const t = d.getTypedefNameForAnonDecl();
+        if (t && cxx() && out_.target.compiler == Compiler::Gcc && clang::isa<clang::TypeAliasDecl>(t)) return "";
+        return t ? t->getName().str() : d.getName().str();
     }
-
-    // `using X = struct {...};`: X names it for others with a typedef only. GCC goes by that, and then nothing that has it in its name
-    // can be linked with; Clang and cl take X as well.
-    bool only_an_alias(const clang::TagDecl& d) const {
-        return cxx() && out_.target.compiler == Compiler::Gcc && clang::isa_and_nonnull<clang::TypeAliasDecl>(d.getTypedefNameForAnonDecl());
-    }
-    static constexpr const char* kOnlyAnAlias = "a class or enumeration that only `using` names, which GCC keeps to this file";
 
     // Then Clang takes the word of the first declaration for what is not made yet, and cl that of the definition it would be made from.
     static bool of_both_tags(const clang::ClassTemplateDecl& t) {
@@ -511,10 +506,6 @@ private:
             cannot(unsupported("a class with internal_linkage"));
             return c;
         }
-        if (only_an_alias(d)) {
-            cannot(unsupported(kOnlyAnAlias));
-            return c;
-        }
         if (made) {
             if (both && !d.getDefinition()) cannot(unsupported("a class of a template that is never defined, once declared as class and once as struct"));
             c.record->is_template = true;
@@ -532,7 +523,6 @@ private:
         const clang::EnumDecl& def = d.getDefinition() ? *d.getDefinition() : d;
         if (def.getIntegerType().isNull()) return answer(invalid("the enumeration '" + name_of(d) + "' is not defined"));
         if (def.getMaxAlignment()) return answer(unsupported("an enumeration with an alignment of its own"));
-        if (only_an_alias(d)) return answer(unsupported(kOnlyAnAlias));
         if (const auto why = unknown_attribute(def)) return answer(*why);
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) return answer(scope.error());
@@ -1655,7 +1645,7 @@ private:
 
     static bool is_public(const clang::Decl& d) {
         for (const clang::Decl* at = &d; at; at = clang::dyn_cast_or_null<clang::Decl>(at->getDeclContext()))
-            if (at->getAccess() == clang::AS_private || at->getAccess() == clang::AS_protected) return false;
+            if (is_hidden(*at)) return false;
         return true;
     }
 
@@ -1790,6 +1780,12 @@ private:
 
 void read_declarations(Context& context, const std::vector<Message>& said, Parsed& parsed) {
     Reader(context, said, parsed).all();
+}
+
+bool is_hidden(const clang::Decl& d) {
+    const auto* const made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&d);
+    const clang::AccessSpecifier access = made ? made->getSpecializedTemplate()->getAccess() : d.getAccess();
+    return access == clang::AS_private || access == clang::AS_protected;
 }
 
 } // namespace linkrule

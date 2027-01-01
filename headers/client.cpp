@@ -17,7 +17,7 @@
 //   derive NAME CLASS ... end    an object of a class of the client's own, derived from CLASS, which holds only these:
 //   method FUNCTION NAME... ... end   the steps of an override and its parameters. `room NAME result` in it is for what it returns, by
 //   give VALUE                   the last step
-// PLACE: a name with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, or &PLACE.
+// PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, or &PLACE.
 #include <cctype>
 #include <cstring>
 #include <fstream>
@@ -77,7 +77,7 @@ class Client {
 public:
     Client(Context& context, const Headers& headers, const Session& session) : c_(context), headers_(headers), session_(session), abi_(session.abi()) {
         for (const Declaration& d : headers.declarations) {
-            for (const Declaration::Constant& k : d.constants) constants_[d.name.substr(0, scope_end(d.name)) + k.name] = constants_[k.name] = k.value;
+            for (const Declaration::Constant& k : d.constants) constants_[d.name.substr(0, scope_end(d.name)) + k.name] = constants_[d.name + "::" + k.name] = constants_[k.name] = k.value;
             if (d.kind == Declaration::Variable && d.value.kind == Value::Integer) constants_[d.name] = d.value.integer;
         }
         for (const Macro& m : headers.macros)
@@ -436,10 +436,10 @@ private:
 
     Place place(const std::string& path) {
         size_t at = std::min(path.find('.'), path.size());
-        const auto v = vars_.find(path.substr(0, at));
-        if (v == vars_.end()) throw Wrong("no variable " + path.substr(0, at));
-        Place p{v->second.address, v->second.type};
-        if (v->second.count > 1) p.type = c_.array(p.type, v->second.count);
+        const auto known = vars_.find(path.substr(0, at));
+        const Var v = known == vars_.end() ? library_variable(path.substr(0, at)) : known->second;
+        Place p{v.address, v.type};
+        if (v.count > 1) p.type = c_.array(p.type, v.count);
         if (is_reference(p.type)) p = {line("load ptr, ptr " + p.address), p.type.type->element}; // it stands for what it leads to
         while (at < path.size()) {
             const size_t next = std::min(path.find('.', at + 1), path.size());
@@ -459,6 +459,16 @@ private:
             p = {moved(p.address, offset + (mistake == "field_further" ? size_of(f->type).size : 0)), f->type};
         }
         return p;
+    }
+    Var library_variable(const std::string& name) {
+        for (const Declaration& d : headers_.declarations) {
+            if (d.kind != Declaration::Variable || plain(d.name) != plain(name)) continue;
+            const QualType type = need(d.model, name).variable->type;
+            if (d.symbol != Declaration::InLibrary) throw Wrong(name + " is not in the library, and a client does not wrap variables yet");
+            const std::string symbol = need(symbol_name(session_, *d.model->variable), name);
+            return {d.dll_import ? line("load ptr, ptr " + external(symbol, "__imp_")) : external(symbol), type, 1};
+        }
+        throw Wrong("no variable " + name);
     }
     const Field* field(const Record& r, const std::string& name, uint64_t& offset) {
         const RecordLayout l = need(record_layout(session_, r), r.name);
@@ -709,7 +719,19 @@ private:
         return made_.back();
     }
 
-    void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) { call(function(name), name, words, result, fails); }
+    void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) {
+        const Record* const r = without_constructor(name);
+        call(r ? unwritten(*r, FunctionKind::Constructor) : function(name), name, words, result, fails);
+    }
+    // The class, if this names a constructor and nobody wrote any.
+    const Record* without_constructor(const std::string& name) const {
+        const Record* r = nullptr;
+        for (const Declaration& d : headers_.declarations)
+            if (d.kind == Declaration::Class && d.model && plain(d.name + "::" + d.model->record->name) == plain(name)) r = d.model->record;
+        for (const Declaration& d : headers_.declarations)
+            if (r && d.kind == Declaration::Function && d.model && d.model->function->kind == FunctionKind::Constructor && d.model->function->scope->record == r) return nullptr;
+        return r;
+    }
     void call(const Declaration& d, const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails,
               bool part = false) {
         const Function& f = *d.model->function;
@@ -772,7 +794,7 @@ private:
             }
             const std::string to = from_addresses ? slot("lr_given_at", at * 8) : slot("lr_given_room", at * 64);
             if (by_address) say("store ptr " + address(v, is_reference(wanted) ? wanted.type->element : wanted) + ", ptr " + to);
-            else put(v, passed, to);
+            else put(v, mistake == "float_widened" && plain_kind(passed) == TypeKind::Float ? c_.scalar(TypeKind::Double) : passed, to);
         }
         std::string target;
         if (f.is_virtual && !wraps && f.kind != FunctionKind::Destructor) { // by the object's table, as C++ does

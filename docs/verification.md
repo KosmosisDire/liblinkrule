@@ -1039,7 +1039,7 @@ and `A()` into what a specialization makes of them, out of the default of a para
 typedef among its arguments is a reason, `std::vector<int>` as well.
 `typedef const struct {...} X;` and `typedef struct {...} X[2];` name no class for Clang, so nothing with one in its type can be linked with; cl
 does link it, under a name that the model does not have: a reason there.
-`using X = struct {...};` has no name for GCC that others can link with.
+`using X = struct {...};` has no name for GCC that others can link with. What only holds such an X has one, as Jolt's `DVec3`.
 
 `void f() __restrict;`: the reader takes the word over as it is written. In which names it stands, and what the core declines, is said above under
 "`__restrict` behind a member function". Behind a header of Apple's system the word is a macro for nothing in C++
@@ -1094,11 +1094,19 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 11 and 13 on Linux* | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 15012 | 306 | 2397 | 40 |
+| | Clang 20 for Windows | 20283 | 2358 | 170 | 15160 | 306 | 2249 | 40 |
+| | GCC 13 for MinGW | 20289 | 2358 | 170 | 15161 | 306 | 2249 | 45 |
 
 \* Linux: from before template parameters declared with `auto`, or with a type that depends on another, were answered; not asked again since.
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with every compiler of their rows. LLVM and Clang have no client.
+SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp, RE2 and Jolt with every compiler of their rows. LLVM and Clang have no client.
+
+Jolt is built for any x86-64 processor: the reader cannot be told that a library uses AVX. Its client makes a class of its own for each interface that Jolt
+leaves to its user, and lets a ball fall onto a floor. Ours with cl: 12 functions whose template parameter's type depends on another, 9 that take a
+class of a template with a private class as its argument, 8 sort functions called with a lambda, 8 that are `static` in the header, and single ones.
+What C++ cannot use either is mostly the same thing, a private class as an argument, where no typedef that C++ can reach names the whole.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub

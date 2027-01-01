@@ -138,7 +138,7 @@ private:
         for (const clang::Decl* one : d.redecls()) found = found || one->getFriendObjectKind() != clang::Decl::FOK_Undeclared;
         if (clang::isa<clang::FunctionDecl>(d) && !found) return "a friend that only its arguments find";
         for (const clang::Decl* at = &d; at; ) {
-            if (at->getAccess() == clang::AS_private || at->getAccess() == clang::AS_protected) return "private or protected";
+            if (is_hidden(*at)) return "private or protected";
             if (const auto* r = clang::dyn_cast<clang::CXXRecordDecl>(at)) {
                 if (r->isLambda()) return "a lambda";
                 if (const auto* s = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(r)) {

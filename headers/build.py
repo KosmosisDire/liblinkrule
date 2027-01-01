@@ -101,7 +101,7 @@ def built(name, compiler, cmake, env, out, place=None):
     start = place.prefix if place else []
     made = path(work / "build")
     with open(log, "wb") as to:
-        for command in (["cmake", "-S", path(folder), "-B", made, "-G", "Unix Makefiles" if place else "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={path(prefix)}",
+        for command in (["cmake", "-S", path(folder / source.folder), "-B", made, "-G", "Unix Makefiles" if place else "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={path(prefix)}",
                          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_CXX_STANDARD=17", "-DBUILD_SHARED_LIBS=OFF", f"-DCMAKE_PREFIX_PATH={';'.join(path(o) for o in others)}",
                          *source.options, *cmake],
                         ["cmake", "--build", made, "-j", "1" if place else "2"], ["cmake", "--install", made], ):

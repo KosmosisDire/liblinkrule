@@ -246,7 +246,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
     return true;
 }
 
-// Every value that was read, as a text: a row can say what they have to be.
+// Every value that was read, and what is not public, as a text: a row can say what they have to be.
 std::string text_of(const Value& v) {
     const std::string size = std::to_string(v.size * 8);
     switch (v.kind) {
@@ -262,6 +262,7 @@ std::string text_of(const Value& v) {
 llvm::json::Object values_of(const Headers& read) {
     llvm::json::Object all;
     for (const Declaration& d : read.declarations) {
+        if (!d.is_public) all["not public: " + d.name] = "yes";
         if (d.value.kind != Value::Unknown) all[d.name] = text_of(d.value);
         for (const Declaration::Default& one : d.defaults) all[d.name + " " + std::to_string(one.parameter)] = text_of(one.value) + " from " + one.written;
     }
