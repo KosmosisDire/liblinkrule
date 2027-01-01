@@ -1209,7 +1209,8 @@ private:
         if (!abi_.facts.max_padded_atomic) return;
         for (const QualType& t : {QualType(scalar(TypeKind::Int)), QualType(c_.pointer(scalar(TypeKind::Int))), QualType(c_.record(simple_))}) {
             const QualType atomic = c_.atomic(t), to = c_.pointer(atomic);
-            free_function({atomic}, t.type->kind == TypeKind::Int ? atomic : QualType());
+            // Clang before 10 crashes on the body of a function that takes a class this way.
+            if (t.type->kind != TypeKind::Record || !before(Compiler::Clang, 10)) free_function({atomic}, t.type->kind == TypeKind::Int ? atomic : QualType());
             free_function({to, t, to, c_.pointer(t)});
             for (unsigned quals = 1; quals < 4; ++quals) free_function({c_.pointer(QualType(atomic.type, quals)), c_.lvalue_ref(QualType(atomic.type, quals))});
             free_function({c_.pointer(c_.array(atomic, 2)), c_.member_pointer(simple_, atomic)});
