@@ -1,0 +1,132 @@
+# The same as imgui.cpp, for a client that knows no C++.
+callback wider ImGuiSizeCallback data
+print data.CurrentSize.x
+room given Int
+set given data.UserData
+print given.0
+set data.DesiredSize.x 420.0
+end
+callback height Height data i
+print i
+room all Float
+set all data
+give all.1
+end
+
+call ok = ImGui::DebugCheckVersionAndDataLayout IMGUI_VERSION sizeof:ImGuiIO sizeof:ImGuiStyle sizeof:ImVec2 sizeof:ImVec4 sizeof:ImDrawVert sizeof:ImDrawIdx
+print ok
+call ImGui::CreateContext null
+call io = `ImGui::GetIO()`
+set io.IniFilename null
+set io.DisplaySize.x 640.0
+set io.DisplaySize.y 480.0
+set io.DeltaTime 0.25
+room pixels ptr
+room w int
+room h int
+call ImFontAtlas::GetTexDataAsRGBA32 io.Fonts.* &pixels &w &h null
+print w
+print h
+
+room down bool 4
+set down.2 1
+room pressed Bool
+set pressed &down.0
+room on bool
+set on 1
+room speed float
+set speed 1.5
+room heights float 2
+set heights.1 0.5
+room name char 16
+copy &name.0 "bolt" 4
+room given int
+set given 7
+room middle ImVec2
+room place ImVec2
+set place.x 10.0
+set place.y 20.0
+room least ImVec2
+set least.x 100.0
+set least.y 100.0
+room most ImVec2
+set most.x 600.0
+set most.y 400.0
+room zero ImVec2
+repeat 4
+call ImGuiIO::AddMousePosEvent io middle.x middle.y
+call ImGuiIO::AddMouseButtonEvent io 0 pressed.0
+let next = pressed + 1
+set pressed next
+call ImGui::NewFrame
+call ImGui::SetNextWindowPos place 0 zero
+call ImGui::SetNextWindowSizeConstraints least most wider &given
+call ok = `ImGui::Begin(char const*, bool*, ImGuiWindowFlags)` "Stock" null 0
+print ok
+call ImGui::Text "%d bolts of %.2f kg, %s" 42 2.5 "steel"
+call ok = ImGui::Button "Order" zero
+print ok
+call from = ImGui::GetItemRectMin
+call size = ImGui::GetItemRectSize
+print from.x
+print from.y
+print size.x
+print size.y
+copy &middle &from sizeof:ImVec2
+call ok = ImGui::Checkbox "in stock" &on
+print ok
+call ok = ImGui::SliderFloat "speed" &speed 0.0 3.0 "%.3f" 0
+print ok
+call ok = ImGui::InputText "name" &name.0 16 0 null null
+print ok
+call `ImGui::PlotLines(char const*, Height, void*, int, int, char const*, float, float, ImVec2)` "load" height &heights.0 2 0 null 0.0 1.0 zero
+call list = ImGui::GetWindowDrawList
+let there = list._VtxWritePtr - 360
+room corner Corner
+set corner there
+print corner.0.pos.y
+call ImDrawList::AddRect list.* from size 0xff0000ff 0.0 0 1.0
+call ImGui::End
+call ImGui::Render
+end
+call drawn = ImGui::GetDrawData
+print drawn.Valid
+print drawn.CmdLists.Size
+print drawn.TotalVtxCount
+print drawn.TotalIdxCount
+print drawn.CmdLists.Data.0.CmdBuffer.Size
+print drawn.CmdLists.Data.0.CmdBuffer.Data.0.ElemCount
+print drawn.CmdLists.Data.0.VtxBuffer.Data.0.pos.x
+print drawn.CmdLists.Data.0.VtxBuffer.Data.0.pos.y
+print drawn.CmdLists.Data.0.VtxBuffer.Data.0.col
+
+room numbers Numbers
+call `Numbers::ImVector()` numbers
+room i int
+repeat 20
+call Numbers::push_back numbers i
+let more = i + 1
+set i more
+end
+set i 5
+call Numbers::insert numbers numbers.Data i
+print numbers.Size
+print numbers.Capacity
+set i 19
+call at = Numbers::find_index numbers i
+print at
+call last = `Numbers::back()` numbers
+print last
+end numbers
+room said ImGuiTextBuffer
+call ImGuiTextBuffer::ImGuiTextBuffer said
+call ImGuiTextBuffer::appendf said "%d bolts of %.2f kg, %s" 42 2.5 "steel"
+call ImGuiTextBuffer::appendf said " at %g" speed
+call t = ImGuiTextBuffer::c_str said
+text t
+end said
+call ImGui::DestroyContext null
+call ok = ImGui::GetCurrentContext
+let none = ok min 1
+let none = 1 - none
+print none

@@ -3,10 +3,11 @@
 //
 //   # a comment. Words end at spaces; `...` is one word, too. A name of a function is the reader's, with its parameters if there are several:
 //   # `sf::Vector2<int>::length` or `compress(Bytef *, uLongf *, const Bytef *, uLong)`
-//   room NAME TYPE [COUNT]       memory with zeros for so many of a type of the headers, or of char int long i64 u64 float double ptr
+//   room NAME TYPE [COUNT]       memory with zeros for so many of a type of the headers, or of bool char int long i64 u64 float double ptr
 //   set PLACE VALUE
 //   call FUNCTION VALUE...       of a member function, constructor or destructor the first is the object
 //   call NAME = FUNCTION VALUE...
+//                                behind the last parameter of a function with `...` what C makes of it: float is a double there, a number an int if it fits
 //   fail FUNCTION VALUE...       it has to throw a std::exception, whose text is printed
 //   end PLACE                    its destructor
 //   print VALUE                  integers as they are, floating point by its bits
@@ -17,6 +18,7 @@
 //   derive NAME CLASS [CONSTRUCTOR VALUE...] ... end   an object of a class of the client's own, derived from CLASS, which holds only these:
 //   method FUNCTION NAME... ... end   the steps of an override and its parameters. `room NAME result` in it is for what it returns, by
 //   give VALUE                   the last step
+//   callback NAME TYPE PARAMETER... ... end   a function of the client's own, for a TYPE that points to functions; its steps are like those of a method
 // PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, or &PLACE.
 #pragma once
 #include <algorithm>
@@ -134,8 +136,8 @@ private:
         if (d.status != LR_OK) throw Wrong(std::string(d.name) + ": " + d.message);
         return d;
     }
-    const lr_call_plan& plan_of(const lr_function_id* f, lr_structor_variant variant, const std::string& name) const {
-        return *ask<const lr_call_plan*>(name, lr_function_call_plan, f, variant, nullptr, 0);
+    const lr_call_plan& plan_of(const lr_function_id* f, lr_structor_variant variant, const std::string& name, const std::vector<lr_qual_type>& variadic = {}) const {
+        return *ask<const lr_call_plan*>(name, lr_function_call_plan, f, variant, variadic.data(), variadic.size());
     }
 
     struct Place {
@@ -214,9 +216,10 @@ private:
             }
             line_ = i + 1;
             try {
-                if (lines[i][0] == "derive") {
+                if (lines[i][0] == "derive" || lines[i][0] == "callback") {
                     const size_t end = block_end(lines, i);
-                    derive(lines, i, end);
+                    if (lines[i][0] == "derive") derive(lines, i, end);
+                    else callback(lines, i);
                     i = end;
                 } else {
                     step(lines[i]);
@@ -241,7 +244,7 @@ private:
         for (size_t i = from + 1; i < lines.size(); ++i) {
             if (lines[i].empty()) continue;
             const std::string& w = lines[i][0];
-            if (w == "repeat" || w == "derive" || w == "method") ++depth;
+            if (w == "repeat" || w == "derive" || w == "method" || w == "callback") ++depth;
             else if (w == "end" && lines[i].size() == 1 && --depth == 0) return i;
         }
         throw Wrong("a block without an end");
@@ -298,8 +301,23 @@ private:
     // each time the library calls.
     Value handler(const lr_vtable_entry& e, size_t at, const std::vector<std::vector<std::string>>& lines) {
         const lr_function_view& f = look(e.function);
+        return handler(f, plan_of(e.function, e.variant, f.name), lines, at, 2);
+    }
+    void callback(const std::vector<std::vector<std::string>>& lines, size_t at) {
+        const lr_qual_type type = type_named(lines[at].at(2));
+        const lr_function_type* const to = is_pointer(type) ? look(look(type).element).function : nullptr;
+        if (!to) throw Wrong(lines[at][2] + " does not point to functions");
+        lr_function_view f = {};
+        f.name = "the callback";
+        f.type = *to;
+        const Value room = m_.memory(8, 8);
+        m_.store_pointer(handler(f, *ask<const lr_call_plan*>(lines[at][1], lr_type_call_plan, to->id, nullptr, nullptr, 0), lines, at, 3), room);
+        vars_[lines[at][1]] = {room, type, 1};
+    }
+    // `at`: the line before the steps, whose words from `first` on are the names of the parameters; 0 if there are no steps.
+    Value handler(const lr_function_view& f, const lr_call_plan& plan, const std::vector<std::vector<std::string>>& lines, size_t at, size_t first) {
         const std::map<std::string, Var> seen = vars_;
-        return m_.handler(f, plan_of(e.function, e.variant, f.name), [this, &f, &lines, at, seen](typename Machine::Taken& taken) {
+        return m_.handler(f, plan, [this, f, &lines, at, first, seen](typename Machine::Taken& taken) {
             const std::map<std::string, Var> outer = vars_;
             const size_t line = line_;
             const lr_function_view* const before = inside_;
@@ -309,7 +327,7 @@ private:
             taken_ = &taken;
             for (size_t i = 0; at && i < f.type.param_count; ++i) {
                 const lr_qual_type type = f.type.params[i];
-                vars_[lines[at].at(2 + i)] = {taken.parameter(i, is_reference(type) ? 8 : size_of(type).size), type, 1};
+                vars_[lines[at].at(first + i)] = {taken.parameter(i, is_reference(type) ? 8 : size_of(type).size), type, 1};
             }
             if (at) run(lines, at + 1, block_end(lines, at));
             taken_ = taken_before;
@@ -354,7 +372,7 @@ private:
             const Value to = as_pointer(value(w.at(1))), from = as_pointer(value(w.at(2)));
             m_.copy(to, from, wide(value(w.at(3))));
         } else if (what == "give") {
-            if (!inside_) throw Wrong("outside of a method");
+            if (!inside_) throw Wrong("outside of a method and a callback");
             give(value(w.at(1)));
         } else if (what == "end") {
             const Place p = place(w.at(1));
@@ -393,7 +411,7 @@ private:
     bool is_pointer(lr_qual_type t) const { return look(t).kind == LR_TYPE_POINTER || look(t).kind == LR_TYPE_NULLPTR || is_reference(t); }
 
     lr_qual_type type_named(const std::string& name) {
-        static const std::map<std::string, lr_type_kind> simple = {{"char", LR_TYPE_CHAR}, {"int", LR_TYPE_INT}, {"long", LR_TYPE_LONG}, {"i64", LR_TYPE_LONG_LONG},
+        static const std::map<std::string, lr_type_kind> simple = {{"bool", LR_TYPE_BOOL}, {"char", LR_TYPE_CHAR}, {"int", LR_TYPE_INT}, {"long", LR_TYPE_LONG}, {"i64", LR_TYPE_LONG_LONG},
                                                                    {"u64", LR_TYPE_ULONG_LONG}, {"float", LR_TYPE_FLOAT}, {"double", LR_TYPE_DOUBLE}};
         const auto s = simple.find(name);
         if (s != simple.end()) return scalar(s->second);
@@ -691,16 +709,27 @@ private:
             if (r && d.kind == LR_DECLARATION_FUNCTION && d.status == LR_OK && look(d.function).kind == LR_FUNCTION_CONSTRUCTOR && class_of(look(d.function)) == r) return nullptr;
         return r;
     }
+    // As which type C passes this for `...`.
+    lr_qual_type promoted(const std::string& word, lr_qual_type type) const {
+        if (is_reference(type)) type = look(type).element;
+        const lr_type_kind k = plain_kind(type);
+        if (k == LR_TYPE_FLOAT) return scalar(LR_TYPE_DOUBLE);
+        const bool number = std::isdigit(static_cast<unsigned char>(word[0])) || word[0] == '-';
+        if (k == LR_TYPE_LONG_LONG && number && std::stoll(word, nullptr, 0) == static_cast<int>(std::stoll(word, nullptr, 0))) return scalar(LR_TYPE_INT);
+        return k >= LR_TYPE_BOOL && k <= LR_TYPE_USHORT ? scalar(LR_TYPE_INT) : lr_qual_type{type.type, 0};
+    }
     void call(const lr_declaration& d, const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails,
               bool part = false) {
         const lr_function_view& f = look(d.function);
         const bool structs = f.kind == LR_FUNCTION_CONSTRUCTOR || f.kind == LR_FUNCTION_DESTRUCTOR;
         const bool on_object = structs || f.kind == LR_FUNCTION_METHOD || f.kind == LR_FUNCTION_CONVERSION;
-        if (words.size() != f.type.param_count + on_object) throw Wrong(name + " takes " + std::to_string(f.type.param_count + on_object) + " values");
+        const size_t named = f.type.param_count + on_object;
+        if (words.size() < named || (words.size() > named && !f.type.variadic)) throw Wrong(name + " takes " + std::to_string(named) + " values");
         // First all values: working one out may need the memory of another call.
         const lr_function_id* made = d.function;
         lr_result_layout room = {};
         if (fails || d.symbol != LR_SYMBOL_IN_LIBRARY) {
+            if (f.type.variadic) throw Wrong(name + " needs a wrapper, which cannot pass `...` on");
             const auto known = made_.numbers.find({d.function, part});
             if (!wrappers) { // the first time, only what they are is asked for
                 if (known == made_.numbers.end()) {
@@ -725,7 +754,13 @@ private:
         }
         const size_t before = wraps ? 1 + on_object : 0; // parameters of a wrapper that are not the function's
         const lr_function_type& type = look(made).type;
-        const lr_call_plan& plan = plan_of(made, structor.variant, name);
+        std::vector<lr_qual_type> variadic;
+        std::vector<Place> behind;
+        for (size_t i = named; i < words.size(); ++i) {
+            behind.push_back(value(words[i]));
+            variadic.push_back(promoted(words[i], behind.back().type));
+        }
+        const lr_call_plan& plan = plan_of(made, structor.variant, name, variadic);
         typename Machine::Call one = m_.begin(look(made), plan);
         const Value self = on_object ? address(value(words[0]), type_of(class_of(f))) : m_.null();
         Value out = m_.null();
@@ -748,6 +783,11 @@ private:
             const Value to = one.place(i + before);
             if (is_reference(wanted) || (is_pointer(passed) && !is_pointer(wanted)) || one.takes_address(i + before)) m_.store_pointer(address(v, is_reference(wanted) ? look(wanted).element : wanted), to);
             else put(v, mistake == "float_widened" && plain_kind(passed) == LR_TYPE_FLOAT ? scalar(LR_TYPE_DOUBLE) : passed, to);
+        }
+        for (size_t i = 0; i < behind.size(); ++i) {
+            const Value to = one.place(type.param_count + i);
+            if (one.takes_address(type.param_count + i)) m_.store_pointer(address(behind[i], variadic[i]), to);
+            else put(behind[i], mistake == "not_promoted" && plain_kind(variadic[i]) == LR_TYPE_DOUBLE ? scalar(LR_TYPE_FLOAT) : variadic[i], to);
         }
         if (f.is_virtual && !wraps && !structs) { // by the object's table, as C++ does
             const lr_virtual_call& v = *ask<const lr_virtual_call*>(name, lr_virtual_call_of, class_of(f), made, LR_COMPLETE);
@@ -779,7 +819,7 @@ private:
     std::map<std::string, std::string> texts_;
     std::map<std::string, Var> vars_;
     std::vector<std::vector<std::string>> lines_;
-    const lr_function_view* inside_ = nullptr; // the method whose steps these are
+    const lr_function_view* inside_ = nullptr; // the method or callback whose steps these are
     typename Machine::Taken* taken_ = nullptr;
     Machine& m_;
     size_t line_ = 0;
