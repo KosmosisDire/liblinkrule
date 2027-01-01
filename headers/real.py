@@ -40,7 +40,8 @@ def own_llvm():
     for cache in ROOT.glob("build*/CMakeCache.txt"):
         kept = dict(re.findall(r"^(\w+):\w+=(.*)$", cache.read_text(encoding="utf-8", errors="replace"), re.M))
         if "LLVM_DIR" in kept and next(cache.parent.glob("linkrule-real*"), None):
-            return pathlib.Path(kept["LLVM_DIR"]).parents[2], kept.get("CMAKE_MSVC_RUNTIME_LIBRARY") == "MultiThreaded"
+            # Resolved: Ubuntu has llvm-18/cmake, a link to llvm-18/lib/cmake/llvm, and CMake finds that first.
+            return pathlib.Path(kept["LLVM_DIR"]).resolve().parents[2], kept.get("CMAKE_MSVC_RUNTIME_LIBRARY") == "MultiThreaded"
     return pathlib.Path("no LLVM"), False
 
 
