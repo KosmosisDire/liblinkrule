@@ -195,6 +195,8 @@ int main(int argc, char** argv) {
     request.header_count = 1;
     const lr_headers* headers;
     if (lr_read_headers(session, &request, NULL, &headers) != LR_OK) return puts(lr_message(session)), lr_close(session), 1;
+    for (size_t i = 0; i < headers->message_count; ++i) puts(headers->messages[i].text);
+    if (headers->has_errors) return lr_close(session), 1;
 
     for (size_t i = 0; i < headers->declaration_count; ++i) {
         const lr_declaration* d = &headers->declarations[i];
@@ -220,7 +222,7 @@ int main(int argc, char** argv) {
 }
 ```
 ```console
-$ ask_shop shop.hpp
+$ ask_shop $PWD/shop.hpp
 shop::total is _ZN4shop5totalENS_4ItemE, called with xmm0 r7
 shop::print is _ZN4shop5printEd, called with xmm0
 shop::with_tax needs a wrapper

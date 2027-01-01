@@ -1,8 +1,8 @@
 # The target linkrule-readme: the programs in README.md, built from the very text that stands there, have to print what it says.
 # Every block that begins with the name of a file is that file. CMakeLists.txt includes this; as a script it compares:
-#   cmake -DPROGRAM=... -DEXPECTED=FILE -P verify/readme.cmake
+#   cmake -DPROGRAM=... [-DARGUMENT=...] -DEXPECTED=FILE -P verify/readme.cmake
 if(CMAKE_SCRIPT_MODE_FILE)
-  execute_process(COMMAND ${PROGRAM} OUTPUT_VARIABLE printed RESULT_VARIABLE code)
+  execute_process(COMMAND ${PROGRAM} ${ARGUMENT} OUTPUT_VARIABLE printed RESULT_VARIABLE code)
   file(READ ${EXPECTED} expected)
   string(REPLACE "\r" "" printed "${printed}")
   if(NOT code STREQUAL "0" OR NOT printed STREQUAL expected)
@@ -46,11 +46,11 @@ add_dependencies(linkrule-readme linkrule-readme-ask)
 
 if(LINKRULE_HEADERS)
   linkrule_from_readme("// ask_shop.c\n" ON ${readme}/ask_shop.c)
-  linkrule_from_readme("$ ask_shop shop.hpp\n" OFF ${readme}/ask_shop.txt)
+  linkrule_from_readme("$ ask_shop \$PWD/shop.hpp\n" OFF ${readme}/ask_shop.txt)
   add_executable(linkrule-readme-c EXCLUDE_FROM_ALL ${readme}/ask_shop.c)
   target_link_libraries(linkrule-readme-c PRIVATE linkrule-c)
   set_target_properties(linkrule-readme-c PROPERTIES C_STANDARD 11)
-  add_custom_target(linkrule-readme-ask-shop COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:linkrule-readme-c>\;${readme}/shop/shop.hpp"
+  add_custom_target(linkrule-readme-ask-shop COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:linkrule-readme-c> -DARGUMENT=${readme}/shop/shop.hpp
                     -DEXPECTED=${readme}/ask_shop.txt ${compare} VERBATIM)
   add_dependencies(linkrule-readme linkrule-readme-ask-shop)
 
