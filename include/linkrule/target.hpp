@@ -444,6 +444,7 @@ struct AbiFacts {
     // and unlike_param).
     bool declares_empty_packs;     // of an empty pack, unless it is one of plain types: TpTni for `int...`
     bool declares_unlike_params;   // of others: TnDa for `auto`
+    bool declares_params_of_members; // all this also for function templates in classes; GCC writes none of it there
     bool declares_dependent_types; // also of a value whose type depends on another parameter; GCC writes those as ever
     bool tags_on_unscoped_templates; // so is a function template directly in the global namespace or std
     ConstructionBase construction_base;

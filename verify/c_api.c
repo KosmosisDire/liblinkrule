@@ -25,6 +25,7 @@ static const char code[] =
     "struct Made { int& bound; };\n"
     "enum Color { red, green = 7 };\n"
     "extern int counter;\n"
+    "class Safe { struct Key { int n; }; protected: enum Kind { one }; };\n"
     "int printed(const char* format, ...);\n"
     "template <class T> struct Box { T value; };\n"
     "typedef Box<Point*> Boxed;\n"
@@ -166,6 +167,8 @@ static void with_headers(lr_session* s, const lr_headers* h) {
     TRUE(lr_record(s, point)->field_count == 2 && strcmp(lr_record(s, point)->fields[1].name, "y") == 0);
     TRUE(lr_scope(s, lr_record(s, point)->scope)->kind == LR_SCOPE_NAMESPACE && strcmp(lr_scope(s, lr_record(s, point)->scope)->name, "shop") == 0);
     TRUE(color->constant_count == 2 && color->constants[1].value == 7 && strcmp(lr_enumeration(s, color->enumeration)->name, "Color") == 0);
+    TRUE(lr_record(s, point)->access == LR_ACCESS_PUBLIC && lr_record(s, find(h, "shop::Safe::Key")->record)->access == LR_ACCESS_PRIVATE);
+    TRUE(lr_enumeration(s, find(h, "shop::Safe::Kind")->enumeration)->access == LR_ACCESS_PROTECTED);
     FINE(lr_variable_symbol(s, find(h, "shop::counter")->variable, &text));
     TRUE(strcmp(text, "_ZN4shop7counterE") == 0);
     box = lr_record(s, lr_type(s, find(h, "shop::Boxed")->type.type)->record);

@@ -209,6 +209,7 @@ lr_record_view view(Kept& k, const Record& r) {
     lr_record_view v = {};
     v.name = r.name.c_str();
     v.scope = id(r.scope);
+    v.access = static_cast<lr_access>(r.access);
     v.tag = static_cast<lr_tag>(r.tag);
     v.complete = r.complete;
     v.is_final = r.is_final;
@@ -224,6 +225,7 @@ lr_enumeration_view view(Kept&, const Enum& e) {
     lr_enumeration_view v = {};
     v.name = e.name.c_str();
     v.scope = id(e.scope);
+    v.access = static_cast<lr_access>(e.access);
     v.scoped = e.scoped;
     v.underlying = id(e.underlying);
     return v;

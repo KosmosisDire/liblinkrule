@@ -1059,6 +1059,14 @@ private:
             set_pattern(f, pattern);
             methods.push_back(f);
         }
+        for (const std::vector<TemplateArg>& args : all) { // GCC writes no declaration for a member
+            FunctionType pattern;
+            pattern.result = scalar(TypeKind::Void);
+            Function* f = method(r, FunctionKind::Method, pattern);
+            f->template_args = args;
+            set_pattern(f, pattern);
+            methods.push_back(f);
+        }
         close_class(r, methods, {});
     }
 

@@ -911,6 +911,8 @@ objects are alive after the value was ended, and that nothing beside the parts o
   declares it, or inside it.
 - Classes that nothing needed before the call: one of a template by value, which the call fills in, and one that is only declared, by reference and pointer.
   By value a class that is only declared is refused.
+- Private and protected types in the signatures of public functions, from C++14 on: classes, a class template's specialization, enumerations, one
+  inside another, and a private function's address as a template argument. C++11 has to refuse them.
 - Eleven texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
   a function, another type of a variable, another parameter of a constructor or one more, another parameter or result of a friend. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
   `ResultLayout` alone as well (`refusals()`).
@@ -1018,7 +1020,7 @@ its like was used, `_Generic` or `__builtin_types_compatible_p` outside of the b
 Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
 "macros of GCC" asks GCC for each. Still Clang's answers: `__has_builtin`, `__has_attribute` and `__has_cpp_attribute`; `__has_feature` and
 `__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `_MSC_VER` and its like are
-set, but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
+set, and `__cplusplus` is 199711 as without `/Zc:__cplusplus` (with it: `defines`; yaml-cpp has two functions more then), but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
 `__cpp_nontype_template_args` 201911, Clang 201907, 202211 and 201411.
 
 A class with `internal_linkage` has a reason, and so has what is in it or has it as a template argument: the names of its members and tables are
@@ -1078,27 +1080,26 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 
 | Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
 |---|---|---|---|---|---|---|---|---|
-| LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 51830 | 1221 | 2611 | 3199 |
+| LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 54139 | 1221 | 2665 | 836 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
 | | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
 | | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
-| | GCC 11 on Linux, before friends that only a class declares* | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
-| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 463 | 17 | 26 | 7 |
+| | GCC 11 on Linux, before friends that only a class declares | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 463 | 17 | 29 | 4 |
 | | Clang 20 for Windows | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
-| | GCC 13 for MinGW | 726 | 149 | 6 | 503 | 17 | 24 | 27 |
-| | GCC 11 and 13 on Linux, before those friends* | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
-| yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 2 | 22 |
-| | Clang 20 for Windows | 541 | 96 | 9 | 359 | 55 | 11 | 11 |
-| | GCC 13 for MinGW, GCC 11 and 13 on Linux* | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 512 | 17 | 25 | 17 |
+| | GCC 11 and 13 on Linux, before those friends and private types | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| yaml-cpp 0.8.0 | cl, the same three | 539 | 96 | 9 | 365 | 55 | 11 | 3 |
+| | Clang 20 for Windows | 541 | 96 | 9 | 367 | 55 | 11 | 3 |
+| | GCC 13 for MinGW | 547 | 96 | 9 | 373 | 55 | 11 | 3 |
+| | GCC 11 and 13 on Linux, before private types | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
 | RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
-| | GCC 11 and 13 on Linux* | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 11 and 13 on Linux, before private types | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
 | JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 15012 | 306 | 2397 | 40 |
 | | Clang 20 for Windows | 20283 | 2358 | 170 | 15160 | 306 | 2249 | 40 |
 | | GCC 13 for MinGW | 20289 | 2358 | 170 | 15161 | 306 | 2249 | 45 |
-
-\* Linux: from before template parameters declared with `auto`, or with a type that depends on another, were answered; not asked again since.
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp, RE2 and Jolt with every compiler of their rows. LLVM and Clang have no client.
@@ -1112,6 +1113,23 @@ Clang for Windows has cl's library and linker, and both mix: the rows `..., libr
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
 (`.github/workflows/real.yml`), where somebody has to start them. The row for arm64 needs `macos-26`: Apple's Clang 17 on `macos-15` was never
 seen calling anything there, so the library declines its constructors.
+
+What was ours and why, before and after private types got a name in wrappers and functions without a name of ours got a wrapper, too: C++
+knows what it calls, so a declined symbol or call is none of its business. The library names most of those with `auto` or a dependent type itself by now
+([above](#checks-of-symbols)); the numbers count both.
+
+| Reason | LLVM, cl | spdlog, cl | spdlog, MinGW | yaml-cpp, cl | yaml-cpp, MinGW |
+|---|---|---|---|---|---|
+| A private or protected type in a public signature | 2307 -> 0 | 0 | 0 | 9 -> 0 | 5 -> 0 |
+| No name: a template parameter that is `auto` or depends on another | 1037 -> 0 | 13 -> 0 | 16 -> 0 | 2 -> 0 | 1 -> 0 |
+| No name: an expression in the signature (GCC) | 0 | 0 | 10 -> 0 | 0 | 35 -> 0 |
+| A template that the library does not define (`convert<T>`): not for C++ either | 0 | 3 -> 0 | 0 | 9 -> 0 | 0 |
+| All | 4121 -> 836 | 20 -> 4 | 42 -> 17 | 23 -> 3 | 42 -> 3 |
+
+Left are shapes that one library has once, and nothing is planned for them: in LLVM `isa<To, From>`, two overloads that a call tells apart and an
+address does not (276); classes that the headers read here only declare, which C++ cannot use either before it includes the one that defines them
+(about 250); `OMPClauseVisitorBase` with an alias template as its argument (92); `StringLiteral`, whose `enable_if` only Clang sees (48). In fmt
+with GCC everything with `basic_format_arg` by value (12), a class about whose copies GCC changes its answer. In yaml-cpp `test(...)`, `Node(Zombie)`, which C++ cannot call, and a constructor that is there twice.
 
 A class is incomplete in a call only where the headers themselves just declare it, 25 functions of LLVM and Clang: C++ cannot call those either
 before it includes the header with the class.

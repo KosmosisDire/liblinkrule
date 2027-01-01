@@ -6,6 +6,7 @@
 #include <map>
 
 #include "linkrule/wrappers.hpp"
+#include "src/spelling.hpp"
 #include "verify/check.hpp"
 #include "verify/generate.hpp"
 
@@ -236,6 +237,7 @@ public:
         constructor_template();
         friends();
         unfinished();
+        hidden_types();
         variables();
         standard_library();
         // What the seed draws: anything as anything.
@@ -589,6 +591,25 @@ private:
     }
     // Friends that only a class declares, which C++ finds by their arguments: as in bullet's btAlignedAllocator, and as in fmt (spdlog)
     // basic_string_view, uint128_fallback and bigint. Beside some of them is another that fits as well or nearly.
+    // A class with one field, n, or none.
+    Record* made(const char* name, const Scope* scope, QualType field_type, const std::vector<TemplateArg>& args) {
+        Record& r = *c_.new_record();
+        r.name = name;
+        r.scope = scope;
+        r.complete = true;
+        r.is_template = !args.empty();
+        r.template_args = args;
+        Field field;
+        field.name = "n";
+        field.type = field_type;
+        if (field_type.type) r.fields.push_back(field);
+        return &r;
+    }
+    void by_hand(const Function& f, const std::string& start, const std::string& call, const std::string& right) {
+        Item& i = item(f);
+        i.by_hand = start + "\n        lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size) && " + right + ");\n";
+        i.judged = false;
+    }
     void friends() {
         const QualType integer = c_.scalar(TypeKind::Int), truth = c_.scalar(TypeKind::Bool), letter = c_.scalar(TypeKind::Char), number = c_.scalar(TypeKind::UInt);
         made_ += "template <class T, unsigned N> struct Allocates {\n    int n;\n    friend bool operator==(const Allocates& a, const Allocates& b) { return a.n == b.n; }\n};\n"
@@ -605,19 +626,6 @@ private:
         inside->kind = ScopeKind::InlineNamespace;
         inside->name = "v1";
         inside->parent = text;
-        const auto made = [&](const char* name, const Scope* scope, QualType field_type, const std::vector<TemplateArg>& args) {
-            Record& r = *c_.new_record();
-            r.name = name;
-            r.scope = scope;
-            r.complete = true;
-            r.is_template = !args.empty();
-            r.template_args = args;
-            Field field;
-            field.name = "n";
-            field.type = field_type;
-            if (field_type.type) r.fields.push_back(field);
-            return &r;
-        };
         TemplateArg type, size;
         type.type = letter;
         size.kind = TemplateArg::Integral;
@@ -627,9 +635,7 @@ private:
             Function& f = function(name, r->scope, FunctionKind::Free, result, params);
             f.op = op;
             f.friend_of = r;
-            Item& i = item(f);
-            i.by_hand = start + "\n        lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size) && " + right + ");\n";
-            i.judged = false;
+            by_hand(f, start, call, right);
         };
         const auto constant = [&](const Record* r) { return QualType(c_.lvalue_ref(QualType(c_.record(r), QualConst))); };
         const Record* const aligned = made("Allocates", nullptr, integer, {type, size});
@@ -659,23 +665,14 @@ private:
         made_ += "template <class T> struct Later { T n; };\nLater<int> later_of(int n);\nint of_later(Later<int> l);\nstruct Never;\n"
                  "inline int of_never(const Never& n, int more) { return static_cast<int>(reinterpret_cast<const unsigned char&>(n)) + more; }\n"
                  "inline Never& never_of(Never* p) { return *p; }\n";
-        Record& later = *c_.new_record();
-        later.name = "Later";
-        later.complete = later.is_template = true;
         TemplateArg number;
         number.type = integer;
-        later.template_args.push_back(number);
-        Field field;
-        field.name = "n";
-        field.type = integer;
-        later.fields.push_back(field);
+        const Record* const later = made("Later", nullptr, integer, {number});
         Record& never = *c_.new_record();
         never.name = "Never";
-        const QualType whole = c_.record(&later), part = c_.record(&never);
+        const QualType whole = c_.record(later), part = c_.record(&never);
         const auto wrap = [&](const char* name, QualType result, const std::vector<QualType>& params, const std::string& start, const std::string& call, const std::string& right) {
-            Item& i = item(function(name, nullptr, FunctionKind::Free, result, params));
-            i.by_hand = start + "\n        lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size) && " + right + ");\n";
-            i.judged = false;
+            by_hand(function(name, nullptr, FunctionKind::Free, result, params), start, call, right);
         };
         // Defined behind the wrappers, so that these are the first to need the class.
         behind_ = "#ifndef LR_STATIC\nLater<int> later_of(int n) { return {n}; }\nint of_later(Later<int> l) { return l.n; }\n#endif\n";
@@ -684,6 +681,47 @@ private:
         const std::string byte = "unsigned char byte = static_cast<unsigned char>(attempt); Never* const never = reinterpret_cast<Never*>(&byte);";
         wrap("never_of", c_.lvalue_ref(part), {c_.pointer(part)}, byte, "never", "lr_number(r.value, sizeof(void*)) == reinterpret_cast<size_t>(never)");
         wrap("of_never", integer, {c_.lvalue_ref(QualType(part.type, QualConst)), integer}, byte, "never, 3", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+    }
+    // Types that only a class itself may name, in public functions: LLVM's iterators and yaml-cpp's proxy.
+    void hidden_types() {
+        if (request_.real.target.cxx_std < 14) return; // see refusals()
+        const QualType integer = c_.scalar(TypeKind::Int), truth = c_.scalar(TypeKind::Bool);
+        made_ += "template <class T> struct Keeper {\n    T n;\n    T get() const { return n; }\n};\n"
+                 "template <bool (*F)(int)> struct Asks {\n    int n;\n    bool ask() const { return F(n); }\n};\n"
+                 "class Locked {\n    struct Key { int n; };\n    template <class T> struct Item { T n; };\n    static bool odd(int n) { return n % 2 != 0; }\nprotected:\n    enum class Turn : int { Left, Right };\npublic:\n    int n;\n"
+                 "    Key make(int more) const { return Key{n + more}; }\n    Item<Key> wrap(const Key& k) const { return Item<Key>{k}; }\n"
+                 "    int open(const Key& k, Turn t) { return t == Turn::Right ? k.n + n : 0; }\n"
+                 "    static Key key(int n) { return Key{n}; }\n    static Keeper<Key> keeper(int n) { return Keeper<Key>{Key{n}}; }\n    static Asks<&Locked::odd> asks(int n) { return Asks<&Locked::odd>{n}; }\n};\n";
+        Record* const locked = made("Locked", nullptr, integer, {});
+        locked->tag = Tag::Class;
+        const Scope* const inside = c_.scope_of(locked);
+        Record* const key = made("Key", inside, integer, {});
+        key->access = Access::Private;
+        TemplateArg argument;
+        argument.type = c_.record(key);
+        Record* const whole = made("Item", inside, c_.record(key), {argument});
+        whole->access = Access::Private;
+        const Record* const keeper = made("Keeper", nullptr, c_.record(key), {argument});
+        Function& odd = function("odd", inside, FunctionKind::StaticMethod, truth, {integer});
+        odd.access = Access::Private;
+        TemplateArg address;
+        address.kind = TemplateArg::FunctionAddress;
+        address.function = &odd;
+        address.type = c_.pointer(QualType(c_.function(*odd.type)));
+        const Record* const asks = made("Asks", nullptr, integer, {address});
+        Enum* const turn = c_.new_enum();
+        turn->name = "Turn";
+        turn->scope = inside;
+        turn->access = Access::Protected;
+        turn->scoped = true;
+        turn->underlying = integer;
+        const QualType constant = c_.lvalue_ref(QualType(c_.record(key), QualConst));
+        const std::string start = "Locked l; l.n = attempt; const auto k = Locked::key(3); static_cast<void>(k);", sum = "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3";
+        by_hand(function("make", inside, FunctionKind::Method, c_.record(key), {integer}, QualConst), start, "&l, 3", sum);
+        by_hand(function("wrap", inside, FunctionKind::Method, c_.record(whole), {constant}, QualConst), start, "&l, &k", "lr_number(r.value, 4) == 3");
+        by_hand(function("open", inside, FunctionKind::Method, integer, {constant, c_.enumeration(turn)}), start, "&l, &k, 1", sum);
+        by_hand(function("get", c_.scope_of(keeper), FunctionKind::Method, c_.record(key), {}, QualConst), "const auto k = Locked::keeper(attempt);", "&k", "lr_number(r.value, 4) == static_cast<unsigned>(attempt)");
+        by_hand(function("ask", c_.scope_of(asks), FunctionKind::Method, truth, {}, QualConst), "const auto a = Locked::asks(attempt);", "&a", "lr_number(r.value, 1) == (attempt % 2 != 0)");
     }
     void made_class(bool is_explicit, const std::vector<std::vector<QualType>>& all, bool neighbours) {
         Record& r = *c_.new_record();
@@ -831,6 +869,11 @@ private:
         unknown->name = "Unknown";
         ask("a class by value that is only declared", function("x", nullptr, FunctionKind::Free, none, {c_.record(unknown)}));
         ask("a result of a class that is only declared", function("x", nullptr, FunctionKind::Free, c_.record(unknown), {}));
+        if (request_.real.target.cxx_std < 14) {
+            Record* const secret = made("Secret", c_.scope_of(stuck), integer, {});
+            secret->access = Access::Private;
+            ask("a private type before C++14", function("x", nullptr, FunctionKind::Free, none, {c_.pointer(c_.record(secret))}));
+        }
         ask("a deleted destructor", function("", c_.scope_of(stuck), FunctionKind::Destructor, none, {}));
         const auto friendly = [&](const QualType& param) -> Function& {
             Function& f = function("x", nullptr, FunctionKind::Free, integer, {param});
@@ -1064,7 +1107,9 @@ private:
                 ++program_.cases;
                 const std::string& symbol = w->function->name;
                 std::string params;
-                for (const QualType& p : w->function->type->params) params += (params.empty() ? "" : ", ") + spell(p);
+                Speller speller(SpellingPlace{"linkrule_text::", "LINKRULE_", false, request_.real.target.cxx_std >= 17, SpellingPlace::ByAlias}); // as the text has private types
+                for (const QualType& p : w->function->type->params) params += (params.empty() ? "" : ", ") + speller.type(p);
+                if (!speller.finish(params)) program_.is_wrong(symbol + ": a wrapper whose parameters have no spelling");
                 signatures.push_back(asking.compare("    lr_equal(\"signature of " + symbol + "\", 1, LrSame<decltype(lr_params(&" + symbol + ")), LrList<" + params + ">*>::value);\n"));
                 program_.plan_compiled(1);
                 ResultLayout layout = w->result;

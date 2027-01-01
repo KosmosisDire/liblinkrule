@@ -214,6 +214,7 @@ typedef struct lr_base {
 typedef struct lr_record_view {
     const char* name;
     const lr_scope_id* scope;
+    lr_access access;
     lr_tag tag;
     bool complete;
     bool is_final;
@@ -231,6 +232,7 @@ typedef struct lr_record_view {
 typedef struct lr_enumeration_view {
     const char* name;
     const lr_scope_id* scope;
+    lr_access access;
     bool scoped;
     lr_qual_type underlying;
 } lr_enumeration_view;

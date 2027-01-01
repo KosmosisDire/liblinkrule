@@ -34,7 +34,11 @@ variable (also of a thread-local one), and one specialization of a template, all
   What is open for a constructor is open here, too. cl without `/permissive-` would also give the address; there is no second way for it.
 - Taking the address of a member of the standard library is not promised by the standard, though it works everywhere we look. The check wraps some
   members of `std::string` and `std::vector`.
-- Refused, with the reason: what is private, protected or deleted; making an abstract class; `...`; names in functions or unnamed namespaces;
+- **A private or protected type in the signature of a public function** (`auto it = list.begin()` with a private iterator) has no name that C++ may
+  write in the wrapper, though every program can hold one. Nobody asks for access in an explicit instantiation, and a friend with a deduced
+  result carries the type out of it: `template struct Show<N, Outer::Private>;`, then `Hidden<N>` is the type. N is a hash of the type's text.
+  This takes C++14; before, such a function is refused. Only types are named in this way: functions that are not public stay refused.
+- Refused, with the reason: functions that are private, protected or deleted; making an abstract class; `...`; names in functions or unnamed namespaces;
   types without a name; parameters that can be neither moved nor copied; a friend that only its class declares if it is a template, takes neither
   the class nor one derived from it or inside it, or is to be implemented.
 

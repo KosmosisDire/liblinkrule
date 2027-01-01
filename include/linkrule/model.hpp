@@ -263,6 +263,7 @@ struct EarlierName {
 struct Record {
     std::string name; // empty for an unnamed record
     const Scope* scope = nullptr;
+    Access access = Access::Public; // in the class around it, if there is one. Only the text of a wrapper asks: it has to name the class
     Tag tag = Tag::Struct;
     bool complete = false; // it is defined, and `bases`, `fields`, `methods` and
                            // `earlier_names` say all that it has: answers rely on that
@@ -348,6 +349,7 @@ struct Record {
 struct Enum {
     std::string name;
     const Scope* scope = nullptr;
+    Access access = Access::Public; // as in Record
     bool scoped = false;
     QualType underlying; // always filled in: the front end knows it
     std::vector<std::string> abi_tags;

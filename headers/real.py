@@ -329,6 +329,13 @@ ERROR = re.compile(r"(?:fatal )?error(?: C\d+)?:")
 START = re.compile(r'^extern "C" LINKRULE_EXPORT .*?(\w+)\(', re.M)
 
 
+def last_name(name):
+    """`f` of `A<B<int>>::f<C::D>`."""
+    while (less := re.sub(r"<[^<>]*>", "", name)) != name:
+        name = less
+    return name.split("::")[-1]
+
+
 def leave_out(lines, first, end):
     for i in range(first, end):  # the lines stay, so that numbers still fit
         last = lines[i].startswith("}")
@@ -391,8 +398,9 @@ def compile_part(compiler, lib, source, seen=""):
         source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
-# What no C++ program can use either: the library's own doing, or the language's.
-NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|" + IN_HEADERS + r"(?!.*undefined type)")
+# What no C++ program can use either: the library's own doing, or the language's. A class that the headers only declare may be in one
+# that was not read; a template's that they do not define (cl: undefined type 'convert<T>') is for its user to define.
+NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|" + IN_HEADERS + r"(?!.*undefined type '[^'<]*')")
 
 
 PRIVATE = re.compile(r"cannot access (?:private|protected) |is (?:private|protected) within this context|is a (?:private|protected) member of")
@@ -480,7 +488,8 @@ def row(tool, compiler, lib, jobs, mistake=""):
         for symbol, by in lost:
             name = by if by in by_wrapper else by_symbol.get(by) or by_symbol.get(symbol)  # or the function of the headers that it calls, or the one that is wrapped
             if name and by_wrapper[name]["how"] == "wrapper":
-                own = symbol.replace("__imp_", "") == by_wrapper[name].get("symbol")
+                wanted = by_wrapper[name].get("symbol")  # without one we have no name for it: then it is what its wrapper calls and is called like it
+                own = symbol.replace("__imp_", "") == wanted if wanted else by == name and last_name(by_wrapper[name]["name"]) in symbol
                 by_wrapper[name].update(how="not in the library", why="the library does not have the symbol") if own else by_wrapper[name].update(
                     how="does not link", why=(IN_HEADERS if by != name else "") + f"needs {symbol}")
                 gone.setdefault(by_wrapper[name]["part"], set()).add(name)
