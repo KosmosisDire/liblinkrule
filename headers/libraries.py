@@ -51,7 +51,7 @@ Source = collections.namedtuple("Source", "version url sha256 options after", de
 SOURCES = {
     "spdlog": Source("1.15.3", "https://github.com/gabime/spdlog/archive/refs/tags/v1.15.3.tar.gz", "15a04e69c222eb6c01094b5c7ff8a249b36bb22788d72519646fb85feb267e67",
                      ["-DSPDLOG_BUILD_EXAMPLE=OFF"]),
-    "bullet": Source("3.25", "https://github.com/bulletphysics/bullet3/archive/refs/tags/3.25.tar.gz", "c45afb6399e3f68036ddb641c6bf6f552bf332d5ab6be62f7e6c54eda05ceb77",
+    "bullet": Source("3.25", "https://github.com/bulletphysics/bullet3-legacy/archive/refs/tags/3.25.tar.gz", "5d96d106d1188997c6ef3975ca9e475053df80b5db64fe45f3945efb0d17d7b3",
                      ["-DBUILD_BULLET2_DEMOS=OFF", "-DBUILD_CPU_DEMOS=OFF", "-DBUILD_OPENGL3_DEMOS=OFF", "-DBUILD_EXTRAS=OFF", "-DBUILD_UNIT_TESTS=OFF", "-DBUILD_BULLET3=OFF",
                       "-DBUILD_PYBULLET=OFF", "-DUSE_GRAPHICAL_BENCHMARK=OFF", "-DUSE_MSVC_RUNTIME_LIBRARY_DLL=ON", "-DINSTALL_LIBS=ON"]),
     "yaml-cpp": Source("0.8.0", "https://github.com/jbeder/yaml-cpp/archive/refs/tags/0.8.0.tar.gz", "fbe74bbdcee21d656715688706da3c8becfd946d92cd44705cc6098bb23b3a16",

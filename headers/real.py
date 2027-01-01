@@ -303,6 +303,8 @@ def alone(compiler, lib, source, lines, starts, ends):
             leave_out(rest, s[0], ends[s])
         attempt.write_text("\n".join(rest), encoding="utf-8", newline="\n")
         return compiler.compile(lib, attempt, attempt.with_suffix(".obj"))[0] != 0
+    if refused([]):
+        return None  # it is none of them
     while len(starts) > 1:
         half, other = starts[:len(starts) // 2], starts[len(starts) // 2:]
         known = half if refused(half) else other if refused(other) else None
@@ -312,10 +314,10 @@ def alone(compiler, lib, source, lines, starts, ends):
     return starts[0] if starts else None
 
 
-def compile_part(compiler, lib, source):
-    """Not again for a text that went through before. Leaves out what the compiler refuses until it takes the rest: ({wrapper: the compiler's words}, object file or None)."""
+def compile_part(compiler, lib, source, seen=""):
+    """Not again for a text that went through before with the same headers and flags (`seen`). Leaves out what the compiler refuses until it takes the rest: ({wrapper: the compiler's words}, object file or None)."""
     refused, out, kept = {}, source.with_suffix(".obj"), source.with_suffix(".json")
-    asked = hashlib.sha256(source.read_bytes()).hexdigest()
+    asked = hashlib.sha256(source.read_bytes() + seen.encode()).hexdigest()
     if kept.exists() and out.exists() and (known := json.loads(kept.read_text(encoding="utf-8")))["asked"] == asked:
         return known["refused"], out
     while True:
@@ -324,7 +326,7 @@ def compile_part(compiler, lib, source):
             kept.write_text(json.dumps({"asked": asked, "refused": refused}), encoding="utf-8")
             return refused, out
         lines = source.read_text(encoding="utf-8").split("\n")
-        starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line))]
+        starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line)) and not m[1].endswith("_free")]  # the helpers' own
         bad = {}
         for error, block in compiler.errors(text):
             for at in re.findall(re.escape(source.name) + r"[:(](\d+)", block):
@@ -349,13 +351,28 @@ def compile_part(compiler, lib, source):
 NOBODY = re.compile(r"the library does not have the symbol|is abstract: it is only a base|" + IN_HEADERS + r"(?!.*undefined type)")
 
 
+def seen_by(compiler, lib):
+    """What a kept object file depends on beside its text: the headers, and this file, which has the flags."""
+    times = sorted((str(f), f.stat().st_mtime_ns) for folder in compiler.includes(lib) for f in folder.rglob("*") if f.is_file())
+    return hashlib.sha256(repr((times, lib, pathlib.Path(__file__).read_bytes())).encode()).hexdigest()
+
+
+def wrong_with(result, ran):
+    """Why this row is no success, or "". What is declined is in its numbers; these are for what nobody expects."""
+    if result["errors"]:
+        return f"{len(result['errors'])} errors, as {result['errors'][0][:300]}"
+    if result["linked"].startswith("no"):
+        return f"the wrappers do not link: {result['linked'][:300]}"
+    return "" if ran in (None, "equal") else f"scenario: {ran}"
+
+
 def short(why):
     """A reason without the names in it, so that the same ones count together."""
     return re.sub(r"\d+", "N", re.sub(r"'[^']*'|\"[^\"]*\"", "'...'", why))[:200]
 
 
-def row(tool, compiler, lib, jobs):
-    where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}"
+def row(tool, compiler, lib, jobs, mistake=""):
+    where = OUT / f"{lib.name}-{compiler.name.replace(' ', '-')}{mistake}"
     where.mkdir(parents=True, exist_ok=True)
     for old in where.glob("*.cpp"):
         old.unlink()
@@ -383,6 +400,7 @@ def row(tool, compiler, lib, jobs):
     objects = compiler.read_before(lib, headers, where) if any(where.glob("part-*.cpp")) else []
     by_wrapper = {d["wrapper"]: d for d in answer["all"] if "wrapper" in d}
     sources = sorted(where.glob("part-*.cpp"))
+    seen = seen_by(compiler, lib) if sources else ""
 
     def take(refused, out, source):
         for name, why in refused.items():
@@ -396,7 +414,7 @@ def row(tool, compiler, lib, jobs):
         if not out and source.with_suffix(".obj") in objects:
             objects.remove(source.with_suffix(".obj"))
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        for n, (refused, out) in enumerate(pool.map(lambda s: compile_part(compiler, lib, s), sources), 1):
+        for n, (refused, out) in enumerate(pool.map(lambda s: compile_part(compiler, lib, s, seen), sources), 1):
             objects += [out] if out else []
             take(refused, out, sources[n - 1])
             print(json.dumps({"done": n, "total": len(sources)}), flush=True)
@@ -423,7 +441,7 @@ def row(tool, compiler, lib, jobs):
                 if name in names:
                     leave_out(lines, first, starts[n + 1][0] if n + 1 < len(starts) else len(lines))
             source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-            take(*compile_part(compiler, lib, source), source)  # one can have compiled only thanks to another that is gone
+            take(*compile_part(compiler, lib, source, seen), source)  # one can have compiled only thanks to another that is gone
     result = {"library": lib.name, "compiler": compiler.name, "linked": linked, "errors": answer["errors"], "absent": len(absent), "all": answer["all"]}
     (where / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     return result
@@ -433,6 +451,9 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 
 
 # Planted in the client: each has to make another line in the scenario of this library. A crash is not noticing.
+# Planted in the row of a library: what a method of the compiler does then, and what the row has to say.
+WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
+              ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
 MISTAKES = {"field_further": "zlib", "slots_swapped": "sfml", "answer_dropped": "sfml"}
 
 
@@ -538,7 +559,20 @@ def main():
                     failed += not noticed
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}")
-        sys.exit(1 if failed or len(table) < len(MISTAKES) else 0)
+        for name, method, planted, words in WRONG_ROWS:
+            for lib in LIBRARIES:
+                for compiler in compilers.get(lib.place, []) if lib.name == name else []:
+                    real_one = getattr(compiler, method)
+                    setattr(compiler, method, planted(real_one))
+                    try:
+                        said = wrong_with(row(tool, compiler, lib, options.jobs, f"-{method}"), None)
+                    finally:
+                        setattr(compiler, method, real_one)
+                    noticed = words in said
+                    failed += not noticed
+                    table.append(method)
+                    print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {method}: {said[:200]}")
+        sys.exit(1 if failed or len(table) < len(MISTAKES) + len(WRONG_ROWS) else 0)
     for lib in LIBRARIES:
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not lib.libs:
             continue
@@ -551,9 +585,12 @@ def main():
                 continue
             if result:
                 ran = scenario(compiler, lib)
-                failed += ran not in (None, "equal")
+                wrong = wrong_with(result, ran)
+                failed += bool(wrong)
                 table.append({**tell(result), "scenario": ran or "-"})
                 print(f"       scenario: {ran or '-'}")
+                if wrong:
+                    print(f"FAILED {lib.name}: {wrong}")
             else:
                 print(f"not here: {lib.name}")
     for r in table:

@@ -53,18 +53,20 @@ header says that, too.
 
 ## Example
 `struct Shop { std::string name(int id) const; };` with a second `name(long)`, for libstdc++ and unit `shop`. Each file starts with the helpers:
-`shop_free`, `shop_failed` (copies the text) and `LINKRULE_TRY`, `LINKRULE_CATCH`, which are empty without exceptions.
+`shop_free`, `shop_failed` (copies the text), `LINKRULE_TRY` and `LINKRULE_CATCH`, which are empty without exceptions, and the templates of
+`linkrule_text`. Shortened: the type of the function is written out again where `Value` stands in it here.
 ```cpp
-extern "C" LINKRULE_EXPORT void shop_name_5d1c0a97e2b4f683(void* out, const ::Shop* self, int a0) noexcept {
-    typedef ::std::__cxx11::basic_string<char, ::std::char_traits<char>, ::std::allocator<char>> Value;
-    static_assert(sizeof(Value) == 32 && alignof(Value) == 8, "liblinkrule was asked about another library or compiler");
+extern "C" LINKRULE_EXPORT void shop_name_5d1c0a97e2b4f683(void* out, ::Shop const* self, int a0) noexcept {
+    typedef ::Shop Self; // and an assertion for it as for Value, if Shop is complete
+    typedef ::std::basic_string<char, ::std::char_traits<char>, ::std::allocator<char>> Value;
+    static_assert(sizeof(Value) == 32 && sizeof(linkrule_text::Beside<Value>) == 40, "liblinkrule was asked about another library or compiler");
     char* const at = static_cast<char*>(out);
-    int state = 0;
+    unsigned int state = static_cast<unsigned int>(0ull);
     LINKRULE_TRY {
-        ::new (static_cast<void*>(at + 8)) Value((self->*static_cast<Value (::Shop::*)(int) const>(&::Shop::name))(a0));
+        ::new (static_cast<void*>(at + 8)) Value(((*self).*static_cast<linkrule_text::MemberPtr<linkrule_text::Id<Value (int) const>, ::Shop>>(&::Shop::name))(a0));
     }
-    LINKRULE_CATCH(state, at + 8) // std::exception: 1 and shop_failed(at + 8, e.what()); ...: 2 and shop_failed(at + 8, nullptr)
-    std::memcpy(at, &state, 4);
+    LINKRULE_CATCH(shop_failed, state, static_cast<unsigned int>(1ull), static_cast<unsigned int>(2ull), at + 8, at + 16) // where the text and its length go
+    ::std::memcpy(at + 0, &state, sizeof state);
 }
 ```
 Layout: size 40, alignment 8, state at 0 (4 bytes), value at 8 (32 bytes), or text at 8 and length at 16. The call, from C or as `call_plan()` says for

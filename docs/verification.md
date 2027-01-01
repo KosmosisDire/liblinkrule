@@ -1061,15 +1061,15 @@ the compiler built, and compiles and links a wrapper for the rest. Then a client
 | | GCC 13 for MinGW, GCC 11 on Linux | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
 | spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 446 | 17 | 25 | 25 |
 | | GCC 13 for MinGW | 726 | 149 | 6 | 462 | 17 | 23 | 69 |
-| | GCC 11 on Linux | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| | GCC 11 and 13 on Linux | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
 | yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 1 | 23 |
-| | GCC 13 for MinGW, GCC 11 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
+| | GCC 13 for MinGW, GCC 11 and 13 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |
 | RE2 2025-08-12 | cl, the same three | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 42 | 1 | 0 | 1 |
-| | GCC 11 on Linux | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
+| | GCC 11 and 13 on Linux | 86 | 42 | 0 | 42 | 1 | 0 | 1 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with all five compilers. LLVM and Clang have no client. Nothing of this
+SFML and FLAC++ with cl 19.43, and spdlog, bullet, yaml-cpp and RE2 with every compiler of their rows. LLVM and Clang have no client. Nothing of this
 ran with Clang as the compiler, or on macOS.
 
 ## Compilers and versions

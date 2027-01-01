@@ -515,7 +515,7 @@ private:
         const uint64_t bits = size_of(v.type).size * 8;
         if (k < TypeKind::Bool || k > TypeKind::ULongLong) throw Wrong("no integer");
         const std::string n = load(v, "i" + std::to_string(bits));
-        const bool sign = k == TypeKind::SChar || k == TypeKind::Char || k == TypeKind::Short || k == TypeKind::Int || k == TypeKind::Long || k == TypeKind::LongLong;
+        const bool sign = k == TypeKind::SChar || (k == TypeKind::Char && abi_.facts.char_signed) || k == TypeKind::Short || k == TypeKind::Int || k == TypeKind::Long || k == TypeKind::LongLong;
         return bits == 64 ? n : line((sign ? "sext i" : "zext i") + std::to_string(bits) + " " + n + " to i64");
     }
     // An array is its address, as in C.
@@ -709,7 +709,6 @@ private:
     void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) { call(function(name), name, words, result, fails); }
     void call(const Declaration& d, const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails,
               bool part = false) {
-        const StructorVariant variant = part && abi_.facts.cxx_abi == CxxAbi::Itanium ? StructorVariant::Base : StructorVariant::Complete;
         const Function& f = *d.model->function;
         const bool on_object = f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor || f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
         if (words.size() != f.type->params.size() + on_object) throw Wrong(name + " takes " + std::to_string(f.type->params.size() + on_object) + " values");
@@ -729,9 +728,14 @@ private:
             room = w.result;
         }
         const bool wraps = made != &f;
+        StructorCall structor;
+        if (!wraps && (f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor)) {
+            structor = need(structor_call(abi_, *f.scope->record, f.kind, part ? ObjectRole::Base : ObjectRole::Complete), name);
+            if (structor.leaves_virtual_bases) throw Wrong(name + " leaves the virtual bases to the caller, which a client does not do yet");
+        }
         const size_t before = wraps ? 1 + on_object : 0; // parameters of a wrapper that are not the function's
         const FunctionType& type = *made->type;
-        const CallPlan plan = need(call_plan(abi_, *made, wraps ? StructorVariant::Complete : variant, {}), name);
+        const CallPlan plan = need(call_plan(abi_, *made, structor.variant, {}), name);
         const LlvmCall how = need(llvm_call(abi_, type, plan), name);
         const std::string self = on_object ? address(value(words[0]), c_.record(f.scope->record)) : "";
         std::string out;
@@ -744,8 +748,8 @@ private:
             give(0, out);
             if (on_object) give(1, self);
         } else {
-            if (on_object) say("store ptr " + self + ", ptr " + slot("lr_given_at", 65 * 8));
-            say("store i64 1, ptr " + slot("lr_given_at", 67 * 8)); // the most derived class
+            if (on_object) say("store ptr " + moved(self, static_cast<uint64_t>(structor.this_offset)) + ", ptr " + slot("lr_given_at", 65 * 8));
+            if (structor.most_derived >= 0) say("store i64 " + std::to_string(structor.most_derived) + ", ptr " + slot("lr_given_at", 67 * 8));
             if (plan.result.mode == ArgPlan::Pointer) {
                 const SizeAlign s = size_of(type.result);
                 out = memory(s.size, std::max<uint64_t>(s.align, plan.result.temporary_align));
@@ -773,7 +777,7 @@ private:
             target = line("load ptr, ptr " + moved(line("load ptr, ptr " + walked(self, v.to_vptr)), static_cast<uint64_t>(v.slot)));
             say("store ptr " + walked(self, v.to_this) + ", ptr " + slot("lr_given_at", 65 * 8));
         } else {
-            const std::string symbol = need(symbol_name(abi_, *made, wraps ? StructorVariant::Complete : variant), name);
+            const std::string symbol = need(symbol_name(abi_, *made, structor.variant), name);
             target = d.dll_import && !wraps ? line("load ptr, ptr " + external(symbol, "__imp_")) : external(symbol);
         }
         say("call void " + trampoline(type, plan, how) + "(ptr " + target + ")");
