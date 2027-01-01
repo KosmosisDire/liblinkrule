@@ -429,6 +429,8 @@ def wrong_with(row, answer, said):
     library = row.reasons is None or "#include" in row.code  # or a few lines of ours
     if answer is None:
         return [f"no answer: {said[-600:]}"]
+    # The core answers here as for the Clang that reads, and for one before 20 it knows no names with `auto` in Microsoft's way. cl's own are asked of cl.
+    unseen = ["for a compiler of which no such name was seen"] if re.match(r"Clang 1\d\..*msvc", answer["core"]) else []
     problems = [f"Clang: {e}" for e in answer["errors"][:5]] + [f"through a file: {p}" for p in answer["saved"]]
     for kind in KINDS:
         c = answer[kind]
@@ -438,7 +440,7 @@ def wrong_with(row, answer, said):
         if c["compared"] + c["declined"] + c["unlinked"] + c["left_out"] + c["unseen"] != c["there"]:
             problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['left_out']} left out, {c['unseen']} unseen")
         problems += [f"declined for a reason that is not expected: {n} {kind}, {c['examples'][reason]}" for reason, n in c["reasons"].items()
-                     if not any(reason.startswith(("'...' ", "")) and known in reason for known in [*(row.reasons or ()), *(DECLINED if library else ())])]
+                     if not any(reason.startswith(("'...' ", "")) and known in reason for known in [*(row.reasons or ()), *unseen, *(DECLINED if library else ())])]
     # The core answers here as for Clang; what it declines for the compiler of the row is with what that one is asked.
     given = [*(r for k in KINDS for r in answer[k]["reasons"]), *answer.get("sample", {}).get("skipped", {})]
     problems += [f"not declined: {reason}" for reason in row.reasons or () if not any(reason in r for r in given)]
