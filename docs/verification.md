@@ -896,8 +896,10 @@ objects are alive after the value was ended, and that nothing beside the parts o
 - The text also has to compile without a warning (`-Wall -Wextra -Wconversion -Wold-style-cast -Wshadow -Werror`, for GCC `-Wuseless-cast` too,
   `/W4 /WX /permissive-`), with exceptions and without (`Program::strict`). There the functions around it count as a system header. Only
   `-Wuseless-cast` is switched off in the text, by name: `#pragma GCC system_header` does nothing in a source file but warn about itself.
-- Nine texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
-  a function, another type of a variable, another parameter of a constructor or one more. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
+- Friends that only a class declares have the shapes of bullet and fmt: in a class template, by value in an inline namespace, with a number beside
+  the class, by a pointer, and beside visible functions and templates of the same name.
+- Eleven texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
+  a function, another type of a variable, another parameter of a constructor or one more, another parameter or result of a friend. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
   `ResultLayout` alone as well (`refusals()`).
 - Where programs cannot run, the text compiles, which holds its sizes and types, and the signatures are compared.
 - Each part of a result is planted wrong alone (`WRAPPER_MISTAKES`), and in the text: no `catch (...)`, the text of the exception not
@@ -950,9 +952,10 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
   not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.
 - **A saved model** (`read_headers` with a file): in every row the model goes through the file's tables and back, and has to be the same byte for byte and give the
   same answers. The row `saved model` (`headers/check_saved.cpp`) changes what the file depends on, one thing at a time: a header (of the same length), one that
-  comes to stand in an earlier folder, one that `__has_include` asked for, each kind of thing in the request, the current folder, any byte of the file, its length. It must
-  not be taken then, and must be when all is as before. Four threads write and load one file at once. `--self-test` plants four mistakes in that, and a new field
-  in each struct of the model in turn, which has to stop the build.
+  comes to stand in an earlier folder, one that `__has_include` asked for, each kind of thing in the request, the current folder, the reader, any byte of the file, its length. It must
+  not be taken then, and must be when all is as before. Four threads write and load one file at once. `--self-test` plants five mistakes in that, a word
+  in each source of the reader in turn, which has to change the key (`headers/reader_hash.cmake`), and a new field in each struct of the model, which
+  has to stop the build.
 - **On GitHub** (`.github/workflows/headers.yml`): Ubuntu with its GCC, GNU's and LLVM's library, and macOS on arm64 with Apple's SDK, compared with
   LLVM 20 and with Apple's own Clang. A new version there that the core was never checked with fails the row, as nothing can be asked then.
 - **What a user misses:** of what is declined, the run lists apart what a library can have a symbol for: `dllimport`, `extern template`, or
@@ -1064,12 +1067,13 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | LLVM and Clang | cl 19.43 | 68822 | 9962 | 78 | 50490 | 1216 | 2426 | 4650 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
-| | Clang 20 for Windows | 4628 | 672 | 152 | 3666 | 4 | 82 | 52 |
-| | GCC 13 for MinGW, GCC 11 on Linux | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
-| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 446 | 17 | 25 | 25 |
-| | Clang 20 for Windows | 669 | 150 | 6 | 425 | 17 | 27 | 44 |
-| | GCC 13 for MinGW | 726 | 149 | 6 | 462 | 17 | 23 | 69 |
-| | GCC 11 and 13 on Linux | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
+| | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
+| | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
+| | GCC 11 on Linux, before friends that only a class declares | 4715 | 672 | 152 | 3740 | 4 | 93 | 54 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 447 | 17 | 25 | 24 |
+| | Clang 20 for Windows | 669 | 150 | 6 | 448 | 17 | 27 | 21 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 485 | 17 | 23 | 46 |
+| | GCC 11 and 13 on Linux, before those friends | 726 | 148 | 6 | 463 | 17 | 23 | 69 |
 | yaml-cpp 0.8.0 | cl, the same three | 541 | 96 | 9 | 357 | 55 | 1 | 23 |
 | | Clang 20 for Windows | 541 | 96 | 9 | 359 | 55 | 10 | 12 |
 | | GCC 13 for MinGW, GCC 11 and 13 on Linux | 547 | 96 | 9 | 335 | 55 | 10 | 42 |

@@ -150,6 +150,9 @@ struct Function {
     bool is_final = false;
     bool is_inline = false;
     bool is_implicit = false; // the `operator==` that a virtual `operator<=>(const T&) const = default` brings, see Record::methods
+    // The class that alone declares it, as its friend (`friend bool operator==(const S&, const S&) { ... }`), and null if a declaration
+    // outside of classes does so as well. C++ finds such a function only by its arguments. No symbol depends on it, but how a wrapper calls it.
+    const Record* friend_of = nullptr;
     bool is_template = false; // a specialization: template_args and pattern are set
     std::vector<TemplateArg> template_args;
     // The signature as the template declares it, with TemplateParam types. Null when the model cannot express it (an

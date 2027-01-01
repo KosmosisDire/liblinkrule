@@ -31,8 +31,8 @@ LINKRULE_FIELDS(Type, kind, element, count, unsized, function, member_of, record
 LINKRULE_FIELDS(FunctionType, result, params, variadic, is_noexcept, conv, this_quals, ref_qual)
 LINKRULE_FIELDS(TemplateArg, kind, type, deduced_type, unlike_param, value, function, variable, name, scope, tag, abi_tags, pack)
 LINKRULE_FIELDS(Scope, kind, parent, name, record, enumeration, function, abi_tags)
-LINKRULE_FIELDS(Function, name, scope, kind, op, type, extern_c, access, is_virtual, is_pure, is_deleted, is_final, is_inline, is_implicit, is_template, template_args, pattern,
-                deduced_result, abi_tags, link_name)
+LINKRULE_FIELDS(Function, name, scope, kind, op, type, extern_c, access, is_virtual, is_pure, is_deleted, is_final, is_inline, is_implicit, friend_of, is_template, template_args,
+                pattern, deduced_result, abi_tags, link_name)
 LINKRULE_FIELDS(Variable, name, scope, type, extern_c, access, is_thread_local, no_thread_wrapper, abi_tags, link_name)
 LINKRULE_FIELDS(Field, name, type, access, is_bitfield, bit_width, align, no_unique_address, has_initializer)
 LINKRULE_FIELDS(Base, record, is_virtual, access)

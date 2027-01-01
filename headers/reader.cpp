@@ -717,6 +717,7 @@ private:
         if (!scope) return scope.error();
         f.scope = *scope;
         f.access = access_of(d.getAccess());
+        f.friend_of = only_friend_of(d);
         f.abi_tags = abi_tags(d);
         // A specialization does not have those that only a later declaration of its template has, but its name does.
         if (const clang::FunctionTemplateDecl* made = d.getPrimaryTemplate()) {
@@ -776,6 +777,16 @@ private:
         }
         if (primary || f.deduced_result) f.pattern = pattern(primary ? *primary->getTemplatedDecl() : d, primary);
         return static_cast<const Function*>(&f);
+    }
+
+    // The class that alone declares it. Where the declarations stand, and not whether Clang finds the name: for cl it finds it always, as cl
+    // does without /permissive-.
+    const Record* only_friend_of(const clang::FunctionDecl& d) {
+        const clang::NamedDecl* const any = d.getPrimaryTemplate() ? static_cast<const clang::NamedDecl*>(d.getPrimaryTemplate()) : &d;
+        if (!any->getDeclContext()->getRedeclContext()->isFileContext()) return nullptr;
+        for (const clang::Decl* one : any->redecls())
+            if (!one->getLexicalDeclContext()->isRecord()) return nullptr;
+        return class_of(*clang::cast<clang::RecordDecl>(any->getCanonicalDecl()->getLexicalDeclContext())).record;
     }
 
     // The signature as it is written, or null.

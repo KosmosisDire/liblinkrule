@@ -306,7 +306,7 @@ namespace n { int g(); } extern thread_local int tl; extern int ntl;
 template <class A, class B> struct T2 { A a; B b; }; void t(T2<int, char>); inline int in() { return 1; }
 struct Em {}; struct N { NO_ADDRESS Em e; int i; };
 class Pr { Pr(const Pr&) = default; Pr& operator=(const Pr&) = default; int i; friend struct Fr; public: Pr(); explicit Pr(int); }; struct Fr { Pr p; }; struct Np { Pr p; };
-struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; };
+struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; }; struct Fo { int i; friend bool operator==(const Fo& a, const Fo& b) { return a.i == b.i; } friend void both(Fo); }; void both(Fo);
 struct Or { template <class T> void f(T); virtual void g(); virtual void f(int); };
 struct Rq { void l() &; void r() &&; }; struct Re { void r() __restrict; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
 struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };

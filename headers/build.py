@@ -78,7 +78,8 @@ def built(name, compiler, cmake, env, out, place=None):
     source = SOURCES[name]
     others = [built(other, compiler, cmake, env, out, place) for other in source.after]
     prefix = out / "built" / f"{name}-{source.version}-{compiler}"
-    if (prefix / "done").exists():
+    how = repr((source, cmake, [(o / "done").read_text(encoding="utf-8") for o in others]))  # another way to build it is another library
+    if (prefix / "done").exists() and (prefix / "done").read_text(encoding="utf-8") == how:
         return prefix
     archive = archive_of(name, out)
     work = out / "work" / f"{name}-{compiler}"
@@ -108,6 +109,6 @@ def built(name, compiler, cmake, env, out, place=None):
                 raise RuntimeError(f"{name} was not built: {log.read_text(encoding='utf-8', errors='replace')[-900:]}")
     if place:
         place.pull(prefix)
-    (prefix / "done").write_text(source.sha256, encoding="utf-8")
+    (prefix / "done").write_text(how, encoding="utf-8")
     shutil.rmtree(work, ignore_errors=True)
     return prefix

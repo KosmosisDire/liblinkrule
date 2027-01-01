@@ -84,6 +84,7 @@ std::string Speller::address_of(const TemplateArg& a) {
     const std::string sign = decays || (to && to->kind == TypeKind::LValueRef) ? "" : "&";
     if (a.kind == TemplateArg::VariableAddress) return sign + scope(a.variable->scope) + named(a.variable->name, "a variable");
     const Function& f = *a.function;
+    if (f.friend_of) return fail(unsupported("the address of a friend that only its class declares"));
     const std::string name = sign + scope(f.scope) + function_name(f, f.type->result);
     return f.is_template ? with_args(name, f.template_args) : name;
 }
@@ -94,7 +95,7 @@ std::string Speller::args(const std::vector<TemplateArg>& args) {
         if (!s.empty() && !(a.kind == TemplateArg::Pack && a.pack.empty())) s += ", ";
         switch (a.kind) {
         case TemplateArg::TypeArg: s += type(a.type); break;
-        case TemplateArg::Integral: s += "(" + type(a.type) + ")" + number_text(a.value); break;
+        case TemplateArg::Integral: s += "static_cast<" + type(a.type) + ">(" + number_text(a.value) + ")"; break;
         case TemplateArg::FunctionAddress:
         case TemplateArg::VariableAddress: s += address_of(a); break;
         case TemplateArg::NullPointer: s += "nullptr"; break;
