@@ -427,10 +427,11 @@ Declined: a class, complex number, vector or pointer to member that is itself `_
 target (cl's ABI: one argument for each field); a 16-byte number so passed, which no program confirmed (reading one takes libatomic); and T without a size (`int x[0]`), which gets one byte on Linux. T has to be trivially copyable.
 
 **Template parameters that the argument does not show.** Clang from 18 on writes the parameter in front of the argument in names of function
-templates, because two templates can differ in that alone; GCC from 14 on does so for some. Class templates cannot be overloaded, and their
+templates, because two templates can differ in that alone; GCC from 14 on does so for some, and only for a template outside of every namespace
+and class or directly in std: a name with `N...E` is as it ever was there, so the column for GCC is about the others alone. Class templates cannot be overloaded, and their
 arguments stay as they were:
 
-| Function template | Clang 18 and later | GCC 14 and later | Before, and Apple's Clang |
+| Function template | Clang 18 and later | GCC 14 and later, not nested | Before, and Apple's Clang |
 |---|---|---|---|
 | `template <int...>` with none | `ITpTniJEE` | `IJEE` | `IJEE` |
 | `template <template <class> class...>` with none | `ITpTtTyEJEE`, declined | `IJEE` | `IJEE` |
@@ -450,9 +451,9 @@ for `auto&` or as a pointer to its first element, and with cl a function with a 
 
 What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
 A front end has to set it, and `deduced_type` for `auto`: the library cannot see that it is missing, and would answer with the older name. The rule is
-from the source of both compilers. The names check makes each kind for every compiler, as functions with names inside of them, and the
-first also as members; `params_of_open_type` puts values of every type behind `auto` and behind a type that depends on another, in every place of a name. What both write for values was seen with GCC 14, 15 and 16, too (which also
-define the older name as an alias), and with Clang 18.1. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
+from the source of both compilers. The names check makes each kind for every compiler, as functions with names inside of them: global, in a namespace, in an inline one
+and in std, and as members; `params_of_open_type` puts values of every type behind `auto` and behind a type that depends on another, in every place of a name. What both write for values was seen with GCC 14, 15 and 16, too
+(which also define the older name as an alias), and with Clang 18.1. That GCC leaves nested names alone was seen with all three, too. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
 
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
