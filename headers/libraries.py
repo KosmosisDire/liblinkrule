@@ -18,7 +18,7 @@ def llvm(place, libs, needs):
     return Library("llvm", place, 17, ["llvm/IR/IRBuilder.h", "llvm/IR/LLVMContext.h", "llvm/IR/LegacyPassManager.h", "llvm/IR/Module.h", "llvm/IR/Verifier.h", "llvm/Pass.h", "llvm/Support/raw_ostream.h", "llvm/Transforms/Scalar.h"],
                    code="template class llvm::ArrayRef<llvm::Type*>; template class llvm::IRBuilder<>; typedef llvm::ArrayRef<llvm::Type*> Types;"
                         "typedef llvm::ArrayRef<llvm::OperandBundleDef> Bundles; typedef llvm::IRBuilder<> Builder;",
-                   own=["/include/llvm/"], libs=libs, needs=needs)
+                   own=["/include/llvm/"], libs=libs, needs=needs, defines=["NDEBUG"])  # as it was built: without it inline functions call what only a build with assertions has
 
 
 LIBRARIES = [

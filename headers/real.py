@@ -105,10 +105,16 @@ class Compiler:
         return [a for i in self.includes(lib) for a in ("--include", str(i))]
 
     def run(self, exe, *words):
-        """Without what the library itself says on stderr."""
-        done = subprocess.run([str(exe), *words], env={**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=60)
-        return done.returncode, done.stdout.decode("utf-8", "replace")
+        """Its exit code, what it prints, and apart from that what it or the library says on stderr."""
+        command = [*(self.place.prefix if self.place else []), self.path(exe), *words]
+        done = subprocess.run(command, env=self.surroundings(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        return done.returncode, *(text.decode("utf-8", "replace") for text in (done.stdout, done.stderr))
+
+    def path(self, file):
+        return str(file)
+
+    def surroundings(self):
+        return {**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}
 
     def first_file(self, headers, where):
         first = where / "headers.hpp"
@@ -253,8 +259,12 @@ class Gnu(Compiler):
         """As Cl.loadable(). The linker takes from a static library only what somebody asks for, as `-u` does."""
         listed = out.with_suffix(".def")
         listed.write_text("EXPORTS\n" + "".join(f"  {s}\n" for s in symbols), encoding="utf-8", newline="\n")
-        code, text = self.linked(["-shared", *(f"-Wl,-u,{s}" for s in symbols)], [*objects, *([listed] if run.WINDOWS else [])], files, out)
+        code, text = self.linked(["-shared", *self.private(listed, symbols), *(f"-Wl,-u,{s}" for s in symbols)], [*objects, *([listed] if run.WINDOWS else [])], files, out)
         return "" if code == 0 else text[-600:]
+
+    def private(self, listed, symbols):
+        """Words for a library that gives out only these, as the list does on Windows."""
+        return []
 
     def missing(self, text):
         lost, by = [], None
@@ -298,6 +308,12 @@ class LinuxGnu(Gnu):
     def reading(self, lib):
         return [*self.words_to_read, *self.own_paths(lib), *self.paths]
 
+    def private(self, listed, symbols):
+        """And that uses its own: linkrule-vm can have another LLVM inside, and what a program has comes first."""
+        kept = listed.with_suffix(".map")
+        kept.write_text("{ global: " + "".join(f"{s}; " for s in symbols) + "local: *; };\n", encoding="utf-8", newline="\n")
+        return ["-Wl,-Bsymbolic", f"-Wl,--version-script={self.path(kept)}"]
+
     def built(self, name):
         folder = super().built(name)
         if self.place:
@@ -326,9 +342,8 @@ class LinuxGnu(Gnu):
             self.place.push([f for f in objects if f.stat().st_size])  # LLVM's, made here
         return super().linked(words, objects, files, out)
 
-    def run(self, exe, *words):
-        done = subprocess.run([*(self.place.prefix if self.place else []), self.path(exe), *words], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
-        return done.returncode, done.stdout.decode("utf-8", "replace")
+    def surroundings(self):
+        return None  # those of this program
 
 
 class Apple(LinuxGnu):
@@ -343,6 +358,9 @@ class Apple(LinuxGnu):
 
     def linked(self, words, objects, files, out):
         return super().linked([*self.words, *words], objects, files, out)
+
+    def private(self, listed, symbols):
+        return []  # its linker takes none of these words, and a symbol is bound to the library that it was linked with
 
     def missing(self, text):
         """Apple's linker says each symbol, and below it who wants it."""
@@ -571,13 +589,14 @@ def scenario(compiler, lib, mistake=""):
         code, text = compiler.compile(lib, source, made, "")
         if code:
             return f"{source.name}: {run.why_not(code, text)[:600]}"
-    printed, codes = {}, {}
+    printed, codes, last = {}, {}, {}
 
     def ran(name, program):
         try:
-            code, text = compiler.run(*program)
+            code, text, said = compiler.run(*program)
         except subprocess.TimeoutExpired as late:
-            code, text = "none, it was stopped", (late.stdout or b"").decode("utf-8", "replace").replace("\r\n", "\n")
+            code, text, said = "none, it was stopped", *((all_of_it or b"").decode("utf-8", "replace").replace("\r\n", "\n") for all_of_it in (late.stdout, late.stderr))
+        last[name] = " / ".join(said.splitlines()[-4:])[-500:]
         (where / f"{name}.txt").write_text(text, encoding="utf-8")
         codes[name], printed[name] = code, text.splitlines()
     for name in objects:
@@ -595,7 +614,7 @@ def scenario(compiler, lib, mistake=""):
                 return f"line {i}{' of vm' if name == 'vm' else ''}: {a!r}, and by hand {b!r}"
     for name, code in codes.items():
         if code:
-            return f"{name}: exit code {code if isinstance(code, str) else hex(code & 0xffffffff)} after line {len(printed[name])}"
+            return f"{name}: exit code {code if isinstance(code, str) else hex(code & 0xffffffff)} after line {len(printed[name])}{': ' + last[name] if last[name] else ''}"
     for name, ours in printed.items():
         if len(ours) != len(theirs) or count["lines"] not in (None, len(ours)) or not ours:
             return f"{name}: {len(ours)} lines, by hand {len(theirs)}, and {count['lines']} in the steps"
