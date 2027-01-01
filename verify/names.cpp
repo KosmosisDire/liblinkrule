@@ -1006,6 +1006,8 @@ private:
             }
     }
 
+    // Outside of everything, in a namespace, in an inline one and in std: GCC writes the parameter of a function template only where the name is not nested.
+    std::vector<const Scope*> open_scopes() const { return {nullptr, scopes_[2], scopes_[4], scopes_[6]}; }
     // Arguments that do not show their parameter, and beside each one that does. With names inside of the function, too.
     void params_not_shown() {
         const Type* i = scalar(TypeKind::Int);
@@ -1040,12 +1042,13 @@ private:
             pattern.result = scalar(TypeKind::Void);
             // The type of the values again: whether the declaration takes a number for substitutions.
             pattern.params = {args.back().type.type ? QualType(args.back().type.type) : QualType(i), c_.pointer(types_[0])};
-            for (bool with_locals : {false, true}) {
-                Function* f = new_function(with_locals ? scopes_[2] : nullptr, FunctionKind::Free, fresh("t"), FunctionType{});
-                f->template_args = args;
-                set_pattern(f, pattern);
-                define(*f, with_locals ? local_body(*f, i, i) : kBody);
-            }
+            for (const Scope* scope : open_scopes())
+                for (bool with_locals : {false, true}) {
+                    Function* f = new_function(scope, FunctionKind::Free, fresh("t"), FunctionType{});
+                    f->template_args = args;
+                    set_pattern(f, pattern);
+                    define(*f, with_locals ? local_body(*f, i, i) : kBody);
+                }
         }
         // Members, whose class has such arguments without any declaration: it cannot be overloaded.
         Record* r = open_class(scopes_[2], Tag::Struct);
@@ -1056,6 +1059,14 @@ private:
             pattern.params = {i, instance(Template{"Values", scopes_[3], Tag::Struct, {}, nullptr}, {pack({}, i)})};
             Function* f = method(r, kind, pattern);
             f->template_args = {pack({}, i)};
+            set_pattern(f, pattern);
+            methods.push_back(f);
+        }
+        for (const std::vector<TemplateArg>& args : all) {
+            FunctionType pattern;
+            pattern.result = scalar(TypeKind::Void);
+            Function* f = method(r, FunctionKind::Method, pattern);
+            f->template_args = args;
             set_pattern(f, pattern);
             methods.push_back(f);
         }
@@ -1389,7 +1400,7 @@ private:
             return f;
         };
         const auto function = [&](const std::vector<TemplateArg>& args, const FunctionType& pattern) {
-            define(*made(new_function(scopes_[2], FunctionKind::Free, fresh("t"), nothing), args, pattern));
+            for (const Scope* scope : open_scopes()) define(*made(new_function(scope, FunctionKind::Free, fresh("t"), nothing), args, pattern));
         };
         const QualType held = holder(arg);
         free_function({held});

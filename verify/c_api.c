@@ -2,6 +2,9 @@
    read headers once rightly. Target linkrule-c-check. */
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h> /* in front of ours: it has macros with LR_, too */
+#endif
 
 #include "linkrule/linkrule.h"
 
@@ -12,11 +15,11 @@ static void expect(int line, const char* what, int right, const char* message) {
     ++failed;
     printf("line %d: %s (message: %s)\n", line, what, message);
 }
-#define TRUE(what) expect(__LINE__, #what, (what), lr_message(s))
+#define HOLDS(what) expect(__LINE__, #what, (what), lr_message(s))
 #define FINE(call) expect(__LINE__, #call, (call) == LR_OK && !*lr_message(s), lr_message(s))
 /* The status is the one that is wanted, and there is a reason with this word in it. */
 #define WRONG(status, word, call) expect(__LINE__, #call, (call) == (status) && strstr(lr_message(s), word) != NULL, lr_message(s))
-#define NO_ADDRESS(word, call) expect(__LINE__, #call, (call) == NULL && strstr(lr_message(s), word) != NULL, lr_message(s))
+#define NO_ANSWER(word, call) expect(__LINE__, #call, (call) == NULL && strstr(lr_message(s), word) != NULL, lr_message(s))
 
 static const char code[] =
     "namespace shop {\n"
@@ -25,6 +28,7 @@ static const char code[] =
     "struct Made { int& bound; };\n"
     "enum Color { red, green = 7 };\n"
     "extern int counter;\n"
+    "class Safe { struct Key { int n; }; protected: enum Kind { one }; };\n"
     "int printed(const char* format, ...);\n"
     "template <class T> struct Box { T value; };\n"
     "typedef Box<Point*> Boxed;\n"
@@ -62,50 +66,50 @@ static void without_headers(lr_session* s) {
     number.type = lr_scalar_type(s, LR_TYPE_LONG);
     number.quals = LR_QUAL_CONST;
     FINE(lr_layout_of(s, number, &size));
-    TRUE(size.size == 8 && size.align == 8);
+    HOLDS(size.size == 8 && size.align == 8);
     FINE(lr_type_name(s, number, &text));
-    TRUE(strcmp(text, "long const") == 0);
-    TRUE(lr_scalar_type(s, LR_TYPE_LONG) == number.type);
-    TRUE(lr_char_is_signed(s));
+    HOLDS(strcmp(text, "long const") == 0);
+    HOLDS(lr_scalar_type(s, LR_TYPE_LONG) == number.type);
+    HOLDS(lr_char_is_signed(s));
 
     text = "kept";
     WRONG(LR_INVALID_INPUT, "no type", lr_layout_of(s, none, &size));
     WRONG(LR_INVALID_INPUT, "no type", lr_type_name(s, none, &text));
-    TRUE(strcmp(text, "kept") == 0); /* an error writes nothing */
+    HOLDS(strcmp(text, "kept") == 0); /* an error writes nothing */
     WRONG(LR_INVALID_INPUT, "no place", lr_type_name(s, number, NULL));
     odd = number;
     odd.quals = 64;
     WRONG(LR_INVALID_INPUT, "qualifiers", lr_type_name(s, odd, &text));
     FINE(lr_type_name(s, number, &text)); /* and the next one has no reason any more */
 
-    NO_ADDRESS("scalar", lr_scalar_type(s, LR_TYPE_POINTER));
-    NO_ADDRESS("no type", lr_pointer_type(s, none));
-    NO_ADDRESS("no type", lr_lvalue_ref_type(s, none));
-    NO_ADDRESS("no type", lr_rvalue_ref_type(s, none));
-    NO_ADDRESS("no type", lr_array_type(s, none, 3));
-    NO_ADDRESS("no class", lr_record_type(s, NULL));
-    NO_ADDRESS("no enumeration", lr_enumeration_type(s, NULL));
-    NO_ADDRESS("no signature", lr_function_type_of(s, NULL));
-    NO_ADDRESS("no type", lr_type(s, NULL));
-    NO_ADDRESS("no class", lr_record(s, NULL));
-    NO_ADDRESS("no enumeration", lr_enumeration(s, NULL));
-    NO_ADDRESS("no function", lr_function(s, NULL));
-    NO_ADDRESS("no variable", lr_variable(s, NULL));
-    NO_ADDRESS("no scope", lr_scope(s, NULL));
+    NO_ANSWER("scalar", lr_scalar_type(s, LR_TYPE_POINTER));
+    NO_ANSWER("no type", lr_pointer_type(s, none));
+    NO_ANSWER("no type", lr_lvalue_ref_type(s, none));
+    NO_ANSWER("no type", lr_rvalue_ref_type(s, none));
+    NO_ANSWER("no type", lr_array_type(s, none, 3));
+    NO_ANSWER("no class", lr_record_type(s, NULL));
+    NO_ANSWER("no enumeration", lr_enumeration_type(s, NULL));
+    NO_ANSWER("no signature", lr_function_type_of(s, NULL));
+    NO_ANSWER("no type", lr_type(s, NULL));
+    NO_ANSWER("no class", lr_record(s, NULL));
+    NO_ANSWER("no enumeration", lr_enumeration(s, NULL));
+    NO_ANSWER("no function", lr_function(s, NULL));
+    NO_ANSWER("no variable", lr_variable(s, NULL));
+    NO_ANSWER("no scope", lr_scope(s, NULL));
     view = lr_type(s, lr_array_type(s, number, 3));
-    TRUE(view->kind == LR_TYPE_ARRAY && view->count == 3 && view->element.type == number.type && view->element.quals == LR_QUAL_CONST);
+    HOLDS(view->kind == LR_TYPE_ARRAY && view->count == 3 && view->element.type == number.type && view->element.quals == LR_QUAL_CONST);
 
     memset(&signature, 0, sizeof signature);
     signature.result.type = lr_scalar_type(s, LR_TYPE_DOUBLE);
     signature.params = &number;
     signature.param_count = 1;
     view = lr_type(s, lr_function_type_of(s, &signature));
-    TRUE(view->function != NULL && view->function->param_count == 1 && view->function->params[0].type == number.type);
+    HOLDS(view->function != NULL && view->function->param_count == 1 && view->function->params[0].type == number.type);
     FINE(lr_type_call_plan(s, view->function->id, NULL, NULL, 0, &plan));
-    TRUE(plan->arg_count == 1 && plan->args[0].part_count == 1 && plan->args[0].parts[0].place == LR_PLACE_REGISTER && plan->args[0].parts[0].reg == 7);
-    TRUE(plan->result.part_count == 1 && plan->result.parts[0].reg_class == LR_REG_FLOAT);
+    HOLDS(plan->arg_count == 1 && plan->args[0].part_count == 1 && plan->args[0].parts[0].place == LR_PLACE_REGISTER && plan->args[0].parts[0].reg == 7);
+    HOLDS(plan->result.part_count == 1 && plan->result.parts[0].reg_class == LR_REG_FLOAT);
     FINE(lr_llvm_call_of(s, view->function->id, plan, &llvm));
-    TRUE(llvm->param_count == 1 && llvm->params[0].type.kind == LR_LLVM_INTEGER && llvm->params[0].type.bits == 64 && llvm->result_count == 1);
+    HOLDS(llvm->param_count == 1 && llvm->params[0].type.kind == LR_LLVM_INTEGER && llvm->params[0].type.bits == 64 && llvm->result_count == 1);
     WRONG(LR_INVALID_INPUT, "no function type", lr_type_call_plan(s, NULL, NULL, NULL, 0, &plan));
     WRONG(LR_INVALID_INPUT, "no list", lr_type_call_plan(s, view->function->id, NULL, NULL, 2, &plan));
     WRONG(LR_INVALID_INPUT, "no function type", lr_llvm_call_of(s, NULL, plan, &llvm));
@@ -137,7 +141,7 @@ static void without_headers(lr_session* s) {
     wrap.items = &item;
     wrap.item_count = 1;
     FINE(lr_write_wrappers(s, &wrap, &wrappers)); /* one that cannot be written stops no other */
-    TRUE(wrappers->item_count == 1 && wrappers->items[0].status == LR_INVALID_INPUT && *wrappers->items[0].message && !wrappers->items[0].function);
+    HOLDS(wrappers->item_count == 1 && wrappers->items[0].status == LR_INVALID_INPUT && *wrappers->items[0].message && !wrappers->items[0].function);
 }
 
 static void with_headers(lr_session* s, const lr_headers* h) {
@@ -162,34 +166,36 @@ static void with_headers(lr_session* s, const lr_headers* h) {
     size_t i, own = 0;
 
     FINE(lr_record_layout_of(s, point, &layout));
-    TRUE(layout->size == 16 && layout->field_count == 2 && layout->field_bit_offsets[1] == 64);
-    TRUE(lr_record(s, point)->field_count == 2 && strcmp(lr_record(s, point)->fields[1].name, "y") == 0);
-    TRUE(lr_scope(s, lr_record(s, point)->scope)->kind == LR_SCOPE_NAMESPACE && strcmp(lr_scope(s, lr_record(s, point)->scope)->name, "shop") == 0);
-    TRUE(color->constant_count == 2 && color->constants[1].value == 7 && strcmp(lr_enumeration(s, color->enumeration)->name, "Color") == 0);
+    HOLDS(layout->size == 16 && layout->field_count == 2 && layout->field_bit_offsets[1] == 64);
+    HOLDS(lr_record(s, point)->field_count == 2 && strcmp(lr_record(s, point)->fields[1].name, "y") == 0);
+    HOLDS(lr_scope(s, lr_record(s, point)->scope)->kind == LR_SCOPE_NAMESPACE && strcmp(lr_scope(s, lr_record(s, point)->scope)->name, "shop") == 0);
+    HOLDS(color->constant_count == 2 && color->constants[1].value == 7 && strcmp(lr_enumeration(s, color->enumeration)->name, "Color") == 0);
+    HOLDS(lr_record(s, point)->access == LR_ACCESS_PUBLIC && lr_record(s, find(h, "shop::Safe::Key")->record)->access == LR_ACCESS_PRIVATE);
+    HOLDS(lr_enumeration(s, find(h, "shop::Safe::Kind")->enumeration)->access == LR_ACCESS_PROTECTED);
     FINE(lr_variable_symbol(s, find(h, "shop::counter")->variable, &text));
-    TRUE(strcmp(text, "_ZN4shop7counterE") == 0);
+    HOLDS(strcmp(text, "_ZN4shop7counterE") == 0);
     box = lr_record(s, lr_type(s, find(h, "shop::Boxed")->type.type)->record);
-    TRUE(box->is_template && box->template_arg_count == 1 && lr_type(s, box->template_args[0].type.type)->kind == LR_TYPE_POINTER);
+    HOLDS(box->is_template && box->template_arg_count == 1 && lr_type(s, box->template_args[0].type.type)->kind == LR_TYPE_POINTER);
 
     FINE(lr_function_symbol(s, area, LR_COMPLETE, &text));
-    TRUE(strcmp(text, "_ZNK4shop5Shape4areaEi") == 0);
+    HOLDS(strcmp(text, "_ZNK4shop5Shape4areaEi") == 0);
     WRONG(LR_INVALID_INPUT, "variant", lr_function_symbol(s, area, (lr_structor_variant)9, &text));
     FINE(lr_function_call_plan(s, area, LR_COMPLETE, NULL, 0, &plan));
-    TRUE(plan->hidden_count == 1 && plan->hidden[0].what == LR_HIDDEN_THIS && plan->hidden[0].part.reg == 7);
+    HOLDS(plan->hidden_count == 1 && plan->hidden[0].what == LR_HIDDEN_THIS && plan->hidden[0].part.reg == 7);
     number.type = lr_scalar_type(s, LR_TYPE_DOUBLE);
     number.quals = 0;
     FINE(lr_function_call_plan(s, printed, LR_COMPLETE, &number, 1, &plan));
-    TRUE(plan->arg_count == 2 && plan->set_vector_count);
+    HOLDS(plan->arg_count == 2 && plan->set_vector_count);
     FINE(lr_virtual_call_of(s, shape, area, LR_COMPLETE, &call));
-    TRUE(call->slot == 16);
+    HOLDS(call->slot == 16);
     WRONG(LR_INVALID_INPUT, "", lr_virtual_call_of(s, shape, plain, LR_COMPLETE, &call));
 
     FINE(lr_structor_call_of(s, shape, LR_FUNCTION_DESTRUCTOR, LR_ROLE_BASE, &structor));
-    TRUE(structor.variant == LR_BASE);
+    HOLDS(structor.variant == LR_BASE);
     WRONG(LR_INVALID_INPUT, "abstract", lr_structor_call_of(s, shape, LR_FUNCTION_DESTRUCTOR, LR_ROLE_COMPLETE, &structor));
     WRONG(LR_INVALID_INPUT, "kind", lr_structor_call_of(s, shape, (lr_function_kind)99, LR_ROLE_BASE, &structor));
     FINE(lr_unwritten_structor(s, point, LR_FUNCTION_CONSTRUCTOR, &function));
-    TRUE(lr_scope(s, lr_function(s, function)->scope)->record == point);
+    HOLDS(lr_scope(s, lr_function(s, function)->scope)->record == point);
     WRONG(LR_INVALID_INPUT, "is written", lr_unwritten_structor(s, shape, LR_FUNCTION_DESTRUCTOR, &function));
     WRONG(LR_INVALID_INPUT, "there is no", lr_unwritten_structor(s, find(h, "shop::Made")->record, LR_FUNCTION_CONSTRUCTOR, &function));
     WRONG(LR_INVALID_INPUT, "only", lr_unwritten_structor(s, point, LR_FUNCTION_METHOD, &function));
@@ -206,18 +212,18 @@ static void with_headers(lr_session* s, const lr_headers* h) {
     WRONG(LR_INVALID_INPUT, "name", lr_derived_class_of(s, "", shape, asked, 1, &derived));
     WRONG(LR_INVALID_INPUT, "no list", lr_derived_class_of(s, "Own", shape, NULL, 1, &derived));
     FINE(lr_derived_class_of(s, "Own", shape, asked, 1, &derived));
-    TRUE(derived->function_count == 1 && lr_function(s, derived->functions[0])->is_virtual && !lr_function(s, derived->functions[0])->is_pure);
+    HOLDS(derived->function_count == 1 && lr_function(s, derived->functions[0])->is_virtual && !lr_function(s, derived->functions[0])->is_pure);
     WRONG(LR_INVALID_INPUT, "already", lr_derived_class_of(s, "Own", shape, asked, 1, &derived));
     FINE(lr_virtual_tables_of(s, derived->record, &tables));
-    TRUE(tables->vtable_count == 1);
+    HOLDS(tables->vtable_count == 1);
     for (i = 0; i < tables->vtables[0].entry_count; ++i) own += tables->vtables[0].entries[i].function == derived->functions[0];
-    TRUE(own == 1);
+    HOLDS(own == 1);
     FINE(lr_vtable_entry_symbol(s, tables->vtables[0].entries[tables->vtables[0].entry_count - 1].id, &text));
-    TRUE(strcmp(text, "_ZN4shop5Shape4lastEv") == 0);
+    HOLDS(strcmp(text, "_ZN4shop5Shape4lastEv") == 0);
     WRONG(LR_INVALID_INPUT, "", lr_vtable_entry_symbol(s, tables->vtables[0].entries[0].id, &text)); /* a number */
 
     lr_forget(s); /* ids stay, and are looked at again */
-    TRUE(strcmp(lr_function(s, area)->name, "area") == 0 && lr_record(s, shape)->field_count == 1 && strcmp(h->declarations[0].name, "") != 0);
+    HOLDS(strcmp(lr_function(s, area)->name, "area") == 0 && lr_record(s, shape)->field_count == 1 && strcmp(h->declarations[0].name, "") != 0);
 }
 
 int main(void) {
@@ -231,7 +237,7 @@ int main(void) {
 
     WRONG(LR_INVALID_INPUT, "no name", lr_parse_target(NULL, &target));
     WRONG(LR_INVALID_INPUT, "no place", lr_parse_target("x86_64-linux-gnu", NULL));
-    TRUE(lr_parse_target("vax-vms", &target) != LR_OK && *lr_message(s));
+    HOLDS(lr_parse_target("vax-vms", &target) != LR_OK && *lr_message(s));
     WRONG(LR_INVALID_INPUT, "no target", lr_open(NULL, &other));
     WRONG(LR_INVALID_INPUT, "no place", lr_open(&target, NULL));
     target.version = LR_VERSION + 1;
@@ -239,12 +245,12 @@ int main(void) {
     target.version = LR_VERSION;
     target.os = (lr_os)77;
     WRONG(LR_INVALID_INPUT, "system", lr_open(&target, &other));
-    TRUE(other == NULL);
+    HOLDS(other == NULL);
     FINE(lr_parse_target("x86_64-linux-gnu", &target));
-    TRUE(target.version == LR_VERSION && target.os == LR_OS_LINUX && target.cxx_std == 17);
+    HOLDS(target.version == LR_VERSION && target.os == LR_OS_LINUX && target.cxx_std == 17);
     {
         const lr_qual_type none = {NULL, 0};
-        NO_ADDRESS("no session", lr_type(NULL, NULL));
+        NO_ANSWER("no session", lr_type(NULL, NULL));
         WRONG(LR_INVALID_INPUT, "no session", lr_type_name(NULL, none, &text));
     }
     lr_forget(NULL);
@@ -252,7 +258,7 @@ int main(void) {
 
     target.compiler = LR_COMPILER_GCC;
     target.compiler_major = 1;
-    TRUE(lr_open(&target, &s) == LR_OK);
+    HOLDS(lr_open(&target, &s) == LR_OK);
     if (s) {
         lr_size_align size;
         lr_qual_type number = {NULL, 0};
@@ -270,12 +276,12 @@ int main(void) {
     request.code = code;
     read = lr_read_headers(s, &request, NULL, &headers);
     if (read == LR_UNSUPPORTED) {
-        TRUE(strstr(lr_message(s), "without the headers module") != NULL);
+        HOLDS(strstr(lr_message(s), "without the headers module") != NULL);
         printf("the library cannot read headers: what needs declarations is left out\n");
     } else {
-        TRUE(read == LR_OK);
+        HOLDS(read == LR_OK);
         if (read == LR_OK) {
-            TRUE(!headers->has_errors);
+            HOLDS(!headers->has_errors);
             with_headers(s, headers);
         }
         request.header_count = 1;

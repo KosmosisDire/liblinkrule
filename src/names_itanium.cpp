@@ -466,7 +466,7 @@ private:
                 e.absorb(overload);
                 e.out_ += "#" + overload.out_ + "#";
             });
-            template_args(f.template_args, true);
+            template_args(f.template_args, true, abi_.facts.declares_params_in_nested_names || !nested);
         } else {
             prefix(f.scope);
             own_name(*this);
@@ -640,10 +640,10 @@ private:
 
     // ---- Template arguments, 5.1.5.9 ----
 
-    void template_args(const std::vector<TemplateArg>& args, bool of_function = false) {
+    void template_args(const std::vector<TemplateArg>& args, bool of_function = false, bool declares = false) {
         out_ += "I";
         for (const TemplateArg& a : args) {
-            if (of_function) param_declaration(a);
+            if (declares) param_declaration(a);
             template_arg(a, of_function);
         }
         out_ += "E";
