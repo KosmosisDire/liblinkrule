@@ -20,9 +20,9 @@
 
 #if !defined(_WIN32)
 #define LR_API __attribute__((visibility("default")))
-#elif defined(LR_BUILDS_SHARED)
+#elif defined(LINKRULE_BUILDS_SHARED)
 #define LR_API __declspec(dllexport)
-#elif defined(LR_SHARED) /* the library is a DLL */
+#elif defined(LINKRULE_SHARED) /* the library is a DLL. Not LR_SHARED, which windows.h has for itself */
 #define LR_API __declspec(dllimport)
 #else
 #define LR_API
@@ -33,7 +33,7 @@ extern "C" {
 #endif
 
 /* Another number with every change of this file. */
-#define LR_VERSION 2
+#define LR_VERSION 3
 
 typedef struct lr_session lr_session;
 typedef struct lr_type_id lr_type_id;

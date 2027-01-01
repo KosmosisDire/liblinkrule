@@ -2,6 +2,9 @@
    read headers once rightly. Target linkrule-c-check. */
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h> /* in front of ours: it has macros with LR_, too */
+#endif
 
 #include "linkrule/linkrule.h"
 
