@@ -17,6 +17,7 @@ struct Inputs {
     bool changed = false; // a file was another one when it was read again
 };
 std::string hash_of(const char* data, size_t size);
+extern const char* const kReader; // stands for the sources of this reader: reader_hash.cmake
 
 // `parts` gets how many bytes each table takes.
 std::string bytes_of(const Headers& headers, std::map<std::string, size_t>* parts = nullptr);

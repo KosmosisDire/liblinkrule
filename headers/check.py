@@ -134,6 +134,28 @@ def gnu_place():
     return triple, "gcc", f"{gnu}.0", [*(a for p in cxx for a in ("--cxx-library", str(p))), "--system", str(linux / triple), "--system", str(linux)]
 
 
+def with_libcxx(libcxx, gnu):
+    """The paths of gnu_place() with LLVM's standard library in place of GNU's."""
+    return [*(a for p in libcxx for a in ("--cxx-library", p)), *gnu[3][-4:]]
+
+
+def apple_place():
+    """The same for Apple's Clang, its SDK and its libc++. None if this is no Mac, or has none."""
+    if sys.platform != "darwin":
+        return None
+    sdk = pathlib.Path(run.output_of(["xcrun", "--show-sdk-path"])[1].strip())
+    apple = re.search(r"Apple clang version (\d+\.\d+)", run.output_of(["xcrun", "clang++", "--version"])[1])
+    if not apple or not (sdk / "usr" / "include" / "c++" / "v1").exists():
+        return None
+    arch = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
+    return f"{arch}-macos", "appleclang", apple[1], ["--cxx-library", str(sdk / "usr" / "include" / "c++" / "v1"), "--system", str(sdk / "usr" / "include")]
+
+
+def apple_triple(target):
+    """With the system version that parse.cpp gives Clang."""
+    return f"{target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12"
+
+
 def libcxx_headers():
     """LLVM's standard library: its folder, with a __config_site as it is for an ordinary Linux in front."""
     found = sorted(glob.glob("/usr/lib/llvm-*/include/c++/v1"))
@@ -178,16 +200,12 @@ def rows(clang):
         places["gnu"] = gnu
         libcxx = libcxx_headers()
         if libcxx:
-            places["llvm"] = (gnu[0], "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + gnu[3][-4:])
+            places["llvm"] = (gnu[0], "clang", clang, with_libcxx(libcxx, gnu))
         else:
             missing.append("LLVM's standard library")
     elif sys.platform == "darwin":
-        sdk = pathlib.Path(run.output_of(["xcrun", "--show-sdk-path"])[1].strip())
-        apple = re.search(r"Apple clang version (\d+\.\d+)", run.output_of(["xcrun", "clang++", "--version"])[1])
-        if apple and (sdk / "usr" / "include" / "c++" / "v1").exists():
-            arch = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
-            places["apple"] = (f"{arch}-macos", "appleclang", apple[1],
-                               ["--cxx-library", str(sdk / "usr" / "include" / "c++" / "v1"), "--system", str(sdk / "usr" / "include")])
+        if apple := apple_place():
+            places["apple"] = apple
         else:
             missing.append("Apple's SDK")
     else:
@@ -253,8 +271,7 @@ def real_compiler(row):
         command = [*(["gcc", "-std=gnu17"] if row.std == "c" else ["g++", f"-std=c++{row.std}"]), "-c", "-w", *(f"-I{p.replace(root, '/usr/include')}".replace("\\", "/") for p in folders)]
         return lambda source, out: place.execute([*command, "-o", place.path(out), place.path(source)])
     if row.compiler == "appleclang":
-        # The system version that parse.cpp gives Clang.
-        command = ["xcrun", *(["clang", "-std=gnu17"] if row.std == "c" else ["clang++", f"-std=c++{row.std}"]), "-c", "-w", "-ferror-limit=0", "-target", f"{row.target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12",
+        command = ["xcrun", *(["clang", "-std=gnu17"] if row.std == "c" else ["clang++", f"-std=c++{row.std}"]), "-c", "-w", "-ferror-limit=0", "-target", apple_triple(row.target),
                    *(f"-I{p}" for p in folders)]
         return lambda source, out: run.output_of([*command, "-o", str(out), str(source)])
     return None
@@ -603,22 +620,52 @@ def link_with_a_dll(tool, version):
     return problems, len(names)
 
 
+def reader_hash(root):
+    """What the key of a saved model says for these sources: the build makes it by the same file."""
+    return run.output_of(["cmake", f"-DROOT={root.as_posix()}", "-P", str(ROOT / "headers" / "reader_hash.cmake")])[1].strip()
+
+
+def forgotten_sources():
+    """Sources of the reader that can change one word, and the key stays. The ones of this check may: no model depends on them."""
+    there = WORK[0] / "reader"
+    files = [f.relative_to(ROOT) for folder in ("headers", "include/linkrule", "src") for f in sorted((ROOT / folder).glob("*.[ch]pp"))]
+    for file in files:
+        (there / file).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / file, there / file)
+    used, left = set(), [pathlib.Path(f"headers/{name}.cpp") for name in ("parse", "reader", "values", "saved")] + [pathlib.Path("src/model.cpp"), pathlib.Path("src/target.cpp")]
+    while left:  # what these include, and what that includes
+        file = left.pop()
+        used.add(file)
+        for name in re.findall(r'^#include "([^"]+)"', (ROOT / file).read_text(encoding="utf-8"), re.M):
+            left += [f for f in (pathlib.Path(name), "include" / pathlib.Path(name), file.parent / name) if f in files and f not in used]
+    before, forgotten = reader_hash(there), []
+    for file in sorted(used):
+        text = (there / file).read_bytes()
+        (there / file).write_bytes(text + b"// changed\n")
+        forgotten += [file.as_posix()] * (reader_hash(there) == before)
+        (there / file).write_bytes(text)
+    return forgotten, len(used), len(before) == 64 and reader_hash(there) == before
+
+
 def saved_model(tool, mistake=None):
     """What is wrong with a saved model when headers, the request or the file change."""
     folder = WORK[0] / f"saved-{mistake or 'model'}"
     folder.mkdir(exist_ok=True)
-    code, said = run.output_of([str(tool), "--files-change", str(folder), *(["--mistake", mistake] if mistake else [])])[:2]
+    code, said = run.output_of([str(tool), "--files-change", str(folder), "--reader", reader_hash(ROOT), *(["--mistake", mistake] if mistake else [])])[:2]
     return said.split("\n")[:-1] or ([f"exit code {code}"] if code else [])
 
 
 def saved_model_mistakes(tool):
     """Mistakes in what is saved, and a field that model.hpp or headers.hpp gets and fields.hpp does not: the build has to stop."""
     failed = 0
-    for mistake in ("lost_in_the_file", "forgotten_headers", "forgotten_places", "forgotten_request"):
+    for mistake in ("lost_in_the_file", "forgotten_headers", "forgotten_places", "forgotten_request", "forgotten_reader"):
         problems = saved_model(tool, mistake)
         noticed = bool(problems) and not problems[0].startswith("exit code")
         failed += not noticed
         print(f"{'noticed' if noticed else 'MISSED ':8} {mistake:32} by {problems[0][:120] if problems else 'nothing'}")
+    forgotten, sources, sane = forgotten_sources()
+    failed += bool(forgotten) or not sane
+    print(f"one word more in each of {sources} sources of the reader: " + ("no saved model is taken" if sane and not forgotten else f"MISSED {forgotten or 'there is no hash'}"))
     compiler = next((c for c in ("clang++", "clang++-20", "clang++-18", "g++") if shutil.which(c)), None)
     if not compiler:
         print("not here: a compiler for a new field in the model")

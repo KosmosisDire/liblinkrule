@@ -18,7 +18,7 @@
 namespace linkrule {
 
 namespace {
-const char kMagic[] = "linkrule model 1\n"; // the number is that of the format
+const char kMagic[] = "linkrule model\n";
 const size_t kHash = 32;
 
 class Writer {
@@ -301,7 +301,7 @@ std::optional<std::string> next(llvm::StringRef& from) {
 class Key {
 public:
     template <class... T> void operator()(const T&... all) { (put(all), ...); }
-    std::string text = std::string(LINKRULE_READER) + "\nClang " + CLANG_VERSION_STRING + "\n"; // what reads, and what it knows of the model
+    std::string text = std::string(kReader) + "\nClang " + CLANG_VERSION_STRING + "\n"; // what reads, and what it knows of the model
 private:
     void put(const std::string& s) { text += std::to_string(s.size()) + ":" + s + "\n"; }
     template <class T> void put(const std::vector<T>& all) {
@@ -344,6 +344,8 @@ std::string hash_of(const char* data, size_t size) {
     const auto bytes = hash.final<kHash>();
     return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
+
+const char* const kReader = LINKRULE_READER;
 
 std::string bytes_of(const Headers& headers, std::map<std::string, size_t>* parts) { return Writer().all(headers, parts); }
 std::optional<Headers> headers_from(Context& context, const std::string& bytes) { return Loader(context, bytes).all(); }

@@ -64,6 +64,10 @@ std::string plain(std::string s) {
             ++i;
             continue;
         }
+        if (s.compare(i, 5, "__1::") == 0 && out.size() >= 5 && out.compare(out.size() - 5, 5, "std::") == 0) { // libc++'s inline namespace
+            i += 4;
+            continue;
+        }
         out += s[i];
     }
     return out;

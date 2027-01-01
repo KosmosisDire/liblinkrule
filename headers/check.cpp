@@ -269,11 +269,11 @@ llvm::json::Object values_of(const Headers& read) {
 int main(int argc, char** argv) {
     llvm::sys::PrintStackTraceOnErrorSignal(argv[0]); // a crash has to say where
     Arguments arguments;
-    if (const int wrong = arguments.take(argc, argv, {"--mistake", "--sample", "--files-change"})) return wrong > 0 ? wrong : 0;
+    if (const int wrong = arguments.take(argc, argv, {"--mistake", "--sample", "--files-change", "--reader"})) return wrong > 0 ? wrong : 0;
     HeaderRequest& request = arguments.request;
     const std::string mistake = arguments.texts["--mistake"], sample = arguments.texts["--sample"], changing = arguments.texts["--files-change"];
     if (!changing.empty()) {
-        const std::vector<std::string> problems = when_files_change(changing, mistake);
+        const std::vector<std::string> problems = when_files_change(changing, arguments.texts["--reader"], mistake);
         for (const std::string& p : problems) std::cout << p << "\n";
         return problems.empty() ? 0 : 1;
     }
