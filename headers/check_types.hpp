@@ -10,6 +10,9 @@
 
 namespace linkrule {
 
+// `using X = struct {...};`: for GCC the class has no name then, which Clang does not show.
+bool has_no_name_for_gcc(const clang::TagDecl& d, const Target& target);
+
 class Types {
 public:
     explicit Types(const Parsed& parsed);
@@ -20,6 +23,7 @@ public:
 
 private:
     const clang::ASTContext& ast_;
+    const Target target_;
     // Which class or enumeration of Clang's one of ours is, and back: the first meeting decides if the list does not have it.
     std::map<const void*, const clang::Decl*> theirs_;
     std::map<const clang::Decl*, const void*> ours_;
