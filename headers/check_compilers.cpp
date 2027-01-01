@@ -5,6 +5,7 @@
 #include <clang/Sema/Sema.h>
 
 #include "headers/check.hpp"
+#include "headers/check_types.hpp"
 #include "verify/check.hpp"
 
 namespace linkrule {
@@ -133,7 +134,7 @@ private:
     std::map<std::string, unsigned> skipped_;
 
     // Why a program cannot write this name; nothing if it can.
-    static std::string unnameable(const clang::NamedDecl& d) {
+    std::string unnameable(const clang::NamedDecl& d) const {
         bool found = false; // by looking the name up. A function that only a class has declared, as its friend, is not
         for (const clang::Decl* one : d.redecls()) found = found || one->getFriendObjectKind() != clang::Decl::FOK_Undeclared;
         if (clang::isa<clang::FunctionDecl>(d) && !found) return "a friend that only its arguments find";
@@ -149,6 +150,8 @@ private:
             const auto* named = clang::dyn_cast<clang::NamedDecl>(at);
             const auto* tag = clang::dyn_cast<clang::TagDecl>(at);
             if (tag && !tag->getIdentifier() && !tag->getTypedefNameForAnonDecl()) return "without a name";
+            // `using X = struct {...};`: the core has no name for it either, and declines to write one. Any other refusal there still ends the check.
+            if (tag && has_no_name_for_gcc(*tag, abi_.target)) return "without a name for GCC, which `using` does not give";
             // `typedef struct {...} X __attribute__((aligned));`: X is more aligned than the class, which has no other name.
             if (tag && !tag->getIdentifier() && tag->getTypedefNameForAnonDecl()->getMaxAlignment()) return "named by a typedef with an alignment of its own";
             const clang::DeclContext* around = at->getDeclContext()->getRedeclContext();
@@ -162,7 +165,7 @@ private:
         }
         return "";
     }
-    static std::string unnameable(llvm::ArrayRef<clang::TemplateArgument> args) {
+    std::string unnameable(llvm::ArrayRef<clang::TemplateArgument> args) const {
         for (const clang::TemplateArgument& a : args) {
             std::string why;
             if (a.getKind() == clang::TemplateArgument::Type) why = unnameable(a.getAsType());
@@ -174,7 +177,7 @@ private:
         }
         return "";
     }
-    static std::string unnameable(clang::QualType t) {
+    std::string unnameable(clang::QualType t) const {
         t = t.getCanonicalType();
         if (const auto* tag = t->getAsTagDecl()) return unnameable(*tag);
         if (const auto* f = t->getAs<clang::FunctionProtoType>()) {

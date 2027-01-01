@@ -10,15 +10,16 @@ jobs:
       fail-fast: false
       matrix:
         library: [spdlog, bullet, yaml-cpp, re2, jolt, json]
-        with: [GCC, Clang, Apple arm64, Apple x64]
+        with: [GCC, GCC arm64, Clang, Apple arm64, Apple x64]
         include:
           - {with: GCC, os: ubuntu-24.04, compiler: Linux GCC}
+          - {with: GCC arm64, os: ubuntu-24.04-arm, compiler: Linux GCC}
           - {with: Clang, os: ubuntu-24.04, compiler: Linux Clang} # with GNU's library, then with LLVM's
           - {with: Apple arm64, os: macos-26, compiler: Apple Clang} # macos-15 has version 17, which was never seen calling anything on arm64
           - {with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 120  # RE2 on an Intel Mac took more than 60
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
@@ -31,6 +32,6 @@ jobs:
           brew install llvm@20 ninja
           echo "LLVM=$(brew --prefix llvm@20)" >> "$GITHUB_ENV"
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$LLVM"
-      - run: cmake --build build --target linkrule-real linkrule-client
+      - run: cmake --build build --target linkrule-real linkrule-client linkrule-vm
       # LLVM's clang++ and llvm-nm in front: for the client's IR, and for the Linux rows with Clang.
       - run: PATH="$LLVM/bin:$PATH" python3 headers/real.py --only ${{ matrix.library }} --compiler "${{ matrix.compiler }}" --jobs 3

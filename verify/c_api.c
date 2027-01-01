@@ -34,6 +34,8 @@ static const char code[] =
     "int printed(const char* format, ...);\n"
     "template <class T> struct Box { T value; };\n"
     "typedef Box<Point*> Boxed;\n"
+    "typedef void (*TakesInt)(int);\n"
+    "typedef void (*TakesConst)(const int);\n"
     "}\n";
 
 static const lr_declaration* find(const lr_headers* headers, const char* name) {
@@ -75,6 +77,7 @@ static void without_headers(lr_session* s) {
     const lr_member_pointer_conversion* conversion = NULL;
     const lr_confirmed* rows;
     size_t i, count = 0, known = 0;
+    bool same = false;
     const char* text = "kept";
 
     number.type = lr_scalar_type(s, LR_TYPE_LONG);
@@ -84,6 +87,8 @@ static void without_headers(lr_session* s) {
     FINE(lr_type_name(s, number, &text));
     HOLDS(strcmp(text, "long const") == 0);
     HOLDS(lr_scalar_type(s, LR_TYPE_LONG) == number.type);
+    WRONG(LR_INVALID_INPUT, "no type", lr_same_type(s, number, none, &same));
+    WRONG(LR_INVALID_INPUT, "no function type", lr_same_parameters(s, NULL, NULL, &same));
     HOLDS(lr_char_is_signed(s));
 
     text = "kept";
@@ -160,6 +165,13 @@ static void without_headers(lr_session* s) {
     FINE(lr_allocation_of(s, number, LR_OP_DELETE, &memory));
     HOLDS(lr_function(s, memory->function)->op == LR_OP_DELETE);
     WRONG(LR_INVALID_INPUT, "operator", lr_allocation_of(s, number, (lr_operator)99, &memory));
+    FINE(lr_allocation_of(s, number, LR_OP_NEW, &memory)); /* its size_t has an id of its own */
+    odd.type = lr_scalar_type(s, LR_TYPE_ULONG);
+    odd.quals = 0;
+    FINE(lr_same_type(s, lr_function(s, memory->function)->type.params[0], odd, &same));
+    HOLDS(same);
+    FINE(lr_same_type(s, number, odd, &same));
+    HOLDS(!same);
     WRONG(LR_INVALID_INPUT, "", lr_allocation_of(s, number, LR_OP_PLUS, &memory));
     FINE(lr_type_info_of(s, number, &info));
     HOLDS(info->object_count > 0 && info->objects[0].linking == LR_LINKING_RUNTIME && info->objects[0].symbol.kind == LR_SPECIAL_TYPE_INFO);
@@ -283,9 +295,10 @@ static void with_headers(lr_session* s, const lr_headers* h) {
     const lr_function_id* function = NULL;
     const lr_record_view* box;
     lr_structor_call structor;
-    lr_qual_type number;
+    lr_qual_type number, takes_int, takes_const;
     const char* text = NULL;
     size_t i, own = 0;
+    bool same = false;
 
     FINE(lr_record_layout_of(s, point, &layout));
     HOLDS(layout->size == 16 && layout->field_count == 2 && layout->field_bit_offsets[1] == 64);
@@ -298,6 +311,15 @@ static void with_headers(lr_session* s, const lr_headers* h) {
     HOLDS(strcmp(text, "_ZN4shop7counterE") == 0);
     box = lr_record(s, lr_type(s, find(h, "shop::Boxed")->type.type)->record);
     HOLDS(box->is_template && box->template_arg_count == 1 && lr_type(s, box->template_args[0].type.type)->kind == LR_TYPE_POINTER);
+
+    takes_int = lr_type(s, find(h, "shop::TakesInt")->type.type)->element;
+    takes_const = lr_type(s, find(h, "shop::TakesConst")->type.type)->element;
+    HOLDS(takes_int.type != takes_const.type);
+    FINE(lr_same_type(s, takes_int, takes_const, &same));
+    HOLDS(same);
+    same = false;
+    FINE(lr_same_parameters(s, lr_type(s, takes_int.type)->function->id, lr_type(s, takes_const.type)->function->id, &same));
+    HOLDS(same);
 
     FINE(lr_function_symbol(s, area, LR_COMPLETE, &text));
     HOLDS(strcmp(text, "_ZNK4shop5Shape4areaEi") == 0);
@@ -353,7 +375,7 @@ int main(void) {
     lr_session* other = NULL;
     lr_target target = LR_TARGET_INIT;
     lr_header_request request = LR_HEADER_REQUEST_INIT;
-    const lr_headers* headers = NULL;
+    const lr_headers *headers = NULL, *again = NULL;
     const char* text = NULL;
     lr_status read;
 
@@ -406,6 +428,8 @@ int main(void) {
             HOLDS(!headers->has_errors);
             with_headers(s, headers);
             more_with_headers(s, headers);
+            FINE(lr_read_headers(s, &request, NULL, &again)); /* everything anew */
+            HOLDS(find(again, "shop::Point")->record != find(headers, "shop::Point")->record);
         }
         request.header_count = 1;
         WRONG(LR_INVALID_INPUT, "no list", lr_read_headers(s, &request, NULL, &headers));
