@@ -624,6 +624,7 @@ def main():
     options = parser.parse_args()
     if run.WINDOWS:  # a crash is an exit code, not a window on somebody's screen
         ctypes.windll.kernel32.SetErrorMode(0x8003)
+    every = [lib._replace(defines=[*lib.defines, *lib.debug]) for lib in LIBRARIES] if options.debug else LIBRARIES
     OUT.mkdir(parents=True, exist_ok=True)
     tool = next(f for f in ROOT.glob("build*/linkrule-real*") if f.suffix in ("", ".exe"))
     microsoft = [Cl(v, cl, env, options.debug) for cl, v, env in run.msvc_toolchains() if env and v == options.version] if run.WINDOWS else []
@@ -650,7 +651,7 @@ def main():
     table, failed = [], 0
     if options.self_test:
         for mistake, name in MISTAKES:
-            for lib in LIBRARIES:
+            for lib in every:
                 for compiler in compilers.get(lib.place, []) if lib.name == name else []:
                     said = scenario(compiler, lib, mistake)
                     noticed = said.startswith("line ")
@@ -658,7 +659,7 @@ def main():
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}")
         for name, method, planted, words in WRONG_ROWS:
-            for lib in LIBRARIES:
+            for lib in every:
                 for compiler in compilers.get(lib.place, []) if lib.name == name else []:
                     real_one = getattr(compiler, method)
                     setattr(compiler, method, planted(real_one))
@@ -671,7 +672,7 @@ def main():
                     table.append(method)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {method}: {said[:200]}")
         sys.exit(1 if failed or len(table) < len(MISTAKES) + len(WRONG_ROWS) else 0)
-    for lib in LIBRARIES:
+    for lib in every:
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not (lib.libs or lib.place == "source"):
             continue
         for compiler in compilers.get(lib.place, []):

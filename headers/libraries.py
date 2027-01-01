@@ -6,7 +6,8 @@ import collections
 # folder: what has to be searched for its headers, below the place's own. headers: a name with * stands for all such files, without those
 # in `without`. code: what templates are to be made. own: parts of the paths of its files. libs: what it was built to, below the
 # place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
-Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs", defaults=("", "", (), (), (), (), (), ()))
+# debug: what its debug build defines besides, and its users have to.
+Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug", defaults=("", "", (), (), (), (), (), (), ()))
 
 LIBRARIES = [
     Library("fmt", "gnu", 17, ["fmt/format.h", "fmt/chrono.h", "fmt/ostream.h", "fmt/ranges.h"], code="template class fmt::basic_memory_buffer<char, 100>;"),
@@ -42,7 +43,7 @@ LIBRARIES = [
             own=["/yaml-cpp/"], libs=["yaml-cpp*"], defines=["YAML_CPP_STATIC_DEFINE"]),
     Library("re2", "source", 17, ["re2/re2.h", "re2/set.h"], code="template re2::RE2::Arg::Arg(int*);", own=["/re2/"], libs=["re2*"], needs=["absl_*"]),
     Library("jolt", "source", 17, ["Jolt/Jolt.h", "Jolt/Core/Reference.h", "Jolt/Physics/Body/BodyID.h", "Jolt/Physics/Collision/Shape/ScaleHelpers.h", "Jolt/RegisterTypes.h", "Jolt/Core/*.h", "Jolt/Math/*.h", "Jolt/Geometry/*.h", "Jolt/Skeleton/*.h", "Jolt/Physics/**/*.h"],
-            own=["/Jolt/"], libs=["Jolt*"], defines=["JPH_OBJECT_LAYER_BITS=16", "JPH_DEBUG_RENDERER", "JPH_PROFILE_ENABLED", "JPH_OBJECT_STREAM"],
+            own=["/Jolt/"], libs=["Jolt*"], defines=["JPH_OBJECT_LAYER_BITS=16", "JPH_DEBUG_RENDERER", "JPH_PROFILE_ENABLED", "JPH_OBJECT_STREAM"], debug=["JPH_DEBUG"],
             without=["Jolt/Physics/Hair/Hair.h", "Jolt/Physics/Hair/HairSettings.h"]),  # they need a shader that is not installed
     Library("json", "source", 17, ["nlohmann/json.hpp"],
             code="template nlohmann::json nlohmann::json::parse(const std::string&, nlohmann::json::parser_callback_t, bool, bool);"
