@@ -87,8 +87,9 @@ struct Wrappers {
 // A function that is declared with dllimport cannot be implemented: compilers take the definition with a warning, but it is then one of
 // this file, and whoever calls that of the DLL does not come here.
 //
-// The model does not know everything: private classes in a signature do not compile either. Refused is a friend that only its class declares if it
-// is a template or takes neither the class nor one derived from it or inside it: C++ could find another function.
+// A private or protected type in a public signature (Record::access, Enum::access) is named by a detour that needs C++14, and refused before.
+// Refused is a friend that only its class declares if it is a template or takes neither the class nor one derived from it or
+// inside it: C++ could find another function.
 //
 // It answers for every target, confirmed or not (evidence.hpp): what it takes for granted is compared by the compiler that gets the text.
 // The questions about the wrappers are asked as usual.

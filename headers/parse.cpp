@@ -105,6 +105,14 @@ std::string first_for_gcc(const HeaderRequest& request) {
     return text;
 }
 
+// cl says 199711 for every standard, unless /Zc:__cplusplus is given: then the request defines it, which comes behind this.
+std::string as_cl(std::string clangs) {
+    const std::string line = "#define __cplusplus ";
+    const size_t at = clangs.find(line);
+    if (at != std::string::npos) clangs.replace(at, clangs.find('\n', at) - at, line + "199711L");
+    return clangs;
+}
+
 // Only what cannot change an answer of the core, beside -D and -U, which the headers themselves ask about. What the others change is said in
 // Target, or cannot be said, and then nobody would notice.
 Result<bool> check_flags(const std::vector<std::string>& flags) {
@@ -382,7 +390,8 @@ public:
         const std::string clangs = preprocessor.getPredefines();
         const clang::LangOptions& lang = compiler.getLangOpts();
         const bool gcc = target_.compiler == Compiler::Gcc;
-        preprocessor.setPredefines((first_.empty() ? "" : "# 1 \"<built-in>\" 3\n" + first_) + (gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : clangs));
+        const std::string own = gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : target_.compiler == Compiler::Msvc ? as_cl(clangs) : clangs;
+        preprocessor.setPredefines((first_.empty() ? "" : "# 1 \"<built-in>\" 3\n" + first_) + own);
         if (gcc || target_.compiler == Compiler::Msvc) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
         const std::shared_ptr<SkippedAttributes> attributes(skipped_ ? new SkippedAttributes(preprocessor, *skipped_) : nullptr);
         GccWords* const words = gcc ? new GccWords(compiler, target_, said_) : nullptr; // the preprocessor owns it

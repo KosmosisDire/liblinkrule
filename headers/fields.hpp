@@ -38,11 +38,11 @@ LINKRULE_FIELDS(Field, name, type, access, is_bitfield, bit_width, align, no_uni
 LINKRULE_FIELDS(Base, record, is_virtual, access)
 LINKRULE_FIELDS(CopyFunction, takes, written, is_template, before_usual, is_explicit, access)
 LINKRULE_FIELDS(EarlierName, function, before, what)
-LINKRULE_FIELDS(Record, name, scope, tag, complete, is_template, template_args, abi_tags, bases, fields_, methods, earlier_names, default_ctor, copy_ctor, move_ctor, copy_assign, move_assign,
+LINKRULE_FIELDS(Record, name, scope, access, tag, complete, is_template, template_args, abi_tags, bases, fields_, methods, earlier_names, default_ctor, copy_ctor, move_ctor, copy_assign, move_assign,
                 dtor, default_ctor_access, copy_ctor_access, move_ctor_access, copy_assign_access, move_assign_access, dtor_access, friends, has_other_ctors, other_ctors, has_explicit_ctor,
                 copy_ctor_explicit, move_ctor_explicit, more_copy_ctors, more_assigns, has_qualified_assign, is_final, packed, pack, align, empty_bases, vtordisps, member_pointers_needed,
                 trivial_abi, copies_defined_early)
-LINKRULE_FIELDS(Enum, name, scope, scoped, underlying, abi_tags)
+LINKRULE_FIELDS(Enum, name, scope, access, scoped, underlying, abi_tags)
 
 // headers.hpp
 LINKRULE_FIELDS(Value, kind, integer, floating, text, size, is_signed)

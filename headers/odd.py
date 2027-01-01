@@ -54,6 +54,8 @@ ALIGNED = {MICROSOFT: aligned("typedef __declspec(align({n})) {base} {name};", "
 TABLE_ORDER = (pathlib.Path(__file__).parent / "table_order.hpp").read_text(encoding="utf-8")
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
 ODD = [
+    # cl says 199711 without /Zc:__cplusplus (yaml-cpp asks, for what takes a string_view).
+    Odd("fields by __cplusplus", BOTH, "struct S { int a;\n#if __cplusplus >= 201103L\nlong long b;\n#endif\n}; S f(S);"),
     # Microsoft puts a virtual function where the class first declares anything of its name.
     Odd("order, a template first", BOTH, "struct S { template <class T> void f(T); " + ORDER),
     Odd("order, a static template first", BOTH, "struct S { template <class T> static void f(T); " + ORDER),
@@ -325,7 +327,7 @@ class Pr { Pr(const Pr&) = default; Pr& operator=(const Pr&) = default; int i; f
 struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; }; struct Fo { int i; friend bool operator==(const Fo& a, const Fo& b) { return a.i == b.i; } friend void both(Fo); }; void both(Fo);
 struct Or { template <class T> void f(T); virtual void g(); virtual void f(int); };
 struct Rq { void l() &; void r() &&; }; struct Re { void r() __restrict; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
-struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };
+class Hd { struct Pc { int i; }; template <class T> struct Pt { T t; }; protected: enum Pe { pe }; public: Pc a(Pe); Pt<int> b(); }; struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };
 template <int N> struct Tv { int a; }; void tv(Tv<-3>); template <auto N> void da(); extern template void da<5>();
 """
 _C = """struct s { int a; char b; unsigned bits : 3; }; typedef struct s s; typedef struct { char b[3]; int i; } t;

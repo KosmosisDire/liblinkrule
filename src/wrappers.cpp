@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <set>
 
 #include "src/records.hpp"
@@ -10,22 +11,15 @@
 namespace linkrule {
 
 namespace {
-SpellingPlace place(const Abi& abi) { return SpellingPlace{"linkrule_text::", "LINKRULE_", false, abi.target.cxx_std >= 17}; }
+SpellingPlace place(const Abi& abi) {
+    return SpellingPlace{"linkrule_text::", "LINKRULE_", false, abi.target.cxx_std >= 17, abi.target.cxx_std >= 14 ? SpellingPlace::ByAlias : SpellingPlace::Refused};
+}
 
 std::string text_of(uint64_t n) { return std::to_string(n); }
 
 bool is_identifier(const std::string& s) {
     return !s.empty() && !std::isdigit(static_cast<unsigned char>(s[0])) &&
            std::all_of(s.begin(), s.end(), [](unsigned char c) { return c < 128 && (std::isalnum(c) || c == '_'); });
-}
-
-// FNV-1a: the same everywhere, unlike std::hash.
-std::string hash_of(const std::string& text) {
-    uint64_t hash = 14695981039346656037ull;
-    for (unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
-    std::string digits;
-    for (int shift = 60; shift >= 0; shift -= 4) digits += "0123456789abcdef"[hash >> shift & 15];
-    return digits;
 }
 
 // Integers up to 64 bits, float and double: what C has on every target.
@@ -55,6 +49,8 @@ class Writer {
 public:
     Writer(const Session& session, Context& context, const std::string& unit, const WrapperItem& item)
         : session_(session), abi_(session.abi()), c_(context), unit_(unit), item_(item), speller_(place(abi_)) {}
+
+    const std::map<std::string, std::string>& hidden() const { return speller_.hidden(); }
 
     Result<Wrapper> write(std::string& source) {
         signature_.result = c_.scalar(TypeKind::Void);
@@ -519,11 +515,17 @@ Result<Wrappers> write_wrappers(const Session& session, Context& context, const 
     std::string functions;
     bool implements = false;
     std::set<std::string> symbols;
+    std::map<std::string, std::string> hidden;
     for (const WrapperItem& item : items) {
         std::string source;
-        Result<Wrapper> one = Writer(session, context, unit, item).write(source);
+        Writer writer(session, context, unit, item);
+        Result<Wrapper> one = writer.write(source);
         if (one && !symbols.insert(one->function->name).second) one = invalid("the same is wrapped twice");
-        else if (one) functions += source, implements |= item.way == WrapperItem::Defines || item.way == WrapperItem::DefinesOwn;
+        else if (one) {
+            functions += source;
+            implements |= item.way == WrapperItem::Defines || item.way == WrapperItem::DefinesOwn;
+            hidden.insert(writer.hidden().begin(), writer.hidden().end());
+        }
         all.items.push_back(one);
     }
 
@@ -572,6 +574,8 @@ template <class T> struct Ended { T* at; ~Ended() { at->~T(); } };
 )";
     if (functions.find("linkrule_text::Vec<") != std::string::npos)
         s += "#ifndef LINKRULE_VECTORS\n#define LINKRULE_VECTORS\n" + vector_helpers(place(session.abi())) + "#endif\n";
+    if (!hidden.empty()) s += "#ifndef LINKRULE_HIDDEN\n#define LINKRULE_HIDDEN\n" + hidden_helpers(place(session.abi())) + "#endif\n";
+    for (const auto& one : hidden) s += introduce(place(session.abi()), one.first, one.second);
     s += "extern \"C\" LINKRULE_EXPORT void " + unit + "_free(void* text) noexcept { ::std::free(text); }\n";
     s += "#if defined __cpp_exceptions || defined __EXCEPTIONS || defined _CPPUNWIND\n";
     s += "static inline void " + unit + R"(_failed(char* text_at, char* length_at, const char* what) noexcept {

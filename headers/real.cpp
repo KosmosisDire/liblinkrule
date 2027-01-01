@@ -129,12 +129,11 @@ int main(int argc, char** argv) {
             const Function* const f = d.model->function;
             const Variable* const v = d.model->variable;
             const Result<std::string> symbol = f ? symbol_name(session, *f, StructorVariant::Complete) : symbol_name(session, *v);
+            const bool is_in_users = d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody;
             const Result<CallPlan> plan = f ? call_plan(session, *f, StructorVariant::Complete, {}) : Result<CallPlan>(CallPlan());
             if (f && f->is_deleted) say("private");
-            else if (!symbol) say("declined", "name: " + symbol.error().message);
-            else if (!plan) say("declined", "call: " + plan.error().message);
-            else if (f && f->is_pure && f->kind != FunctionKind::Destructor) say("table");
-            else if (d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody || absent.count(*symbol)) f ? wrap(f) : wrap(v);
+            else if (f && f->is_pure && f->kind != FunctionKind::Destructor) plan ? say("table") : say("declined", "call: " + plan.error().message);
+            else if (is_in_users || !symbol || !plan || absent.count(*symbol)) f ? wrap(f) : wrap(v); // C++ calls it, whatever its name is
             else say("symbol");
             if (symbol) one["symbol"] = *symbol;
             const Scope* const scope = f ? f->scope : v->scope;
