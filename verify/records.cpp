@@ -558,8 +558,9 @@ Program check_records(const Request& request) {
         if (request.mistake == "beaten_template_said")
             for (const CopyFunction& f : beside(*r).beaten) (r->more_assigns.empty() ? asked.more_copy_ctors : asked.more_assigns).push_back(f);
         if (request.mistake == "vtordisp_pragma_unsaid") asked.vtordisps = Vtordisps::Default;
-        const Result<RecordLayout> layout = record_layout(abi, *r);
-        const Result<RecordTraits> traits = record_traits(abi, *r);
+        const bool changed = !request.mistake.empty(); // then no Session may know it
+        const Result<RecordLayout> layout = changed ? record_layout(abi, *r) : record_layout(request.session, *r);
+        const Result<RecordTraits> traits = changed ? record_traits(abi, *r) : record_traits(request.session, *r);
         asked = as_written;
         definitions += define(*r);
         if (!request.asks(question++)) continue;
@@ -583,7 +584,7 @@ Program check_records(const Request& request) {
         equal("alignof " + n, layout->align, "LR_ALIGNOF(" + n + ")");
         // What is in an anonymous member is reached like a field of the class around it.
         std::function<void(const Record&, uint64_t)> inside = [&](const Record& part, uint64_t at) {
-            const Result<RecordLayout> own = record_layout(abi, part);
+            const Result<RecordLayout> own = record_layout(request.session, part);
             for (size_t i = 0; own && i < part.fields.size(); ++i) {
                 const Field& f = part.fields[i];
                 const uint64_t offset = at + own->field_bit_offsets[i] / 8;
@@ -627,7 +628,7 @@ Program check_records(const Request& request) {
             asking.skipped("no field can follow a class with an array without elements, which would show its data size");
         else equal("data size of " + n, layout->data_size, "__builtin_offsetof(LrNext<" + n + ">, next)");
         if (!r->bases.empty()) { // Microsoft's depends on the bases
-            const Result<SizeAlign> pointer = layout_of(abi, context.member_pointer(r, context.function(method)));
+            const Result<SizeAlign> pointer = layout_of(request.session, context.member_pointer(r, context.function(method)));
             if (pointer) equal("size of a member function pointer of " + n, pointer->size, "sizeof(void (" + n + "::*)())");
             else asking.declined(pointer.error());
         }
@@ -705,7 +706,7 @@ Program check_records(const Request& request) {
         if (!request.asks(question++)) return;
         const std::string text = spell(t);
         Asking asking(program, text);
-        const Result<SizeAlign> layout = layout_of(abi, t);
+        const Result<SizeAlign> layout = layout_of(request.session, t);
         if (!layout) return asking.declined(layout.error());
         program.cases += 2;
         runs.push_back(asking.equal("sizeof " + text, layout->size, "sizeof(" + text + ")"));
@@ -728,7 +729,7 @@ Program check_records(const Request& request) {
     for (TypeKind k : {TypeKind::Float, TypeKind::Double, TypeKind::LongDouble}) type(context.complex(context.scalar(k)));
     for (TypeKind k : {TypeKind::Char, TypeKind::Short, TypeKind::Int, TypeKind::LongLong, TypeKind::Float, TypeKind::Double})
         for (unsigned count = 1; count <= 64; count *= 2) {
-            const uint64_t size = layout_of(abi, context.scalar(k))->size * count;
+            const uint64_t size = layout_of(request.session, context.scalar(k))->size * count;
             if (size >= 8 && size <= 64) type(context.vector(context.scalar(k), count));
         }
 

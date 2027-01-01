@@ -25,6 +25,10 @@ Result<Abi> make_abi(const Target& target) {
     return abi;
 }
 
+Session::Session(const Abi& abi) : records_(new Records(abi)) {}
+Session::~Session() {}
+const Abi& Session::abi() const { return records_->abi(); }
+
 namespace {
 // Whether the target's compiler has this type at all: a pointer to a type that does not exist does not exist either.
 bool exists(const AbiFacts& f, const Type* type) {
@@ -239,18 +243,19 @@ Result<ClassLayout> Records::work_out_layout(const Record& r) {
     return itanium_layout(*this, r);
 }
 
-Result<SizeAlign> layout_of(const Abi& abi, QualType type) {
+Result<SizeAlign> layout_of(const Session& session, QualType type) {
+    const Abi& abi = session.abi();
     const Type* t = type.type;
     while (t && t->kind == TypeKind::Array) t = t->element.type;
     const Question question = !t || t->kind == TypeKind::Pointer || t->kind <= TypeKind::LastScalar ? Question::Scalars : Question::Layout;
     if (!may_answer(abi, question)) return unverified(abi.target, question);
-    return Records(abi).size_of(type);
+    return session.records().size_of(type);
 }
 
-Result<RecordLayout> record_layout(const Abi& abi, const Record& record) {
+Result<RecordLayout> record_layout(const Session& session, const Record& record) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::Layout)) return unverified(abi.target, Question::Layout);
-    Records all(abi);
-    const Result<ClassLayout>& layout = all.layout(record);
+    const Result<ClassLayout>& layout = session.records().layout(record);
     if (!layout) return layout.error();
     return RecordLayout(*layout);
 }

@@ -921,7 +921,7 @@ private:
             asked[0].push_back(make(nullptr));
             SizeAlign size = {0, 1};
             if (i.value.type) {
-                const Result<SizeAlign> known = layout_of(request_.abi, i.value.type->kind == TypeKind::LValueRef || i.value.type->kind == TypeKind::RValueRef ? QualType(c_.pointer(c_.scalar(TypeKind::Void))) : i.value);
+                const Result<SizeAlign> known = layout_of(request_.session, i.value.type->kind == TypeKind::LValueRef || i.value.type->kind == TypeKind::RValueRef ? QualType(c_.pointer(c_.scalar(TypeKind::Void))) : i.value);
                 if (known) size = *known; // else write_wrappers() says so as well
             }
             layouts[n] = drawn(size.size, size.align);
@@ -932,7 +932,7 @@ private:
         std::vector<std::string> runs, signatures;
         const char* const units[] = {"one", "two"};
         for (int u = 0; u < 2; ++u) {
-            const Result<Wrappers> all = write_wrappers(request_.abi, c_, units[u], {"<cstddef>", "vector", "\"string\""}, asked[u]);
+            const Result<Wrappers> all = write_wrappers(request_.session, c_, units[u], {"<cstddef>", "vector", "\"string\""}, asked[u]);
             if (!all) return program_.is_wrong("wrappers: " + all.error().message);
             text += with_headers(all->source);
             for (size_t n = 0; n < items_.size(); ++n) {

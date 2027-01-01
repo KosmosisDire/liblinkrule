@@ -37,6 +37,7 @@ int main(int argc, char** argv) {
     if (!read) return std::cerr << read.error().message << "\n", 1;
     const Result<Abi> abi = make_abi(arguments.request.target);
     if (!abi) return std::cerr << abi.error().message << "\n", 2;
+    const Session session(*abi);
 
     llvm::json::Array all, errors;
     std::vector<WrapperItem> wrapped;
@@ -66,13 +67,13 @@ int main(int argc, char** argv) {
         else if (d.kind == Declaration::Class) {
             const Record& r = *d.model->record;
             if (!r.complete) say("incomplete");
-            else if (const auto layout = record_layout(*abi, r)) say("answered");
+            else if (const auto layout = record_layout(session, r)) say("answered");
             else say("declined", layout.error().message);
         } else if (d.kind == Declaration::Function || d.kind == Declaration::Variable) {
             const Function* const f = d.model->function;
             const Variable* const v = d.model->variable;
-            const Result<std::string> symbol = f ? symbol_name(*abi, *f, StructorVariant::Complete) : symbol_name(*abi, *v);
-            const Result<CallPlan> plan = f ? call_plan(*abi, *f, StructorVariant::Complete, {}) : Result<CallPlan>(CallPlan());
+            const Result<std::string> symbol = f ? symbol_name(session, *f, StructorVariant::Complete) : symbol_name(session, *v);
+            const Result<CallPlan> plan = f ? call_plan(session, *f, StructorVariant::Complete, {}) : Result<CallPlan>(CallPlan());
             if (f && f->is_deleted) say("private");
             else if (!symbol) say("declined", "name: " + symbol.error().message);
             else if (!plan) say("declined", "call: " + plan.error().message);
@@ -90,7 +91,7 @@ int main(int argc, char** argv) {
     const size_t part = to.empty() ? 0 : std::max(1, std::atoi(arguments.texts["--part"].c_str()));
     for (size_t at = 0, number = 0; part && at < wrapped.size(); at += part, ++number) {
         const std::vector<WrapperItem> items(wrapped.begin() + at, wrapped.begin() + std::min(at + part, wrapped.size()));
-        const Result<Wrappers> text = write_wrappers(*abi, context, "lr" + std::to_string(number), arguments.request.headers, items);
+        const Result<Wrappers> text = write_wrappers(session, context, "lr" + std::to_string(number), arguments.request.headers, items);
         for (size_t i = 0; i < items.size(); ++i) {
             llvm::json::Object& one = *all[wrapped_at[at + i]].getAsObject();
             const Error* const why = !text ? &text.error() : !text->items[i] ? &text->items[i].error() : nullptr;
@@ -99,7 +100,7 @@ int main(int argc, char** argv) {
                 one["why"] = "wrapper: " + why->message;
                 continue;
             }
-            const Result<std::string> symbol = symbol_name(*abi, *text->items[i]->function, StructorVariant::Complete);
+            const Result<std::string> symbol = symbol_name(session, *text->items[i]->function, StructorVariant::Complete);
             one["wrapper"] = symbol ? *symbol : text->items[i]->function->name;
             one["part"] = static_cast<int64_t>(number);
         }

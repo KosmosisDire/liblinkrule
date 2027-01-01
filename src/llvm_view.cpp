@@ -294,7 +294,8 @@ bool add_result(const ArgPlan& plan, CallRules rules, std::vector<LlvmValue>& ou
 }
 } // namespace
 
-Result<LlvmCall> llvm_call(const Abi& abi, const FunctionType& type, const CallPlan& plan) {
+Result<LlvmCall> llvm_call(const Session& session, const FunctionType& type, const CallPlan& plan) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::LlvmViews)) return unverified(abi.target, Question::LlvmViews);
     const AbiFacts& f = abi.facts;
     CallRules rules = f.call_rules;

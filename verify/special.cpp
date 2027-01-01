@@ -17,7 +17,7 @@ const char* const kAccess[] = {"public: ", "protected: ", "private: "};
 class SpecialNames : private Declarations {
 public:
     explicit SpecialNames(const Request& request)
-        : abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
+        : session_(request.session), abi_(request.abi), itanium_(abi_.facts.cxx_abi == CxxAbi::Itanium), std_(abi_.target.cxx_std),
           compiler_(abi_.target.compiler), major_(abi_.target.compiler_major), random_(request.seed), count_(request.count), drops_group_(request.drops_group()) {}
 
     Program run() {
@@ -61,6 +61,7 @@ public:
     }
 
 private:
+    const Session& session_;
     const Abi& abi_;
     const bool itanium_;
     const int std_;
@@ -108,12 +109,12 @@ private:
     // Ordinary functions belong to the names check. Not all variants of them are always made.
     void may(const Function& f) {
         const bool constructor = f.kind == FunctionKind::Constructor, destructor = f.kind == FunctionKind::Destructor;
-        may(constructor ? "a constructor" : destructor ? "a destructor" : "a function", symbol_name(abi_, f, StructorVariant::Complete));
-        if (constructor || destructor) may("a constructor or destructor of a base", symbol_name(abi_, f, StructorVariant::Base));
-        if (destructor) may("a deleting destructor", symbol_name(abi_, f, StructorVariant::Deleting));
-        if (destructor && !itanium_ && abi_.target.compiler == Compiler::Clang && abi_.target.compiler_major >= 22) may("a destructor for delete[]", symbol_name(abi_, f, StructorVariant::VectorDeleting));
+        may(constructor ? "a constructor" : destructor ? "a destructor" : "a function", symbol_name(session_, f, StructorVariant::Complete));
+        if (constructor || destructor) may("a constructor or destructor of a base", symbol_name(session_, f, StructorVariant::Base));
+        if (destructor) may("a deleting destructor", symbol_name(session_, f, StructorVariant::Deleting));
+        if (destructor && !itanium_ && abi_.target.compiler == Compiler::Clang && abi_.target.compiler_major >= 22) may("a destructor for delete[]", symbol_name(session_, f, StructorVariant::VectorDeleting));
     }
-    Result<std::string> name(const SpecialSymbol& s) const { return symbol_name(abi_, s); }
+    Result<std::string> name(const SpecialSymbol& s) const { return symbol_name(session_, s); }
 
     static SpecialSymbol of(SpecialKind kind, const Record* r, const std::vector<const Record*>& path = {}, int64_t offset = 0) {
         SpecialSymbol s;
@@ -211,7 +212,7 @@ private:
     void tables(const Record* r, bool internal) {
         objects_of(c_.record(r));
         // Which thunk cl makes is for the tables check. The classes here have one that does all, and this is how that is written.
-        const Result<VirtualTables> tables = whole_tables(abi_, *r);
+        const Result<VirtualTables> tables = whole_tables(session_, *r);
         if (!tables) return must(tables.error());
         for (const Vtable& t : tables->vtables) table(t);
         for (const VbTable& t : tables->vbtables) must(name(t.symbol));
@@ -225,9 +226,9 @@ private:
     void table(const Vtable& t) {
         must(name(t.symbol));
         for (const VtableEntry& e : t.entries) {
-            if (e.kind == VtableEntry::TypeInfo) must(symbol_name(abi_, e));
+            if (e.kind == VtableEntry::TypeInfo) must(symbol_name(session_, e));
             if (e.kind != VtableEntry::Function || !e.symbol.function) continue;
-            must(symbol_name(abi_, e));
+            must(symbol_name(session_, e));
             if (e.result_way.empty()) continue;
             // Compilers do not agree on which others they make: one that adjusts only the result, or only `this`.
             SpecialSymbol s = e.symbol;
@@ -243,7 +244,7 @@ private:
     }
     // Its own objects. Those of the types it refers to may be there as well.
     void objects_of(QualType type, bool written = true) {
-        const Result<TypeInfo> info = type_info_of(abi_, type);
+        const Result<TypeInfo> info = type_info_of(session_, type);
         if (!info) return must(info.error());
         for (const TypeInfoObject& o : info->objects) {
             if (written && o.linking != Linking::Runtime) must(name(o.symbol));
@@ -284,7 +285,7 @@ private:
 
         // The one that destroys virtual bases as well.
         if (!itanium_)
-            for (const Class* one : {&of_v, &of_w, &of_x, &of_r}) must(symbol_name(abi_, *one->methods.back(), StructorVariant::Complete));
+            for (const Class* one : {&of_v, &of_w, &of_x, &of_r}) must(symbol_name(session_, *one->methods.back(), StructorVariant::Complete));
 
         std::string use = use_of({a, b, d, v, w, x, r});
         family_ = {of_d, of_v, of_x, of_r};
@@ -386,7 +387,7 @@ private:
         v->is_thread_local = is_thread_local;
         v->abi_tags = tags;
         v->extern_c = extern_c;
-        const Result<std::string> symbol = symbol_name(abi_, *v);
+        const Result<std::string> symbol = symbol_name(session_, *v);
         if (is_thread_local && emulates_thread_locals()) program_.refuse("a thread_local variable that may be emulated", symbol);
         else may("a variable", symbol);
         return v;
@@ -524,7 +525,7 @@ private:
                 old->no_thread_wrapper = true;
                 for (SpecialKind kind : {SpecialKind::ThreadWrapper, SpecialKind::ThreadInit})
                     if (name(of(kind, old))) program_.symbols.push_back("<a __thread variable has a name for what it does not have>");
-                const Result<std::string> symbol = symbol_name(abi_, *old);
+                const Result<std::string> symbol = symbol_name(session_, *old);
                 if (emulates_thread_locals()) program_.refuse("a thread_local variable that may be emulated", symbol);
                 else must(symbol);
                 text_ += in_namespaces(p.scope, with_linkage(extern_c, attributes(own) + (itanium_ ? "__thread int " : "__declspec(thread) int ") + old->name + " = 1;"));
@@ -721,7 +722,7 @@ private:
                     continue;
                 }
                 must(guard);
-                may("a variable", symbol_name(abi_, *kept));
+                may("a variable", symbol_name(session_, *kept));
                 may(*f);
                 may(*thunk.function);
                 may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", plain_type()));
@@ -750,7 +751,7 @@ private:
             v->scope = inside(f);
             v->type = scalar(TypeKind::Int);
             v->is_thread_local = true;
-            if (!emulates_thread_locals()) may("a variable", symbol_name(abi_, *v));
+            if (!emulates_thread_locals()) may("a variable", symbol_name(session_, *v));
         };
         // Variables that need no guard, or have another kind, between those that do.
         const auto numbered = [&](const Function& f, bool in_every_file) {
@@ -1358,7 +1359,7 @@ private:
             may(*dtor);
             may(*gone);
             may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", nothing));
-            must(symbol_name(abi_, *dtor, StructorVariant::Complete));
+            must(symbol_name(session_, *dtor, StructorVariant::Complete));
             tables(r, false);
             text_ += "struct " + r->name + " : virtual " + spell(c_.record(first)) + " { static void gone(); " + kAccess[static_cast<int>(access)] +
                      "~" + r->name + "(); public: " + r->name + "(); }; " + r->name + "::" + r->name + "() {} void " + r->name + "::gone() { ((" + r->name + "*)nullptr)->" + r->name +

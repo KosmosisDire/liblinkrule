@@ -836,13 +836,13 @@ Result<CallTraits> Records::work_out_calls(const Record& r) {
     return c;
 }
 
-Result<RecordTraits> record_traits(const Abi& abi, const Record& r) {
+Result<RecordTraits> record_traits(const Session& session, const Record& r) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::Layout)) return unverified(abi.target, Question::Layout);
-    return traits_of(abi, r);
+    return traits_of(session.records(), r);
 }
 
-Result<RecordTraits> traits_of(const Abi& abi, const Record& r) {
-    Records all(abi);
+Result<RecordTraits> traits_of(Records& all, const Record& r) {
     const Result<CallTraits>& calls = all.calls(r);
     if (!calls) return calls.error();
     RecordTraits t = *all.traits(r);

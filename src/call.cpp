@@ -959,15 +959,15 @@ struct Structor {
     bool returns_this = false;
 };
 
-Result<CallPlan> plan_call(const Abi& abi, const FunctionType& type, const Record* self, const Structor& structor,
+Result<CallPlan> plan_call(Records& records, const FunctionType& type, const Record* self, const Structor& structor,
                            const std::vector<QualType>& variadic_args) {
+    const Abi& abi = records.abi();
     if (!may_answer(abi, Question::Calls)) return unverified(abi.target, Question::Calls);
     const AbiFacts& f = abi.facts;
     if (!variadic_args.empty() && !type.variadic) return invalid("variadic arguments for a function without `...`");
     Result<Rules> rules = rules_for(f, type.conv);
     if (!rules) return rules.error();
     if (type.variadic && rules->vectorcall) return unsupported("a variadic function cannot be __vectorcall");
-    Records records(abi);
     Result<Shape> result = classify(records, *rules, type.result, Use::Result, self != nullptr);
     if (!result) return result.error();
     if (structor.returns_this) result = address_shape(f);
@@ -1069,20 +1069,21 @@ Result<CallPlan> plan_call(const Abi& abi, const FunctionType& type, const Recor
 }
 } // namespace
 
-Result<CallPlan> call_plan(const Abi& abi, const FunctionType& type, const Record* self,
+Result<CallPlan> call_plan(const Session& session, const FunctionType& type, const Record* self,
                            const std::vector<QualType>& variadic_args) {
-    return plan_call(abi, type, self, Structor(), variadic_args);
+    return plan_call(session.records(), type, self, Structor(), variadic_args);
 }
 
-Result<CallPlan> call_plan(const Abi& abi, const Function& function, StructorVariant variant,
+Result<CallPlan> call_plan(const Session& session, const Function& function, StructorVariant variant,
                            const std::vector<QualType>& variadic_args) {
+    const Abi& abi = session.abi();
     if (!function.type) return invalid("the function has no type");
     const bool constructor = function.kind == FunctionKind::Constructor, destructor = function.kind == FunctionKind::Destructor;
     const bool has_this = constructor || destructor || function.kind == FunctionKind::Method || function.kind == FunctionKind::Conversion;
     const Record* const self = has_this && function.scope ? function.scope->record : nullptr;
     if (has_this && !self) return invalid("a member function without its class");
     Structor structor;
-    if (!constructor && !destructor) return plan_call(abi, *function.type, self, structor, variadic_args);
+    if (!constructor && !destructor) return plan_call(session.records(), *function.type, self, structor, variadic_args);
 
     if (!may_answer(abi, Question::Lifetime)) return unverified(abi.target, Question::Lifetime);
     if (!self->complete) return invalid("'" + self->name + "' is not complete");
@@ -1103,7 +1104,7 @@ Result<CallPlan> call_plan(const Abi& abi, const Function& function, StructorVar
         structor.behind_this.push_back(CallPlan::DeletingFlags);
         structor.returns_this = true;
     }
-    return plan_call(abi, *function.type, self, structor, variadic_args);
+    return plan_call(session.records(), *function.type, self, structor, variadic_args);
 }
 
 } // namespace linkrule

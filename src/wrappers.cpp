@@ -38,10 +38,10 @@ struct Taking {
     bool possible = true;
     bool by_copy = false; // the move is deleted, so it has to be asked for a copy
 };
-Result<Taking> taking(const Abi& abi, QualType type, bool constant) {
+Result<Taking> taking(const Session& session, QualType type, bool constant) {
     Taking t;
     if (type.type->kind != TypeKind::Record) return t;
-    const Result<RecordTraits> traits = traits_of(abi, *type.type->record);
+    const Result<RecordTraits> traits = traits_of(session.records(), *type.type->record);
     if (!traits) return traits.error();
     typedef RecordTraits::Member Member;
     const bool copy = traits->copy_ctor.state == Member::Usable;
@@ -53,8 +53,8 @@ Result<Taking> taking(const Abi& abi, QualType type, bool constant) {
 // One wrapper. The first error wins.
 class Writer {
 public:
-    Writer(const Abi& abi, Context& context, const std::string& unit, const WrapperItem& item)
-        : abi_(abi), c_(context), unit_(unit), item_(item), speller_(place(abi)) {}
+    Writer(const Session& session, Context& context, const std::string& unit, const WrapperItem& item)
+        : session_(session), abi_(session.abi()), c_(context), unit_(unit), item_(item), speller_(place(abi_)) {}
 
     Result<Wrapper> write(std::string& source) {
         signature_.result = c_.scalar(TypeKind::Void);
@@ -190,7 +190,7 @@ private:
         value(type.result);
         bool by_copy = false;
         if (result_.type && !is_reference(result_)) {
-            const Result<Taking> take = taking(abi_, result_, false);
+            const Result<Taking> take = taking(session_, result_, false);
             if (!take) return take.error();
             if (!take->possible) return unsupported("implementing a function whose result can be neither moved nor copied");
             by_copy = take->by_copy;
@@ -232,15 +232,14 @@ private:
     // A name for a type, and that the compiler has the same idea of it. Without an answer there is nothing to compare, and a name that is
     // not `used` elsewhere would be one too many for some warnings.
     Result<SizeAlign> name_type(const std::string& name, QualType type, bool used) {
-        Records all(abi_);
-        const Result<SizeAlign> size = all.size_of(type);
+        const Result<SizeAlign> size = session_.records().size_of(type);
         if (size || used) asserts_ += "    typedef " + spell(type) + " " + name + ";\n";
         if (size) {
             // What stands beside a char shows the alignment, which alignof of a scalar does not on every target. Nothing can hold an
             // abstract class, and of a class alignof is right.
             bool abstract = false;
             if (type.type->kind == TypeKind::Record) {
-                const Result<RecordTraits> traits = traits_of(abi_, *type.type->record);
+                const Result<RecordTraits> traits = traits_of(session_.records(), *type.type->record);
                 abstract = traits && traits->abstract;
             }
             asserts_ += "    static_assert(sizeof(" + name + ") == " + text_of(size->size) + " && " +
@@ -287,7 +286,7 @@ private:
             exactly_ += comma + spell(type);
             return "static_cast<" + spell(type) + ">(*" + name + ")";
         }
-        const Result<Taking> take = taking(abi_, type, false);
+        const Result<Taking> take = taking(session_, type, false);
         if (!take) return fail(take.error()), "";
         if (!take->possible) return fail(unsupported("a parameter that can be neither moved nor copied")), "";
         name_type("A" + std::to_string(index), type, false);
@@ -346,7 +345,7 @@ private:
             inside = "        Part(" + params + ") : Self(" + args + ") {}\n";
         }
         if (has_virtual_functions(self)) {
-            const Result<VirtualTables> tables = virtual_tables(abi_, self);
+            const Result<VirtualTables> tables = virtual_tables(session_, self);
             if (!tables) return fail(tables.error()), false;
             std::set<std::string> written;
             for (const Vtable& t : tables->vtables)
@@ -364,7 +363,7 @@ private:
 
     // A constructor or destructor.
     std::string whole(const Function& f, const Record& self, const std::string& args) {
-        const Result<RecordTraits> traits = traits_of(abi_, self);
+        const Result<RecordTraits> traits = traits_of(session_.records(), self);
         if (!traits) return fail(traits.error()), "";
         if (f.kind == FunctionKind::Destructor) {
             if (traits->dtor.state != RecordTraits::Member::Usable)
@@ -405,7 +404,7 @@ private:
     void result(QualType type) {
         value(type);
         if (!result_.type || is_reference(result_)) return;
-        const Result<Taking> take = taking(abi_, result_, type.quals & QualConst);
+        const Result<Taking> take = taking(session_, result_, type.quals & QualConst);
         if (!take) return fail(take.error());
         if (abi_.target.cxx_std >= 17) return; // what a function returns is made in place
         if (!take->possible || take->by_copy) fail(unsupported("a result that can be neither moved nor copied, before C++17"));
@@ -459,6 +458,7 @@ private:
             return fail(invalid("two parts of a result share their memory"));
     }
 
+    const Session& session_;
     const Abi& abi_;
     Context& c_;
     const std::string& unit_;
@@ -476,7 +476,7 @@ private:
 };
 } // namespace
 
-Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::string& unit, const std::vector<std::string>& includes,
+Result<Wrappers> write_wrappers(const Session& session, Context& context, const std::string& unit, const std::vector<std::string>& includes,
                                 const std::vector<WrapperItem>& items, const std::string& error) {
     if (!is_identifier(unit)) return invalid("the unit begins every symbol, so it has to be an identifier");
     Wrappers all;
@@ -485,7 +485,7 @@ Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::str
     std::set<std::string> symbols;
     for (const WrapperItem& item : items) {
         std::string source;
-        Result<Wrapper> one = Writer(abi, context, unit, item).write(source);
+        Result<Wrapper> one = Writer(session, context, unit, item).write(source);
         if (one && !symbols.insert(one->function->name).second) one = invalid("the same is wrapped twice");
         else if (one) functions += source, implements |= item.way == WrapperItem::Defines || item.way == WrapperItem::DefinesOwn;
         all.items.push_back(one);
@@ -508,7 +508,7 @@ Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::str
 #define LINKRULE_EXPORT
 #endif
 )";
-    s += "#ifndef LINKRULE_TEXT\n#define LINKRULE_TEXT\n" + spelling_helpers(place(abi)) + R"(#ifdef _MSC_VER
+    s += "#ifndef LINKRULE_TEXT\n#define LINKRULE_TEXT\n" + spelling_helpers(place(session.abi())) + R"(#ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4324) // cl says of a class with alignas that it has room at the end
 #endif
@@ -535,7 +535,7 @@ template <class T> struct Ended { T* at; ~Ended() { at->~T(); } };
 #endif
 )";
     if (functions.find("linkrule_text::Vec<") != std::string::npos)
-        s += "#ifndef LINKRULE_VECTORS\n#define LINKRULE_VECTORS\n" + vector_helpers(place(abi)) + "#endif\n";
+        s += "#ifndef LINKRULE_VECTORS\n#define LINKRULE_VECTORS\n" + vector_helpers(place(session.abi())) + "#endif\n";
     s += "extern \"C\" LINKRULE_EXPORT void " + unit + "_free(void* text) noexcept { ::std::free(text); }\n";
     s += "#if defined __cpp_exceptions || defined __EXCEPTIONS || defined _CPPUNWIND\n";
     s += "static inline void " + unit + R"(_failed(char* text_at, char* length_at, const char* what) noexcept {

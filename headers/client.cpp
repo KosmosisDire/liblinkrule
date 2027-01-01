@@ -71,7 +71,7 @@ std::string plain(std::string s) {
 
 class Client {
 public:
-    Client(Context& context, const Headers& headers, const Abi& abi) : c_(context), headers_(headers), abi_(abi) {
+    Client(Context& context, const Headers& headers, const Session& session) : c_(context), headers_(headers), session_(session), abi_(session.abi()) {
         for (const Declaration& d : headers.declarations) {
             for (const Declaration::Constant& k : d.constants) constants_[d.name.substr(0, scope_end(d.name)) + k.name] = constants_[k.name] = k.value;
             if (d.kind == Declaration::Variable && d.value.kind == Value::Integer) constants_[d.name] = d.value.integer;
@@ -244,7 +244,7 @@ private:
             bodies[&f] = i;
             i = block_end(lines, i);
         }
-        const VirtualTables& tables = kept_.emplace_back(need(virtual_tables(abi_, r), "the tables of " + name));
+        const VirtualTables& tables = kept_.emplace_back(need(virtual_tables(session_, r), "the tables of " + name));
         const SizeAlign size = size_of(c_.record(&r));
         const std::string object = memory(size.size, size.align);
         vars_[name] = {object, c_.record(&r), 1};
@@ -263,7 +263,7 @@ private:
                     if (!e.this_way.empty() || !e.result_way.empty()) throw Wrong("a thunk");
                     entry = handler(e, bodies.count(e.function) ? bodies[e.function] : 0, lines);
                 } else if (e.kind == VtableEntry::Function) {
-                    const std::string symbol = need(symbol_name(abi_, e), "what a table holds");
+                    const std::string symbol = need(symbol_name(session_, e), "what a table holds");
                     entry = external(symbol); // of a DLL the stub, and of an inline function what the constructor's wrapper brings
                 } // no type info: only dynamic_cast and typeid would ask for it
                 entries += (entries.empty() ? "ptr " : ", ptr ") + entry;
@@ -277,8 +277,8 @@ private:
     // A function for a table: the one of the llvm check that is called, with our steps in the middle. Line 0: a destructor that does nothing.
     std::string handler(const VtableEntry& e, size_t at, const std::vector<std::vector<std::string>>& lines) {
         const Function& f = *e.function;
-        const CallPlan plan = need(call_plan(abi_, f, e.variant, {}), f.name);
-        const LlvmCall how = need(llvm_call(abi_, *f.type, plan), f.name);
+        const CallPlan plan = need(call_plan(session_, f, e.variant, {}), f.name);
+        const LlvmCall how = need(llvm_call(session_, *f.type, plan), f.name);
         const size_t before = calls_.llvm.size();
         const std::string give = trampoline(*f.type, plan, how), id = give.substr(give.find("_give_") + 6), own = "@client_" + id;
         const std::string asked = "call void @lr_taken()";
@@ -410,8 +410,7 @@ private:
 
     struct SizeAlign { uint64_t size, align; };
     SizeAlign size_of(QualType t) const {
-        Records all(abi_);
-        const auto l = need(all.size_of(t), "a size");
+        const auto l = need(session_.records().size_of(t), "a size");
         return {l.size, l.align};
     }
     // An enumeration as its integer.
@@ -458,7 +457,7 @@ private:
         return p;
     }
     const Field* field(const Record& r, const std::string& name, uint64_t& offset) {
-        const RecordLayout l = need(record_layout(abi_, r), r.name);
+        const RecordLayout l = need(record_layout(session_, r), r.name);
         for (size_t i = 0; i < r.fields.size(); ++i) {
             const uint64_t at = offset + l.field_bit_offsets[i] / 8;
             if (r.fields[i].name == name && !r.fields[i].is_bitfield) return offset = at, &r.fields[i];
@@ -562,7 +561,7 @@ private:
 
     bool base(const Record& r, const Record* wanted, uint64_t& offset) {
         if (&r == wanted) return true;
-        const RecordLayout l = need(record_layout(abi_, r), r.name);
+        const RecordLayout l = need(record_layout(session_, r), r.name);
         for (size_t i = 0; i < r.bases.size(); ++i) {
             uint64_t inner = offset + l.base_offsets[i];
             if (base(*r.bases[i].record, wanted, inner)) return offset = inner, true;
@@ -730,13 +729,13 @@ private:
         const bool wraps = made != &f;
         StructorCall structor;
         if (!wraps && (f.kind == FunctionKind::Constructor || f.kind == FunctionKind::Destructor)) {
-            structor = need(structor_call(abi_, *f.scope->record, f.kind, part ? ObjectRole::Base : ObjectRole::Complete), name);
+            structor = need(structor_call(session_, *f.scope->record, f.kind, part ? ObjectRole::Base : ObjectRole::Complete), name);
             if (structor.leaves_virtual_bases) throw Wrong(name + " leaves the virtual bases to the caller, which a client does not do yet");
         }
         const size_t before = wraps ? 1 + on_object : 0; // parameters of a wrapper that are not the function's
         const FunctionType& type = *made->type;
-        const CallPlan plan = need(call_plan(abi_, *made, structor.variant, {}), name);
-        const LlvmCall how = need(llvm_call(abi_, type, plan), name);
+        const CallPlan plan = need(call_plan(session_, *made, structor.variant, {}), name);
+        const LlvmCall how = need(llvm_call(session_, type, plan), name);
         const std::string self = on_object ? address(value(words[0]), c_.record(f.scope->record)) : "";
         std::string out;
         if (wraps) {
@@ -773,11 +772,11 @@ private:
         }
         std::string target;
         if (f.is_virtual && !wraps && f.kind != FunctionKind::Destructor) { // by the object's table, as C++ does
-            const VirtualCall v = need(virtual_call(abi_, *f.scope->record, &f), name);
+            const VirtualCall v = need(virtual_call(session_, *f.scope->record, &f), name);
             target = line("load ptr, ptr " + moved(line("load ptr, ptr " + walked(self, v.to_vptr)), static_cast<uint64_t>(v.slot)));
             say("store ptr " + walked(self, v.to_this) + ", ptr " + slot("lr_given_at", 65 * 8));
         } else {
-            const std::string symbol = need(symbol_name(abi_, *made, structor.variant), name);
+            const std::string symbol = need(symbol_name(session_, *made, structor.variant), name);
             target = d.dll_import && !wraps ? line("load ptr, ptr " + external(symbol, "__imp_")) : external(symbol);
         }
         say("call void " + trampoline(type, plan, how) + "(ptr " + target + ")");
@@ -815,6 +814,7 @@ private:
 
     Context& c_;
     const Headers& headers_;
+    const Session& session_;
     const Abi& abi_;
     std::map<std::string, uint64_t> constants_;
     std::map<std::string, std::string> texts_;
@@ -846,20 +846,21 @@ int main(int argc, char** argv) {
     if (!headers) return std::cerr << headers.error().message << "\n", 1;
     const Result<Abi> abi = make_abi(arguments.request.target);
     if (!abi) return std::cerr << abi.error().message << "\n", 2;
+    const Session session(*abi);
     const std::string out = arguments.texts["--out"];
     std::ifstream file(arguments.texts["--steps"]);
     std::stringstream steps;
     steps << file.rdbuf();
     try {
-        Client first(context, *headers, *abi);
+        Client first(context, *headers, session);
         std::istringstream once(steps.str()), again(steps.str());
         first.read(once);
-        const Result<Wrappers> text = write_wrappers(*abi, context, "lr", arguments.request.headers, first.wrapped);
+        const Result<Wrappers> text = write_wrappers(session, context, "lr", arguments.request.headers, first.wrapped);
         if (!first.wrapped.empty()) {
             if (!text) throw Wrong("wrappers: " + text.error().message);
             std::ofstream(out + ".cpp", std::ios::binary) << text->source;
         }
-        Client client(context, *headers, *abi);
+        Client client(context, *headers, session);
         client.mistake = arguments.texts["--mistake"];
         client.wrappers = &*text;
         client.read(again);

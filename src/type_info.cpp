@@ -11,11 +11,11 @@ namespace linkrule {
 namespace {
 class Builder {
 public:
-    explicit Builder(const Abi& abi) : c_(abi), abi_(abi) {}
+    explicit Builder(Records& all) : c_(all), abi_(all.abi()) {}
 
     Result<TypeInfo> build(QualType type) {
         SpecialSymbol self = symbol_of(type);
-        const Result<std::string> name = name_of(abi_, self); // says no to what has no type info
+        const Result<std::string> name = name_of(c_.records, self); // says no to what has no type info
         if (!name) return name.error();
         self.type = typeid_type(abi_, type, c_.made_types());
         const Files files = files_with(abi_, self.type);
@@ -192,7 +192,7 @@ private:
         TypeInfoObject info = object(self, linking);
         address(info, TypeInfoField::Vtable, symbol_of(c_.runtime_class("", "type_info"), SpecialKind::Vtable));
         number(info, TypeInfoField::Spare, 8, 0);
-        const Result<std::string> name = microsoft_name(abi_, {NamePiece(NamePiece::TypeResult, self.type)});
+        const Result<std::string> name = microsoft_name(c_.records, {NamePiece(NamePiece::TypeResult, self.type)});
         if (!name) return c_.fail(name.error());
         info.text = "." + *name;
         if (abi_.facts.type_info_hashes_names && info.text.size() > abi_.facts.longest_name) info.text = "." + microsoft_hash(*name);
@@ -223,7 +223,7 @@ private:
         out_.objects.push_back(array);
         std::set<std::string> written; // one that comes twice has one symbol
         for (const TypeInfoObject& d : descriptors) {
-            const Result<std::string> symbol = name_of(abi_, d.symbol);
+            const Result<std::string> symbol = name_of(c_.records, d.symbol);
             if (!symbol) return c_.fail(symbol.error());
             if (written.insert(*symbol).second) out_.objects.push_back(d);
         }
@@ -303,11 +303,12 @@ private:
 };
 } // namespace
 
-Result<TypeInfo> type_info_of(const Abi& abi, QualType type) {
+Result<TypeInfo> type_info_of(const Session& session, QualType type) {
+    const Abi& abi = session.abi();
     if (!may_answer(abi, Question::TypeInfo)) return unverified(abi.target, Question::TypeInfo);
     if (abi.facts.pointer_size != 8) return unsupported("type info on a target that is not 64-bit");
     if (!type.type) return invalid("a type is missing");
-    return Builder(abi).build(type);
+    return Builder(session.records()).build(type);
 }
 
 } // namespace linkrule

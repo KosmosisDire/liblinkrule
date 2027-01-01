@@ -94,7 +94,7 @@ struct Wrappers {
 // A virtual function is called as the object has it, and a virtual destructor ends the whole object. A wrapper never lets an exception
 // out. So a thread that is cancelled (pthread_cancel) in one ends the program with glibc. Without exceptions (-fno-exceptions, or cl
 // without /EHsc) the state is always value_state.
-Result<Wrappers> write_wrappers(const Abi& abi, Context& context, const std::string& unit, const std::vector<std::string>& includes,
+Result<Wrappers> write_wrappers(const Session& session, Context& context, const std::string& unit, const std::vector<std::string>& includes,
                                 const std::vector<WrapperItem>& items, const std::string& error = "::std::runtime_error");
 
 } // namespace linkrule
