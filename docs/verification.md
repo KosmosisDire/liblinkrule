@@ -1090,6 +1090,7 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | LLVM 18.1.6, core and passes | cl 19.43 | 17546 | 2190 | 47 | 13946 | 378 | 893 | 92 |
 | LLVM 20.1.8, the same, static runtime | cl 19.43 | 15762 | 2241 | 38 | 12362 | 380 | 579 | 162 |
 | | Clang 20 for Windows | 15762 | 2241 | 38 | 12447 | 380 | 503 | 153 |
+| LLVM 18 of Ubuntu 24.04 | GCC 13 on Linux, x64 and arm64 | 17612 | 2219 | 47 | 14129 | 388 | 730 | 99 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
 | bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
 | | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
@@ -1119,14 +1120,13 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, LLVM as in its three rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json and Abseil with every compiler of their rows. The row with Clang's own headers has no client.
+SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json and Abseil with every compiler of their rows. The row with Clang's own headers has no client.
 
 LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
 its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
 none of our answers ([wrappers](wrappers.md)). Reading its headers takes about 7 seconds for 18 and 5 for 20, and from the saved model (19 and 17 MB) about
 one; the computer was busy with other work. The place `ours` in `libraries.py` is the LLVM that linkrule itself was built with: on Linux that is the
-distribution's, and that row runs only on GitHub. It ran there once, with GCC 13 and without `NDEBUG`, and failed: `linkrule-vm` aborted and one symbol was
-missing. Both are repaired, but it has not run since. All LLVM rows are read with `NDEBUG` now, as the libraries were built. The largest groups of ours with
+distribution's, and that row runs only on GitHub, where client and vm are equal on x64 and arm64. All LLVM rows are read with `NDEBUG` now, as the libraries were built. The largest groups of ours with
 cl are overloads of `isa` that the text of a wrapper cannot tell apart (25), constructors that take a lambda from inside a function (16 and 18), and with
 LLVM 20 iterators over a lambda (76).
 
