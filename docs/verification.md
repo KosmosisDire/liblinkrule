@@ -1089,6 +1089,11 @@ and C++ program from Clang, and the other way around. Clang on Linux (with GNU's
 (`.github/workflows/real.yml`), where somebody has to start them. The row for arm64 needs `macos-26`: Apple's Clang 17 on `macos-15` was never
 seen calling anything there, so the library declines its constructors.
 
+## The examples in the README
+`cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
+`LINKRULE_HEADERS` also the project that goes from a header to a call, configured on its own as by somebody who copies it, with the compiler of the
+build. Only the values of `LINKRULE` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed.
+
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL
 and from Docker images, and all go through one `Toolchain` and the place it runs in, so a check never knows the difference.

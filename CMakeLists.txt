@@ -116,3 +116,7 @@ if(LINKRULE_HEADERS)
     target_link_libraries(linkrule-client PRIVATE linkrule-headers clangBasic)
   endif()
 endif()
+
+if(LINKRULE_BUILD_VERIFY)
+  include(verify/readme.cmake)
+endif()

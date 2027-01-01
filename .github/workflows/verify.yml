@@ -47,5 +47,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel
+      - run: cmake --build build --config Release --target linkrule-readme # the example in README.md
       - run: python3 verify/run.py --list
       - run: python3 verify/run.py ${{ matrix.run }}
