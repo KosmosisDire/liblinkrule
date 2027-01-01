@@ -195,7 +195,7 @@ private:
     }
 
     // Who has the symbol, by the words of the source: the reader asks Clang for the linkage.
-    static Declaration::Symbol who_has(const clang::Decl& d) {
+    Declaration::Symbol who_has(const clang::Decl& d) const {
         const char* const how = in_a_library(d);
         if (how && std::string(how) != "a template without a body") {
             const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d);
@@ -210,6 +210,8 @@ private:
         bool in_line = false, outside = false, only_looked_into = false;
         for (const clang::Decl* one : d.redecls()) {
             if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(one)) {
+                // Clang's own of a function that it knows, as isalnum: it says nothing to Clang, and GCC takes it for one without `inline`.
+                if (!made && f->isImplicit() && (parsed_.target.compiler != Compiler::Gcc || f->getName().starts_with("strlc"))) continue; // strlcpy and strlcat GCC does not know
                 if (f->isDeleted() || f->isConsteval()) return Declaration::InNobody;
                 in_line |= f->isInlineSpecified() || f->isConstexpr() || (f->isImplicit() && f->isDefaulted()) || (made && f->getLexicalDeclContext()->isRecord() && (f->doesThisDeclarationHaveABody() || f->isDefaulted()));
                 outside |= !made && (!f->isInlineSpecified() || f->getStorageClass() == clang::SC_Extern);
