@@ -98,6 +98,7 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
              r.copy_ctor_access = r.copy_assign_access = Access::Public;
              return any;
          }},
+        {"lost_access_of_a_class", [](Record& r) { return r.access != Access::Public && (r.access = Access::Public, true); }},
         {"lost_friends", [](Record& r) { return !r.friends.empty() && (r.friends.clear(), true); }},
         {"lost_earlier_names", [&](Record& r) { return !r.earlier_names.empty() && (r.earlier_names.clear(), true); }},
         {"lost_vtordisps", [&](Record& r) { return r.vtordisps != Vtordisps::Default && (r.vtordisps = Vtordisps::Default, true); }},
@@ -207,6 +208,9 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
              if (!d.model || (!d.model->function && !d.model->variable) || (d.symbol != Declaration::InLibrary && d.symbol != Declaration::InUsers)) return false;
              d.symbol = d.symbol == Declaration::InLibrary ? Declaration::InUsers : Declaration::InLibrary;
              return true;
+         }},
+        {"lost_access_of_an_enumeration", [](Declaration& d) {
+             return d.kind == Declaration::Enumeration && d.model && d.model->enumeration->access != Access::Public && (const_cast<Enum&>(*d.model->enumeration).access = Access::Public, true);
          }},
         {"other_value_of_an_enumerator", [](Declaration& d) { return !d.constants.empty() && (++d.constants.back().value, true); }},
         {"other_sign_of_enumerations", [&](Declaration& d) { return change_enumeration(d, false); }},

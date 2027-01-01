@@ -60,6 +60,27 @@ bool Speller::in_pattern(uint64_t index) {
     return false;
 }
 
+bool Speller::is_hidden(Access access) {
+    if (access == Access::Public || place_.hidden == SpellingPlace::Named || introducing_) return false;
+    if (place_.hidden == SpellingPlace::Refused) fail(unsupported("a private or protected type, which C++ can only name from C++14 on"));
+    return true;
+}
+
+// `&Outer::f` as a template argument, where f is private: then the class with this argument is what gets the alias.
+bool Speller::has_hidden_address(const std::vector<TemplateArg>& args) {
+    for (const TemplateArg& a : args)
+        if ((a.kind == TemplateArg::FunctionAddress && a.function && is_hidden(a.function->access)) ||
+            (a.kind == TemplateArg::VariableAddress && a.variable && is_hidden(a.variable->access)) || (a.kind == TemplateArg::Pack && has_hidden_address(a.pack)))
+            return true;
+    return false;
+}
+
+std::string Speller::alias(const std::string& plain) {
+    const std::string number = "0x" + hash_of(plain) + "ull";
+    hidden_[number] = plain;
+    return place_.aliases + "Hidden<" + number + ">";
+}
+
 std::string Speller::convention(CallConv conv) {
     switch (conv) {
     case CallConv::Default: return "";
@@ -119,8 +140,24 @@ std::string Speller::with_args(const std::string& name, const std::vector<Templa
 }
 
 std::string Speller::record(const Record& r) {
+    if (is_hidden(r.access) || has_hidden_address(r.template_args)) {
+        introducing_ = true;
+        const std::string plain = record(r);
+        introducing_ = false;
+        return alias(plain);
+    }
     const std::string s = scope(r.scope) + named(r.name, "a class");
     return r.is_template ? with_args(s, r.template_args) : s;
+}
+
+std::string Speller::enumeration(const Enum& e) {
+    if (is_hidden(e.access)) {
+        introducing_ = true;
+        const std::string plain = enumeration(e);
+        introducing_ = false;
+        return alias(plain);
+    }
+    return scope(e.scope) + named(e.name, "an enumeration");
 }
 
 std::string Speller::scope(const Scope* scope) {
@@ -135,7 +172,7 @@ std::string Speller::scope(const Scope* scope) {
     case ScopeKind::Record: return scope->record ? record(*scope->record) + "::" : fail(invalid("the scope of a class has no class"));
     case ScopeKind::Enum:
         if (!scope->enumeration) return fail(invalid("the scope of an enumeration has no enumeration"));
-        return s + named(scope->enumeration->name, "an enumeration") + "::";
+        return enumeration(*scope->enumeration) + "::";
     case ScopeKind::Function:
         return place_.beside_declarations ? "" : fail(unsupported("what is declared in a function has no name outside"));
     }
@@ -199,7 +236,7 @@ std::string Speller::unqualified(const Type& t) {
         return record(*t.record);
     case TypeKind::Enum:
         if (!t.enumeration) break;
-        return scope(t.enumeration->scope) + named(t.enumeration->name, "an enumeration");
+        return enumeration(*t.enumeration);
     case TypeKind::TemplateParam: return in_pattern(t.count) ? "T" + std::to_string(t.count) : "";
     case TypeKind::PackExpansion:
         if (pattern_of_) return type(t.element) + "...";
@@ -253,6 +290,34 @@ std::string spelling_helpers(const SpellingPlace& place) {
 )", R"(template <class T> using Id = T;
 template <class T, class C> using MemberPtr = T C::*;
 )");
+}
+
+std::string hidden_helpers(const SpellingPlace& place) {
+    return put(place, "", R"(#if defined __GNUC__ && !defined __clang__
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnon-template-friend" // that is what it is
+#endif
+template <class T> struct Is { typedef T type; };
+template <unsigned long long Number> struct Tag { friend auto shown(Tag<Number>); }; // cl wants it to be a template
+template <unsigned long long Number, class T> struct Show { friend auto shown(Tag<Number>) { return Is<T>(); } };
+template <unsigned long long Number> using Hidden = typename decltype(shown(Tag<Number>()))::type;
+#if defined __GNUC__ && !defined __clang__
+#pragma GCC diagnostic pop
+#endif
+)");
+}
+
+std::string introduce(const SpellingPlace& place, const std::string& number, const std::string& type) {
+    const std::string once = place.macros + "HIDDEN_" + number;
+    return "#ifndef " + once + "\n#define " + once + "\ntemplate struct " + place.aliases + "Show<" + number + ", " + type + ">;\n#endif\n";
+}
+
+std::string hash_of(const std::string& text) {
+    uint64_t hash = 14695981039346656037ull;
+    for (unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
+    std::string digits;
+    for (int shift = 60; shift >= 0; shift -= 4) digits += "0123456789abcdef"[hash >> shift & 15];
+    return digits;
 }
 
 std::string vector_helpers(const SpellingPlace& place) {

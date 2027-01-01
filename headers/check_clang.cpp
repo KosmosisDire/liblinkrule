@@ -275,6 +275,16 @@ private:
     };
     static std::string name_of(Access a) { return a == Access::Public ? "public" : a == Access::Protected ? "protected" : "private"; }
     static std::string name_of(clang::AccessSpecifier a) { return a == clang::AS_private ? "private" : a == clang::AS_protected ? "protected" : "public"; }
+    // By the declaration that stands in the class itself.
+    static clang::AccessSpecifier access_in_class(const clang::TagDecl& d) {
+        if (!d.getDeclContext()->isRecord()) return clang::AS_none;
+        const auto* made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&d);
+        for (const clang::Decl* one : d.getDeclContext()->decls()) {
+            const auto* t = clang::dyn_cast<clang::ClassTemplateDecl>(one);
+            if (made ? t && t->getCanonicalDecl() == made->getSpecializedTemplate()->getCanonicalDecl() : one->getCanonicalDecl() == d.getCanonicalDecl()) return one->getAccess();
+        }
+        return clang::AS_none;
+    }
     static std::string name_of(Tag t) { return t == Tag::Struct ? "struct" : t == Tag::Class ? "class" : "union"; }
 
     static void settle(Count& c, const Declaration& d, const One& one) {
@@ -320,6 +330,7 @@ private:
         one.same("number of fields", r.fields.size(), static_cast<size_t>(std::distance(def.field_begin(), def.field_end())));
         one.same("struct, class or union", name_of(r.tag), def.isInterface() ? "struct" : std::string(clang::TypeWithKeyword::getTagTypeKindName(def.getTagKind())));
         one.same("final", r.is_final, def.hasAttr<clang::FinalAttr>());
+        one.same("access of the class", name_of(r.access), name_of(access_in_class(def)));
         const auto* c = clang::dyn_cast<clang::CXXRecordDecl>(&def);
         if (!c) return;
         one.same("number of bases", r.bases.size(), static_cast<size_t>(c->getNumBases()));
@@ -609,6 +620,7 @@ private:
         const bool ints = parsed_.target.compiler == Compiler::Msvc && !e.getIntegerTypeSourceInfo();
         type(one, "underlying type", ours.underlying, ints ? ast_.IntTy : e.getIntegerType());
         one.same("scoped", ours.scoped, e.isScoped());
+        one.same("access of the enumeration", name_of(ours.access), name_of(access_in_class(e)));
         size_t at = 0;
         for (const clang::EnumConstantDecl* c : e.enumerators()) {
             const bool there = at < d.constants.size() && d.constants[at].name == c->getName();

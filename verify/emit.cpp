@@ -12,7 +12,7 @@ using namespace linkrule;
 namespace verify {
 
 namespace {
-const SpellingPlace kHere{"", "LR_", true, true}; // every program declares what it uses
+const SpellingPlace kHere{"", "LR_", true, true, SpellingPlace::Named}; // every program declares what it uses
 Speller speller(const Function* pattern_of = nullptr) { return Speller(kHere, pattern_of); }
 
 // A check that asks for what has no spelling is wrong itself.

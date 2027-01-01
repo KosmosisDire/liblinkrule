@@ -1,6 +1,7 @@
 // Inside the library: how C++ source spells types, scopes, template arguments and the names of functions. For the generated
 // wrappers, and for the programs of verify/, which add declarations and definitions.
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,9 @@ struct SpellingPlace {
     // namespace be said, by leaving the namespace out, and a local one, by its name alone.
     bool beside_declarations;
     bool noexcept_in_types; // from C++17 on it is part of a type; before, an alias for a type cannot have it
+    // Private and protected types: nothing (they are named like all others, as by who may use them), or refused, or by an alias
+    // that the text has to introduce, which takes C++14: see Speller::hidden().
+    enum Hidden { Named, Refused, ByAlias } hidden;
 };
 
 // The first thing that has no spelling wins, as in NameWriter; the text is then of no use. Every type can have a name straight
@@ -31,6 +35,7 @@ public:
 
     std::string type(QualType type);
     std::string record(const Record& record);
+    std::string enumeration(const Enum& enumeration);
     std::string scope(const Scope* scope); // with :: at the end
     std::string args(const std::vector<TemplateArg>& args); // between the < and the >
     std::string with_args(const std::string& name, const std::vector<TemplateArg>& args);
@@ -43,6 +48,10 @@ public:
     std::string params(const FunctionType& function, bool (*named)(QualType) = nullptr);
     static std::string qualifiers(const FunctionType& function, bool with_noexcept = true);
 
+    // The private and protected types that were spelled as Hidden<number>: number and type. The text has to have introduce() for each
+    // in front of it.
+    const std::map<std::string, std::string>& hidden() const { return hidden_; }
+
     // The text, unless something in it had no spelling.
     Result<std::string> finish(const std::string& text) const { return ok_ ? Result<std::string>(text) : Result<std::string>(error_); }
 
@@ -52,15 +61,27 @@ private:
     std::string address_of(const TemplateArg& arg);
     std::string fail(const Error& error); // nothing
     bool in_pattern(uint64_t index);
+    bool is_hidden(Access access);
+    bool has_hidden_address(const std::vector<TemplateArg>& args);
+    std::string alias(const std::string& plain);
 
     const SpellingPlace place_;
     const Function* const pattern_of_;
     bool ok_ = true;
     Error error_ = Error();
+    std::map<std::string, std::string> hidden_;
+    bool introducing_ = false; // inside of what stands behind an alias, where everything can be named
 };
 
 // The aliases and macros that spelled names use, and Vec, which needs <immintrin.h> with cl.
 std::string spelling_helpers(const SpellingPlace& place);
 std::string vector_helpers(const SpellingPlace& place);
+// What Hidden<number> needs, and the line that says which type it is. Who may name a type is not asked in an explicit instantiation
+// [temp.spec], and a friend with a deduced result carries it out of there.
+std::string hidden_helpers(const SpellingPlace& place);
+std::string introduce(const SpellingPlace& place, const std::string& number, const std::string& type);
+
+// FNV-1a as 16 digits: the same everywhere, unlike std::hash.
+std::string hash_of(const std::string& text);
 
 } // namespace linkrule

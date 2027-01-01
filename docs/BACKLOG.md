@@ -12,9 +12,8 @@
 - **Wrappers** (`t/wrappers`, the other direction `t/wrappers-back`): pass on every system, go to main behind the headers module
 
 ## Next
-- What the table of real libraries shows (docs/verification.md), first what stops functions of most libraries: template parameters that are
-  `auto` or whose type depends on another (4),
-  signatures that depend on an expression in GCC's names (2), private and protected types (2)
+- What the table of real libraries shows (docs/verification.md): what is left in it are shapes of one library each. Names of templates with `auto`
+  or dependent parameters and of signatures with an expression matter only to who wants the symbol; a wrapper needs none
 - A check for `Defines` and `DefinesOwn`, the wrappers where C++ calls the language (`t/wrappers-back` has only what was tried by hand)
 - C API, from what the programs with real libraries called
 - "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`

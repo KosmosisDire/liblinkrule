@@ -34,7 +34,8 @@ struct HeaderRequest {
     // Of the C library and the system, for Microsoft's also its C++ library. For GCC, `g++ -v` lists them: all but its own `include`. GCC 13
     // and an older glibc do not fit together without its `include-fixed`, where GCC keeps repaired copies.
     std::vector<std::string> system_include_paths;
-    std::vector<std::string> defines;              // "NAME" or "NAME=value"
+    // "NAME" or "NAME=value". For code that cl built with /Zc:__cplusplus also that, as "__cplusplus=201703L": without the flag it is 199711.
+    std::vector<std::string> defines;
     // -D, -U, -I, -include and -W... as for clang++, one word each. Any other is an error: what changes the binary interface is said in
     // `target`, or the core does not know of it, as of -fpack-struct or -fno-rtti.
     std::vector<std::string> flags;

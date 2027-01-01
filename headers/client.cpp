@@ -589,7 +589,7 @@ private:
                 }
         }
         for (const Declaration& d : headers_.declarations)
-            if (d.kind == Declaration::Typedef && d.model && plain(d.name) == plain(type)) return plain(Speller(SpellingPlace{"", "", true, true}).type(d.model->type)) + behind;
+            if (d.kind == Declaration::Typedef && d.model && plain(d.name) == plain(type)) return plain(Speller(SpellingPlace{"", "", true, true, SpellingPlace::Named}).type(d.model->type)) + behind;
         return plain(type) + behind;
     }
 
@@ -628,7 +628,7 @@ private:
                 all += " (declined: " + d.model.error().message + ")";
                 continue;
             }
-            Speller s(SpellingPlace{"", "", true, true});
+            Speller s(SpellingPlace{"", "", true, true, SpellingPlace::Named});
             FunctionType type = *d.model->function->type;
             for (QualType& p : type.params) p.quals = QualNone;
             const std::string text = plain(s.params(type) + "");

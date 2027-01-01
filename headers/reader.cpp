@@ -48,6 +48,13 @@ Access access_of(clang::AccessSpecifier a) {
     return a == clang::AS_private ? Access::Private : a == clang::AS_protected ? Access::Protected : Access::Public;
 }
 
+// In the class around it, where it is declared first. What is made from a template has that of the template.
+Access access_of(const clang::TagDecl& d) {
+    const auto* const made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&d);
+    const clang::Decl* const first = made ? made->getSpecializedTemplate()->getCanonicalDecl() : static_cast<const clang::Decl*>(d.getCanonicalDecl());
+    return access_of(first->getAccess());
+}
+
 // The definition decides, wherever it is: `class X; struct X {};` is a struct.
 Tag tag_of(const clang::TagDecl& any) {
     const clang::TagDecl* d = any.getDefinition();
@@ -493,6 +500,7 @@ private:
         c.record = context_.new_record();
         c.record->tag = tag_of(d);
         c.record->name = name_of(d);
+        c.record->access = access_of(d);
         c.record->abi_tags = abi_tags(d);
         const auto cannot = [&](const Error& e) { c.unnamed.reset(new Error(e)); };
         if (stands_for_gcc_type(d)) {
@@ -541,6 +549,7 @@ private:
         Enum* const e = context_.new_enum();
         e->name = name_of(d);
         e->scope = *scope;
+        e->access = access_of(d);
         e->scoped = d.isScoped();
         e->underlying = QualType(underlying->type);
         e->abi_tags = abi_tags(d);
