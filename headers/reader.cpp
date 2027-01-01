@@ -1792,9 +1792,8 @@ void read_declarations(Context& context, const std::vector<Message>& said, Parse
 }
 
 bool is_hidden(const clang::Decl& d) {
-    const auto* const made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(&d);
-    const clang::AccessSpecifier access = made ? made->getSpecializedTemplate()->getAccess() : d.getAccess();
-    return access == clang::AS_private || access == clang::AS_protected;
+    const auto* const tag = clang::dyn_cast<clang::TagDecl>(&d);
+    return (tag ? access_of(*tag) : access_of(d.getAccess())) != Access::Public;
 }
 
 } // namespace linkrule
