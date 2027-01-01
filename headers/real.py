@@ -9,6 +9,7 @@ user makes it for itself (inline, templates) or the library does not have it, a 
 all wrappers are linked with the library. What is declined, not found, not compiled or not linked is listed by reason, the largest first.
 """
 import argparse
+import atexit
 import collections
 import concurrent.futures
 import ctypes
@@ -17,6 +18,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -52,7 +54,7 @@ def hash_of(files):
 class Compiler:
     """Has `name`, `env`, `cmake` (words that name it), `prefix` and `suffix` of a static library's file, `triple` for LLVM."""
     prefix = ""
-    place = None  # a run.Wsl, if it is not started here
+    place = None  # a build.InWsl, if it is not started here
 
     def at(self, lib):
         """The folder with its include, lib and bin."""
@@ -196,7 +198,12 @@ class Gnu(Compiler):
         listed = out.with_suffix(".rsp")
         listed.write_text("\n".join(f'"{self.path(f)}"' for f in objects) + "\n-Wl,--start-group\n" + "\n".join(f'"{self.path(f)}"' for f in files) + "\n-Wl,--end-group\n",
                           encoding="utf-8", newline="\n")
-        return self.execute(["g++", *self.static, "-Wl,--no-demangle", *words, "-o", self.path(out), f"@{self.path(listed)}", *self.SYSTEM])
+        return self.execute(["g++", *self.static, "-Wl,--no-demangle", *words, "-o", self.path(out), *self.listing(listed), *self.SYSTEM])
+
+    def listing(self, listed):
+        if self.place:
+            self.place.push([listed])
+        return [f"@{self.path(listed)}"]
 
     def program(self, objects, files, out):
         code, text = self.linked([], objects, files, out)
@@ -230,13 +237,43 @@ class LinuxGnu(Gnu):
     triple, words, static, shared, SYSTEM = "x86_64-unknown-linux-gnu", ["-fPIC"], [], ["-Wl,-z,defs"], ["-pthread"]
 
     def __init__(self, target, compiler, version, paths):
-        self.name, self.env, self.place = f"Linux GCC {version}", {}, check.wsl() if run.WINDOWS else None
+        self.name, self.env, self.place = f"Linux GCC {version}", {}, build.InWsl(check.wsl(), run.OUT) if run.WINDOWS else None
+        if self.place:
+            atexit.register(self.place.close)
         self.words_to_read = ["--target", target, "--compiler", compiler, "--version", version]
         self.paths = paths
         self.cmake = ["-DCMAKE_CXX_COMPILER=g++", "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"]
 
     def reading(self, lib):
         return [*self.words_to_read, *self.own_paths(lib), *self.paths]
+
+    def built(self, name):
+        folder = super().built(name)
+        if self.place:
+            self.place.push_once(folder)
+        return folder
+
+    def read_before(self, lib, headers, where):
+        if self.place:  # its objects were removed with the folder there
+            for kept in where.glob("part-*.json"):
+                kept.unlink()
+        return super().read_before(lib, headers, where)
+
+    def compile(self, lib, source, out, precompiled=None):
+        if self.place:
+            if run.OUT.resolve() not in source.resolve().parents:
+                source = pathlib.Path(shutil.copy(source, out.parent))
+            self.place.said(["mkdir", "-p", self.path(out.parent)])
+            self.place.said(["sh", "-c", 'cat > "$0"', self.path(source)], source.read_bytes())
+        code, text = super().compile(lib, source, out, precompiled)
+        if self.place and code == 0:
+            out.write_bytes(b"")  # it stays there
+        return code, text
+
+    def linked(self, words, objects, files, out):
+        if self.place:
+            self.place.push([f for f in objects if f.stat().st_size])  # LLVM's, made here
+        return super().linked(words, objects, files, out)
 
     def run(self, exe):
         done = subprocess.run([*(self.place.prefix if self.place else []), self.path(exe)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
@@ -507,7 +544,7 @@ def main():
             continue
         for compiler in compilers.get(lib.place, []):
             try:
-                result = row(tool, compiler, lib, options.jobs)
+                result = row(tool, compiler, lib, 1 if isinstance(compiler.place, build.InWsl) else options.jobs)
             except (RuntimeError, subprocess.TimeoutExpired) as why:
                 print(f"FAILED {lib.name}: {why}")
                 failed += 1
