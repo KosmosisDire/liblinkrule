@@ -48,7 +48,7 @@ print n
 room options wgpu::RequestAdapterOptions
 call wgpu::RequestAdapterOptions::RequestAdapterOptions options
 room which Backend
-call backend = `Backend::operator()` which
+call backend = `Backend::operator()()` which
 set options.backendType backend
 call every = `dawn::native::Instance::EnumerateAdapters(wgpu::RequestAdapterOptions const*)` native &options
 call last = `Adapters::back()` every
