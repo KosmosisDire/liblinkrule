@@ -27,6 +27,11 @@ jobs:
           - {library: skia, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libfontconfig-dev libgl-dev}
           - {library: skia, with: Apple arm64, os: macos-26, compiler: Apple Clang}
           - {library: skia, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
+          # Dawn's C++ interface, and with "webgpu" the C one, of the same archive ("also": one machine for both). On Linux by Mesa's llvmpipe; the Macs need a Metal device, and say "not here" without one.
+          - {library: dawn, also: webgpu, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: libvulkan1 mesa-vulkan-drivers}
+          - {library: dawn, also: webgpu, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libvulkan1 mesa-vulkan-drivers}
+          - {library: dawn, also: webgpu, with: Apple arm64, os: macos-26, compiler: Apple Clang}
+          - {library: dawn, also: webgpu, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.minutes || 120 }} # RE2 on an Intel Mac took more than 60
@@ -52,4 +57,4 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$LLVM" $LINKER
       - run: cmake --build build --target linkrule-bind linkrule-bind-check linkrule-client linkrule-vm linkrule-open-model
       # LLVM's clang++ and llvm-nm in front: for the client's IR, and for the Linux rows with Clang.
-      - run: PATH="$LLVM/bin:$PATH" python3 headers/real.py --only ${{ matrix.library }} --compiler "${{ matrix.compiler }}" --jobs 3
+      - run: PATH="$LLVM/bin:$PATH" python3 headers/real.py --only ${{ matrix.library }} ${{ matrix.also && format('--only {0}', matrix.also) }} --compiler "${{ matrix.compiler }}" --jobs 3

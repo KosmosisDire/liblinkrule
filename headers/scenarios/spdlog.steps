@@ -15,7 +15,8 @@ call t = std::string::c_str s
 text t
 end
 method spdlog::sinks::sink::set_formatter f
-end f
+call has = `std::unique_ptr<spdlog::formatter>::operator bool` f
+print has
 end
 end
 call ok = spdlog::sinks::sink::should_log sink spdlog::level::trace
@@ -59,6 +60,10 @@ call spdlog::logger::flush logger
 print flushed
 call `std::string::assign(char const*)` name "%v"
 call spdlog::sinks::sink::set_pattern sink name
+room pattern std::string
+call `std::string::basic_string()` pattern
+call `std::string::assign(char const*)` pattern "%v"
+call spdlog::logger::set_pattern logger pattern spdlog::pattern_time_type::utc
 call `std::string::assign(char const*)` name "no such file"
 fail `spdlog::throw_spdlog_ex(std::string const&, int)` name 2
 end logger

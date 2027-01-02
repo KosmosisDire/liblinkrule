@@ -9,8 +9,9 @@ import collections
 # place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
 # words: more for GCC and Clang, as -fno-rtti for a library without type info: what derives from its classes would ask for theirs.
 # debug: what its debug build defines besides, and its users have to. refused: {a part of a compiler's name: why the library cannot be built with it}.
+# archive: the name in PREBUILT, if it is not the library's own: one archive can have several libraries, or one for C and for C++.
 # strict: cl gets /Zc:__cplusplus and /permissive-, and the reader the same __cplusplus: its __clang__ stays, so it sees the library ask for the standard there.
-Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug refused strict words", defaults=("", "", (), (), (), (), (), (), (), {}, False, ()))
+Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug refused strict words archive", defaults=("", "", (), (), (), (), (), (), (), {}, False, (), ""))
 
 # The components of LLVM that core, support and scalaropts need, by `llvm-config --link-static --libnames core scalaropts`.
 LLVM = [f"LLVM{c}" for c in ("Core Support ScalarOpts InstCombine AggressiveInstCombine TransformUtils Analysis ProfileData Symbolize DebugInfoBTF DebugInfoPDB DebugInfoMSF DebugInfoCodeView "
@@ -107,6 +108,18 @@ LIBRARIES = [
                  "typedef std::optional<SkPath> MaybePath; template class std::optional<SkPath>; typedef SkSpan<const SkColor4f> Colors4f; template class sk_sp<SkColorSpace>;",
             own=["/include/core/", "/include/effects/", "/include/pathops/", "/include/utils/", "/include/encode/"], libs=["skia", "sksg"],  # on Linux and the Mac the path operations are only in the second
             defines=["NDEBUG", "SK_CODEC_DECODES_BMP", "SK_CODEC_DECODES_WBMP", "SK_ENABLE_PRECOMPILE", "SK_GANESH", "SK_DISABLE_TRACING"]),
+    # WebGPU by Google, its C++ interface and the C one. `Got...` are the pointers that a program without lambdas passes.
+    Library("dawn", "prebuilt", 20, ["webgpu/webgpu_cpp.h", "webgpu/webgpu_cpp_print.h", "dawn/dawn_proc_table.h", "dawn/native/*.h"],
+            code="typedef void (*GotAdapter)(wgpu::RequestAdapterStatus, wgpu::Adapter, wgpu::StringView, wgpu::Adapter*); typedef void (*GotDevice)(wgpu::RequestDeviceStatus, wgpu::Device, wgpu::StringView, wgpu::Device*);"
+                 "typedef void (*Mapped)(wgpu::MapAsyncStatus, wgpu::StringView, int*); typedef void (*Wrong)(const wgpu::Device&, wgpu::ErrorType, wgpu::StringView, int*);"
+                 "typedef void (*Lost)(const wgpu::Device&, wgpu::DeviceLostReason, wgpu::StringView, int*); typedef const char* const Word; typedef std::vector<dawn::native::Adapter> Adapters;"
+                 "template wgpu::Future wgpu::Instance::RequestAdapter<GotAdapter, wgpu::Adapter*>(const wgpu::RequestAdapterOptions*, wgpu::CallbackMode, GotAdapter, wgpu::Adapter*) const;"
+                 "template wgpu::Future wgpu::Adapter::RequestDevice<GotDevice, wgpu::Device*>(const wgpu::DeviceDescriptor*, wgpu::CallbackMode, GotDevice, wgpu::Device*) const;"
+                 "template wgpu::Future wgpu::Buffer::MapAsync<Mapped, int*>(wgpu::MapMode, size_t, size_t, wgpu::CallbackMode, Mapped, int*) const;"
+                 "template void wgpu::DeviceDescriptor::SetUncapturedErrorCallback<Wrong, int*>(Wrong, int*); template void wgpu::DeviceDescriptor::SetDeviceLostCallback<Lost, int*>(wgpu::CallbackMode, Lost, int*);"
+                 "template class std::vector<dawn::native::Adapter>; typedef std::integral_constant<wgpu::BackendType, LR_BACKEND> Backend; template struct std::integral_constant<wgpu::BackendType, LR_BACKEND>;",
+            own=["/include/webgpu/", "/include/dawn/"], libs=["webgpu_dawn"], without=["dawn/native/VulkanBackend.h", "dawn/native/MetalBackend.h"]),  # they need Vulkan's headers and Objective-C
+    Library("webgpu", "prebuilt", "c", ["webgpu/webgpu.h"], own=["/include/webgpu/", "/include/dawn/"], libs=["webgpu_dawn"], archive="dawn"),
 ]
 
 
@@ -183,14 +196,23 @@ install(TARGETS juce ARCHIVE DESTINATION lib)
 
 
 # What its makers built, for place "prebuilt". archives: an Archive for each triple of a compiler; zip, 7z or tar. include, lib: the folders in it, * stands for any name.
-# static: static libraries, with cl for its static runtime, and not DLLs beside import libraries. linux: where a distribution's package has the headers, below
+# static: static libraries, and not DLLs beside import libraries. linux: where a distribution's package has the headers, below
 # /usr/include; * is the processor's folder. Without it Linux has an archive, too, or nothing.
 Prebuilt = collections.namedtuple("Prebuilt", "version archives linux include lib static", defaults=("", "include", "lib", False))
-# defines, words: of this build alone, besides those of the library. system: what it needs of the system, as words for the linker.
-Archive = collections.namedtuple("Archive", "url sha256 defines system words", defaults=((), (), ()))
+# defines, words: of this build alone, besides those of the library. system: what it needs of the system, as words for the linker. static_runtime: with cl it was
+# built for the static one. least: the first version of cl, or of GCC on Linux, whose C++ library has all that a static library calls: that of an older one does not link. beside: DLLs of the system that it looks for only in the program's folder.
+Archive = collections.namedtuple("Archive", "url sha256 defines system words static_runtime least beside", defaults=((), (), (), False, "", ()))
+
+
+def prebuilt(library):
+    return PREBUILT[library.archive or library.name]
+
 
 QT = "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_"
 SKIA = "https://github.com/aseprite/skia/releases/download/m151-a90155cff0/Skia-"
+# Newer releases need the C++ library of cl 19.51 on Windows.
+DAWN = "https://github.com/google/dawn/releases/download/v20260423.175430/Dawn-31e25af254ab572c77054edec4946d2244e184dd-"
+DAWN_ON_MAC = ["LR_BACKEND=wgpu::BackendType::Metal"], [f"-Wl,-framework,{f}" for f in ("Foundation", "IOSurface")]
 SKIA_ON_MAC = ["SK_ASSUME_GL=1", "SK_USE_PERFETTO", "SK_ENABLE_API_AVAILABLE"], [f"-Wl,-framework,{f}" for f in ("AppKit", "ApplicationServices", "OpenGL")]
 PREBUILT = {
     "qt": Prebuilt("6.8.3", {
@@ -201,12 +223,20 @@ PREBUILT = {
     }, "*/qt6"),
     # By the makers of Aseprite, who link it themselves: built with Clang, on Windows for cl's library and linker, on Linux with GNU's library.
     "skia": Prebuilt("m151-a90155cff0", {
-        "x86_64-pc-windows-msvc": Archive(SKIA + "Windows-Release-x64.zip", "2e8514fb498f5528a2e9396eb8f16892c1b81cce504a7e7b1d38dcb2e1f12881", system=["gdi32.lib", "opengl32.lib"]),
+        "x86_64-pc-windows-msvc": Archive(SKIA + "Windows-Release-x64.zip", "2e8514fb498f5528a2e9396eb8f16892c1b81cce504a7e7b1d38dcb2e1f12881", system=["gdi32.lib", "opengl32.lib"], static_runtime=True),
         "x86_64-unknown-linux-gnu": Archive(SKIA + "Linux-Release-x64.zip", "456ba97a057338a8d58631a962f8012dc7ecba580713034bb351d223fed5f9e2",
                                             ["SK_R32_SHIFT=16", "SK_USE_PERFETTO"], ["-lfontconfig", "-lGL"], ["-fno-rtti"]),
         "arm64-apple-macos12": Archive(SKIA + "macOS-Release-arm64.zip", "c930944180c14cc7b5de4e3d1fe63efad8b9e1e1edcd7709abafa696e44b4d42", *SKIA_ON_MAC),
         "x86_64-apple-macos12": Archive(SKIA + "macOS-Release-x64.zip", "c82392a634a86ec9307cb445f00472a482621a94753ad9271251e6cc594ccccf", *SKIA_ON_MAC),
     }, include="", lib="out/*", static=True),
+    # Of its own GitHub Actions: cl 19.44, GCC 14 on an old Linux, Apple's Clang. LR_BACKEND is ours: the one that the scenario uses there.
+    "dawn": Prebuilt("20260423.175430", {
+        "x86_64-pc-windows-msvc": Archive(DAWN + "windows-latest-Release.tar.gz", "fbfd98f7b2faf47987c80dcc4178cb042af09752b1f6f1541600fca8902258ef", ["LR_BACKEND=wgpu::BackendType::D3D12"],
+                                          ["onecore_apiset.lib", "dxguid.lib"], least="19.44", beside=["d3dcompiler_47.dll"]),
+        "x86_64-unknown-linux-gnu": Archive(DAWN + "ubuntu-latest-Release.tar.gz", "ac76fac090162dc1ecea5ed0f28a557bb8f49efc47faab01886105ace82b7b64", ["LR_BACKEND=wgpu::BackendType::Vulkan"], ["-ldl", "-lrt"], least="13"),
+        "arm64-apple-macos12": Archive(DAWN + "macos-latest-Release.tar.gz", "8d1db80315ab55ad2c61857d1c7ae4c242a9cc67d0639c709a052fc6af3a7bac", *DAWN_ON_MAC),
+        "x86_64-apple-macos12": Archive(DAWN + "macos-15-intel-Release.tar.gz", "c1c53665e71413e04c62136f36b3b0fd69691d1d6f5bdca23d453f9885430d28", *DAWN_ON_MAC),
+    }, include="*/include", lib="*/lib*", static=True),
 }
 
 
