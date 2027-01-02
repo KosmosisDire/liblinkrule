@@ -2,7 +2,7 @@
 
 ## Working now
 - Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows and Linux, goes to main after the big version
-- JUCE, with audio: done with every compiler on Windows and with GCC on Linux; Clang on Linux and the Macs are running
+- JUCE, with audio: done with cl 19.43 and with GCC on Linux, the other compilers are running
 - Skia on the CPU, from a prebuilt release
 - One clean-up of everything that came in: "Known inconsistencies" in docs/abstractions.md, what is there twice, shorter docs
 
