@@ -416,15 +416,23 @@ def leave_out(lines, first, end):
 
 
 def users_in(objects):
-    """Who uses each symbol. It takes a while: once for all questions about the same objects."""
-    users = collections.defaultdict(set)
+    """Who uses each symbol. It takes a while: once for all questions about the same objects. A function can have several names: GCC on Linux calls a
+    constructor C1, and the same code is C2 for the linker. Who uses one of them uses all."""
+    users, also = collections.defaultdict(set), collections.defaultdict(set)
     for o in objects:
-        by = None
-        for line in subprocess.run(["llvm-objdump", "-dr", "--no-show-raw-insn", str(o)], capture_output=True, text=True, errors="replace").stdout.splitlines():
-            if label := re.match(r"[0-9a-f]+ <(.+)>:$", line):
-                by = label[1]
-            elif by and (use := re.match(r"\s+[0-9a-f]+:\s+(?:IMAGE_REL|R_|ARM64_RELOC|X86_64_RELOC)\w*\s+(\S+)", line)):
-                users[re.sub(r"[-+]0x[0-9a-f]+$", "", use[1])].add(by)
+        names, at = set(), ""
+        for line in subprocess.run(["llvm-objdump", "-dr", "--show-all-symbols", "--no-show-raw-insn", str(o)], capture_output=True, text=True, errors="replace").stdout.splitlines():
+            if label := re.match(r"([0-9a-f]+) <([^.].*)>:$", line):  # not that of a section
+                names = {*(names if at == label[1] else ()), label[2]}
+                at = label[1]
+                for name in names:
+                    also[name] |= names
+            elif line:
+                at = ""
+            if names and (use := re.match(r"\s+[0-9a-f]+:\s+(?:IMAGE_REL|R_|ARM64_RELOC|X86_64_RELOC)\w*\s+(\S+)", line)):
+                users[re.sub(r"[-+]0x[0-9a-f]+$", "", use[1])] |= names
+    shared = {name: set().union(*(users.get(n, ()) for n in same)) for name, same in also.items() if len(same) > 1}
+    users.update(shared)
     return users
 
 
@@ -440,6 +448,15 @@ def wrappers_behind(users, wanted, wrappers):
             else:
                 left.append(by)
     return found
+
+
+def two_names():
+    """An object in which wrappers call C1 of one class and C2 of another, and the first has both names and lacks a base."""
+    source = OUT / "two-names.s"
+    source.write_text(".text\nlr0_It:\n call _ZN2ItC1Ev@PLT\n ret\nlr0_other:\n call _ZN5OtherC2Ev@PLT\n ret\n"
+                      '.section .text._ZN2ItC2Ev,"ax",@progbits\n.weak _ZN2ItC2Ev\n.weak _ZN2ItC1Ev\n_ZN2ItC1Ev = _ZN2ItC2Ev\n_ZN2ItC2Ev:\n call _ZN4BaseC2Ev@PLT\n ret\n', encoding="utf-8", newline="\n")
+    subprocess.run(["clang++", "--target=x86_64-unknown-linux-gnu", "-c", str(source), "-o", str(source.with_suffix(".obj"))], check=True, timeout=60)
+    return source.with_suffix(".obj")
 
 
 def alone(compiler, lib, source, lines, starts, ends):
@@ -771,6 +788,10 @@ def main():
                     failed += not noticed
                     table.append(method)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {method}: {said[:200]}")
+        for name in ("_ZN2ItC1Ev", "_ZN2ItC2Ev", "_ZN4BaseC2Ev"):  # as GCC on Linux writes them, whoever compiles here
+            found = wrappers_behind(users_in([two_names()]), name, {"lr0_It", "lr0_other"})
+            failed += found != {"lr0_It"}
+            print(f"{'traced' if found == {'lr0_It'} else 'NOT TRACED'} {name}: {sorted(found)}")
         sys.exit(1 if failed or len(table) < len(MISTAKES) + len(WRONG_ROWS) else 0)
     for lib in every:
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not (lib.libs or lib.place == "source"):
