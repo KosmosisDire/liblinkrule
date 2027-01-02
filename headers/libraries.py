@@ -89,9 +89,10 @@ LIBRARIES = [
                  "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);",
             own=["/opencv2/"], libs=["opencv_*", "zlib*"]),
     Library("qt", "prebuilt", 17, ["QtCore/QtCore", "QtGui/QtGui", "QtWidgets/QtWidgets"],
-            code="typedef void (*Gone)(QObject*); typedef void (*Clicked)(bool);"
-                 "template QMetaObject::Connection QObject::connect<void (QObject::*)(QObject*), Gone>(const QObject*, void (QObject::*)(QObject*), const QObject*, Gone&&, Qt::ConnectionType);"
-                 "template QMetaObject::Connection QObject::connect<void (QAbstractButton::*)(bool), Clicked>(const QAbstractButton*, void (QAbstractButton::*)(bool), const QObject*, Clicked&&, Qt::ConnectionType);",
+            # connect() takes the function by value in Qt 6.4 and by reference in 6.8.
+            code="typedef void (*Gone)(QObject*); typedef void (*Clicked)(bool); template <class F> using Given = std::conditional_t<(QT_VERSION < 0x060500), F, F&&>;"
+                 "template QMetaObject::Connection QObject::connect<void (QObject::*)(QObject*), Gone>(const QObject*, void (QObject::*)(QObject*), const QObject*, Given<Gone>, Qt::ConnectionType);"
+                 "template QMetaObject::Connection QObject::connect<void (QAbstractButton::*)(bool), Clicked>(const QAbstractButton*, void (QAbstractButton::*)(bool), const QObject*, Given<Clicked>, Qt::ConnectionType);",
             own=["/QtCore/", "/QtGui/", "/QtWidgets/"], libs=["Qt6Core", "Qt6Gui", "Qt6Widgets"], strict=True),
 ]
 

@@ -91,6 +91,9 @@ ODD = [
     Odd("a virtual <=> beside a friend ==", BOTH, "#include <compare>\nstruct C { int a; friend bool operator==(const C&, const C&); virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
 
+    # Qt's qRound on arm64: GCC works the value out, Clang does not.
+    Odd("constexpr by a builtin that only GCC works out", GNU, "constexpr int rounded(double d) { return int(__builtin_round(d)); }\nstruct R { int n; }; R around(double);", called=("around",)),
+
     Odd("types as long as a function's own name", EVERY, NAMES, called=("holds", "message"), reasons={MICROSOFT: (ITS_NAME,), GNU: (ITS_NAME, "Clang found a mistake in it")}),
 
     Odd("pure and deleted destructors in tables", BOTH, "struct A { virtual ~A() = 0; virtual void f() = 0; }; struct B { virtual ~B() = delete; virtual void g() = delete; }; struct C : A { ~C(); void f(); };"),

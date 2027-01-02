@@ -196,13 +196,13 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
 4. `python headers/real.py --only NAME` with cl, MinGW and Clang, then `--version 19.50` (needs a reader with LLVM 20) and `--debug`; `MISTAKES` in `real.py`, the matrix in `.github/workflows/real.yml` and the table above.
 
 A library that its maker built (`PREBUILT`) is unpacked only if its SHA-256 is right. Its defines and language words must be those of its build, and the archive does not say so: look in its CMake or pkg-config files. With cl Qt
-wants `/Zc:__cplusplus /permissive-` (`strict`). One archive serves cl and Clang for Windows, MinGW needs its own, and `--debug` leaves these rows out. On Linux it is the distribution's package, so the row runs only on GitHub.
+wants `/Zc:__cplusplus /permissive-` (`strict`). One archive serves cl and Clang for Windows, MinGW needs its own, and `--debug` leaves these rows out. On Linux it is the distribution's package (Ubuntu's Qt 6.4.2), so the row runs only on GitHub.
 
 JUCE 9 is not done: its headers stop MinGW with an `#error`, so its row needs a way to leave a compiler out. Its modules are `.cpp` files that want `JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1` for library, program and
 reader. It is under the AGPLv3: nothing of it belongs into this repository.
 
 ### Qt without moc
-A class of the language with signals and slots of its own needs what moc would write; `qt.steps` fills it in by hand. Only the layout of two arrays is moc's own format (revision 10 in Qt 6.8):
+A class of the language with signals and slots of its own needs what moc would write; `qt.steps` fills it in by hand. Only the layout of two arrays is moc's own format (the client writes revision 10, which Qt 6.8 reads):
 - a `QMetaObject`: `superdata` is the base's `staticMetaObject`, then `stringdata`, `data`, `static_metacall` and `metaTypes`;
 - `stringdata`: pairs of offset and length, then the names with a zero behind each; `data`: 14 numbers about the class, 6 for each signal or method, signals first, then the types of results and parameters;
 - `metaTypes`: a `QMetaTypeInterface` for each type, which `QMetaType(id).iface()` gives for Qt's own;
