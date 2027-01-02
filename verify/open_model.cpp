@@ -2,8 +2,16 @@
 //   linkrule-open-model MODEL              prints everything that the library answers about it
 //   linkrule-open-model MODEL ANSWERS      compares that with a file, which whoever read the headers has written
 //   linkrule-open-model MODEL --damage     cuts it at every length and changes every byte. Nothing may crash, and no answer may take for ever
-// Behind it a mistake, for the self-test: lost_field, or unchecked.
+// Behind it a mistake, for the self-test: lost_field, unchecked, or deeper.
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <random>
@@ -31,7 +39,94 @@ void expect(bool right, const std::string& what) {
     if (!right && ++wrong <= 10) std::cout << what << "\n";
 }
 
-int damage(const std::string& whole, const Target& target, bool checked) {
+// Ways to nest, and how deep each can be before a model is refused (saved_model.hpp): the limits count types, scopes and packs as well as classes.
+struct Nested {
+    enum Way { Pointer, Parameter, Field, Base, VirtualBase, Argument, Pack, InClass, Namespace, BaseOfArguments } way;
+    const char* name;
+    unsigned deepest;
+};
+const Nested kNested[] = {{Nested::Pointer, "pointers", 99}, {Nested::Parameter, "parameters", 49}, {Nested::Field, "fields", 200}, {Nested::Base, "bases", 200},
+                          {Nested::VirtualBase, "virtual bases", 200}, {Nested::Argument, "template arguments", 49}, {Nested::Pack, "packs", 33}, {Nested::InClass, "classes in classes", 50},
+                          {Nested::Namespace, "namespaces", 98}, {Nested::BaseOfArguments, "bases, the last with template arguments", 200}};
+
+Headers nest(Nested::Way way, unsigned depth, Context& context) {
+    QualType type(context.scalar(TypeKind::Int));
+    const Scope* scope = nullptr;
+    const Record* last = nullptr;
+    for (unsigned i = 0; i < depth; ++i) {
+        const bool named = way == Nested::Argument || way == Nested::Pack || (way == Nested::BaseOfArguments && i < 49);
+        if (way == Nested::Pointer) {
+            type = QualType(context.pointer(type));
+            continue;
+        }
+        if (way == Nested::Parameter) {
+            FunctionType f;
+            f.result = QualType(context.scalar(TypeKind::Int));
+            f.params.push_back(type);
+            type = QualType(context.pointer(QualType(context.function(f))));
+            continue;
+        }
+        if (way == Nested::Namespace) {
+            Scope* one = context.new_scope();
+            one->name = "n" + std::to_string(i);
+            one->parent = scope;
+            scope = one;
+            if (i + 1 < depth) continue;
+        }
+        Record* r = context.new_record();
+        r->name = "R" + std::to_string(i);
+        r->complete = true;
+        r->scope = scope;
+        if (way == Nested::Field) {
+            r->fields.push_back(Field());
+            r->fields[0].name = "f";
+            r->fields[0].type = type;
+        }
+        if (last && (way == Nested::Base || way == Nested::VirtualBase || way == Nested::BaseOfArguments)) {
+            r->bases.push_back(Base());
+            r->bases[0].record = last;
+            r->bases[0].is_virtual = way == Nested::VirtualBase;
+        }
+        if (named) {
+            TemplateArg a;
+            a.kind = TemplateArg::TypeArg;
+            a.type = type;
+            r->is_template = true;
+            r->template_args.push_back(a);
+            if (way == Nested::Pack) {
+                r->template_args[0] = TemplateArg();
+                r->template_args[0].kind = TemplateArg::Pack;
+                r->template_args[0].pack.push_back(a);
+            }
+        }
+        if (way == Nested::InClass) scope = context.scope_of(r);
+        last = r;
+        type = QualType(context.record(r));
+    }
+    Headers headers;
+    headers.declarations.push_back(Declaration{last ? Declaration::Class : Declaration::Typedef, "deep", "", 1, false, true, false, Declaration::InNobody, {}, Value(), {}, Declaration::Model()});
+    headers.declarations[0].model->type = type;
+    headers.declarations[0].model->record = last;
+    return headers;
+}
+
+// The deepest that opens answers every question on the small stack that all of this runs on. One more is refused by who opens and by who writes.
+void nested(const Nested& one, const Target& target, bool deeper) {
+    for (const bool more : {false, true}) {
+        Context context, other;
+        const Headers headers = nest(one.way, one.deepest + more + deeper, context);
+        const std::string what = std::to_string(one.deepest + more + deeper) + " " + one.name + " in each other";
+        const Result<std::string> saved = save_model(headers, target);
+        const Result<Headers> opened = open_model(other, target, unchecked_model(headers, target));
+        expect(static_cast<bool>(saved) != more, what + (saved ? " are written" : ": " + saved.error().message));
+        expect(static_cast<bool>(opened) != more, what + (opened ? " are opened" : ": " + opened.error().message));
+        if (!saved) expect(saved.error().code == Errc::Unsupported && saved.error().message.find(" deep") != std::string::npos, what + " are refused for another reason");
+        if (!opened) expect(opened.error().code == Errc::Unsupported && opened.error().message.find(" deep") != std::string::npos, what + " are refused for another reason");
+        if (opened) ask(target, other, *opened);
+    }
+}
+
+int damage(const std::string& whole, const Target& target, bool checked, bool deeper) {
     const std::string body = whole.substr(kHead);
     const auto refused = [&](const std::string& bytes, Errc code, const std::string& what) {
         Context context;
@@ -61,17 +156,20 @@ int damage(const std::string& whole, const Target& target, bool checked) {
         expect(!opened && opened.error().code == Errc::InvalidInput && opened.error().message.find("the model is for ") == 0, "opened for another target");
     }
 
-    // A pointer to a pointer to... So deep nobody writes it, and following it would take more stack than there is.
-    for (const unsigned depth : {900u, 3000u}) {
-        Context context, other;
-        QualType deep(context.scalar(TypeKind::Int));
-        for (unsigned i = 0; i < depth; ++i) deep = QualType(context.pointer(deep));
+    for (const Nested& one : kNested) nested(one, target, deeper);
+    for (const Nested::Way way : {Nested::Pointer, Nested::Argument, Nested::Pack}) { // writing ends by itself, before the stack does
+        Context context;
+        const Result<std::string> saved = save_model(nest(way, 3000, context), target);
+        expect(!saved && saved.error().code == Errc::Unsupported, "3000 in each other are written");
+    }
+
+    // A long text that everybody mentions.
+    for (const unsigned times : {20u, 100u}) {
+        Context context;
         Headers headers;
-        headers.declarations.push_back(Declaration{Declaration::Typedef, "deep", "", 1, false, true, false, Declaration::InNobody, {}, Value(), {}, Declaration::Model()});
-        headers.declarations.back().model->type = deep;
-        const Result<Headers> opened = open_model(other, target, save_model(headers, target));
-        expect(static_cast<bool>(opened) == (depth == 900), "a type " + std::to_string(depth) + " deep");
-        if (opened) ask(target, other, *opened);
+        for (unsigned i = 0; i < times; ++i) headers.messages.push_back(Message{false, std::string(100000, 'x')});
+        const Result<Headers> opened = open_model(context, target, *save_model(headers, target));
+        expect(static_cast<bool>(opened) == (times == 20), "a text that is there " + std::to_string(times) + " times");
     }
 
     // Somebody who means it makes the head right. Then it can open, and every question has to come to an end.
@@ -100,6 +198,37 @@ int damage(const std::string& whole, const Target& target, bool checked) {
     return wrong || !opened || opened == tried;
 }
 
+// On a thread with little stack: 512 KB is what macOS gives a thread, and some of it is the caller's. With optimization GCC 13 needs some 220.
+#ifdef NDEBUG
+const size_t kStack = 256 * 1024;
+#else
+const size_t kStack = 448 * 1024;
+#endif
+struct Work {
+    std::function<int()> what;
+    int result;
+};
+#ifdef _WIN32
+DWORD WINAPI start(void* work) {
+    static_cast<Work*>(work)->result = static_cast<Work*>(work)->what();
+    return 0;
+}
+bool run(Work& work) {
+    const HANDLE thread = CreateThread(nullptr, kStack, start, &work, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    return thread && WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0 && CloseHandle(thread);
+}
+#else
+void* start(void* work) {
+    static_cast<Work*>(work)->result = static_cast<Work*>(work)->what();
+    return nullptr;
+}
+bool run(Work& work) {
+    pthread_attr_t attributes;
+    pthread_t thread;
+    return !pthread_attr_init(&attributes) && !pthread_attr_setstacksize(&attributes, kStack) && !pthread_create(&thread, &attributes, start, &work) && !pthread_join(thread, nullptr);
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -111,9 +240,13 @@ int main(int argc, char** argv) {
     Context context;
     const Result<Headers> headers = open_model(context, *target, bytes);
     if (!headers) return std::cerr << headers.error().message << "\n", 1;
-    if (argc > 2 && std::string(argv[2]) == "--damage") return damage(bytes, *target, mistake != "unchecked");
+    if (argc > 2 && std::string(argv[2]) == "--damage") {
+        Work work = {[&] { return damage(bytes, *target, mistake != "unchecked", mistake == "deeper"); }, 1};
+        return run(work) ? work.result : (std::cerr << "no thread\n", 2);
+    }
 
-    expect(save_model(*headers, *target) == bytes, "opened and saved again it is another model");
+    const Result<std::string> again = save_model(*headers, *target);
+    expect(again && *again == bytes, "opened and saved again it is another model");
     if (mistake == "lost_field")
         for (const Declaration& d : headers->declarations)
             if (d.model && d.model->record && d.model->record->fields.size() > 1) const_cast<Record*>(d.model->record)->fields.pop_back();

@@ -167,7 +167,9 @@ std::string Speller::enumeration(const Enum& e) {
 
 std::string Speller::scope(const Scope* scope) {
     if (!scope) return plain_ ? "" : "::";
-    const std::string s = this->scope(scope->parent);
+    // A class or an enumeration says itself what is around it: asked here as well, each class in a class would double the work.
+    const bool is_namespace = scope->kind == ScopeKind::Namespace || scope->kind == ScopeKind::InlineNamespace;
+    const std::string s = is_namespace ? this->scope(scope->parent) : "";
     switch (scope->kind) {
     case ScopeKind::Namespace:
     case ScopeKind::InlineNamespace:

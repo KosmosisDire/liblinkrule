@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iostream>
 
 #include "linkrule/wrappers.hpp"
 
@@ -209,7 +210,9 @@ std::vector<std::string> answers_about(const Session& session, Context& context,
 }
 
 void write_with_answers(const std::string& file, const Session& session, Context& context, const Headers& headers) {
-    std::ofstream(file, std::ios::binary) << save_model(headers, session.abi().target);
+    const Result<std::string> model = save_model(headers, session.abi().target);
+    if (!model) std::cerr << model.error().message << "\n"; // whoever opens it finds nothing
+    std::ofstream(file, std::ios::binary) << (model ? *model : "");
     std::ofstream answers(file + ".txt", std::ios::binary);
     for (const std::string& line : answers_about(session, context, headers)) answers << line << "\n";
 }

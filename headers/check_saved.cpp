@@ -35,7 +35,7 @@ std::vector<std::string> when_files_change(const std::string& folder, const std:
         const bool missing = one->second == Inputs::kMissing;
         one = (missing && mistake == "forgotten_places") || (!missing && mistake == "forgotten_headers") ? inputs.found.erase(one) : std::next(one);
     }
-    const auto bytes_of = [&](const Headers& headers) { return save_model(headers, request.target); };
+    const auto bytes_of = [&](const Headers& headers) { return *save_model(headers, request.target); };
     const std::string right = bytes_of(*read);
     if (!save(*read, request, inputs, file)) return {"cannot write " + file};
     const auto expect = [&](bool holds, const std::string& when, const HeaderRequest& asked) {

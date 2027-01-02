@@ -188,15 +188,39 @@ private:
 
     const Abi abi_;
     const AbiFacts& facts_;
+    // What a class consists of comes before it, from the innermost out and by a list of our own: std::variant of cl's library is two classes
+    // deep for each alternative, and each on top of the other would take more stack than some threads have.
     template <class T> const Result<T>& once(std::map<const Record*, std::unique_ptr<Result<T>>>& known, const Record& r, Result<T> (Records::*work_out)(const Record&)) {
-        std::unique_ptr<Result<T>>& slot = known[&r];
-        if (!slot) {
+        struct Waiting {
+            const Record* record;
+            Result<T>* to;
+            size_t next; // of its bases and fields
+        };
+        const auto enter = [&known](const Record& one) {
+            std::unique_ptr<Result<T>>& slot = known[&one];
             // Replaced below; a class that contains itself finds this error.
-            slot.reset(new Result<T>(invalid("class '" + r.name + "' contains itself")));
-            const Result<T> done = (this->*work_out)(r);
-            *slot = done;
+            slot.reset(new Result<T>(invalid("class '" + one.name + "' contains itself")));
+            return Waiting{&one, slot.get(), 0};
+        };
+        const auto found = known.find(&r);
+        if (found != known.end()) return *found->second;
+        std::vector<Waiting> open(1, enter(r));
+        Result<T>* const asked = open[0].to;
+        while (!open.empty()) {
+            Waiting& last = open.back();
+            const std::vector<Base>& bases = last.record->bases;
+            const std::vector<Field>& fields = last.record->fields;
+            if (last.next < bases.size() + fields.size()) {
+                const size_t at = last.next++;
+                const Record* part = at < bases.size() ? bases[at].record : fields[at - bases.size()].type.type ? record_of(fields[at - bases.size()].type) : nullptr;
+                if (part && !known.count(part)) open.push_back(enter(*part));
+                continue;
+            }
+            const Result<T> done = (this->*work_out)(*last.record);
+            *last.to = done;
+            open.pop_back();
         }
-        return *slot;
+        return *asked;
     }
 
     std::map<const Record*, std::unique_ptr<Result<ClassLayout>>> layouts_;

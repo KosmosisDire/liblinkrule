@@ -103,11 +103,13 @@ std::optional<Headers> load(Context& context, const HeaderRequest& request, cons
 bool save(const Headers& headers, const HeaderRequest& request, const Inputs& inputs, const std::string& file) {
     const std::optional<std::string> key = key_of(request);
     if (!key) return false;
+    const Result<std::string> model = save_model(headers, request.target);
+    if (!model) return false;
     std::string files, rest;
     for (const auto& one : inputs.found) add(files, one.first), add(files, one.second);
     add(rest, *key);
     add(rest, files);
-    rest += save_model(headers, request.target);
+    rest += *model;
     // Under a name of its own first: whoever reads or writes the same file meanwhile has a whole one.
     int open = 0;
     llvm::SmallString<256> beside;
