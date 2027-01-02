@@ -148,7 +148,7 @@ class Cl(Compiler):
     def reading(self, lib):
         paths = [*self.own_paths(lib), *(a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p))]
         return ["--target", "x86_64-windows-msvc", *self.words_to_read, *paths, *([] if self.static else ["--define", "_DLL"]), "--define", "_MT", *(["--define", "_DEBUG"] if self.debug else []),
-                *(["--define", f"__cplusplus={CPLUSPLUS[lib.std]}L"] if lib.real_cplusplus and "msvc" in self.words_to_read else [])]
+                *(["--define", f"__cplusplus={CPLUSPLUS[lib.std]}L"] if lib.strict and "msvc" in self.words_to_read else [])]
 
     def read_before(self, lib, headers, where):
         """Reads the headers once for all files with wrappers, which is most of the time that each of them takes."""
@@ -163,7 +163,7 @@ class Cl(Compiler):
     def compile(self, lib, source, out, precompiled=None):
         first = source.parent / "headers.hpp"  # `precompiled`: "" for a file that reads its own headers
         before = [] if precompiled == "" else [f"/FI{first}", precompiled or f"/Yu{first}", f"/Fp{source.parent / 'headers.pch'}"]
-        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MDd" if self.debug else "/MT" if self.static else "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *["/Zc:__cplusplus"] * lib.real_cplusplus, *(f"/I{i}" for i in self.includes(lib)),
+        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MDd" if self.debug else "/MT" if self.static else "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *["/Zc:__cplusplus", "/permissive-"] * lib.strict, *(f"/I{i}" for i in self.includes(lib)),
                               *(f"/D{d}" for d in lib.defines), f"/Fo{out}", str(source)], env=self.env, timeout=1500)
 
     def program(self, objects, files, out):

@@ -2,7 +2,7 @@
 
 ## Working now
 - Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows, its Linux row is being repaired
-- JUCE, with audio: done with cl 19.43, the other compilers are running
+- JUCE, with audio: done with every compiler on Windows; Linux and Mac are running
 - One clean-up of everything that came in: "Known inconsistencies" in docs/abstractions.md, what is there twice, shorter docs
 
 ## Next

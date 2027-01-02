@@ -1254,7 +1254,7 @@ reader has not ended after two minutes.
    and the table above. Linux and Apple run there.
 
 A library that refuses a compiler says so in its own headers. `refused` in its row leaves that compiler out, and `real.py` prints `left out: NAME with COMPILER` and the reason, so that no row is missing in silence.
-`real_cplusplus` is for headers that ask for the version by `__cplusplus`: cl says 199711 unless it gets `/Zc:__cplusplus`, and so does the reader.
+`strict` is for headers that ask for the version by `__cplusplus`: cl says 199711 unless it gets `/Zc:__cplusplus`, and so does the reader. cl gets `/permissive-` with it.
 
 ## The examples in the README
 `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
