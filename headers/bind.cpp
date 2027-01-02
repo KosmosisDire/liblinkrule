@@ -652,8 +652,9 @@ private:
             }
         for (const Part& p : parts_)
             if (const auto read = uses.add(p.object); !read) return fail(read.error().message);
-        // The global new and delete, and what the type info of a class of the language's own begins with: those that the library itself has. Who looks for them by name
-        // can find others, as two C++ libraries can be loaded, and dynamic_cast of one does not understand the type info of the other.
+        // The global new and delete, and what the type info of a class of the language's own begins with. Two C++ libraries can be loaded, and then the one
+        // that the .so uses is not what it was linked with, but what the loader gave it: that of the program, if it has one. dlsym() on the .so finds the other, whose type info
+        // the first one's dynamic_cast does not understand. Only an address that the .so itself holds is the right one.
         const Target& target = compiler_.request().target;
         if (o_.c) of_run_time_.clear();
         else if (target.env == Env::Msvc) of_run_time_.insert("??_7type_info@@6B@");

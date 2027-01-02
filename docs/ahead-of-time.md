@@ -15,7 +15,7 @@ Behind `--` stands the compiler as a program that uses the library calls it. `li
 | File | What it is |
 |---|---|
 | `wrappers.model` | the **model**: what the headers declare |
-| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol. The library goes on with its own inline functions, not with the wrappers'. Its table `lr_addresses` also has the C++ run time's names that a client needs, `operator new` and what type info begins with. Ask there first: a process can have two C++ libraries, and `dynamic_cast` of one fails or crashes on type info of the other |
+| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol. The library goes on with its own inline functions, not with the wrappers'. Its table `lr_addresses` also has the C++ run time's names that a client needs, `operator new` and what type info begins with. |
 | `wrappers-static.lib`, `libwrappers-static.a` | the wrappers alone, for a compiler that links. A linker takes only the functions that the program uses |
 | `list.txt` | every declaration of the library, how it is reached, and if it is not, why |
 | `work/` | what makes the next run quick. Not to be shipped |
@@ -25,6 +25,13 @@ Behind `--` stands the compiler as a program that uses the library calls it. `li
 It ends with an error if the headers have errors, if a header is not one of the library's own, if a flag would change the library's interface in a way that the reader cannot be told, or if something fails twice that says nothing of a single function: no memory, a full disk, a compiler that was ended.
 Then none of these files is there, also none of an earlier run.
 Called again with nothing changed it does nothing.
+
+### Who derives a class at run time
+The type info of a class of the client's own begins with the address of a table in the C++ run time (`_ZTVN10__cxxabiv120__si_class_type_infoE`). Take it from `lr_addresses` of `libwrappers.so`, never by `dlsym()`. A process can have two
+C++ libraries, as when a program built with GNU's loads wrappers built with LLVM's. The wrappers then use whichever the loader gave them, which is the program's own, loaded first, and not the one that they were linked with. `dlsym()` on
+them finds the other, and the next `dynamic_cast` in the library crashes, as in JUCE. Only an address that the `.so` itself holds is the right one.
+
+With MinGW and without `-static`, these names are in `libstdc++-6.dll` and not in `wrappers.dll`: load that as well.
 
 ### What gets a wrapper
 What has no symbol in the library, and what can throw, as no exception may pass a frame of the language. Besides the library's own declarations also:
