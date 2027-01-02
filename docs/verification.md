@@ -162,7 +162,7 @@ python headers/check.py --self-test    # one planted mistake in the reader at a 
 a client in LLVM IR, made from `headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. So has `linkrule-vm` (`headers/vm.cpp`), which does the same steps from the model alone, without headers or a compiler, as the runtime
 of a language: `headers/by_plan.hpp` is the part that a host would copy.
 
-Functions and variables, 1 January 2027. *Wrapper* and *value* need no symbol in the library; *not for C++ either* are those that a C++ program cannot use; *left* are the ones
+Functions and variables, 2 January 2027. *Wrapper* and *value* need no symbol in the library; *not for C++ either* are those that a C++ program cannot use; *left* are the ones
 that this library should be able to answer and does not. Versions and the other compilers are in `headers/libraries.py`:
 
 | Library, with cl 19.43 | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Left | The same client as C++ |
@@ -175,7 +175,7 @@ that this library should be able to answer and does not. Versions and the other 
 | OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5263 | 13 | 957 | 383 | also Clang, MinGW, GCC 11 on Linux |
 | bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
 | Skia m151, static | 4664 | 1293 | 62 | 3004 | 76 | 34 | 195 | also Clang |
-| Abseil 20250512.1 | 4088 | 836 | 7 | 2949 | 175 | 67 | 54 | also Clang, MinGW |
+| Abseil 20250512.1 | 4088 | 836 | 7 | 2949 | 175 | 67 | 54 | also Clang, MinGW, GCC 11 on Linux |
 | Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW, GCC 11 on Linux |
 | nlohmann/json 3.12.0 | 1086 | 0 | 15 | 803 | 175 | 56 | 37 | also Clang, MinGW, GCC 11 on Linux |
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
@@ -185,7 +185,7 @@ that this library should be able to answer and does not. Versions and the other 
 
 Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, functions with a lambda or a class from inside a function in their type, and
 functions that are `static` in a header: they have no symbol, and a wrapper for them, which could call them, is not built yet. OpenCV has 380 of those, among them `+` and `==` of `Point` and `Size`. The rows
-`..., libraries of ...` mix cl and Clang for Windows, both ways. Clang on Linux and Apple's Clang run on GitHub (`.github/workflows/real.yml`), where somebody has to start them.
+`..., libraries of ...` mix cl and Clang for Windows, both ways. Clang 20 on Linux runs beside GCC in [WSL](#the-rows-with-gcc-on-linux-in-wsl), and it and Apple's Clang on GitHub (`.github/workflows/real.yml`), where somebody has to start them.
 
 `--self-test` plants mistakes, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
 
