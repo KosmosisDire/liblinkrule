@@ -12,7 +12,10 @@ namespace linkrule {
 
 namespace {
 SpellingPlace place(const Abi& abi) {
-    return SpellingPlace{"linkrule_text::", "LINKRULE_", false, abi.target.cxx_std >= 17, abi.target.cxx_std >= 14 ? SpellingPlace::ByAlias : SpellingPlace::Refused};
+    // Clang 7 does not see the definition that an explicit instantiation makes of a friend with `auto`.
+    const Target& t = abi.target;
+    const bool old = (t.compiler == Compiler::Clang && t.compiler_major < 8) || (t.compiler == Compiler::AppleClang && t.compiler_major < 11);
+    return SpellingPlace{"linkrule_text::", "LINKRULE_", false, t.cxx_std >= 17, t.cxx_std >= 14 && !old ? SpellingPlace::ByAlias : SpellingPlace::Refused};
 }
 
 std::string text_of(uint64_t n) { return std::to_string(n); }

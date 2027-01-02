@@ -694,9 +694,13 @@ private:
         wrap("never_of", c_.lvalue_ref(part), {c_.pointer(part)}, byte, "never", "lr_number(r.value, sizeof(void*)) == reinterpret_cast<size_t>(never)");
         wrap("of_never", integer, {c_.lvalue_ref(QualType(part.type, QualConst)), integer}, byte, "never, 3", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
     }
+    bool names_private_types() const {
+        const Target& t = request_.real.target;
+        return t.cxx_std >= 14 && (t.compiler != Compiler::Clang || t.compiler_major >= 8) && (t.compiler != Compiler::AppleClang || t.compiler_major >= 11);
+    }
     // Types that only a class itself may name, in public functions: LLVM's iterators and yaml-cpp's proxy.
     void hidden_types() {
-        if (request_.real.target.cxx_std < 14) return; // see refusals()
+        if (!names_private_types()) return; // see refusals()
         const QualType integer = c_.scalar(TypeKind::Int), truth = c_.scalar(TypeKind::Bool);
         made_ += "template <class T> struct Keeper {\n    T n;\n    T get() const { return n; }\n};\n"
                  "template <bool (*F)(int)> struct Asks {\n    int n;\n    bool ask() const { return F(n); }\n};\n"
@@ -881,10 +885,10 @@ private:
         unknown->name = "Unknown";
         ask("a class by value that is only declared", function("x", nullptr, FunctionKind::Free, none, {c_.record(unknown)}));
         ask("a result of a class that is only declared", function("x", nullptr, FunctionKind::Free, c_.record(unknown), {}));
-        if (request_.real.target.cxx_std < 14) {
+        if (!names_private_types()) {
             Record* const secret = made("Secret", c_.scope_of(stuck), integer, {});
             secret->access = Access::Private;
-            ask("a private type before C++14", function("x", nullptr, FunctionKind::Free, none, {c_.pointer(c_.record(secret))}));
+            ask("a private type before C++14 or Clang 8", function("x", nullptr, FunctionKind::Free, none, {c_.pointer(c_.record(secret))}));
         }
         ask("a deleted destructor", function("", c_.scope_of(stuck), FunctionKind::Destructor, none, {}));
         const auto friendly = [&](const QualType& param) -> Function& {
