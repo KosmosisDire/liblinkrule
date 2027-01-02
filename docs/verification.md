@@ -163,23 +163,39 @@ that this library should be able to answer and does not. Versions and the other 
 
 | Library, with cl 19.43 | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Left | The same client as C++ |
 |---|---|---|---|---|---|---|---|---|
-| LLVM and Clang 18 | 68902 | 9963 | 78 | 54139 | 1221 | 2665 | 836 | no client |
-| LLVM 20.1.8, core and passes | 15762 | 2241 | 38 | 12362 | 380 | 579 | 162 | also Clang; GCC 13 on Linux with LLVM 18 |
-| JoltPhysics 5.7.0 | 20283 | 2358 | 170 | 16664 | 306 | 766 | 19 | also Clang, MinGW, GCC 11 on Linux |
-| bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | the same |
+| LLVM and Clang 18 | 68730 | 9963 | 78 | 54903 | 1221 | 1869 | 696 | no client |
+| LLVM 20.1.8, core and passes | 15762 | 2241 | 38 | 12442 | 380 | 503 | 158 | also Clang; GCC 13 on Linux with LLVM 18 |
+| JoltPhysics 5.7.0 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
+| OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 | also Clang, MinGW |
+| bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
 | Abseil 20250512.1 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 | also Clang, MinGW |
+| Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW |
 | nlohmann/json 3.12.0 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 | also Clang, MinGW, GCC 11 on Linux |
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
-| spdlog 1.15.3 | 669 | 150 | 6 | 463 | 17 | 29 | 4 | also Clang, MinGW, GCC 11 on Linux |
+| spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
 | yaml-cpp 0.8.0 | 539 | 96 | 9 | 365 | 55 | 11 | 3 | the same |
 | RE2 2025-08-12 | 86 | 42 | 0 | 43 | 1 | 0 | 0 | the same |
 
-Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, and functions with a lambda or a class from inside a function in their type. The rows
+Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, functions with a lambda or a class from inside a function in their type, and
+functions that are `static` in a header: they have no symbol, and a wrapper for them, which could call them, is not built yet. OpenCV has 380 of those, among them `+` and `==` of `Point` and `Size`. The rows
 `..., libraries of ...` mix cl and Clang for Windows, both ways. Clang on Linux and Apple's Clang run on GitHub (`.github/workflows/real.yml`), where somebody has to start them.
 
 - The defines of a library's build have to be given to the reader, since layouts depend on them (`debug` in `libraries.py`): a client that was not told so stops before its first line.
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.
+- OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`.
+- Bullet with `/MDd`: the client prints the same, and `linkrule-vm` 0.49999997 for 0.5. Bullet's own files have two versions of `btVector3::normalize()` then, and the linker takes the exact one for the programs and the other for the DLL.
 - LLVM is built without type info and exceptions, which changes none of our answers ([wrappers](wrappers.md)).
+
+### One more library
+1. `SOURCES` in `headers/libraries.py` pins the archive, with options that leave out everything it would load or find on the computer; without a CMakeLists.txt of its own it gets one in `LISTS`. The repr of its
+   `Source` decides what is built again. `LIBRARIES` gets the row: `own` are parts of paths that fit the library's headers alone (`/include/im` also took `immintrin.h`), `defines` those of the library's build.
+2. `code` instantiates what the steps call from templates, member by member: `template struct ImVector<int>;` also makes members that C++ cannot compile for `int`. Typedefs in it name what is long. Steps use the
+   reader's spelling (`cv::Vec<unsigned char, 3>`, not `Vec3b`); a wrong name is answered with what there is.
+3. `NAME.cpp` and `NAME.steps` print the same: integers in decimal, the bits of floating point with `%016llx`. Something printed has to depend on each step.
+4. `python headers/real.py --only NAME` with cl, MinGW and Clang, then `--version 19.50` (needs a reader with LLVM 20) and `--debug`; `MISTAKES` in `real.py`, the matrix in `.github/workflows/real.yml` and the table above.
+
+JUCE 9 is not done: its headers stop MinGW with an `#error`, so its row needs a way to leave a compiler out. Its modules are `.cpp` files that want `JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1` for library, program and
+reader. It is under the AGPLv3: nothing of it belongs into this repository.
 
 ## README, package and C interface
 - `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print; with `LINKRULE_HEADERS` also the project that goes from a header to a call.
