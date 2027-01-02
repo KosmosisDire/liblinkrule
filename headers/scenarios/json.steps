@@ -67,7 +67,6 @@ call `std::string::assign(char const*)` words "colour"
 fail `nlohmann::basic_json<>::at(std::string const&)` part words
 end wide
 end written
-end more
 end s
 end part
 end words
