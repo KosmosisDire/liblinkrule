@@ -413,8 +413,8 @@ def leave_out(lines, first, end):
             break
 
 
-def wrappers_behind(objects, wanted, wrappers):
-    """The wrappers that lead to the function `wanted`, through any number of functions of the headers."""
+def users_in(objects):
+    """Who uses each symbol. It takes a while: once for all questions about the same objects."""
     users = collections.defaultdict(set)
     for o in objects:
         by = None
@@ -423,6 +423,11 @@ def wrappers_behind(objects, wanted, wrappers):
                 by = label[1]
             elif by and (use := re.match(r"\s+[0-9a-f]+:\s+(?:IMAGE_REL|R_|ARM64_RELOC|X86_64_RELOC)\w*\s+(\S+)", line)):
                 users[re.sub(r"[-+]0x[0-9a-f]+$", "", use[1])].add(by)
+    return users
+
+
+def wrappers_behind(users, wanted, wrappers):
+    """The wrappers that lead to the function `wanted`, through any number of functions of the headers."""
     found, seen, left = set(), {wanted}, [wanted]
     while left:
         for by in users[left.pop()] - seen:
@@ -436,24 +441,27 @@ def wrappers_behind(objects, wanted, wrappers):
 
 
 def alone(compiler, lib, source, lines, starts, ends):
-    """By halves, the first wrapper that the compiler refuses without the others."""
-    attempt, everyone = source.with_name(source.stem + "-half.cc"), set(starts)
-
-    def refused(some):
-        rest = list(lines)
-        for s in everyone - set(some):
+    """By halves, the wrappers that the compiler refuses without the others, each with the first error then."""
+    def refused(numbered):
+        number, some = numbered
+        rest, attempt = list(lines), source.with_name(f"{source.stem}-half{number}.cc")
+        for s in set(starts) - set(some):
             leave_out(rest, s[0], ends[s])
         attempt.write_text("\n".join(rest), encoding="utf-8", newline="\n")
-        return compiler.compile(lib, attempt, attempt.with_suffix(".obj"))[0] != 0
-    if refused([]):
-        return None  # it is none of them
-    while len(starts) > 1:
-        half, other = starts[:len(starts) // 2], starts[len(starts) // 2:]
-        known = half if refused(half) else other if refused(other) else None
-        if not known:
-            return None
-        starts = known
-    return starts[0] if starts else None
+        code, text = compiler.compile(lib, attempt, attempt.with_suffix(".obj"))
+        for file in (attempt, attempt.with_suffix(".obj")):
+            file.unlink(missing_ok=True)
+        return code and next((line for line in text.splitlines() if ERROR.search(line)), "error: " + text[-200:]).replace(attempt.name, source.name)
+    if refused((0, [])):
+        return {}  # it is none of them
+    found, groups = {}, [starts]
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        while groups:
+            halves = [half for g in groups for half in ((g[:len(g) // 2], g[len(g) // 2:]) if len(g) > 1 else (g,))]
+            bad = [(half, why) for half, why in zip(halves, pool.map(refused, enumerate(halves))) if why]
+            found.update((half[0], why) for half, why in bad if len(half) == 1)
+            groups = [half for half, _ in bad if len(half) > 1]
+    return found
 
 
 def compile_part(compiler, lib, source, seen=""):
@@ -478,10 +486,9 @@ def compile_part(compiler, lib, source, seen=""):
                     break
         ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in starts}
         if not bad:  # the compiler does not say for which one it was: look for one that fails alone
-            one = alone(compiler, lib, source, lines, starts, ends)
-            if not one:
+            bad = alone(compiler, lib, source, lines, starts, ends)
+            if not bad:
                 return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
-            bad = {one: next((line for line in text.splitlines() if ERROR.search(line)), "error: " + text[-200:])}
         for (first, name), why in bad.items():
             ours = source.name in why[:ERROR.search(why).start()]
             refused[name] = ("" if ours else IN_HEADERS) + why[ERROR.search(why).start():]
@@ -566,11 +573,16 @@ def row(tool, compiler, lib, jobs, mistake=""):
     by_symbol = {d["symbol"]: name for name, d in by_wrapper.items() if "symbol" in d}
     while objects:  # until it links: what lacks something is left out, and the rest has to come through
         code, lost, text = compiler.link(objects, [*files, *more], where / "all.dll")
-        gone = {}
+        gone, users = {}, None
         for symbol, by in lost:
             name = by if by in by_wrapper else by_symbol.get(by) or by_symbol.get(symbol)  # or the function of the headers that it calls, or the one that is wrapped
             # If that one is gone already, others lead to the same function of the headers: the linker names only one.
-            for name in [name] if name and by_wrapper[name]["how"] == "wrapper" else wrappers_behind(objects, by, by_wrapper) if by else []:
+            if by and not (name and by_wrapper[name]["how"] == "wrapper"):
+                users = users or users_in(objects)
+                names = wrappers_behind(users, by, by_wrapper)
+            else:
+                names = [name] if name else []
+            for name in names:
                 if by_wrapper[name]["how"] != "wrapper":
                     continue
                 wanted = by_wrapper[name].get("symbol")  # without one we have no name for it: then it is what its wrapper calls and is called like it
