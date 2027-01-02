@@ -45,7 +45,7 @@ variable (also of a thread-local one), and one specialization of a template, all
   This takes C++14, and Clang 8 or Apple's Clang 11; before, such a function is refused. Only types are named in this way: functions that are not public stay refused.
 - Refused, with the reason: functions that are private, protected or deleted; making an abstract class; `...`; names in functions or unnamed namespaces;
   types without a name; parameters that can be neither moved nor copied; a friend that only its class declares if it is a template, takes neither
-  the class nor one derived from it or inside it, or is to be implemented.
+  the class, nor one derived from it, nor a class or enumeration inside it, or is to be implemented.
 
 **3. Writing C++.** `src/spelling.cpp` (`Speller`) spells a type, a scope, template arguments and a function's name, and refuses what has no spelling.
 `define()`, `declare()` and the preludes stay in `verify/emit.cpp` and use it. The aliases (`Id`, `Vec`, `MemberPtr`) and the macros for calling conventions
@@ -70,7 +70,7 @@ header says that, too.
 `linkrule_text`. Shortened: the type of the function is written out again where `Value` stands in it here.
 ```cpp
 extern "C" LINKRULE_EXPORT void shop_name_5d1c0a97e2b4f683(void* out, ::Shop const* self, int a0) noexcept {
-    typedef ::Shop Self; // and an assertion for it as for Value, if Shop is complete
+    typedef ::Shop lr_Self; // and an assertion for it as for Value, if Shop is complete
     typedef ::std::basic_string<char, ::std::char_traits<char>, ::std::allocator<char>> Value;
     static_assert(sizeof(Value) == 32 && sizeof(linkrule_text::Beside<Value>) == 40, "liblinkrule was asked about another library or compiler");
     char* const at = static_cast<char*>(out);

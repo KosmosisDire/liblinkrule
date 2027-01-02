@@ -1073,6 +1073,9 @@ Without one, because sizes, places and names do not depend on it, but whoever li
   `__clang_major__`, and builtins like `__is_trivially_relocatable`. One answer is set right: Apple's Clang says no to `__has_feature(modules)` in C++20,
   LLVM's yes, and `__darwin_wchar_t` depends on it. Where Clang itself is the compiler of the library, `check.py`
   leaves out the private typedefs in `BY_VERSION` when it asks that compiler.
+- What a function calls itself in `__PRETTY_FUNCTION__` and `__FUNCSIG__`: cl, GCC and Clang each write another text, and headers that want the name of a
+  type count its characters (Qt's `QMetaType`, for one). Where that decides a type or a constant, it is a reason, unless the library was made with Clang. In a
+  function that does so, what Clang finds wrong is no error of the headers: with GCC's macros Qt looks for GCC's text. In a message it matters to nobody.
 - For cl Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl. The questions to the real compiler find
   differences in what both sides declare; what only one side declares is counted as refused.
 
@@ -1118,6 +1121,9 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | Abseil 20250512.1 | cl 19.43 and 19.50 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 |
 | | Clang 20 for Windows | 4116 | 835 | 7 | 2944 | 175 | 68 | 87 |
 | | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
+| Qt 6.8.3, Core, Gui and Widgets | cl 19.43 | 53217 | 15912 | 187 | 34170 | 634 | 1317 | 997 |
+| | Clang 20 for Windows | 53217 | 15914 | 187 | 34602 | 634 | 1593 | 287 |
+| | GCC 13 for MinGW | 53528 | 12372 | 187 | 37997 | 638 | 1894 | 440 |
 | Dear ImGui 1.92.5 | cl 19.43 and 19.50 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 |
 | | Clang 20 for Windows, GCC 13 for MinGW, GCC 11 on Linux | 4019 | 1106 | 0 | 2592 | 0 | 321 | 0 |
 | OpenCV 4.12.0, core and imgproc | cl 19.43 and 19.50 | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 |
@@ -1128,7 +1134,7 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | | Clang 20 for Windows | 24770 | 6169 | 491 | 17149 | 237 | 406 | 318 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui, OpenCV and JUCE with every compiler of their rows. The row with Clang's own headers has no client.
+SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui, OpenCV, Qt and JUCE with every compiler of their rows. The row with Clang's own headers has no client.
 
 LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
 its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
@@ -1191,6 +1197,39 @@ OpenCV has most of them, and its users need them: `+`, `-` and `==` of `Point`, 
 OpenCV hides its symbols on Linux even in a static library, so a `.so` made of it for the vm gives none of them out; its row sets `OPENCV_SKIP_VISIBILITY_HIDDEN`. GCC and Clang on Linux can give a constructor two names, `C1` and `C2`, at one address: the linker names one as missing where a wrapper calls the other, so `real.py` follows all names of an address to find the wrapper to leave out.
 
 For an error in a member of a class template cl names two places: first who used the class first, and behind that who used the member. Until OpenCV, `real.py` blamed the first, and counted functions that C++ can call as some that it cannot: 869 of OpenCV's.
+
+Qt's client starts a `QApplication` with the platform plugin `offscreen`, so no window comes up. It passes texts, lists and variants there and back, lets a
+parent delete its children, connects signals of Qt to a function of the language by pointer to member and to a slot by name, and runs the event loop until a timer
+ends it. Classes of its own override `QObject::event` and `QWidget::paintEvent`, and the pixels of the painted image are summed. `QObject::connect` with a function is a template, so
+a language has to name the instantiation that it wants (`code` in `libraries.py`), with a pointer to a function in place of the lambda.
+
+Ours with Clang, the largest first: 66 that only the source file which includes the header has, 59 friends, 53 with `...`, and 29 templates that are friends. The friends are mostly from
+`Q_FLAG` and take `QFlags<E>` with an E inside the class. C++ would find them; the one that `Q_ENUM` declares for E itself has a wrapper and gives the same `QMetaObject`. cl has 445 that touch a class which
+Qt's headers only declare (`QUrlQueryPrivate`): its message does not say whose fault that is, so they count as ours, and with the other compilers they stand under "not for C++ either". It also has
+192 around `asKeyValueRange()`, overloads with the result `auto` that it cannot tell apart by address (Qt's iterators do the same work), and 57 whose types depend on what a function calls itself (108 with GCC).
+Qt's own faults, found by linking: `QPropertyBindingPrivatePtr::reset` is used by inline functions and not exported, and two templates `qHypot` get one symbol from cl, whose linker then refuses the file.
+On Linux the row takes Ubuntu's Qt 6.4.2 and runs only on GitHub, where all wrappers link, on x64 and arm64 (33986 and 33984). There `connect` takes the function by value and not by reference, so the
+instantiation in `libraries.py` asks `QT_VERSION`. To try another Qt without installing it, unpack its packages below `out/` and give their folders to `linkrule-client`: that shows what the steps cannot name.
+
+A class of the language with signals and slots of its own needs what moc would write, and the client fills it in by hand. Everything it takes is known to the library but the layout of two arrays, which is
+moc's own format (the client writes revision 10, and Qt 6.8 reads it, too):
+- a `QMetaObject`: `superdata` is the base's `staticMetaObject`, then `stringdata`, `data`, `static_metacall` and `metaTypes`;
+- `stringdata`: pairs of offset and length, then the names with a zero behind each; `data`: 14 numbers about the class, 6 for each signal or method, signals first, then the types of results and parameters;
+- `metaTypes`: a `QMetaTypeInterface` for each type, which `QMetaType(id).iface()` gives for Qt's own;
+- an override of `metaObject()` that returns it, and a function `static_metacall(object, call, index, values)` that calls the slot. To emit is `QMetaObject::activate(object, meta, index, values)`.
+
+That is enough to connect by name and to emit. `qt_metacast` and `qt_metacall` were not needed for it; `inherits()` asks the first, so
+it knows the class itself only with an override of it. What goes by index through the object, as properties do, asks the second and was not tried. `derive` does not write the two arrays: they are Qt's format and no part of an ABI, so they belong in the language's binding for Qt.
+
+**Libraries that their makers built.** What takes long to build from source comes from `PREBUILT` in `libraries.py`; `unpacked()` in `build.py` gets it, and
+nothing is unpacked whose SHA-256 is another. What the next one has to know:
+- Its defines and language words must be those of its build. Layouts depend on them, and the archive does not say so: look in its CMake or pkg-config files, or
+  in a configuration header. With cl Qt wants `/Zc:__cplusplus /permissive-` (`strict`), else its first header stops the compiler.
+- One archive for cl serves cl and Clang for Windows, and MinGW needs its own: names, tables and exceptions differ. The rows for
+  prebuilt libraries compile with `/MD`; an archive with the static runtime needs `static` of `Cl`, as the place `ours` has it.
+- Only release builds are read, so `--debug` leaves these rows out. `loaded()` finds the DLLs beside `lib`, in `bin`, and a plugin has to lie where the library looks.
+- On Linux it is the distribution's package, in `/usr`, so the row runs only on GitHub: `packages` in `real.yml` names it, and `linux` in `PREBUILT` where its headers are.
+  Its version is another than that of the archives, so the scenario may use only what both have.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub

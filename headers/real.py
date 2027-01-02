@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
 import check  # noqa: E402  beside this file: where Linux and its headers are
 import build  # noqa: E402  beside this file
-from libraries import LIBRARIES, headers_of  # noqa: E402  beside this file
+from libraries import LIBRARIES, PREBUILT, headers_of  # noqa: E402  beside this file
 
 OUT = run.OUT / "real"
 VCPKG = pathlib.Path("C:/tools/vcpkg/installed/x64-windows")
@@ -52,8 +52,10 @@ def symbols_of(files):
     if not kept.exists():
         found = set()
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            for text in pool.map(lambda f: subprocess.run(["llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols", str(f)], capture_output=True, text=True, errors="replace").stdout, files):
+            for text in pool.map(lambda f: subprocess.run(["llvm-nm", "--defined-only", "--extern-only", "--format=just-symbols", *["--dynamic"] * (f.suffix == ".so"), str(f)], capture_output=True, text=True, errors="replace").stdout, files):
                 found.update(line for line in text.splitlines() if line and not line.endswith(":"))
+            if any(f.suffix == ".so" for f in files):  # `_ZN7QString4sizeEv@@Qt_6`: with the version
+                found = {symbol.partition("@")[0] for symbol in found}
         kept.write_text("\n".join(sorted(found)), encoding="utf-8")
     return set(kept.read_text(encoding="utf-8").splitlines())
 
@@ -72,6 +74,8 @@ class Compiler:
 
     def at(self, lib):
         """The folder with its include, lib and bin."""
+        if lib.place == "prebuilt":
+            return build.unpacked(lib.name, self.triple, run.OUT)
         return VCPKG if lib.place == "microsoft" else own_llvm()[0] if lib.place == "ours" else self.built(lib.name)
 
     def built(self, name):
@@ -98,6 +102,8 @@ class Compiler:
 
     def loaded(self, lib):
         """The DLLs that belong to import libraries among files()."""
+        if lib.place == "prebuilt":
+            return [self.at(lib) / "bin" / f"{name}.dll" for name in lib.libs]
         return sorted({f for pattern in lib.libs for f in (VCPKG / "bin").glob(pattern.removesuffix(".lib").rstrip("*") + "*.dll")}) if lib.place == "microsoft" else []
 
     def includes(self, lib):
@@ -106,17 +112,17 @@ class Compiler:
     def own_paths(self, lib):
         return [a for i in self.includes(lib) for a in ("--include", str(i))]
 
-    def run(self, exe, *words):
+    def run(self, lib, exe, *words):
         """Its exit code, what it prints, and apart from that what it or the library says on stderr."""
         command = [*(self.place.prefix if self.place else []), self.path(exe), *words]
-        done = subprocess.run(command, env=self.surroundings(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        done = subprocess.run(command, env=self.surroundings(lib), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         return done.returncode, *(text.decode("utf-8", "replace") for text in (done.stdout, done.stderr))
 
     def path(self, file):
         return str(file)
 
-    def surroundings(self):
-        return {**self.env, "PATH": f"{VCPKG / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}
+    def surroundings(self, lib):
+        return {**self.env, "PATH": f"{self.at(lib) / 'bin'};{self.env.get('PATH', self.env.get('Path', ''))}"}
 
     def first_file(self, headers, where):
         first = where / "headers.hpp"
@@ -321,6 +327,20 @@ class LinuxGnu(Gnu):
         kept.write_text("{ global: " + "".join(f"{s}; " for s in symbols) + "local: *; };\n", encoding="utf-8", newline="\n")
         return ["-Wl,-Bsymbolic", f"-Wl,--version-script={self.path(kept)}"]
 
+    def at(self, lib):
+        return pathlib.Path("/usr") if lib.place == "prebuilt" else super().at(lib)
+
+    def folder(self, lib):
+        if lib.place != "prebuilt":
+            return super().folder(lib)
+        return next(iter([] if self.place else pathlib.Path("/usr/include").glob(PREBUILT[lib.name].linux)), pathlib.Path("/nowhere"))
+
+    def files(self, lib):
+        return super().files(lib) if lib.place != "prebuilt" else ([f for name in lib.libs for f in pathlib.Path("/usr/lib").glob(f"*/lib{name}.so")], [])
+
+    def loaded(self, lib):
+        return self.files(lib)[0] if lib.place == "prebuilt" else super().loaded(lib)
+
     def built(self, name):
         folder = super().built(name)
         if self.place:
@@ -349,7 +369,7 @@ class LinuxGnu(Gnu):
             self.place.push([f for f in objects if f.stat().st_size])  # LLVM's, made here
         return super().linked(words, objects, files, out)
 
-    def surroundings(self):
+    def surroundings(self, lib):
         return None  # those of this program
 
 
@@ -401,9 +421,9 @@ def leave_out(lines, first, end):
             break
 
 
-def wrappers_behind(objects, wanted, wrappers):
-    """The wrappers that lead to the function `wanted`, through any number of functions of the headers. One can have several names: GCC on Linux calls a
-    constructor C1, and the same code is C2 for the linker."""
+def users_in(objects):
+    """Who uses each symbol. It takes a while: once for all questions about the same objects. A function can have several names: GCC on Linux calls a
+    constructor C1, and the same code is C2 for the linker. Who uses one of them uses all."""
     users, also = collections.defaultdict(set), collections.defaultdict(set)
     for o in objects:
         names, at = set(), ""
@@ -417,10 +437,16 @@ def wrappers_behind(objects, wanted, wrappers):
                 at = ""
             if names and (use := re.match(r"\s+[0-9a-f]+:\s+(?:IMAGE_REL|R_|ARM64_RELOC|X86_64_RELOC)\w*\s+(\S+)", line)):
                 users[re.sub(r"[-+]0x[0-9a-f]+$", "", use[1])] |= names
+    shared = {name: set().union(*(users.get(n, ()) for n in same)) for name, same in also.items() if len(same) > 1}
+    users.update(shared)
+    return users
+
+
+def wrappers_behind(users, wanted, wrappers):
+    """The wrappers that lead to the function `wanted`, through any number of functions of the headers."""
     found, seen, left = set(), {wanted}, [wanted]
     while left:
-        name = left.pop()
-        for by in set().union(*(users[n] for n in also[name] | {name})) - seen:
+        for by in users[left.pop()] - seen:
             seen.add(by)
             name = by[1:] if by.startswith("_lr") else by
             if name in wrappers:
@@ -440,24 +466,27 @@ def two_names():
 
 
 def alone(compiler, lib, source, lines, starts, ends):
-    """By halves, the first wrapper that the compiler refuses without the others."""
-    attempt, everyone = source.with_name(source.stem + "-half.cc"), set(starts)
-
-    def refused(some):
-        rest = list(lines)
-        for s in everyone - set(some):
+    """By halves, the wrappers that the compiler refuses without the others, each with the first error then."""
+    def refused(numbered):
+        number, some = numbered
+        rest, attempt = list(lines), source.with_name(f"{source.stem}-half{number}.cc")
+        for s in set(starts) - set(some):
             leave_out(rest, s[0], ends[s])
         attempt.write_text("\n".join(rest), encoding="utf-8", newline="\n")
-        return compiler.compile(lib, attempt, attempt.with_suffix(".obj"))[0] != 0
-    if refused([]):
-        return None  # it is none of them
-    while len(starts) > 1:
-        half, other = starts[:len(starts) // 2], starts[len(starts) // 2:]
-        known = half if refused(half) else other if refused(other) else None
-        if not known:
-            return None
-        starts = known
-    return starts[0] if starts else None
+        code, text = compiler.compile(lib, attempt, attempt.with_suffix(".obj"))
+        for file in (attempt, attempt.with_suffix(".obj")):
+            file.unlink(missing_ok=True)
+        return code and next((line for line in text.splitlines() if ERROR.search(line)), "error: " + text[-200:]).replace(attempt.name, source.name)
+    if refused((0, [])):
+        return {}  # it is none of them
+    found, groups = {}, [starts]
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        while groups:
+            halves = [half for g in groups for half in ((g[:len(g) // 2], g[len(g) // 2:]) if len(g) > 1 else (g,))]
+            bad = [(half, why) for half, why in zip(halves, pool.map(refused, enumerate(halves))) if why]
+            found.update((half[0], why) for half, why in bad if len(half) == 1)
+            groups = [half for half, _ in bad if len(half) > 1]
+    return found
 
 
 def compile_part(compiler, lib, source, seen=""):
@@ -482,10 +511,9 @@ def compile_part(compiler, lib, source, seen=""):
                     break
         ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in starts}
         if not bad:  # the compiler does not say for which one it was: look for one that fails alone
-            one = alone(compiler, lib, source, lines, starts, ends)
-            if not one:
+            bad = alone(compiler, lib, source, lines, starts, ends)
+            if not bad:
                 return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
-            bad = {one: next((line for line in text.splitlines() if ERROR.search(line)), "error: " + text[-200:])}
         for (first, name), why in bad.items():
             ours = source.name in why[:ERROR.search(why).start()]
             refused[name] = ("" if ours else IN_HEADERS) + why[ERROR.search(why).start():]
@@ -570,10 +598,16 @@ def row(tool, compiler, lib, jobs, mistake=""):
     by_symbol = {d["symbol"]: name for name, d in by_wrapper.items() if "symbol" in d}
     while objects:  # until it links: what lacks something is left out, and the rest has to come through
         code, lost, text = compiler.link(objects, [*files, *more], where / "all.dll")
-        gone = {}
+        gone, users = {}, None
         for symbol, by in lost:
             name = by if by in by_wrapper else by_symbol.get(by) or by_symbol.get(symbol)  # or the function of the headers that it calls, or the one that is wrapped
-            for name in [name] if name else wrappers_behind(objects, by, by_wrapper) if by else []:
+            # If that one is gone already, others lead to the same function of the headers: the linker names only one.
+            if by and not (name and by_wrapper[name]["how"] == "wrapper"):
+                users = users or users_in(objects)
+                names = wrappers_behind(users, by, by_wrapper)
+            else:
+                names = [name] if name else []
+            for name in names:
                 if by_wrapper[name]["how"] != "wrapper":
                     continue
                 wanted = by_wrapper[name].get("symbol")  # without one we have no name for it: then it is what its wrapper calls and is called like it
@@ -581,6 +615,10 @@ def row(tool, compiler, lib, jobs, mistake=""):
                 by_wrapper[name].update(how="not in the library", why="the library does not have the symbol") if own else by_wrapper[name].update(
                     how="does not link", why=(IN_HEADERS if by != name else "") + f"needs {symbol}")
                 gone.setdefault(by_wrapper[name]["part"], set()).add(name)
+        # cl gives two templates that differ only in a result that is `auto` one symbol, and its linker refuses a file with both.
+        if (twice := re.search(r"duplicate COMDAT '([^']+)'", text)) and by_wrapper.get(name := by_symbol.get(twice[1]), {}).get("how") == "wrapper":
+            by_wrapper[name].update(how="does not link", why=IN_HEADERS + f"another function has the same symbol: {twice[1]}")
+            gone.setdefault(by_wrapper[name]["part"], set()).add(name)
         if code == 0 or not gone:
             linked = "yes" if code == 0 else f"no: {len({s for s, _ in lost})} symbols missing, as {lost[0][0]}" if lost else "no: " + text[-300:]
             break
@@ -606,7 +644,7 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
 MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
-            ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("type_info_of_base", "juce")]
+            ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt"), ("type_info_of_base", "juce")]
 
 
 def scenario(compiler, lib, mistake=""):
@@ -642,7 +680,7 @@ def scenario(compiler, lib, mistake=""):
 
     def ran(name, program):
         try:
-            code, text, said = compiler.run(*program)
+            code, text, said = compiler.run(lib, *program)
         except subprocess.TimeoutExpired as late:
             code, text, said = "none, it was stopped", *((all_of_it or b"").decode("utf-8", "replace").replace("\r\n", "\n") for all_of_it in (late.stdout, late.stderr))
         last[name] = " / ".join(said.splitlines()[-4:])[-500:]
@@ -733,7 +771,7 @@ def main():
     # LLVM as linkrule has it: on Windows with the runtime that it was built for, on Linux from the distribution, which builds with GNU's library.
     with_ours = [Cl(options.version, c.cl, c.env, clang=by, static=own_llvm()[1]) for c in microsoft for by in [None, (str(clang), number)][:1 + bool(mixed)]] if run.WINDOWS else [c for c in gnu if not c.library]
     compilers = {place: [c for c in some if options.compiler in c.name] for place, some in (("microsoft", [] if options.debug else microsoft), ("ours", [] if options.debug else with_ours),
-                                                                                              ("source", microsoft + mixed + gnu))}
+                                                                                              ("source", microsoft + mixed + gnu), ("prebuilt", [] if options.debug else [*microsoft, *(c for c in mixed if not c.builder), *gnu]))}
     table, failed = [], 0
     if options.self_test:
         for mistake, name in MISTAKES:
@@ -758,7 +796,7 @@ def main():
                     table.append(method)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {method}: {said[:200]}")
         for name in ("_ZN2ItC1Ev", "_ZN2ItC2Ev", "_ZN4BaseC2Ev"):  # as GCC on Linux writes them, whoever compiles here
-            found = wrappers_behind([two_names()], name, {"lr0_It", "lr0_other"})
+            found = wrappers_behind(users_in([two_names()]), name, {"lr0_It", "lr0_other"})
             failed += found != {"lr0_It"}
             print(f"{'traced' if found == {'lr0_It'} else 'NOT TRACED'} {name}: {sorted(found)}")
         sys.exit(1 if failed or len(table) < len(MISTAKES) + len(WRONG_ROWS) else 0)

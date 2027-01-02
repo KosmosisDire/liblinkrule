@@ -227,7 +227,7 @@ end one
 end slider
 end panel
 
-# A processor of the client's own, with a parameter, in JUCE's graph, which calls it and owns it: what it gets to delete comes from operator new.
+# A processor of the client's own, with a parameter, in JUCE's graph, which calls it and owns it.
 room amount ptr
 derive gain juce::AudioProcessor
 method juce::AudioProcessor::getName
@@ -302,7 +302,7 @@ room range juce::NormalisableRange<float>
 call `juce::NormalisableRange<float>::NormalisableRange(float, float)` range 0.0 2.0
 room attributes juce::AudioParameterFloatAttributes
 call juce::AudioParameterFloatAttributes::AudioParameterFloatAttributes attributes
-call memory = `operator new(size_t)` sizeof:juce::AudioParameterFloat
+new memory juce::AudioParameterFloat
 set amount memory
 call `juce::AudioParameterFloat::AudioParameterFloat(juce::ParameterID const&, juce::String const&, juce::NormalisableRange<float>, float, juce::AudioParameterFloatAttributes const&)` amount known title range 1.0 attributes
 call juce::AudioProcessor::addParameter gain amount
@@ -322,17 +322,17 @@ call juce::AudioProcessor::setPlayConfigDetails gain 2 2 48000.0 16
 call juce::AudioProcessorParameter::addListener amount &heard
 room none Number
 room owner Owner
-call memory = `operator new(size_t)` sizeof:juce::AudioProcessorGraph::AudioGraphIOProcessor
+new memory juce::AudioProcessorGraph::AudioGraphIOProcessor
 call `juce::AudioProcessorGraph::AudioGraphIOProcessor::AudioGraphIOProcessor(juce::AudioProcessorGraph::AudioGraphIOProcessor::IODeviceType)` memory juce::AudioProcessorGraph::AudioGraphIOProcessor::audioInputNode
 call Owner::reset owner memory
 call in = juce::AudioProcessorGraph::addNode graph owner none juce::AudioProcessorGraph::UpdateKind::sync
 room owner Owner
-call memory = `operator new(size_t)` sizeof:juce::AudioProcessorGraph::AudioGraphIOProcessor
+new memory juce::AudioProcessorGraph::AudioGraphIOProcessor
 call `juce::AudioProcessorGraph::AudioGraphIOProcessor::AudioGraphIOProcessor(juce::AudioProcessorGraph::AudioGraphIOProcessor::IODeviceType)` memory juce::AudioProcessorGraph::AudioGraphIOProcessor::audioOutputNode
 call Owner::reset owner memory
 call out = juce::AudioProcessorGraph::addNode graph owner none juce::AudioProcessorGraph::UpdateKind::sync
 room owner Owner
-call memory = `operator new(size_t)` sizeof:juce::AudioProcessorGraph::AudioGraphIOProcessor
+new memory juce::AudioProcessorGraph::AudioGraphIOProcessor
 call `juce::AudioProcessorGraph::AudioGraphIOProcessor::AudioGraphIOProcessor(juce::AudioProcessorGraph::AudioGraphIOProcessor::IODeviceType)` memory juce::AudioProcessorGraph::AudioGraphIOProcessor::midiInputNode
 call Owner::reset owner memory
 call notes = juce::AudioProcessorGraph::addNode graph owner none juce::AudioProcessorGraph::UpdateKind::sync
