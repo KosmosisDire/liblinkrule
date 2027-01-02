@@ -170,7 +170,7 @@ that this library should be able to answer and does not. Versions and the other 
 | LLVM and Clang 18 | 70281 | 9963 | 78 | 56328 | 1221 | 2063 | 628 | no client |
 | LLVM 20.1.8, core and passes | 16326 | 2241 | 38 | 12984 | 380 | 526 | 157 | also Clang; GCC 13 on Linux with LLVM 18 |
 | Qt 6.8.3, Core, Gui and Widgets | 54144 | 15912 | 187 | 35146 | 640 | 1240 | 1019 | also Clang, MinGW |
-| JUCE 9.0.7, seven modules | 25783 | 6173 | 491 | 18217 | 237 | 268 | 397 | also `/MDd`, Clang; GCC 13 on Linux; Apple's Clang, both Macs |
+| JUCE 9.0.7, seven modules | 25783 | 6173 | 491 | 18217 | 237 | 268 | 397 | also `/MDd`, Clang; GCC 13 and Clang on Linux, also with libc++; Apple's Clang, both Macs |
 | JoltPhysics 5.7.0 | 20484 | 2358 | 170 | 17167 | 312 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
 | OpenCV 4.12.0, core and imgproc | 7630 | 907 | 76 | 5438 | 13 | 813 | 383 | also Clang, MinGW, GCC 11 on Linux |
 | bullet 3.25 | 4648 | 676 | 152 | 3736 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
