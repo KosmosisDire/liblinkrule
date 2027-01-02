@@ -22,7 +22,7 @@ Behind `--` stands the compiler as a program that uses the library calls it. `li
 
 **Ship** the model, one of the two files with wrappers, and the library.
 
-It ends with an error if the headers have errors, if a header is not one of the library's own, if a flag would change the library's interface in a way that the reader cannot be told, or if something fails that says nothing of a single function: no memory, a full disk, a compiler that was ended.
+It ends with an error if the headers have errors, if a header is not one of the library's own, if a flag would change the library's interface in a way that the reader cannot be told, or if something fails twice that says nothing of a single function: no memory, a full disk, a compiler that was ended.
 Then none of these files is there, also none of an earlier run.
 Called again with nothing changed it does nothing.
 
@@ -35,7 +35,9 @@ What has no symbol in the library, and what can throw, as no exception may pass 
 
 The wrappers are compiled for size, unless a flag behind `--` says something of optimization.
 
-The library's compiler is the judge. What it refuses in a file of its own is left out with its message from there, and so is what the linker finds nowhere.
+The library's compiler is the judge. What it refuses in a file of its own, with a complaint at a place in the code or twice with an error of the compiler's own, is left out with its message from there, and so is what the linker finds nowhere.
+
+A library with C headers (`--c`) can be written in C++: if a static one has or needs names of C++, its compiler's C++ library is linked, too.
 
 ### `list.txt`
 Columns with a tab between them, and their names in the first line:

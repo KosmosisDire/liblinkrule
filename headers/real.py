@@ -322,7 +322,7 @@ struct Plain { int at; };
 template <typename T> struct Holder { int go() { return quiet(T()); } int good() { return 2; } };
 inline int hold(Holder<Plain>* a) { return a != 0; }
 """
-# Stands in front of the compiler, under its name: for each file of wrappers it says LR_SAYS once, and then hands on to LR_COMPILER.
+# Stands in front of the compiler, under its name: for each file of wrappers it says LR_SAYS, LR_TIMES times, and then hands on to LR_COMPILER.
 STAND_IN = r"""#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -337,9 +337,13 @@ int main(int argc, char** argv) {
         if (argv[i][0] == '/' && argv[i][1] == 'F') continue;
         if (!strstr(argv[i], "part-") || size < 3 || strcmp(argv[i] + size - 3, ".cc") || size > 900) continue;
         char mark[1000];
+        int times = 0;
         sprintf(mark, "%s.broke", argv[i]);
-        if (FILE* there = fopen(mark, "r")) { fclose(there); continue; }
-        fclose(fopen(mark, "w"));
+        if (FILE* there = fopen(mark, "r")) { while (fgetc(there) != EOF) ++times; fclose(there); }
+        if (times >= atoi(getenv("LR_TIMES"))) continue;
+        FILE* const more = fopen(mark, "a");
+        fputc('.', more);
+        fclose(more);
         puts(getenv("LR_SAYS"));
         return 1;
     }
@@ -366,7 +370,7 @@ GOOD = "inline int one(int a) { return a + 1; }\ninline int two(int a) { return 
 
 
 def breaks_once(compiler, jobs):
-    """Whether all wrappers stay if the compiler has an error of its own once for each file, and none is left out, nor a list written, if it is ended once: what is wrong, or nothing."""
+    """Whether all wrappers stay if the compiler has an error of its own once for each file, or is ended once, and the command ends without a list if it always is: what is wrong, or nothing."""
     where, lib = OUT / "stand-in", Library("rows", "microsoft", 17, [])
     shutil.rmtree(where, ignore_errors=True)
     where.mkdir(parents=True)
@@ -379,18 +383,37 @@ def breaks_once(compiler, jobs):
     if why := text[-600:] if code else compiler.program(lib, [where / "front.obj"], [], front):
         return f"the program in front of the compiler: {why}"
     like_cl = isinstance(compiler, Cl)
-    for says, good in ((r"C:\lib\good.hpp(1): fatal error C1001: Internal compiler error." if like_cl else "g++: internal compiler error: Segmentation fault signal terminated program cc1plus", True),
-                       ("clang-20: error: unable to execute command: Killed", False)):
-        made = where / f"made-{good}"
+    ended = "clang-20: error: unable to execute command: Killed"
+    for says, times, good in ((r"C:\lib\good.hpp(1): fatal error C1001: Internal compiler error." if like_cl else "g++: internal compiler error: Segmentation fault signal terminated program cc1plus", 1, True), (ended, 1, True), (ended, 99, False)):
+        made = where / f"made-{times}{'-ended' * (says == ended)}"
         done = subprocess.run([str(program("bind")), "--out", str(made), "--header", "good.hpp", "--jobs", str(jobs), "--", str(front), *command[1:], f"{'/I' if like_cl else '-I'}{where}/"],
-                              env={**os.environ, **compiler.env, "LR_SAYS": says, "LR_COMPILER": real}, capture_output=True, text=True, errors="replace", timeout=300)
+                              env={**os.environ, **compiler.env, "LR_SAYS": says, "LR_TIMES": str(times), "LR_COMPILER": real}, capture_output=True, text=True, errors="replace", timeout=300)
         if not list((made / "work").glob("*.broke")):
             return f"nothing was said in front of the compiler: {done.stderr[-600:]}"
         if good and (done.returncode or (made / "list.txt").read_text(encoding="utf-8").count("\twrapper\t") != 3 + 1):  # and the line with the names of the columns
-            return f"an error of the compiler's own, once: exit code {done.returncode}: {done.stderr[-600:]}"
+            return f"{says}, once: exit code {done.returncode}: {done.stderr[-600:]}"
         if not good and (not done.returncode or (made / "list.txt").exists() or "Killed" not in done.stderr):
             return f"a compiler that was ended: exit code {done.returncode}: {done.stderr[-600:]}"
     return ""
+
+
+def cxx_behind_c(compiler, jobs):
+    """Whether a C header over a static library written in C++ needs no word for that: what is wrong, or nothing."""
+    where, lib = OUT / "cxx-behind-c", Library("rows", "microsoft", 17, [])
+    shutil.rmtree(where, ignore_errors=True)
+    where.mkdir(parents=True)
+    (where / "label.h").write_text('#ifdef __cplusplus\nextern "C"\n#endif\nint label_size(int number);\n', encoding="utf-8")
+    (where / "label.cpp").write_text('#include "label.h"\n#include <sstream>\nint label_size(int number) { std::ostringstream s; s << "number " << number; return (int)s.str().size(); }\n', encoding="utf-8")
+    code, text = compiler.compile(lib, where / "label.cpp", where / "label.o")
+    tool = shutil.which("llvm-ar") or shutil.which("ar")
+    if code or subprocess.run([tool, "rcs", str(where / "liblabel.a"), str(where / "label.o")]).returncode:
+        return f"the library: {text[-600:]}"
+    done = subprocess.run([str(program("bind")), "--out", str(where / "made"), "--c", "--header", "label.h", "--library", str(where / "liblabel.a"), "--jobs", str(jobs), "--", *compiler.command(lib._replace(std="c"), True), f"{'/I' if isinstance(compiler, Cl) else '-I'}{where}/"],
+                          env={**os.environ, **compiler.env}, capture_output=True, text=True, errors="replace", timeout=300)
+    if done.returncode:
+        return f"C over C++: exit code {done.returncode}: {done.stderr[-600:]}"
+    listed = (where / "made" / "list.txt").read_text(encoding="utf-8")
+    return "" if "\tsymbol\tlabel_size\t" in listed or "\tsymbol\t_label_size\t" in listed else f"C over C++: {listed[-600:]}"
 
 
 def only_the_refused(compiler, jobs):
@@ -660,7 +683,7 @@ def main():
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}", flush=True)
         for compiler in (c for c in microsoft + mixed + gnu if not c.builder and options.compiler in c.name):
             try:
-                wrong = only_the_refused(compiler, options.jobs) or breaks_once(compiler, options.jobs)
+                wrong = only_the_refused(compiler, options.jobs) or breaks_once(compiler, options.jobs) or cxx_behind_c(compiler, options.jobs)
             except Failed as why:
                 wrong = str(why)
             failed += bool(wrong)

@@ -21,11 +21,14 @@ struct Said {
 };
 Said run(const std::vector<std::string>& words, unsigned seconds);
 
-// The line that says that not the code is at fault but the computer: memory, a disk, a file, a compiler that was ended. Empty if it is the code.
-// Such an error says nothing of a wrapper. An error at a place in the code is the code's, whatever words it quotes, unless it is a fatal one.
-std::string computer_failed(const Said& said);
-// Whether the compiler reports an error of its own ("internal compiler error"). It did come to grief with the code, but may do better the next time: each file gets a second try.
-bool compiler_broke(const Said& said);
+// Whom a failing compiler blames. A wrapper can be refused only for what is about the code: a complaint at a place there, whatever words it quotes, or an
+// error of the compiler's own ("internal compiler error"), if it comes again. All else says nothing of a wrapper: the driver, a compiler that was ended, memory, a disk, no message.
+enum class Fault { Nobody, Code, Compiler, Elsewhere };
+struct Blame {
+    Fault fault = Fault::Nobody;
+    std::string line; // the first that says so
+};
+Blame blame_in(const Said& said);
 
 // Whether the file is in the folder or below it, however the two are written: with / or \, . and .., a / at the end, by a link, or in other case where that is the same.
 bool is_within(const std::string& file, const std::string& folder);
@@ -67,8 +70,9 @@ public:
     virtual Said compile(const std::string& source, const std::string& object, const std::string& first) = 0;
     virtual std::vector<Refusal> refusals(const std::string& text, const std::string& source) const = 0;
     // A library to load, which gives out `symbols`. `libraries` are searched for what is missing, `more` are words for the linker.
+    // `with_cxx`: a library is written in C++, which the linker of a C compiler does not know.
     virtual Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out,
-                      const std::vector<std::string>& symbols) = 0;
+                      const std::vector<std::string>& symbols, bool with_cxx) = 0;
     virtual std::vector<std::string> run_time() const { return {}; }            // C++'s own library, where a DLL has it inside and has to give it out like the library
     virtual std::string loadable(const std::string& name) const = 0;             // the files' names
     virtual std::string archive(const std::string& name) const = 0;
@@ -89,6 +93,7 @@ protected:
 // What the linker can get from libraries.
 struct Symbols {
     std::set<std::string> in_static, in_shared; // in a static library; given out by a shared one, or by its import library
+    bool from_cxx = false; // a static library has or needs names of C++, as GCC and Clang write them
     bool has(const std::string& symbol) const { return in_static.count(symbol) || in_shared.count(symbol); }
 };
 // The reason if it cannot be read.

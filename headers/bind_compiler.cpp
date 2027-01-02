@@ -36,8 +36,6 @@ Said run(const std::vector<std::string>& words, unsigned seconds) {
 }
 
 namespace {
-const char kSorry[] = "sorry, unimplemented"; // GCC's other word for an error: its makers have not written that yet
-
 // "/lib/a.h:3:5: error: ..." or "C:\\lib\\a.h(3): error C2065: ...": where it goes on behind the place in the code, or npos.
 size_t behind_place(StringRef line) {
     const auto digits = [&](size_t at) { return line.find_first_not_of("0123456789", at); };
@@ -57,63 +55,54 @@ size_t behind_place(StringRef line) {
     return StringRef::npos;
 }
 
-// An error, or what one of the compiler's programs says of itself. Left out is what names or quotes code, which can have any words in it: notes,
-// for which use of a template it is, lines of the source.
-struct Complaint {
-    StringRef text;
-    bool in_code; // it is about a place there
-};
-std::vector<Complaint> complaints_in(StringRef text) {
-    std::vector<Complaint> all;
-    llvm::SmallVector<StringRef, 64> lines;
-    text.split(lines, '\n');
-    for (const StringRef line : lines) {
-        if (line.empty() || ((line[0] == ' ' || line[0] == '\t') && !line.ltrim().starts_with("what():"))) continue;
-        const size_t place = behind_place(line);
-        if (place != StringRef::npos) {
-            const StringRef said = line.drop_front(place);
-            for (const char* one : {"error", "fatal error", "internal compiler error", kSorry})
-                if (said.starts_with_insensitive(one)) all.push_back({said, true});
-        } else if (!line.contains(": In ") && !line.starts_with("In file included")) {
-            all.push_back({line, false});
-        }
-    }
-    return all;
+// Where a compiler complains about a place in the code: what begins such a complaint, and nothing else does. npos if the line is none.
+size_t error_in(StringRef line) {
+    static const char* const begins[] = {"error", "fatal error", "internal compiler error", "sorry, unimplemented"}; // the last is GCC's: its makers have not written that yet
+    const size_t at = line.starts_with(" ") || line.starts_with("\t") ? StringRef::npos : behind_place(line); // a compiler quotes the source behind blanks
+    return at != StringRef::npos && std::any_of(std::begin(begins), std::end(begins), [&](const char* one) { return line.drop_front(at).starts_with_insensitive(one); }) ? at : StringRef::npos;
+}
+std::vector<StringRef> lines_of(StringRef text) {
+    std::vector<StringRef> lines;
+    for (auto both = text.split('\n'); !both.first.empty() || !both.second.empty(); both = both.second.split('\n')) lines.push_back(both.first);
+    return lines;
+}
+bool has_one(StringRef line, std::initializer_list<const char*> of) {
+    return std::any_of(of.begin(), of.end(), [&](const char* one) { return line.contains_insensitive(one); });
 }
 } // namespace
 
-std::string computer_failed(const Said& said) {
-    if (said.code == 0) return "";
-    // Fatal errors that are about the code all the same: limits of the language's nesting, too many errors, #error. Any other fatal one is not.
-    static const char* const of_code[] = {"C1003", "C1004", "C1009", "C1010", "C1012", "C1016", "C1017", "C1019", "C1020", "C1021", "C1026", "C1054", "C1055", "C1057", "C1061", "C1063", "C1064", "C1067", "C1070", "C1071", "C1073", "C1075",
-                                          "C1091", "C1126", "C1128", "C1189", "C1201", "C1202", "C1903", "C1001", "template instantiation", "maximum depth", "too many errors", "recursion"};
-    static const char* const of_computer[] = {"No space left on device", "not enough space on the disk", "out of memory", "virtual memory exhausted", "annot allocate memory", "bad_alloc", "Killed signal", "Killed (program", "Terminated signal", "Terminated (program", "unable to open output file", "ould not write", "error writing to",
-                                              "error: unable to rename temporary", "Permission denied", "Input/output error", "error creating or communicating with child process", "Disk quota exceeded"};
-    static const char* const of_crash[] = {"Segmentation fault", "Abort", "Illegal instruction", "Bus error", "Floating point exception", "Trace"};
-    bool any_error = false;
-    for (const Complaint& c : complaints_in(said.text)) {
-        any_error |= c.in_code || c.text.contains_insensitive("error");
-        // Clang about a program that it started: one that crashed has the code to thank for it, and what else ends it or keeps it from starting is not the code.
-        const StringRef ended = c.in_code ? StringRef() : c.text.split("unable to execute command: ").second;
-        if (!ended.empty() && std::none_of(std::begin(of_crash), std::end(of_crash), [&](const char* one) { return ended.starts_with(one); })) return c.text.trim().str();
-        for (const char* one : {"error C2471:", "error C3859:"}) // of its own files, also at a place in the code
-            if (c.text.contains(one)) return c.text.trim().str();
-        for (const char* one : of_computer)
-            if (!c.in_code && c.text.contains(one)) return c.text.trim().str();
-        const size_t fatal = c.in_code && !c.text.starts_with_insensitive("fatal error") ? StringRef::npos : c.text.find_insensitive("fatal error");
-        if (fatal != StringRef::npos && std::none_of(std::begin(of_code), std::end(of_code), [&](const char* one) { return c.text.drop_front(fatal).contains(one); })) return c.text.trim().str();
+Blame blame_in(const Said& said) {
+    if (said.code == 0) return {};
+    Blame code, compiler, other;
+    const auto take = [](Blame& to, Fault fault, StringRef line) {
+        if (to.fault == Fault::Nobody) to = {fault, line.trim().str()};
+    };
+    for (const StringRef line : lines_of(said.text)) {
+        const size_t at = error_in(line);
+        const StringRef text = at == StringRef::npos ? line : line.drop_front(at);
+        if (has_one(text, {"error C2471:", "error C3859:"})) return {Fault::Elsewhere, line.trim().str()}; // cl's own files, or memory for them: what it says besides comes from that
+        if (at == StringRef::npos) {
+            if (has_one(line, {"internal compiler error", "fatal error C1001"}) && !has_one(line, {"Killed", "Terminated signal", "Terminated (program"})) take(compiler, Fault::Compiler, line);
+            else if (has_one(line, {"error"})) take(other, Fault::Elsewhere, line);
+        } else if (text.starts_with_insensitive("internal compiler error") || text.starts_with("fatal error C1001")) {
+            take(compiler, Fault::Compiler, text);
+        } else if (text.starts_with_insensitive("fatal error") &&
+                   !has_one(text, {"C1003", "C1004", "C1009", "C1010", "C1012", "C1016", "C1017", "C1019", "C1020", "C1021", "C1026", "C1054", "C1055", "C1057", "C1061", "C1063", "C1064", "C1067", "C1070", "C1071", "C1073", "C1075", "C1091", "C1126",
+                                   "C1128", "C1189", "C1201", "C1202", "C1903", "template instantiation", "maximum depth", "too many errors", "recursion"})) {
+            return {Fault::Elsewhere, line.trim().str()}; // no memory, no space, no file. Of the code are only limits of the language's nesting, too many errors and #error
+        } else {
+            take(code, Fault::Code, line);
+        }
     }
+    if (code.fault != Fault::Nobody) return code;
+    // Clang has no word of its own for that: its driver says that the rest of it crashed. If it was ended, or had no memory, another line says so.
     const StringRef text(said.text);
-    if (!any_error) return "the compiler ended with " + std::to_string(said.code) + " and no error" + (text.trim().empty() ? "" : ": " + text.trim().substr(0, 300).str());
-    return "";
-}
-
-bool compiler_broke(const Said& said) {
-    const auto all = complaints_in(said.text);
-    return said.code && std::any_of(all.begin(), all.end(), [](const Complaint& c) {
-        return c.in_code ? c.text.starts_with_insensitive("internal compiler error") || c.text.starts_with("fatal error C1001")
-                         : c.text.contains_insensitive("internal compiler error") || c.text.contains("fatal error C1001") || c.text.contains("frontend command failed");
-    });
+    const StringRef ended = text.split("unable to execute command: ").second;
+    const bool crashed = ended.empty() || ended.starts_with("Segmentation fault") || ended.starts_with("Abort") || ended.starts_with("Illegal instruction") || ended.starts_with("Bus error");
+    if (text.contains("frontend command failed") && crashed && !has_one(text, {"LLVM ERROR", "fatal error", "bad_alloc", "out of memory"})) take(compiler, Fault::Compiler, other.line);
+    if (compiler.fault != Fault::Nobody) return compiler;
+    take(other, Fault::Elsewhere, "the compiler ended with " + std::to_string(said.code) + " and no error" + (text.trim().empty() ? "" : ": " + text.trim().substr(0, 300).str()));
+    return other;
 }
 
 bool is_within(const std::string& file, const std::string& folder) {
@@ -226,16 +215,6 @@ int as_number(const std::map<std::string, std::string>& macros, const char* name
     return found == macros.end() ? 0 : std::atoi(found->second.c_str());
 }
 
-// "x: error C2065: 'y'" or "fatal error:": where that begins, or npos.
-size_t error_in(StringRef line) {
-    if (const size_t place = behind_place(line); place != StringRef::npos && line.drop_front(place).starts_with(kSorry)) return place;
-    for (size_t at = line.find("error"); at != StringRef::npos; at = line.find("error", at + 1)) {
-        StringRef behind = line.drop_front(at + 5);
-        if (behind.consume_front(" C") || behind.consume_front(" LNK")) behind = behind.ltrim("0123456789");
-        if (behind.starts_with(":")) return at >= 6 && line.substr(at - 6, 6) == "fatal " ? at - 6 : at;
-    }
-    return StringRef::npos;
-}
 // The line N of `name:N` or `name(N`, 0 without one.
 unsigned line_in(StringRef text, StringRef name) {
     for (size_t at = text.find(name); at != StringRef::npos; at = text.find(name, at + 1)) {
@@ -254,11 +233,6 @@ Refusal refusal(StringRef line, const std::vector<StringRef>& about, StringRef s
     for (const StringRef one : about)
         if (!r.line) r.line = line_in(one, source);
     return r;
-}
-std::vector<StringRef> lines_of(StringRef text) {
-    std::vector<StringRef> lines;
-    for (auto both = text.split('\n'); !both.first.empty() || !both.second.empty(); both = both.second.split('\n')) lines.push_back(both.first);
-    return lines;
 }
 } // namespace
 
@@ -308,10 +282,11 @@ std::vector<std::string> missing_in(const std::string& text) {
 }
 
 namespace {
-// Every call of the compiler for an object file: with a second try if it broke, as it may do better then.
+// Every call of the compiler for an object file: once more if it failed and that was not about the code.
 Said compiled(const std::vector<std::string>& words) {
     const Said said = run(words, 3600);
-    return compiler_broke(said) ? run(words, 3600) : said;
+    const Fault fault = blame_in(said).fault;
+    return fault == Fault::Compiler || fault == Fault::Elsewhere ? run(words, 3600) : said;
 }
 
 // The source of a table `lr_addresses` with these names and their addresses, for what a DLL or .so cannot give out by name.
@@ -343,7 +318,7 @@ public:
     }
     std::vector<Refusal> refusals(const std::string& text, const std::string& source) const override { return refusals_of(Style::NotesBehind, text, source); }
 
-    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols) override {
+    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols, bool /*with_cxx: link.exe finds that in the objects*/) override {
         std::string def = "EXPORTS\n", files;
         std::vector<std::string> in_table;
         for (const std::string& s : symbols)
@@ -402,7 +377,7 @@ public:
         return refusals_of(request_.target.compiler == linkrule::Compiler::Gcc ? Style::NotesInFront : Style::NotesBehind, text, source);
     }
 
-    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols) override {
+    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols, bool with_cxx) override {
         const OS os = request_.target.os;
         std::vector<std::string> own;
         std::string files;
@@ -430,6 +405,7 @@ public:
         for (const std::string& l : libraries) files += quoted(l);
         for (const std::string& m : more) files += "\"" + escaped(m) + "\"\n";
         if (groups) files += "-Wl,--end-group\n";
+        if (c_ && with_cxx) own.push_back(request_.target.compiler == linkrule::Compiler::Gcc ? "-lstdc++" : "--driver-mode=g++"); // Clang finds the one of this system, or of -stdlib=
         own.push_back("-Wl,--no-demangle"); // for Apple's linker, which has no such word, Clang takes it itself
         if (!write(out + ".rsp", files)) return {-1, "cannot write beside " + out};
         std::vector<std::string> words = words_;

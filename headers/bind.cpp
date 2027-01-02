@@ -487,7 +487,8 @@ private:
             if (!write(part.file, text)) return void(part.failed = "cannot write " + part.file);
             const bind::Said said = compiler_.compile(part.file, part.object, first_);
             if (said.code == 0) break;
-            if (const std::string why = bind::computer_failed(said); !why.empty()) return void(part.failed = compiler_failed(why, part.file));
+            const bind::Blame blame = bind::blame_in(said);
+            if (blame.fault == bind::Fault::Elsewhere) return void(part.failed = compiler_failed(blame.line, part.file));
             if (first) write(part.file + ".said.txt", said.text); // to look at: later ones only repeat some of it
             const auto starts = starts_in(text);
             std::set<Line*> bad;
@@ -517,12 +518,12 @@ private:
         bind::Said said{-1, "cannot write"};
         if (write(file, text_of(part, some))) said = compiler_.compile(file, file + ".o", first_);
         std::string why;
-        if (const std::string failed = bind::computer_failed(said); !failed.empty()) {
+        if (const bind::Blame blame = bind::blame_in(said); blame.fault == bind::Fault::Elsewhere) {
             std::lock_guard<std::mutex> hold(failing_);
-            computer_ = compiler_failed(failed, file);
+            computer_ = compiler_failed(blame.line, file);
         } else if (said.code) {
             const auto all = compiler_.refusals(said.text, llvm::sys::path::filename(file).str());
-            why = all.empty() ? "error: " + llvm::StringRef(said.text).trim().take_until([](char c) { return c == '\n'; }).str() : (all[0].in_source ? "" : kInHeaders) + all[0].error;
+            why = all.empty() ? blame.line : (all[0].in_source ? "" : kInHeaders) + all[0].error;
         }
         llvm::sys::fs::remove(file), llvm::sys::fs::remove(file + ".o");
         return why;
@@ -673,7 +674,7 @@ private:
                 if (const auto written = bind::write_archive(wrappers, objects); !written) return fail(written.error().message);
                 files.push_back(wrappers);
             }
-            const bind::Said said = compiler_.link(first_objects_, files, words, out, gives);
+            const bind::Said said = compiler_.link(first_objects_, files, words, out, gives, library_.from_cxx);
             if (said.code == 0) break;
             std::set<Part*> touched;
             const auto leave_out = [&](Line& l, const std::string& how, const std::string& why) {

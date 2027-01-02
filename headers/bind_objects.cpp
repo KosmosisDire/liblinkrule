@@ -75,11 +75,13 @@ Result<bool> add_symbols(const std::string& file, Symbols& to) {
         const auto* const elf = llvm::dyn_cast<object::ELFObjectFileBase>(&from);
         const auto add = [&](const object::BasicSymbolRef& s) {
             const std::optional<uint32_t> flags = value(s.getFlags());
-            if (!flags || *flags & object::BasicSymbolRef::SF_Undefined || !(*flags & object::BasicSymbolRef::SF_Global)) return;
+            if (!flags || !(*flags & (object::BasicSymbolRef::SF_Global | object::BasicSymbolRef::SF_Undefined))) return;
             std::string name;
             llvm::raw_string_ostream out(name);
             if (llvm::Error wrong = s.printName(out)) return llvm::consumeError(std::move(wrong));
             out.flush();
+            to.from_cxx |= !shared && (name.compare(0, 2, "_Z") == 0 || name.compare(0, 3, "__Z") == 0);
+            if (*flags & object::BasicSymbolRef::SF_Undefined || !(*flags & object::BasicSymbolRef::SF_Global)) return;
             (shared ? to.in_shared : to.in_static).insert(elf && shared ? name.substr(0, name.find('@')) : name);
         };
         if (elf && shared)
