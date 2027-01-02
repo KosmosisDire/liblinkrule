@@ -238,6 +238,7 @@ public:
         constructor_template();
         friends();
         unfinished();
+        of_each_file();
         hidden_types();
         variables();
         standard_library();
@@ -646,6 +647,30 @@ private:
             wrap(dial, "degrees", Operator::None, integer, {c_.enumeration(&e)}, "", scoped ? "static_cast<unsigned char>(attempt)" : "attempt", std::string("lr_number(r.value, 4) == static_cast<unsigned>(attempt) + ") + (scoped ? "70" : "7"));
         }
     }
+    // What each file that includes a header has for itself: OpenCV's operators, and templates and functions in unnamed namespaces.
+    void of_each_file() {
+        const QualType integer = c_.scalar(TypeKind::Int), truth = c_.scalar(TypeKind::Bool);
+        made_ += "struct Spot { int n; };\nstatic inline bool operator==(const Spot& a, const Spot& b) { return a.n == b.n; }\n"
+                 "template <class T> static T twice_of(T n) { return n * 2; }\n"
+                 "namespace space { namespace { namespace deep { inline int more_than(int n) { return n + 3; } } } }\n";
+        const QualType spot = c_.lvalue_ref(QualType(c_.record(made("Spot", nullptr, integer, {})), QualConst));
+        Scope* const deep = c_.new_scope();
+        deep->name = "deep";
+        deep->parent = unnamed_;
+        Function& same = function("", nullptr, FunctionKind::Free, truth, {spot, spot});
+        same.op = Operator::EqualEqual;
+        Function& twice = function("twice_of", nullptr, FunctionKind::Free, integer, {integer});
+        twice.is_template = true;
+        TemplateArg argument;
+        argument.type = integer;
+        twice.template_args.push_back(argument);
+        twice.pattern = twice.type; // nothing here asks for its name
+        Function& more = function("more_than", deep, FunctionKind::Free, integer, {integer});
+        for (Function* f : {&same, &twice, &more}) f->symbol = Symbol::InEachFile;
+        by_hand(same, "Spot a = {attempt}, b = {4};", "&a, &b", "lr_number(r.value, 1) == (attempt == 4)");
+        by_hand(twice, "", "attempt", "lr_number(r.value, 4) == 2u * static_cast<unsigned>(attempt)");
+        by_hand(more, "", "attempt", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+    }
     // Classes that nothing has needed yet. By value one of a template, which the call fills in (LLVM's reverse_iterator, fmt's named_arg);
     // by reference and pointer one that is only declared.
     void unfinished() {
@@ -741,14 +766,16 @@ private:
 
     void variables() {
         const QualType integer = c_.scalar(TypeKind::Int);
-        const struct { const char* name; const Scope* scope; QualType type; bool is_thread_local; const char* text; } kVariables[] = {
-            {"v_int", nullptr, integer, false, "int v_int = 1;\n"},
-            {"v_const", space_, QualType(integer.type, QualConst), false, "namespace space { extern const int v_const; const int v_const = 2; }\n"},
-            {"v_array", nullptr, c_.array(integer, 4), false, "int v_array[4];\n"},
-            {"v_reference", nullptr, c_.lvalue_ref(integer), false, "int& v_reference = v_int;\n"},
-            {"v_function", nullptr, types_[pointer_to_function()], false, "int (*v_function)(int) = lr_function0;\n"},
-            {"v_owner", nullptr, c_.record(classes_[kOwner]), false, "Owner v_owner(LrSeed{3});\n"},
-            {"v_thread", nullptr, integer, true, "thread_local int v_thread = 4;\n"},
+        const struct { const char* name; const Scope* scope; QualType type; bool is_thread_local; const char* text; Symbol symbol; } kVariables[] = {
+            {"v_int", nullptr, integer, false, "int v_int = 1;\n", Symbol::InLibrary},
+            {"v_const", space_, QualType(integer.type, QualConst), false, "namespace space { extern const int v_const; const int v_const = 2; }\n", Symbol::InLibrary},
+            {"v_array", nullptr, c_.array(integer, 4), false, "int v_array[4];\n", Symbol::InLibrary},
+            {"v_reference", nullptr, c_.lvalue_ref(integer), false, "int& v_reference = v_int;\n", Symbol::InLibrary},
+            {"v_function", nullptr, types_[pointer_to_function()], false, "int (*v_function)(int) = lr_function0;\n", Symbol::InLibrary},
+            {"v_owner", nullptr, c_.record(classes_[kOwner]), false, "Owner v_owner(LrSeed{3});\n", Symbol::InLibrary},
+            {"v_thread", nullptr, integer, true, "thread_local int v_thread = 4;\n", Symbol::InLibrary},
+            {"v_own", space_, QualType(c_.record(classes_[kOwner]), QualConst), false, "namespace space { const Owner v_own(LrSeed{5}); }\n", Symbol::InEachFile},
+            {"v_unnamed", unnamed_, integer, false, "namespace space { namespace { int v_unnamed = 6; } }\n", Symbol::InEachFile},
         };
         for (const auto& v : kVariables) {
             Variable& made = *c_.new_variable();
@@ -756,6 +783,7 @@ private:
             made.scope = v.scope;
             made.type = v.type;
             made.is_thread_local = v.is_thread_local;
+            made.symbol = v.symbol;
             variables_ += v.text;
             items_.emplace_back();
             Item& i = items_.back();
@@ -832,9 +860,15 @@ private:
         open.type = c_.function(type)->function;
         ask("a function with ...", open);
         ask("a function without a name", free_function(""));
-        Function& unnamed = free_function("x");
-        unnamed.scope = c_.new_scope();
-        ask("a function in an unnamed namespace", unnamed);
+        Record* const unnamed = c_.new_record();
+        unnamed->name = "Unnamed";
+        unnamed->complete = true;
+        unnamed->scope = c_.new_scope();
+        ask("a class in an unnamed namespace", function("x", nullptr, FunctionKind::Free, none, {c_.pointer(c_.record(unnamed))}));
+        ask("a function of a class in an unnamed namespace", function("x", c_.scope_of(unnamed), FunctionKind::StaticMethod, none, {}));
+        Function& mine = free_function("x");
+        mine.symbol = Symbol::InEachFile;
+        wrong.emplace_back("implementing a function that each file has", WrapperItem(&mine, nullptr, WrapperItem::Defines));
         Record* const local = c_.new_record();
         local->name = "Local";
         local->complete = true;
@@ -1197,6 +1231,7 @@ private:
     std::vector<const Record*> classes_;
     Record* const host_ = host();
     const Scope* const space_ = space();
+    const Scope* const unnamed_ = unnamed();
     std::string world_, made_, behind_, variables_;
     std::vector<const Function*> free_functions_, host_functions_, unmovable_;
     std::map<const Function*, int> ids_;
@@ -1211,6 +1246,11 @@ private:
     const Scope* space() {
         Scope* s = c_.new_scope();
         s->name = "space";
+        return s;
+    }
+    const Scope* unnamed() {
+        Scope* s = c_.new_scope();
+        s->parent = space_;
         return s;
     }
 };

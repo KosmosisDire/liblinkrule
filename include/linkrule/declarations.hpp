@@ -63,16 +63,6 @@ struct Declaration {
     // in it is in `model` all the same. To have its members, mention it in `code`. There are at most 1000 of these: a function that takes or
     // returns yet another one is declined (Eigen).
     bool members_left_out;
-    // Function and Variable: who has the symbol, as far as the headers say. Nobody for the other kinds.
-    enum Symbol {
-        InLibrary,   // whoever made the library, so link with it: only declared here, instantiated by `extern template`, or dllimport
-        InUsers,     // each source file that uses it makes its own, so a library need not have one: an inline function or a template with its
-                     // body here, or a constant with its value in the class. To reach it, compile a wrapper
-        InEverybody, // every source file that includes the headers has it: defined here and not inline
-        InNobody,    // deleted, consteval, pure virtual without a body (the virtual table leads to what overrides it), or a template or inline
-                     // function whose body is not here. A library can have instantiated such a template all the same
-    };
-    Symbol symbol;
     // Enumeration: its enumerators. The bits of the value, as wide as the type below the enumeration and extended by its sign.
     struct Constant {
         std::string name;

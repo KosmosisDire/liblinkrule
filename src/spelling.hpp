@@ -39,6 +39,9 @@ public:
     std::string record(const Record& record);
     std::string enumeration(const Enum& enumeration);
     std::string scope(const Scope* scope); // with :: at the end
+    // The same for what a function or variable itself is in, in a file that includes its header: an unnamed namespace there is left out. Not for
+    // that of a type: who calls a wrapper has the type from another file, where it is another one.
+    std::string scope_beside(const Scope* scope);
     std::string args(const std::vector<TemplateArg>& args); // between the < and the >
     std::string with_args(const std::string& name, const std::vector<TemplateArg>& args);
     // The last part of the name, without template arguments. A conversion is named after its result, as it is spelled here.

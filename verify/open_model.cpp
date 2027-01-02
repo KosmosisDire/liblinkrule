@@ -104,7 +104,7 @@ Headers nest(Nested::Way way, unsigned depth, Context& context) {
         type = QualType(context.record(r));
     }
     Headers headers;
-    headers.declarations.push_back(Declaration{last ? Declaration::Class : Declaration::Typedef, "deep", "", 1, false, true, false, Declaration::InNobody, {}, Value(), {}, Declaration::Model()});
+    headers.declarations.push_back(Declaration{last ? Declaration::Class : Declaration::Typedef, "deep", "", 1, false, true, false, {}, Value(), {}, Declaration::Model()});
     headers.declarations[0].model->type = type;
     headers.declarations[0].model->record = last;
     return headers;

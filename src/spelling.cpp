@@ -187,6 +187,11 @@ std::string Speller::scope(const Scope* scope) {
     return fail(invalid("a scope that does not exist"));
 }
 
+std::string Speller::scope_beside(const Scope* scope) {
+    if (!scope || (scope->kind != ScopeKind::Namespace && scope->kind != ScopeKind::InlineNamespace)) return this->scope(scope);
+    return scope_beside(scope->parent) + (scope->name.empty() ? "" : scope->name + "::");
+}
+
 std::string Speller::qualifiers(const FunctionType& f, bool with_noexcept) {
     std::string s;
     if (f.this_quals & QualConst) s += " const";

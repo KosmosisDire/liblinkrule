@@ -247,6 +247,9 @@ private:
         return l;
     }
 
+    // The library need not have it: what uses the headers does.
+    static bool in_users(Symbol s) { return s == Symbol::InUsers || s == Symbol::InEverybody || s == Symbol::InEachFile; }
+
     // How each declaration is reached.
     void decide(const Headers& read) {
         std::vector<Line*> wrapped;
@@ -264,7 +267,7 @@ private:
             if (!d.is_public) {
                 l.how = "private";
                 const Function* const f = d.model ? d.model->function : nullptr;
-                if (!f || f->access != Access::Protected || d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody) return;
+                if (!f || f->access != Access::Protected || in_users(f->symbol)) return;
                 for (const StructorVariant variant : {StructorVariant::Complete, StructorVariant::Base, StructorVariant::Deleting}) // a class of the language's own can derive, and call it
                     if (const auto symbol = symbol_name(*session_, *f, variant); symbol && library_.has(*symbol)) {
                         tables_.push_back(*symbol);
@@ -272,7 +275,7 @@ private:
                     }
             }
             else if (d.kind == Declaration::Template) l.how = "template";
-            else if (d.kind == Declaration::Variable && d.symbol == Declaration::InUsers && d.value.kind != Value::Unknown) l.how = "value"; // needs no address
+            else if (d.kind == Declaration::Variable && d.value.kind != Value::Unknown && (!d.model || d.model->variable->symbol == Symbol::InUsers || d.model->variable->symbol == Symbol::InEachFile)) l.how = "value"; // needs no address
             else if (!d.model) l.how = "declined", l.why = d.model.error().message;
             else if (d.kind == Declaration::Class) {
                 const Record& r = *d.model->record;
@@ -285,7 +288,7 @@ private:
                 const Function* const f = d.model->function;
                 const Variable* const v = d.model->variable;
                 const Result<std::string> symbol = f ? symbol_name(*session_, *f, StructorVariant::Complete) : symbol_name(*session_, *v);
-                const bool is_in_users = d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody;
+                const bool is_in_users = in_users(f ? f->symbol : v->symbol);
                 const Result<CallPlan> plan = f ? call_plan(*session_, *f, StructorVariant::Complete, {}) : Result<CallPlan>(CallPlan());
                 const bool there = symbol && (library_.has(*symbol) || library_.has("__imp_" + *symbol));
                 if (symbol) l.symbol = *symbol;

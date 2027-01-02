@@ -40,7 +40,8 @@ room native dawn::native::Instance
 call `dawn::native::Instance::Instance(wgpu::InstanceDescriptor const*)` native &how
 call handle = dawn::native::Instance::Get native
 call wgpuInstanceAddRef handle
-call instance = `wgpu::ObjectBase<wgpu::Instance, WGPUInstanceImpl*>::Acquire` handle
+call listing = `wgpu::ObjectBase<wgpu::Instance, WGPUInstanceImpl*>::Acquire` handle
+call instance = `wgpu::CreateInstance(wgpu::InstanceDescriptor const*)` &how
 call has = wgpu::Instance::HasWGSLLanguageFeature instance wgpu::WGSLLanguageFeatureName::Packed4x8IntegerDotProduct
 call n = `wgpu::Bool::operator bool` has
 print n
@@ -90,7 +91,7 @@ call `wgpu::DeviceDescriptor::SetDeviceLostCallback<void (*)(const wgpu::Device&
 room device wgpu::Device
 call wgpu::Device::Device device
 call future = `wgpu::Adapter::RequestDevice<void (*)(wgpu::RequestDeviceStatus, wgpu::Device, wgpu::StringView, wgpu::Device*), wgpu::Device*, void (wgpu::RequestDeviceStatus, wgpu::Device, wgpu::StringView, wgpu::Device*), void (wgpu::RequestDeviceStatus, wgpu::Device, const char*, wgpu::Device*), void>` adapter &wanted wgpu::CallbackMode::WaitAnyOnly got_device &device
-call n = `wgpu::Instance::WaitAny(wgpu::Future, uint64_t)` instance future -1
+call n = `wgpu::Instance::WaitAny(wgpu::Future, uint64_t)` listing future -1
 print n
 room limits wgpu::Limits
 call wgpu::Limits::Limits limits
@@ -173,7 +174,7 @@ end commands
 end pass
 end encoder
 call future = `wgpu::Buffer::MapAsync<void (*)(wgpu::MapAsyncStatus, wgpu::StringView, int*), int*, void (wgpu::MapAsyncStatus, wgpu::StringView, int*), void (wgpu::MapAsyncStatus, const char*, int*), void>` back wgpu::MapMode::Read 0 64 wgpu::CallbackMode::WaitAnyOnly mapped &times
-call n = `wgpu::Instance::WaitAny(wgpu::Future, uint64_t)` instance future -1
+call n = `wgpu::Instance::WaitAny(wgpu::Future, uint64_t)` listing future -1
 print n
 call result = wgpu::Buffer::GetConstMappedRange back 0 -1
 room all int 16
@@ -226,5 +227,6 @@ end every
 call n = dawn::native::Instance::GetDeviceCountForTesting native
 print n
 end adapter
+end listing
 end instance
 end native

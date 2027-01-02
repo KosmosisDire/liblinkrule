@@ -80,7 +80,7 @@ struct Made {
     std::map<std::pair<const lr_record_id*, lr_function_kind>, lr_declaration> structors;
     // What needs a wrapper, in the order of the first reading, and where: the second may come to a method at any time and more than once.
     std::vector<lr_wrapper_item> wrapped;
-    std::map<std::pair<const lr_function_id*, bool>, size_t> numbers;
+    std::map<std::pair<const void*, bool>, size_t> numbers; // of a function or variable, and whether for a part
     // What the steps mean by a name, looked for once: big libraries have some ten thousand declarations.
     std::vector<std::string> names; // of the declarations, plain()
     std::map<std::string, const lr_declaration*> functions;
@@ -419,7 +419,6 @@ private:
             const lr_allocation& a = *ask<const lr_allocation*>("operator new", lr_allocation_of, type, LR_OP_NEW);
             lr_declaration d = {};
             d.function = a.function;
-            d.symbol = LR_SYMBOL_IN_LIBRARY; // or in the runtime, which every library is linked with
             std::vector<std::string> values = {std::to_string(a.fixed_size + a.size_per_element)};
             if (look(a.function).type.param_count > 1) values.push_back(std::to_string(a.align));
             call(d, "operator new", values, w.at(1), false);
@@ -520,12 +519,38 @@ private:
         }
         return p;
     }
+    // What is asked of the wrappers, which are written once for all: null the first time, when only what they are is asked for.
+    const lr_wrapper* wrapper_of(const lr_wrapper_item& item, const std::string& name) {
+        const std::pair<const void*, bool> key(item.function ? static_cast<const void*>(item.function) : item.variable, item.way == LR_WAY_CALLS_FOR_PART);
+        const auto known = made_.numbers.find(key);
+        if (!wrappers) {
+            if (known == made_.numbers.end()) {
+                made_.numbers[key] = made_.wrapped.size();
+                made_.wrapped.push_back(item);
+            }
+            return nullptr;
+        }
+        if (known == made_.numbers.end()) throw Wrong("other wrappers than the first time");
+        const lr_wrapper& w = wrappers->items[known->second];
+        if (w.status != LR_OK) throw Wrong(name + ": " + w.message);
+        return &w;
+    }
     Var library_variable(const std::string& name) {
         const std::string wanted = plain(name);
         for (const lr_declaration& d : declarations_) {
             if (d.kind != LR_DECLARATION_VARIABLE || name_of(d) != wanted) continue;
-            const lr_qual_type type = lr_variable(s_, declared(d).variable)->type;
-            if (d.symbol != LR_SYMBOL_IN_LIBRARY) throw Wrong(name + " is not in the library, and a client does not wrap variables yet");
+            const lr_variable_view& v = *lr_variable(s_, declared(d).variable);
+            const lr_qual_type type = v.type;
+            if (v.symbol != LR_SYMBOL_IN_LIBRARY) { // the wrapper gives its address
+                const lr_wrapper* const w = wrapper_of({nullptr, d.variable, nullptr, LR_WAY_CALLS}, name);
+                if (!w) return {m_.memory(size_of(type).size, size_of(type).align), type, 1};
+                typename Machine::Call one = m_.begin(look(w->function), plan_of(w->function, LR_COMPLETE, name));
+                const Value out = m_.memory(w->result.size, w->result.align);
+                m_.store_pointer(out, one.place(0));
+                one.make(m_.symbol(ask<const char*>(name, lr_function_symbol, w->function, LR_COMPLETE), false));
+                m_.expect(out, w->result, false, line_);
+                return {m_.load_pointer(m_.moved(out, w->result.value_offset)), type, 1};
+            }
             const std::string symbol = ask<const char*>(name, lr_variable_symbol, d.variable);
             return {m_.symbol(symbol, d.dll_import), type, 1};
         }
@@ -579,7 +604,7 @@ private:
     Place member_pointer(const std::string& name) {
         const lr_declaration& d = function(name);
         const lr_function_view& f = look(d.function);
-        if (f.kind != LR_FUNCTION_METHOD || d.symbol != LR_SYMBOL_IN_LIBRARY) throw Wrong(name + " is no member function in the library");
+        if (f.kind != LR_FUNCTION_METHOD || f.symbol != LR_SYMBOL_IN_LIBRARY) throw Wrong(name + " is no member function in the library");
         const lr_qual_type type = {lr_member_pointer_type(s_, class_of(f), {lr_function_type_of(s_, &f.type), 0}), 0};
         const lr_member_pointer_layout& l = *ask<const lr_member_pointer_layout*>(name, lr_member_pointer_layout_of, type);
         const lr_member_pointer_value& v = *ask<const lr_member_pointer_value*>(name, lr_member_pointer_to_function, type, d.function);
@@ -788,7 +813,6 @@ private:
                 return made_.structors[{r, kind}] = d;
         lr_declaration& d = made_.structors[{r, kind}];
         d.function = ask<const lr_function_id*>(look(r).name, lr_unwritten_structor, r, kind);
-        d.symbol = LR_SYMBOL_IN_USERS;
         return d;
     }
 
@@ -828,24 +852,17 @@ private:
         // First all values: working one out may need the memory of another call.
         const lr_function_id* made = d.function;
         lr_result_layout room = {};
-        if (fails || d.symbol != LR_SYMBOL_IN_LIBRARY) {
+        if (fails || f.symbol != LR_SYMBOL_IN_LIBRARY) {
             if (f.type.variadic) throw Wrong(name + " needs a wrapper, which cannot pass `...` on");
-            const auto known = made_.numbers.find({d.function, part});
-            if (!wrappers) { // the first time, only what they are is asked for
-                if (known == made_.numbers.end()) {
-                    made_.numbers[{d.function, part}] = made_.wrapped.size();
-                    made_.wrapped.push_back({d.function, nullptr, nullptr, part ? LR_WAY_CALLS_FOR_PART : LR_WAY_CALLS});
-                }
+            const lr_wrapper* const w = wrapper_of({d.function, nullptr, nullptr, part ? LR_WAY_CALLS_FOR_PART : LR_WAY_CALLS}, name);
+            if (!w) {
                 for (const std::string& w : words) value(w); // the symbols of variables
                 end_passed(f, words, on_object, nullptr);
                 if (!result.empty()) vars_[result] = {m_.memory(1, 1), f.type.result, 1};
                 return;
             }
-            if (known == made_.numbers.end()) throw Wrong("other wrappers than the first time");
-            const lr_wrapper& w = wrappers->items[known->second];
-            if (w.status != LR_OK) throw Wrong(name + ": " + w.message);
-            made = w.function;
-            room = w.result;
+            made = w->function;
+            room = w->result;
         }
         const bool wraps = made != d.function;
         lr_structor_call structor = {LR_COMPLETE, 0, -1, false};

@@ -29,7 +29,7 @@ struct ResultLayout {
     uint64_t length_offset = 0;
 };
 
-// What to wrap: a function or a variable, whose address the wrapper then returns. A constructor or destructor that nobody wrote is
+// What to wrap: a function or a variable, whose address the wrapper then returns: with Symbol::InEachFile that of the one in the file of the text. A constructor or destructor that nobody wrote is
 // a Function, too, with the class as its scope.
 struct WrapperItem {
     const Function* function = nullptr;

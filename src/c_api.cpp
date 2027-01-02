@@ -113,8 +113,8 @@ SAME(LR_VALUE_ADDRESS, Value::Address);
 SAME(LR_DECLARATION_CLASS, Declaration::Class); SAME(LR_DECLARATION_ENUMERATION, Declaration::Enumeration); SAME(LR_DECLARATION_TYPEDEF, Declaration::Typedef);
 SAME(LR_DECLARATION_FUNCTION, Declaration::Function); SAME(LR_DECLARATION_VARIABLE, Declaration::Variable); SAME(LR_DECLARATION_TEMPLATE, Declaration::Template);
 SAME(LR_DECLARATION_OTHER, Declaration::Other);
-SAME(LR_SYMBOL_IN_LIBRARY, Declaration::InLibrary); SAME(LR_SYMBOL_IN_USERS, Declaration::InUsers); SAME(LR_SYMBOL_IN_EVERYBODY, Declaration::InEverybody);
-SAME(LR_SYMBOL_IN_NOBODY, Declaration::InNobody);
+SAME(LR_SYMBOL_IN_LIBRARY, Symbol::InLibrary); SAME(LR_SYMBOL_IN_USERS, Symbol::InUsers); SAME(LR_SYMBOL_IN_EVERYBODY, Symbol::InEverybody); SAME(LR_SYMBOL_IN_EACH_FILE, Symbol::InEachFile);
+SAME(LR_SYMBOL_IN_NOBODY, Symbol::InNobody);
 #undef SAME
 
 void Why::set(const std::string& why) noexcept {
@@ -199,6 +199,7 @@ lr_function_view view(Kept& k, const Function& f) {
     v.is_inline = f.is_inline;
     v.is_implicit = f.is_implicit;
     v.friend_of = id(f.friend_of);
+    v.symbol = static_cast<lr_symbol>(f.symbol);
     v.is_template = f.is_template;
     k.list(f.template_args, v.template_args, v.template_arg_count);
     return v;
@@ -212,6 +213,7 @@ lr_variable_view view(Kept&, const Variable& o) {
     v.extern_c = o.extern_c;
     v.access = static_cast<lr_access>(o.access);
     v.is_thread_local = o.is_thread_local;
+    v.symbol = static_cast<lr_symbol>(o.symbol);
     return v;
 }
 
@@ -609,7 +611,6 @@ lr_declaration view(Kept& k, const Declaration& d) {
     v.dll_import = d.dll_import;
     v.is_public = d.is_public;
     v.members_left_out = d.members_left_out;
-    v.symbol = static_cast<lr_symbol>(d.symbol);
     k.list(d.constants, v.constants, v.constant_count);
     v.value = view(k, d.value);
     k.list(d.defaults, v.defaults, v.default_count);

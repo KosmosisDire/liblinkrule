@@ -1,8 +1,8 @@
 # Reading headers
 
 `read_headers()` has Clang read the headers for the compiler and system in `Target` and puts what they declare into the model; the README has
-[an example](../README.md#from-a-header-to-a-call). Each `Declaration` carries its model, or the reason why there is none, and who has its symbol:
-the library, or the files that use it, which then need [a wrapper](wrappers.md). `Declaration::dll_import` says what is reached through `__imp_`, and
+[an example](../README.md#from-a-header-to-a-call). Each `Declaration` carries its model, or the reason why there is none. `Function::symbol` and `Variable::symbol` say who has the symbol:
+the library, or the files that use it, or each file for itself, and then it takes [a wrapper](wrappers.md). `Declaration::dll_import` says what is reached through `__imp_`, and
 `Declaration::value`, `defaults` and `Headers::macros` have the values of constants, default arguments and macros.
 
 With a file name, `read_headers` keeps what it read and takes it from there as long as nothing has changed that it depends on. Four threads may write and load one file at once.

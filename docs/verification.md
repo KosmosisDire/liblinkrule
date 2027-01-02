@@ -146,7 +146,8 @@ python headers/check.py --self-test    # one planted mistake in the reader at a 
 - **Clang** says what is declared and what follows from it: sizes, places, traits, names, virtual tables. The walk through Clang's side (`check_clang.cpp`, `check_types.cpp`) shares nothing with the reader.
 - **cl and GCC themselves** are asked about what a program can name: classes, enumerations, typedefs, functions whose address it can take, and pointers to virtual functions. The numbers are read from
   the object file. Where the target is cl, only this part says something about cl.
-- **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a reason that `DECLINED` lists, has nothing to link to, or is a member of a class that
+- **What each file has for itself** (`static`, unnamed namespaces, constants) has to be marked so, and the question for its symbol has to be refused.
+- **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a reason that `DECLINED` lists, or is a member of a class that
   says so (`Declaration::members_left_out`). A real compiler that refuses more than a fifth of the questions fails the row.
 - **Rows of our own:** `odd` (`headers/odd.py`, small headers that once came out wrong), `surroundings` (nothing of the environment or the current folder is read), `values of ...` (constants, default arguments, macros: only
   Clang says these), `macros of GCC`, `dll` (a program that knows only the symbols and `dll_import` is linked with a DLL), `classes that only classes of calls need`, and `eigen`, which fails if the reader has not ended after two minutes.

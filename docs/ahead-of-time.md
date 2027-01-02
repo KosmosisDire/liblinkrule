@@ -26,7 +26,7 @@ It ends with an error if the headers have errors, if a flag would change the lib
 Called again with nothing changed it does nothing.
 
 ### What gets a wrapper
-What has no symbol in the library, and what can throw, as no exception may pass a frame of the language. Besides the library's own declarations also:
+What has no symbol in the library (templates, inline functions, and what a header defines [for each file](wrappers.md#what-each-file-has-for-itself)), and what can throw, as no exception may pass a frame of the language. Besides the library's own declarations also:
 - `thread_local` variables, whose symbol is no address: the wrapper returns that of the calling thread;
 - constructors and destructors that nobody wrote, where C++ makes some that do something;
 - constructors and destructors for a part, of classes with virtual functions: a class of the language that derives from one calls these;

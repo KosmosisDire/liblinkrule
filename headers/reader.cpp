@@ -767,6 +767,47 @@ private:
         return any;
     }
 
+    // Clang's linkage of a definition, which knows the inline of C and gnu_inline. A definition that is only here to be looked into has its
+    // symbol in the library.
+    static Symbol symbol_of(clang::GVALinkage linkage) {
+        switch (linkage) {
+        case clang::GVA_AvailableExternally: return Symbol::InLibrary;
+        case clang::GVA_StrongExternal:
+        case clang::GVA_StrongODR: return Symbol::InEverybody;
+        case clang::GVA_Internal:
+        case clang::GVA_DiscardableODR: break;
+        }
+        return Symbol::InUsers;
+    }
+    Symbol symbol_of(const clang::NamedDecl& d) const {
+        if (!d.isExternallyVisible()) return Symbol::InEachFile;
+        if (d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>()) return Symbol::InLibrary;
+        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
+            const clang::VarDecl* const written = v->getTemplateInstantiationPattern();
+            const clang::VarDecl* const def = v->getDefinition() ? v->getDefinition() : v->getActingDefinition();
+            if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return Symbol::InLibrary;
+            if (def) return symbol_of(ast_.GetGVALinkageForVariable(def));
+            if (v->getAnyInitializer() || (written && (written->getDefinition() || written->getAnyInitializer()))) return Symbol::InUsers;
+            return written ? Symbol::InNobody : Symbol::InLibrary;
+        }
+        const auto& f = *clang::cast<clang::FunctionDecl>(&d);
+        if (f.isDeleted() || f.isConsteval()) return Symbol::InNobody;
+        // What the compiler writes itself, no instantiation puts into a library: libstdc++ has no operator= of std::allocator<char>.
+        if (f.isDefaulted() && !f.isUserProvided()) return Symbol::InUsers;
+        if (f.getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration)
+            return f.hasAttr<clang::ExcludeFromExplicitInstantiationAttr>() ? Symbol::InUsers : Symbol::InLibrary;
+        const clang::FunctionDecl* def = nullptr;
+        // A specialization is a function of its own: the body of the template is not its body.
+        const clang::FunctionDecl* const written = f.getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization ? nullptr : f.getTemplateInstantiationPattern(false);
+        // GCC declares a function that it knows itself, without `inline`, so `inline int isalnum(int c) {...}` is then in every file.
+        // These two only Clang knows.
+        if (!cxx() && out_.target.compiler == Compiler::Gcc && f.getFirstDecl()->isImplicit() && f.getName() != "strlcpy" && f.getName() != "strlcat" && f.isDefined(def) && !def->hasAttr<clang::GNUInlineAttr>() && def->isExternallyVisible()) return Symbol::InEverybody;
+        if (f.isDefined(def)) return symbol_of(ast_.GetGVALinkageForFunction(def));
+        if (f.isDefaulted() || (written && written->isDefined())) return Symbol::InUsers;
+        if (f.isPureVirtual() || written || f.getMostRecentDecl()->isInlined()) return Symbol::InNobody;
+        return Symbol::InLibrary;
+    }
+
     Result<const Function*> fill(Function& f, const clang::FunctionDecl& d) {
         const clang::FunctionDecl& last = *d.getMostRecentDecl(); // has the attributes of all
         if (!by_clang() && ReadsItsName::result_of(last)) return unsupported(kItsName);
@@ -798,6 +839,7 @@ private:
             f.abi_tags.assign(both.begin(), both.end());
         }
         f.link_name = label(d);
+        f.symbol = symbol_of(d);
         f.extern_c = !cxx() || d.isExternC();
         f.is_inline = last.isInlined();
         f.is_deleted = d.isDeleted();
@@ -905,6 +947,7 @@ private:
         out->no_thread_wrapper = out->is_thread_local && (!cxx() || v->getTSCSpec() != clang::TSCS_thread_local);
         out->abi_tags = abi_tags(d);
         out->link_name = label(d);
+        out->symbol = v ? symbol_of(*v) : Symbol::InNobody; // a field has none
         return static_cast<const Variable*>(out);
     }
 
@@ -1635,46 +1678,6 @@ private:
         return unsupported("a __declspec(property), which is a pair of functions");
     }
 
-    // Clang's linkage of a definition, which knows the inline of C and gnu_inline. A definition that is only here to be looked into has its
-    // symbol in the library.
-    static Declaration::Symbol symbol_of(clang::GVALinkage linkage) {
-        switch (linkage) {
-        case clang::GVA_AvailableExternally: return Declaration::InLibrary;
-        case clang::GVA_StrongExternal:
-        case clang::GVA_StrongODR: return Declaration::InEverybody;
-        case clang::GVA_Internal:
-        case clang::GVA_DiscardableODR: break;
-        }
-        return Declaration::InUsers;
-    }
-    Declaration::Symbol symbol_of(const clang::NamedDecl& d) const {
-        if (d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>()) return Declaration::InLibrary;
-        if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d)) {
-            const clang::VarDecl* const written = v->getTemplateInstantiationPattern();
-            const clang::VarDecl* const def = v->getDefinition() ? v->getDefinition() : v->getActingDefinition();
-            if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration) return Declaration::InLibrary;
-            if (def) return symbol_of(ast_.GetGVALinkageForVariable(def));
-            if (v->getAnyInitializer() || (written && (written->getDefinition() || written->getAnyInitializer()))) return Declaration::InUsers;
-            return written ? Declaration::InNobody : Declaration::InLibrary;
-        }
-        const auto& f = *clang::cast<clang::FunctionDecl>(&d);
-        if (f.isDeleted() || f.isConsteval()) return Declaration::InNobody;
-        // What the compiler writes itself, no instantiation puts into a library: libstdc++ has no operator= of std::allocator<char>.
-        if (f.isDefaulted() && !f.isUserProvided()) return Declaration::InUsers;
-        if (f.getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDeclaration)
-            return f.hasAttr<clang::ExcludeFromExplicitInstantiationAttr>() ? Declaration::InUsers : Declaration::InLibrary;
-        const clang::FunctionDecl* def = nullptr;
-        // A specialization is a function of its own: the body of the template is not its body.
-        const clang::FunctionDecl* const written = f.getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization ? nullptr : f.getTemplateInstantiationPattern(false);
-        // GCC declares a function that it knows itself, without `inline`, so `inline int isalnum(int c) {...}` is then in every file.
-        // These two only Clang knows.
-        if (!cxx() && out_.target.compiler == Compiler::Gcc && f.getFirstDecl()->isImplicit() && f.getName() != "strlcpy" && f.getName() != "strlcat" && f.isDefined(def) && !def->hasAttr<clang::GNUInlineAttr>() && def->isExternallyVisible()) return Declaration::InEverybody;
-        if (f.isDefined(def)) return symbol_of(ast_.GetGVALinkageForFunction(def));
-        if (f.isDefaulted() || (written && written->isDefined())) return Declaration::InUsers;
-        if (f.isPureVirtual() || written || f.getMostRecentDecl()->isInlined()) return Declaration::InNobody;
-        return Declaration::InLibrary;
-    }
-
     // A template's are only filled in where a call needs them, and that could be a mistake: then only what is written is said.
     std::vector<Declaration::Default> defaults_of(const clang::FunctionDecl& f) const {
         std::vector<Declaration::Default> all;
@@ -1694,7 +1697,7 @@ private:
 
     void add(Declaration::Kind kind, const clang::NamedDecl& d) {
         const bool linked = kind == Declaration::Function || kind == Declaration::Variable;
-        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), false, linked ? symbol_of(d) : Declaration::InNobody, {}, {}, {}, model_of(kind, d)};
+        Declaration out{kind, "", "", 0, linked && d.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>(), is_public(d), false, {}, {}, {}, model_of(kind, d)};
         if (const auto* e = clang::dyn_cast<clang::EnumDecl>(&d))
             if (const clang::EnumDecl* const def = e->getDefinition())
                 for (const clang::EnumConstantDecl* c : def->enumerators())
@@ -1742,18 +1745,14 @@ private:
         return m;
     }
 
-    // Clang gives `typedef const struct {...} X;` and `typedef struct {...} X[2];` no name, and then nothing that has it in its type can be
-    // linked with. cl names it, after X or in a way of its own.
-    Error not_visible(const clang::NamedDecl& d) const {
-        return unsupported(microsoft() && !by_clang() && d.hasExternalFormalLinkage() ? "something with a class without a name in its type, which cl links with all the same"
-                                                                                      : kNothingToLink);
-    }
+    static Error never_defined() { return unsupported("something that each source file has for itself, and that the headers never define"); }
 
     Result<Declaration::Model> function_model(const clang::FunctionDecl& d) {
-        if (!d.isExternallyVisible()) return not_visible(d);
         const Result<const Function*> f = function_of(d);
         if (!f) return f.error();
         if (d.isConsteval()) return unsupported("a consteval function, which only exists while compiling");
+        const clang::FunctionDecl* const written = d.getTemplateInstantiationPattern(false);
+        if ((*f)->symbol == Symbol::InEachFile && !d.isDefined() && !d.isDefaulted() && !d.isDeleted() && !d.isPureVirtual() && !(written && written->isDefined())) return never_defined();
         std::vector<clang::QualType> values(1, d.getReturnType());
         for (const clang::ParmVarDecl* p : d.parameters()) values.push_back(p->getType());
         // Which function makes or destroys a whole object depends on the virtual bases.
@@ -1769,9 +1768,10 @@ private:
     }
 
     Result<Declaration::Model> variable_model(const clang::VarDecl& d) {
-        if (!d.isExternallyVisible()) return not_visible(d);
         const Result<const Variable*> v = variable_of(d);
         if (!v) return v.error();
+        const clang::VarDecl* const written = d.getTemplateInstantiationPattern();
+        if ((*v)->symbol == Symbol::InEachFile && !d.getDefinition() && !d.getActingDefinition() && !d.getAnyInitializer() && !(written && written->getDefinition())) return never_defined();
         if (const Error* why = by_value(d.getType())) return because(d.getType(), *why);
         if (odd_align(d.getType()) || aligned_alias(d.getType())) return unsupported("a variable of a typedef with an alignment of its own");
         Declaration::Model m;

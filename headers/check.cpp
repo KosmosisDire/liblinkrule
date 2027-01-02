@@ -181,8 +181,10 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
         {"lost_dll_import", [](Declaration& d) { return lose(d.dll_import); }},
         {"members_called_left_out", [](Declaration& d) { return d.kind == Declaration::Class && d.model && !d.members_left_out && (d.members_left_out = true); }},
         {"other_symbol", [](Declaration& d) { // a wrapper where there is a symbol, and the other way round
-             if (!d.model || (!d.model->function && !d.model->variable) || (d.symbol != Declaration::InLibrary && d.symbol != Declaration::InUsers)) return false;
-             d.symbol = d.symbol == Declaration::InLibrary ? Declaration::InUsers : Declaration::InLibrary;
+             if (!d.model || (!d.model->function && !d.model->variable)) return false;
+             Symbol& s = d.model->function ? const_cast<Function&>(*d.model->function).symbol : const_cast<Variable&>(*d.model->variable).symbol;
+             if (s != Symbol::InLibrary && s != Symbol::InUsers) return false;
+             s = s == Symbol::InLibrary ? Symbol::InUsers : Symbol::InLibrary;
              return true;
          }},
         {"lost_access_of_an_enumeration", [](Declaration& d) {

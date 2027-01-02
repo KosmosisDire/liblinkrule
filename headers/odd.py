@@ -226,6 +226,12 @@ ODD = [
     # As Apple's <_ctype.h>: Clang and GCC know isalnum without a declaration, and only GCC counts that as one.
     Odd("who has the symbol, inline and known to the compiler", (GNU, CLANG), "inline int isalnum(int c) { return c; } inline int toupper(int c) { return c; } inline int unknown(int c) { return c; } inline __SIZE_TYPE__ strlcpy(char* a, const char* b, __SIZE_TYPE__ n) { return n; } int isdigit(int); inline int isdigit(int c) { return c; }", "c"),
     Odd("who has the symbol, inline", MICROSOFT, "inline int own(int i) { return i; } __inline int older(int i) { return i; }", "c"),
+    # What each file has for itself: no name to link with, and a wrapper where it can be written.
+    Odd("who has the symbol, each file", EVERY, "struct P { int x; }; static bool operator==(const P& a, const P& b) { return a.x == b.x; } static inline P operator+(P a, P b) { return P{a.x + b.x}; } template <class T> static T twice(T t) { return t + t; } inline int use() { return twice(2); } "
+        "const P red{1}; static P many{2}; const int plain = 3; extern const P far; static thread_local int each = 4; static int never(); extern \"C\" { static int c(int i) { return i; } } static void f() {} "
+        "namespace n { namespace { int hidden(int i) { return i; } const P spot{5}; struct Own { int i; void m() {} virtual void v() {} static int count; }; void takes(Own*) {} namespace deep { inline P made() { return P{6}; } } } inline void with(Own*) {} } "
+        "template <void (*F)()> struct T { void m() {} virtual void v() {} }; T<&f> of_static; template <class X> struct V { void m() {} }; template struct V<n::Own>;",
+        reasons=dict.fromkeys(EVERY, ("something that each source file has for itself, and that the headers never define",))),
     Odd("who has the symbol, inline variables", EVERY, "inline int own = 1; struct S { static constexpr int value = 1; static inline int n; }; constexpr int mine = 2; extern const int all; const int all = 3;", 17),
     Odd("values of defaults and constants", EVERY, "enum E { one = 1 }; struct P { P(int); }; const int N = 4; void f(int a, unsigned b = -1, double c = .5, const char* d = \"x y\", E e = one, const int& g = N + 1, void* h = 0, P p = 3); void f(int a = 2, unsigned, double, const char*, E, const int&, void*, P); "
         "struct S { static const long long big = -5; static constexpr bool yes = true; void m(int i = N); }; template <class T> struct V { void m(T t = T(7)); static const int two = 2; }; void use(V<int>& v, V<int*>&); const float third = 0.25f; const char* const name = \"n\"; extern const int far; int changes = 1;",
@@ -309,7 +315,7 @@ ODD = [
     Odd("attributes, long vectors for another processor", (GNU, CLANG), "typedef float V __attribute__((vector_size(32))); __attribute__((target(\"avx\"))) void f(V); __attribute__((target(\"avx\"))) void g(V*, int);", reasons=dict.fromkeys((GNU, CLANG), ("a function for another processor",)), needs="x86_64"),
     Odd("a variable of an aligned typedef", (GNU, CLANG), "typedef int A __attribute__((aligned(16))); extern A v; extern int w; typedef struct { int a; } C; typedef C D __attribute__((aligned(32))); extern D d;", reasons=dict.fromkeys((GNU, CLANG), ("a variable of a typedef with an alignment", "a typedef with an alignment of its own"))),
     Odd("a variable of an aligned typedef for cl", MICROSOFT, "typedef __declspec(align(16)) int A; extern A v; extern int w;", reasons={MICROSOFT: ("a variable of a typedef with an alignment", "a typedef with an alignment of its own")}),
-    Odd("a class without a name behind const and in an array", BOTH, "typedef const struct { int c; } CX; void i(CX*); typedef struct { int a; } Ar[2]; void k(Ar); extern CX x; static void s(CX*);", reasons={MICROSOFT: ("something with a class without a name in its type",)}),
+    Odd("a class without a name behind const and in an array", BOTH, "typedef const struct { int c; } CX; void i(CX*); typedef struct { int a; } Ar[2]; void k(Ar); extern CX x; static void s(CX*);", reasons=dict.fromkeys(BOTH, ("the name of something that has none",))),
     Odd("__interface", MICROSOFT, "__interface I { void f(); int g(int); }; struct S : I { void f(); int g(int); int i; }; void h(I*, S);"),
 
     # Clang sees these differently from the compiler of the headers.

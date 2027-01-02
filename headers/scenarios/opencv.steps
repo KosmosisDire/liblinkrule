@@ -24,8 +24,15 @@ room onto InOut
 call `InOut::_InputOutputArray(cv::Mat&)` onto image
 room from cv::Point
 call `cv::Point_<int>::Point_(int, int)` from 8 8
-room to cv::Point
-call `cv::Point_<int>::Point_(int, int)` to 40 30
+room by cv::Point
+call `cv::Point_<int>::Point_(int, int)` by 32 22
+call to = `cv::operator+<int>(cv::Point const&, cv::Point const&)` from by
+room there cv::Point
+call `cv::Point_<int>::Point_(int, int)` there 40 30
+call alike = `cv::operator==<int>(cv::Point const&, cv::Point const&)` to there
+print alike
+call alike = `cv::operator==<int>(cv::Point const&, cv::Point const&)` to from
+print alike
 call `cv::Scalar_<double>::Scalar_(double, double, double, double)` color 200.0 100.0 50.0 0.0
 call `cv::rectangle(InOut const&, cv::Point, cv::Point, cv::Scalar const&, int, int, int)` onto from to color cv::FILLED cv::LINE_8 0
 call pixel = `cv::Mat::at<cv::Vec<unsigned char, 3>>(int, int)` image 10 10
@@ -54,8 +61,18 @@ room grays In
 call `In::_InputArray(cv::Mat const&)` grays gray
 room softs Out
 call `Out::_OutputArray(cv::Mat&)` softs soft
-room size cv::Size
-call `cv::Size_<int>::Size_(int, int)` size 5 5
+room part cv::Size
+call `cv::Size_<int>::Size_(int, int)` part 2 1
+room rest cv::Size
+call `cv::Size_<int>::Size_(int, int)` rest 3 4
+call size = `cv::operator+<int>(cv::Size const&, cv::Size const&)` part rest
+room five cv::Size
+call `cv::Size_<int>::Size_(int, int)` five 5 5
+call alike = `cv::operator==<int>(cv::Size const&, cv::Size const&)` size five
+print alike
+set five.height 4
+call alike = `cv::operator==<int>(cv::Size const&, cv::Size const&)` size five
+print alike
 call cv::GaussianBlur grays softs size 1.25 0.0 cv::BORDER_DEFAULT cv::ALGO_HINT_DEFAULT
 room x int
 set x 5

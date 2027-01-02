@@ -75,6 +75,7 @@ Result<std::string> microsoft_name(Records& all, const std::vector<NamePiece>& p
 std::string itanium_sequence(size_t index);
 std::string microsoft_number(uint64_t magnitude, bool negative);
 std::string signed_number(int64_t n); // Microsoft's
+Error only_in_its_file(); // why something with Symbol::InEachFile has no name
 std::string with_prefix(const Abi& abi, const std::string& symbol); // the target's "_", if it has one
 
 // The first error wins; what is written after it does not matter.

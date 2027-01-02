@@ -138,8 +138,19 @@ enum class Operator {
 
 enum class FunctionKind { Free, Method, StaticMethod, Constructor, Destructor, Conversion, Literal };
 
-// Names are those of functions and variables with external linkage. One that is `static`, or a constant in a namespace that
-// is not `extern`, has another symbol, which no other file can use.
+// Who has the symbol of a function or variable, as far as the headers say.
+enum class Symbol {
+    InLibrary,   // whoever made the library, so link with it: only declared here, instantiated by `extern template`, or dllimport
+    InUsers,     // each source file that uses it makes its own, so a library need not have one: an inline function or a template with its
+                 // body here, or a constant with its value in the class. To reach it, compile a wrapper
+    InEverybody, // every source file that includes the headers has it: defined here and not inline
+    InEachFile,  // every source file that includes the headers has one of its own, which no other can link with: `static`, in an unnamed
+                 // namespace, a constant in a namespace that is not `extern`, or with a type in it that only this file has. There is no
+                 // answer to what its symbol is. A wrapper calls it, or gives the address of the one in the wrapper's own file
+    InNobody,    // deleted, consteval, pure virtual without a body (the virtual table leads to what overrides it), or a template or inline
+                 // function whose body is not here. A library can have instantiated such a template all the same
+};
+
 struct Function {
     std::string name; // Literal: the suffix. Empty for constructors, destructors, conversions and operators
     const Scope* scope = nullptr;
@@ -172,6 +183,7 @@ struct Function {
     bool deduced_result = false;
     std::vector<std::string> abi_tags; // [[gnu::abi_tag]] on the declaration itself, never the ones its type implies
     std::string link_name; // an asm label, or the exact symbol when a front end already knows it
+    Symbol symbol = Symbol::InLibrary; // names only ask whether it is InEachFile, and wrappers nothing
 };
 
 struct Variable {
@@ -184,6 +196,7 @@ struct Variable {
     bool no_thread_wrapper = false; // with it: __thread, __declspec(thread) or C's _Thread_local. No code sets it, so C++ makes no wrapper
     std::vector<std::string> abi_tags;
     std::string link_name;
+    Symbol symbol = Symbol::InLibrary; // as in Function
 };
 
 struct Field {

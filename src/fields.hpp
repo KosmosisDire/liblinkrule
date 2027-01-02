@@ -47,8 +47,8 @@ LINKRULE_FIELDS(FunctionType, (result)(params)(variadic)(is_noexcept)(conv)(this
 LINKRULE_FIELDS(TemplateArg, (kind)(type)(deduced_type)(unlike_param)(value)(function)(variable)(name)(scope)(tag)(abi_tags)(pack))
 LINKRULE_FIELDS(Scope, (kind)(parent)(name)(record)(enumeration)(function)(abi_tags))
 LINKRULE_FIELDS(Function, (name)(scope)(kind)(op)(type)(extern_c)(access)(is_virtual)(is_pure)(is_deleted)(is_final)(is_inline)(is_implicit)
-                (friend_of)(is_template)(template_args)(pattern)(deduced_result)(abi_tags)(link_name))
-LINKRULE_FIELDS(Variable, (name)(scope)(type)(extern_c)(access)(is_thread_local)(no_thread_wrapper)(abi_tags)(link_name))
+                (friend_of)(is_template)(template_args)(pattern)(deduced_result)(abi_tags)(link_name)(symbol))
+LINKRULE_FIELDS(Variable, (name)(scope)(type)(extern_c)(access)(is_thread_local)(no_thread_wrapper)(abi_tags)(link_name)(symbol))
 LINKRULE_FIELDS(Field, (name)(type)(access)(is_bitfield)(bit_width)(align)(no_unique_address)(has_initializer))
 LINKRULE_FIELDS(Base, (record)(is_virtual)(access))
 LINKRULE_FIELDS(CopyFunction, (takes)(written)(is_template)(before_usual)(is_explicit)(access))
@@ -65,7 +65,7 @@ LINKRULE_FIELDS(Value, (kind)(integer)(floating)(text)(size)(is_signed))
 LINKRULE_FIELDS(Declaration::Model, (record)(enumeration)(function)(variable)(type))
 LINKRULE_FIELDS(Declaration::Constant, (name)(value))
 LINKRULE_FIELDS(Declaration::Default, (parameter)(written)(value))
-LINKRULE_FIELDS(Declaration, (kind)(name)(file)(line)(dll_import)(is_public)(members_left_out)(symbol)(constants)(value)(defaults)(model))
+LINKRULE_FIELDS(Declaration, (kind)(name)(file)(line)(dll_import)(is_public)(members_left_out)(constants)(value)(defaults)(model))
 LINKRULE_FIELDS(Macro, (name)(file)(line)(written)(value))
 LINKRULE_FIELDS(Message, (is_error)(text))
 LINKRULE_FIELDS(Headers, (declarations)(macros)(messages))
@@ -84,6 +84,7 @@ inline Tag last_of(Tag) { return Tag::Union; }
 inline TemplateArg::Kind last_of(TemplateArg::Kind) { return TemplateArg::ParamValue; }
 inline ScopeKind last_of(ScopeKind) { return ScopeKind::Function; }
 inline Access last_of(Access) { return Access::Private; }
+inline Symbol last_of(Symbol) { return Symbol::InNobody; }
 inline Operator last_of(Operator) { return Operator::Coawait; }
 inline FunctionKind last_of(FunctionKind) { return FunctionKind::Literal; }
 inline Special last_of(Special) { return Special::Deleted; }
@@ -94,7 +95,6 @@ inline Vtordisps last_of(Vtordisps) { return Vtordisps::All; }
 inline EarlierName::What last_of(EarlierName::What) { return EarlierName::Used; }
 inline Value::Kind last_of(Value::Kind) { return Value::Address; }
 inline Declaration::Kind last_of(Declaration::Kind) { return Declaration::Other; }
-inline Declaration::Symbol last_of(Declaration::Symbol) { return Declaration::InNobody; }
 inline Errc last_of(Errc) { return Errc::InvalidInput; }
 
 } // namespace linkrule

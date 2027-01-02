@@ -26,7 +26,7 @@ struct Panel : juce::Component {
     void paint(juce::Graphics& g) override {
         print(getWidth());
         g.fillAll(juce::Colour(0xff203040));
-        g.setColour(juce::Colour(0xffff8000));
+        g.setColour(juce::Colours::red);
         g.fillRect(4, 4, 20, 10);
         g.fillEllipse(30.5f, 4.25f, 24, 18);
         g.drawLine(2, 2, 60, 40, 1.5f);
@@ -38,7 +38,7 @@ struct Flat : juce::Button {
     Flat() : juce::Button("flat") {}
     void paintButton(juce::Graphics& g, bool, bool) override {
         print(getToggleState());
-        g.setColour(juce::Colour(0xff00ff00));
+        g.setColour(juce::Colours::lime);
         g.fillRect(0, 0, 8, 8);
     }
 };

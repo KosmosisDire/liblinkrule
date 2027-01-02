@@ -74,6 +74,8 @@ Result<std::string> vectorcall_c_name(Records& all, const Function& f) {
 }
 } // namespace
 
+Error only_in_its_file() { return unsupported("each source file has this for itself, so it has no symbol to link with: a wrapper reaches it"); }
+
 std::string with_prefix(const Abi& abi, const std::string& symbol) {
     return abi.facts.underscore_prefix ? "_" + symbol : symbol;
 }
@@ -132,6 +134,7 @@ std::string microsoft_hash(const std::string& name) { return "??@" + md5(name) +
 
 Result<std::string> name_of(Records& all, const Function& f, StructorVariant variant) {
     const Abi& abi = all.abi();
+    if (f.symbol == Symbol::InEachFile) return only_in_its_file();
     if (!f.link_name.empty()) return f.link_name;
     if (!f.type) return invalid("the function has no type");
     const bool plain = has_plain_name(abi.facts, f);
@@ -161,6 +164,7 @@ Result<std::string> symbol_name(const Session& session, const Function& f, Struc
 Result<std::string> symbol_name(const Session& session, const Variable& v) {
     const Abi& abi = session.abi();
     if (!may_answer(abi, Question::Names)) return unverified(abi.target, Question::Names);
+    if (v.symbol == Symbol::InEachFile) return only_in_its_file();
     if (!v.link_name.empty()) return v.link_name;
     if (v.name.empty()) return invalid("the variable has no name");
     const Result<bool> known = check_thread_local(abi, v);

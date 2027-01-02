@@ -125,8 +125,7 @@ print n
 room colour juce::Colour
 call `juce::Colour::Colour(unsigned int)` colour 0xff203040
 call `juce::Graphics::fillAll(juce::Colour)` g colour
-call `juce::Colour::Colour(unsigned int)` colour 0xffff8000
-call juce::Graphics::setColour g colour
+call juce::Graphics::setColour g juce::Colours::red
 call `juce::Graphics::fillRect(int, int, int, int)` g 4 4 20 10
 call `juce::Graphics::fillEllipse(float, float, float, float)` g 30.5 4.25 24.0 18.0
 call `juce::Graphics::drawLine(float, float, float, float, float)` g 2.0 2.0 60.0 40.0 1.5
@@ -162,9 +161,7 @@ derive one juce::Button `juce::Button::Button(juce::String const&)` flat
 method juce::Button::paintButton g over down
 call on = juce::Button::getToggleState one
 print on
-room colour juce::Colour
-call `juce::Colour::Colour(unsigned int)` colour 0xff00ff00
-call juce::Graphics::setColour g colour
+call juce::Graphics::setColour g juce::Colours::lime
 call `juce::Graphics::fillRect(int, int, int, int)` g 0 0 8 8
 end
 end
@@ -176,9 +173,7 @@ derive two juce::Button `juce::Button::Button(juce::String const&)` flat
 method juce::Button::paintButton g over down
 call on = juce::Button::getToggleState two
 print on
-room colour juce::Colour
-call `juce::Colour::Colour(unsigned int)` colour 0xff00ff00
-call juce::Graphics::setColour g colour
+call juce::Graphics::setColour g juce::Colours::lime
 call `juce::Graphics::fillRect(int, int, int, int)` g 0 0 8 8
 end
 end

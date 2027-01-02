@@ -60,6 +60,7 @@ DECLINED = [
     "the name of something that has none",
     "something in a block inside of a function",
     "a deduced result",
+    "something that each source file has for itself, and that the headers never define",
 ]
 
 STL = ["algorithm", "array", "atomic", "bitset", "chrono", "complex", "condition_variable", "deque", "exception", "forward_list", "fstream",
@@ -457,8 +458,8 @@ def wrong_with(row, answer, said):
         problems += c["differences"]
         if c["compared"] != c["equal"] and not c["differences"]:
             problems.append(f"{c['compared'] - c['equal']} {kind} differ")
-        if c["compared"] + c["declined"] + c["unlinked"] + c["left_out"] + c["unseen"] != c["there"]:
-            problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['left_out']} left out, {c['unseen']} unseen")
+        if c["compared"] + c["declined"] + c["left_out"] + c["unseen"] != c["there"]:
+            problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['left_out']} left out, {c['unseen']} unseen")
         problems += [f"declined for a reason that is not expected: {n} {kind}, {c['examples'][reason]}" for reason, n in c["reasons"].items()
                      if not any(reason.startswith(("'...' ", "")) and known in reason for known in [*(row.reasons or ()), *unseen, *(DECLINED if library else ())])]
     # The core answers here as for Clang; what it declines for the compiler of the row is with what that one is asked.
@@ -822,7 +823,7 @@ def main():
 
     def numbers(kind, c):
         return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers), {c['declined']} declined, "
-                f"{c['unlinked']} with nothing to link to, {c['left_out']} left out with their class, {c['unseen']} not looked at")
+                f"{c['left_out']} left out with their class, {c['unseen']} not looked at")
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         for at, (row, (answer, said)) in enumerate(zip(wanted, pool.map(lambda r: read(tool, r), wanted))):

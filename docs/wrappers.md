@@ -26,6 +26,14 @@ shop_name_5d1c0a97e2b4f683(&r, shop, 3); /* state 0: end r.u.value with the wrap
 Whoever calls `write_wrappers()` alone has to expect wrappers that do not compile: a member of a class template can have a body that its type does not allow, and only the library's compiler finds that.
 [`linkrule-bind`](ahead-of-time.md#what-to-make-for-each-target) sorts them out.
 
+## What each file has for itself
+Functions and constants that a header defines as `static`, in an unnamed namespace, or as a constant in a namespace (`Symbol::InEachFile` in `Function::symbol` and `Variable::symbol`): `cv::operator+` of two points, `juce::Colours::red`. They have no
+symbol to link with, and `symbol_name()` says so. A wrapper is a part of a C++ file that includes the header, so it calls or reads that file's own one.
+- **Of a variable the wrapper gives the address of the one in the wrappers' file**, which is another than that of the library's files or of another file with wrappers (each `part` of `linkrule-bind` is one). For a constant that makes no
+  difference, unless somebody compares addresses. A variable that is `static` and changes has another value in each file, as in C++.
+- The same goes for a `static` variable inside a `static` function.
+- A type in an unnamed namespace is another type in each file, so nobody else can have an object of it: refused.
+
 ## Results and parameters
 - The caller gives memory. The wrapper writes a state (0 value, 1 C++ exception, 2 anything else thrown) and in the same room either the value, made in place, or a copy of `what()` and its length: null for state 2 or
   without memory. `ResultLayout` has the places, and the caller may choose them, and the three states, to fit a result type of their own.
@@ -46,7 +54,7 @@ Whoever calls `write_wrappers()` alone has to expect wrappers that do not compil
   takes C++14, and Clang 8 or Apple's Clang 11; before, such a function is refused.
 - The standard does not promise the address of a member of the standard library; it works everywhere we look.
 
-Refused, with the reason: functions that are private, protected or deleted; making an abstract class; `...`; names in functions or unnamed namespaces; types without a name; parameters that can be neither
+Refused, with the reason: functions that are private, protected or deleted; making an abstract class; `...`; names in functions; types without a name or in an unnamed namespace, and with them every function that has one in its signature or is its member; parameters that can be neither
 moved nor copied, and before C++17 such results; a friend that only its class declares if it is a template or takes neither the class, nor one derived from it, nor a class or enumeration inside it. Left out: default arguments, a base's version of a
 virtual function, coroutines, Windows' structured exceptions. A thread that is cancelled in a wrapper (`pthread_cancel`) ends the program with glibc.
 
@@ -62,6 +70,7 @@ direction would call, with the same parameters, `ResultLayout` and symbol.
 | `Defines` | its own name, `Thing Shop::name(int a0, Thing a1) const` | what the headers declare: free, static and member functions, operators, conversions, virtual functions of the library's own classes |
 | `DefinesOwn` | a name of the text's own, free or in an empty class: `Thing shop_get_<hash>::call(...)` | callbacks (its address is the function pointer), and overriders in the language's own classes (its symbol goes into the slot) |
 
+- What each file has for itself cannot be implemented from outside: refused for `Defines`.
 - The first head does not compile if the model is wrong, also about `noexcept`. The second has nothing to be compared with, except sizes.
 - C++ moves or copies the value out and ends it. Every other state throws one type, which the user names once per file (`error`, by default `std::runtime_error`), made from the text, which the language
   makes with `<unit>_alloc(length)`. The C function has returned before anything is thrown, so **the exception never passes a frame of the language.**

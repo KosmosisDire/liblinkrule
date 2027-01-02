@@ -19,7 +19,7 @@ namespace linkrule {
 // One more whenever a file means something else than before: fields.hpp, an enumeration in it, what a field says, how it is written here, or
 // what the text of a wrapper expects of its caller, as a program that opens the model writes that text anew and has the compiled one of before.
 // verify/c_names.py compares the fields and enumerators with these digits, and says which ones belong here after a change.
-const unsigned kFormat = 1; // 295435dd4c7055f4
+const unsigned kFormat = 2; // 8dca6545ffc3bf4b
 
 namespace {
 const char kMagic[] = "linkrule model\n";
@@ -507,7 +507,7 @@ private:
         --inside_;
     }
     static Declaration blank(const Declaration*) {
-        return Declaration{Declaration::Other, "", "", 0, false, false, false, Declaration::InNobody, {}, Value(), {}, Error()};
+        return Declaration{Declaration::Other, "", "", 0, false, false, false, {}, Value(), {}, Error()};
     }
     template <class T> static T blank(const T*) { return T(); }
     template <class T> void get(std::vector<T>& all) {

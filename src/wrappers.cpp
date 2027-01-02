@@ -122,6 +122,7 @@ private:
         if (f.type->variadic) return unsupported("a function with `...`: which arguments it gets is not known");
         if (f.is_deleted) return invalid("the function is deleted");
         if (f.is_template) return unsupported("implementing a specialization of a template");
+        if (!own && f.symbol == Symbol::InEachFile) return unsupported("implementing a function that each source file has for itself");
         if (!own && f.friend_of) return unsupported("implementing a friend that only its class declares");
         const bool on_object = f.kind == FunctionKind::Method || f.kind == FunctionKind::Conversion;
         const Record* self = f.scope && f.scope->kind == ScopeKind::Record ? f.scope->record : nullptr;
@@ -357,10 +358,10 @@ private:
             if (gives.type && gives.type->kind != TypeKind::Record) gives.quals = QualNone; // as the result of a call
             asserts_ += "    static_assert(::std::is_same<decltype(" + name + "(" + some + ")), " + spell(gives) +
                         ">::value, \"the class has no friend with exactly these parameters and this result\");\n";
-            identity_ += speller_.scope(f.scope) + " friend ";
+            identity_ += speller_.scope_beside(f.scope) + " friend ";
             return name;
         }
-        const std::string name = speller_.scope(f.scope) + speller_.function_name(f, type.result);
+        const std::string name = speller_.scope_beside(f.scope) + speller_.function_name(f, type.result);
         const bool has_args = f.is_template && f.kind != FunctionKind::Conversion;
         const std::string address = "(&" + (has_args ? speller_.with_args(name, f.template_args) : name) + ")";
         const Type* const proto = c_.function(type);
@@ -433,7 +434,7 @@ private:
         if (!v.type.type) return fail(invalid("the variable has no type")), "";
         if (v.access != Access::Public) return fail(unsupported("a variable that is not public")), "";
         name_ = is_identifier(v.name) ? v.name : "variable";
-        const std::string name = speller_.scope(v.scope) + v.name;
+        const std::string name = speller_.scope_beside(v.scope) + v.name;
         if (v.name.empty()) return fail(invalid("the variable has no name")), "";
         asserts_ += "    static_assert(::std::is_same<decltype(" + name + "), " + spell(v.type) +
                     ">::value, \"liblinkrule was told another type\");\n";

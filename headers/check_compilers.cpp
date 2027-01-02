@@ -298,7 +298,7 @@ private:
         if (ours.kind == FunctionKind::Method && (!ours.scope || !ours.scope->record)) return void(can("a member without its class"));
         if (ours.is_virtual && ours.kind == FunctionKind::Method && !ours.is_deleted) return add_slot(d, *method);
         const bool ordinary = ours.kind == FunctionKind::Free || ours.kind == FunctionKind::Method || ours.kind == FunctionKind::StaticMethod;
-        if (!ordinary || ours.op != Operator::None || ours.is_template || (!ours_ && (f.isDefined() || f.getMostRecentDecl()->isInlined())) || d.symbol == Declaration::InNobody ||
+        if (!ordinary || ours.op != Operator::None || ours.is_template || (!ours_ && (f.isDefined() || f.getMostRecentDecl()->isInlined())) || ours.symbol == Symbol::InNobody || ours.symbol == Symbol::InEachFile ||
             f.getBuiltinID() || (method && (method->isVirtual() || clang::isa<clang::ClassTemplateSpecializationDecl>(method->getParent()))))
             return;
         if (!can(unnameable(f, f.getType()))) return;
@@ -311,7 +311,7 @@ private:
         if (!can(spelled.empty() ? "a type that C spells differently with each compiler" : "")) return;
         // In C an array of size -1 is refused, as the cast is in C++.
         const std::string text = c_ ? "(sizeof(char[_Generic(&" + ours.name + ", " + spelled + ", default: -1)]), (void*)&" + ours.name + ")" : "static_cast<" + spelled + ">(&::" + d.name + ")";
-        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", text}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}, {"here", d.symbol != Declaration::InLibrary}});
+        functions_.push_back(llvm::json::Object{{"name", d.name}, {"text", text}, {"symbol", (d.dll_import ? "__imp_" : "") + *symbol}, {"here", ours.symbol != Symbol::InLibrary}});
     }
 
     // Where the virtual table has a function is in a pointer to it: as a number, or for Microsoft in the name of what it points to.

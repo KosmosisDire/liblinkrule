@@ -138,7 +138,7 @@ int main() {
     how.requiredFeatureCount = 1;
     how.requiredFeatures = &waits;
     dawn::native::Instance native(&how);
-    wgpu::Instance instance(native.Get());
+    wgpu::Instance instance = wgpu::CreateInstance(&how); // what most programs do; only the other one lists its adapters
     print(instance.HasWGSLLanguageFeature(wgpu::WGSLLanguageFeatureName::Packed4x8IntegerDotProduct));
 
     // The last one is in software where there is one: WARP on Windows, llvmpipe with Mesa.
@@ -164,6 +164,6 @@ int main() {
     print(static_cast<int>(instance.WaitAny(future, UINT64_MAX)));
     print(first.HasFeature(wgpu::FeatureName::CoreFeaturesAndLimits));
 
-    if (const int why = work(instance, adapter)) return why;
+    if (const int why = work(native.Get(), adapter)) return why;
     print(native.GetDeviceCountForTesting()); // none: no callback kept one
 }

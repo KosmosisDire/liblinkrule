@@ -616,6 +616,7 @@ private:
     void address(const TemplateArg& a, bool of_function) {
         if (!a.type.type || !a.type.type->element.type) return fail(invalid("a template argument has no type"));
         if (!a.function && !a.variable) return fail(invalid("a template argument points to nothing"));
+        if ((a.function ? a.function->symbol : a.variable->symbol) == Symbol::InEachFile) return fail(unsupported("a template argument that each source file has for itself"));
         const bool reference = a.type.type->kind == TypeKind::LValueRef;
         const QualType to = a.type.type->element;
         bool decays = false, converted = false;

@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
         if (d.kind == Declaration::Class) item = need(d.model).record;
         if (d.kind != Declaration::Function) continue;
         const Function* f = need(d.model).function;
-        if (d.symbol == Declaration::InLibrary) ir << caller(session, f->name, *f);
+        if (f->symbol == Symbol::InLibrary) ir << caller(session, f->name, *f);
         else items.emplace_back(f);
     }
     const Wrappers wrappers = need(write_wrappers(session, context, "shop", request.headers, items));
@@ -286,8 +286,8 @@ int main(int argc, char** argv) {
         const char* symbol;
         const lr_call_plan* plan;
         if (d->kind != LR_DECLARATION_FUNCTION) continue;
-        if (d->symbol != LR_SYMBOL_IN_LIBRARY) printf("%s needs a wrapper\n", d->name);
-        else if (d->status != LR_OK) printf("%s: %s\n", d->name, d->message);
+        if (d->status != LR_OK) printf("%s: %s\n", d->name, d->message);
+        else if (lr_function(session, d->function)->symbol != LR_SYMBOL_IN_LIBRARY) printf("%s needs a wrapper\n", d->name);
         else if (lr_function_symbol(session, d->function, LR_COMPLETE, &symbol) != LR_OK ||
                  lr_function_call_plan(session, d->function, LR_COMPLETE, NULL, 0, &plan) != LR_OK)
             printf("%s: %s\n", d->name, lr_message(session));

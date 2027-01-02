@@ -29,7 +29,6 @@ struct Count {
     unsigned compared = 0; // = equal + different
     unsigned equal = 0;
     unsigned declined = 0; // what the reader or the core cannot do
-    unsigned unlinked = 0; // kNothingToLink
     unsigned left_out = 0; // members of a class of which the reader says that it leaves them out
     unsigned unseen = 0;   // there, but the reader does not mention it
     unsigned answers = 0;  // single numbers and names that were compared
@@ -200,49 +199,46 @@ private:
     }
 
     // Who has the symbol, by the words of the source: the reader asks Clang for the linkage.
-    Declaration::Symbol who_has(const clang::Decl& d) const {
+    Symbol who_has(const clang::Decl& d) const {
         const char* const how = in_a_library(d);
+        if (!clang::cast<clang::NamedDecl>(d).isExternallyVisible()) return Symbol::InEachFile;
         if (how && std::string(how) != "a template without a body") {
             const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d);
             const auto* v = clang::dyn_cast<clang::VarDecl>(&d);
-            if (f && std::string(how) == "no body" && (f->isPureVirtual() || f->getMostRecentDecl()->isInlined())) return Declaration::InNobody;
-            if (f && std::string(how) == "extern template" && f->hasAttr<clang::ExcludeFromExplicitInstantiationAttr>()) return Declaration::InUsers;
-            if (v && std::string(how) == "no definition" && v->getTemplateInstantiationPattern()) return Declaration::InNobody;
-            return Declaration::InLibrary;
+            if (f && std::string(how) == "no body" && (f->isPureVirtual() || f->getMostRecentDecl()->isInlined())) return Symbol::InNobody;
+            if (f && std::string(how) == "extern template" && f->hasAttr<clang::ExcludeFromExplicitInstantiationAttr>()) return Symbol::InUsers;
+            if (v && std::string(how) == "no definition" && v->getTemplateInstantiationPattern()) return Symbol::InNobody;
+            return Symbol::InLibrary;
         }
-        if (how) return Declaration::InNobody;
+        if (how) return Symbol::InNobody;
         const bool made = d.getASTContext().getLangOpts().CPlusPlus;
         bool in_line = false, outside = false, only_looked_into = false;
         for (const clang::Decl* one : d.redecls()) {
             if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(one)) {
                 // Clang's own of a function that it knows, as isalnum: it says nothing to Clang, and GCC takes it for one without `inline`.
                 if (!made && f->isImplicit() && (parsed_.target.compiler != Compiler::Gcc || f->getName().starts_with("strlc"))) continue; // strlcpy and strlcat GCC does not know
-                if (f->isDeleted() || f->isConsteval()) return Declaration::InNobody;
+                if (f->isDeleted() || f->isConsteval()) return Symbol::InNobody;
                 in_line |= f->isInlineSpecified() || f->isConstexpr() || (f->isImplicit() && f->isDefaulted()) || (made && f->getLexicalDeclContext()->isRecord() && (f->doesThisDeclarationHaveABody() || f->isDefaulted()));
                 outside |= !made && (!f->isInlineSpecified() || f->getStorageClass() == clang::SC_Extern);
                 if (f->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation) in_line = true;
-                if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && !f->isDefaulted()) return Declaration::InEverybody;
+                if (f->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && !f->isDefaulted()) return Symbol::InEverybody;
                 // In C one that says `inline` without `extern` gives it to this file. A declaration without `inline`, as Apple's <ctype.h> has behind them, changes nothing.
-                if (f->hasAttr<clang::GNUInlineAttr>() && !made && f->isInlineSpecified() && f->getStorageClass() != clang::SC_Extern) return Declaration::InEverybody;
+                if (f->hasAttr<clang::GNUInlineAttr>() && !made && f->isInlineSpecified() && f->getStorageClass() != clang::SC_Extern) return Symbol::InEverybody;
                 only_looked_into |= f->hasAttr<clang::GNUInlineAttr>();
             } else if (const auto* v = clang::dyn_cast<clang::VarDecl>(one)) {
-                if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && v->getDefinition() && !d.getASTContext().isMSStaticDataMemberInlineDefinition(v)) return Declaration::InEverybody;
+                if (v->getTemplateSpecializationKind() == clang::TSK_ExplicitInstantiationDefinition && v->getDefinition() && !d.getASTContext().isMSStaticDataMemberInlineDefinition(v)) return Symbol::InEverybody;
                 in_line |= v->isInline() || v->getTemplateSpecializationKind() == clang::TSK_ImplicitInstantiation;
                 if (v->isStaticDataMember() && !v->getDefinition()) in_line = true;
             }
         }
-        if (only_looked_into) return Declaration::InLibrary;
-        if (!in_line) return Declaration::InEverybody;
+        if (only_looked_into) return Symbol::InLibrary;
+        if (!in_line) return Symbol::InEverybody;
         // C99: an inline function alone is only there to be looked into; with a declaration that is not, this file has it.
-        if (!made && clang::isa<clang::FunctionDecl>(d) && !d.getASTContext().getTargetInfo().getCXXABI().isMicrosoft()) return outside ? Declaration::InEverybody : Declaration::InLibrary;
-        return Declaration::InUsers;
+        if (!made && clang::isa<clang::FunctionDecl>(d) && !d.getASTContext().getTargetInfo().getCXXABI().isMicrosoft()) return outside ? Symbol::InEverybody : Symbol::InLibrary;
+        return Symbol::InUsers;
     }
 
     static void decline(Count& c, const Declaration& d, const Error& why, const clang::Decl* from = nullptr) {
-        if (why.message == kNothingToLink) {
-            ++c.unlinked;
-            return;
-        }
         ++c.declined;
         if (!c.reasons[general(why.message)]++) c.examples[general(why.message)] = d.name + ": " + why.message;
         if (const char* how = from ? in_a_library(*from) : nullptr) c.missed[general(why.message)].push_back(d.name + " (" + how + ", " + d.file.substr(d.file.find_last_of("/\\") + 1) + ":" + std::to_string(d.line) + ")");
@@ -527,10 +523,14 @@ private:
         }
         One one;
         one.same("dllimport", d.dll_import, f.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
-        one.same("who has the symbol", int(d.symbol), int(who_has(f)));
+        one.same("who has the symbol", int(ours.symbol), int(who_has(f)));
         compare_declared(one, ours, f);
         for (const auto& v : variants) {
             const Result<std::string> name = symbol_name(abi_, ours, v.first);
+            if (ours.symbol == Symbol::InEachFile) {
+                one.same("a name to link with", bool(name), false);
+                continue;
+            }
             if (!name && one.wrong.empty()) return decline(functions, d, name.error(), &f);
             if (name) one.same("name", *name, mangled(v.second));
         }
@@ -635,11 +635,13 @@ private:
         case VtableEntry::Function: break;
         }
         const Result<std::string> name = symbol_name(abi_, e);
+        if (!name && e.function->symbol == Symbol::InEachFile) return "in each file " + e.function->name;
         return name ? *name : "no name: " + name.error().message;
     }
     std::string plain_name(const VtableEntry& e) const {
         // The entry of a pure destructor does not hold a destructor, so there is none to name but the class's.
         const Result<std::string> name = symbol_name(abi_, *e.function, StructorVariant::Base);
+        if (!name && e.function->symbol == Symbol::InEachFile) return "in each file " + e.function->name;
         return name ? *name : "no name: " + name.error().message;
     }
     std::string line(const clang::VTableComponent& c, const clang::ThunkInfo* thunk) {
@@ -656,8 +658,10 @@ private:
         const auto* m = clang::cast<clang::CXXMethodDecl>(d.getDecl());
         const auto* ended = clang::dyn_cast<clang::CXXDestructorDecl>(m);
         const clang::GlobalDecl plain = ended ? clang::GlobalDecl(ended, clang::Dtor_Base) : d;
-        if (m->isPureVirtual()) return "pure " + mangled(plain);
-        if (m->isDeleted()) return "deleted " + mangled(plain);
+        const std::string own = m->isExternallyVisible() ? "" : "in each file " + (m->getDeclName().isIdentifier() ? m->getName().str() : "");
+        if (m->isPureVirtual()) return "pure " + (own.empty() ? mangled(plain) : own);
+        if (m->isDeleted()) return "deleted " + (own.empty() ? mangled(plain) : own);
+        if (!own.empty()) return own;
         if (!thunk || thunk->isEmpty()) return mangled(d);
         std::string s;
         llvm::raw_string_ostream out(s);
@@ -712,7 +716,7 @@ private:
     void compare(const Declaration& d, const clang::VarDecl& v) {
         One one;
         one.same("dllimport", d.dll_import, v.getMostRecentDecl()->hasAttr<clang::DLLImportAttr>());
-        one.same("who has the symbol", int(d.symbol), int(who_has(v)));
+        one.same("who has the symbol", int(d.model->variable->symbol), int(who_has(v)));
         type(one, "type", d.model->variable->type, v.getCanonicalDecl()->getType());
         one.same("access", name_of(d.model->variable->access), name_of(v.getAccess()));
         one.same("extern \"C\"", d.model->variable->extern_c, !ast_.getLangOpts().CPlusPlus || v.isExternC());
@@ -722,14 +726,16 @@ private:
         one.same("thread_local", how(d.model->variable->is_thread_local, d.model->variable->no_thread_wrapper),
                  how(declspec || thread != clang::TSCS_unspecified, declspec || thread == clang::TSCS___thread || thread == clang::TSCS__Thread_local));
         const Result<std::string> name = symbol_name(abi_, *d.model->variable);
-        if (!name && one.wrong.empty()) return decline(variables, d, name.error(), &v);
-        if (name) one.same("name", *name, mangled(clang::GlobalDecl(&v)));
+        const bool has_none = d.model->variable->symbol == Symbol::InEachFile;
+        if (has_none) one.same("a name to link with", bool(name), false);
+        else if (!name && one.wrong.empty()) return decline(variables, d, name.error(), &v);
+        if (name && !has_none) one.same("name", *name, mangled(clang::GlobalDecl(&v)));
         settle(variables, d, one);
     }
 };
 
 llvm::json::Object to_json(const Count& c) {
-    return llvm::json::Object{{"examples", by_name(c.examples)}, {"missed", by_name(c.missed)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unlinked", c.unlinked}, {"left_out", c.left_out}, {"unseen", c.unseen},
+    return llvm::json::Object{{"examples", by_name(c.examples)}, {"missed", by_name(c.missed)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"left_out", c.left_out}, {"unseen", c.unseen},
                               {"answers", c.answers}, {"reasons", by_name(c.reasons)}, {"differences", c.differences}};
 }
 

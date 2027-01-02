@@ -87,6 +87,7 @@ Result<const Function*> unwritten_structor(const Session& session, Context& cont
     f.kind = kind;
     f.scope = context.scope_of(&record);
     f.is_inline = true;
+    f.symbol = Symbol::InUsers;
     f.is_virtual = !constructor && has_virtual_dtor(record);
     FunctionType type;
     type.result = context.scalar(TypeKind::Void);

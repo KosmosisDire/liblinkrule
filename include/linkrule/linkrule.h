@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 /* Another number with every change of this file. */
-#define LR_VERSION 5
+#define LR_VERSION 6
 
 typedef struct lr_session lr_session;
 typedef struct lr_type_id lr_type_id;
@@ -204,6 +204,8 @@ typedef enum lr_function_kind {
     LR_FUNCTION_FREE, LR_FUNCTION_METHOD, LR_FUNCTION_STATIC_METHOD, LR_FUNCTION_CONSTRUCTOR, LR_FUNCTION_DESTRUCTOR, LR_FUNCTION_CONVERSION,
     LR_FUNCTION_LITERAL
 } lr_function_kind;
+/* Who has the symbol of a function or variable. IN_EACH_FILE: each source file for itself, so it has none to link with; a wrapper reaches it. */
+typedef enum lr_symbol { LR_SYMBOL_IN_LIBRARY, LR_SYMBOL_IN_USERS, LR_SYMBOL_IN_EVERYBODY, LR_SYMBOL_IN_EACH_FILE, LR_SYMBOL_IN_NOBODY } lr_symbol;
 typedef struct lr_function_view {
     const char* name;
     const lr_scope_id* scope;
@@ -214,6 +216,7 @@ typedef struct lr_function_view {
     lr_access access;
     bool is_virtual, is_pure, is_deleted, is_final, is_inline, is_implicit;
     const lr_record_id* friend_of;
+    lr_symbol symbol;
     bool is_template;
     const lr_template_arg* template_args;
     size_t template_arg_count;
@@ -226,6 +229,7 @@ typedef struct lr_variable_view {
     bool extern_c;
     lr_access access;
     bool is_thread_local;
+    lr_symbol symbol;
 } lr_variable_view;
 
 typedef struct lr_field {
@@ -328,7 +332,6 @@ typedef enum lr_declaration_kind {
     LR_DECLARATION_CLASS, LR_DECLARATION_ENUMERATION, LR_DECLARATION_TYPEDEF, LR_DECLARATION_FUNCTION, LR_DECLARATION_VARIABLE,
     LR_DECLARATION_TEMPLATE, LR_DECLARATION_OTHER
 } lr_declaration_kind;
-typedef enum lr_symbol { LR_SYMBOL_IN_LIBRARY, LR_SYMBOL_IN_USERS, LR_SYMBOL_IN_EVERYBODY, LR_SYMBOL_IN_NOBODY } lr_symbol;
 typedef struct lr_constant {
     const char* name;
     uint64_t value;
@@ -347,7 +350,6 @@ typedef struct lr_declaration {
     bool dll_import;
     bool is_public;
     bool members_left_out;
-    lr_symbol symbol;
     const lr_constant* constants;
     size_t constant_count;
     lr_value value;

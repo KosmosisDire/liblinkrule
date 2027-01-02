@@ -156,6 +156,7 @@ public:
     Files with(QualType t) const { return type(t); }
     // Which have the same function, and share the variables in it.
     Files of(const Function& f) const {
+        if (f.symbol == Symbol::InEachFile) return Files::One;
         const Files names = linkage_ ? linkage(f) : Files::Many;
         bool of_template = f.is_template;
         for (const Scope* s = f.scope; s; s = s->parent) {
@@ -200,8 +201,8 @@ private:
             const Files of_type = type(a.type);
             const bool unclear = a.deduced_type && a.kind != TemplateArg::NullPointer && of_type != Files::Many;
             all = std::max(all, unclear ? Files::Unknown : of_type);
-            if (a.kind == TemplateArg::FunctionAddress && a.function) all = std::max(all, linkage(*a.function));
-            if (a.kind == TemplateArg::VariableAddress && a.variable) all = std::max(all, scope(a.variable->scope));
+            if (a.kind == TemplateArg::FunctionAddress && a.function) all = std::max(all, a.function->symbol == Symbol::InEachFile ? Files::One : linkage(*a.function));
+            if (a.kind == TemplateArg::VariableAddress && a.variable) all = std::max(all, a.variable->symbol == Symbol::InEachFile ? Files::One : scope(a.variable->scope));
             if (a.kind == TemplateArg::Template) all = std::max(all, scope(a.scope));
             all = std::max(all, arguments(a.pack));
         }
@@ -316,6 +317,7 @@ Result<std::string> symbol_name(const Session& session, const SpecialSymbol& sym
 Result<std::string> name_of(Records& all, const SpecialSymbol& symbol) {
     const Abi& abi = all.abi();
     SpecialSymbol s = symbol;
+    if ((s.function && s.function->symbol == Symbol::InEachFile) || (s.variable && s.variable->symbol == Symbol::InEachFile)) return only_in_its_file();
     std::deque<Type> made;
     for (const Record* r : s.path)
         if (!r) return invalid("a class is missing");

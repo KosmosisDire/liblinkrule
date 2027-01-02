@@ -89,7 +89,9 @@ LIBRARIES = [
             own=["/include/imgui", "/include/imconfig", "/include/imstb"], libs=["imgui*"]),
     Library("opencv", "source", 17, ["opencv2/core.hpp", "opencv2/imgproc.hpp"],
             code="typedef int* Int; typedef cv::_InputArray In; typedef cv::_OutputArray Out; typedef cv::_InputOutputArray InOut;"  # in another namespace with /MDd
-                 "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);",
+                 "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);"
+                 "template cv::Point cv::operator+ <int>(const cv::Point&, const cv::Point&); template bool cv::operator== <int>(const cv::Point&, const cv::Point&);"
+                 "template cv::Size cv::operator+ <int>(const cv::Size&, const cv::Size&); template bool cv::operator== <int>(const cv::Size&, const cv::Size&);",
             own=["/opencv2/"], libs=["opencv_*", "zlib*"]),
     Library("qt", "prebuilt", 17, ["QtCore/QtCore", "QtGui/QtGui", "QtWidgets/QtWidgets"],
             # connect() takes the function by value in Qt 6.4 and by reference in 6.8.
