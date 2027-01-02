@@ -9,6 +9,7 @@ their answers, and decides nothing. An example is in the [README](../README.md);
 |---|---|
 | `parse_target`, `make_abi` with a `Context` and a `Session` | `lr_parse_target`, `lr_open` |
 | `read_headers`, `write_wrappers` | `lr_read_headers`, which says `LR_UNSUPPORTED` if the library was built without Clang, and `lr_write_wrappers` |
+| `save_model`, `model_target`, `open_model` | `lr_save_model`, `lr_model_target`, `lr_open_model`: [Bindings ahead of time](ahead-of-time.md) |
 | `Record`, `Function`, `Type`... | `lr_record`, `lr_function`, `lr_type`...: what there is to say of a declaration |
 | `Context`: types that no header wrote | `lr_scalar_type`, `lr_pointer_type`, `lr_array_type`, `lr_function_type_of`..., for variadic arguments and callbacks |
 | `type_name` | `lr_type_name` |
@@ -53,10 +54,10 @@ message, so it stops no other. One place, `guarded()`, catches every exception: 
 
 ## How it stays thin
 - **Handles are the C++ objects.** An `lr_function_id*` is a `const linkrule::Function*`, cast and not copied. Two addresses can be one
-  type, as in C++: `lr_same_type()` compares. A second `lr_read_headers()` in a session gives the same class another address.
+  type, as in C++: `lr_same_type()` compares. A second `lr_read_headers()` or `lr_open_model()` in a session gives the same class another address.
 - **The session keeps the C++ answer.** The C struct beside it has the same field names and points into it for strings and numbers. Each struct has one
   function that fills it, `view()`.
-- **Two files:** `src/c_api.cpp`, and `headers/c_api.cpp` for the reader. Each function calls one public C++ function. An `if` about a target, a compiler or
+- **Two files:** `src/c_api.cpp`, and `headers/c_api.cpp` for what needs Clang. Each function calls one public C++ function. An `if` about a target, a compiler or
   a kind of type is a mistake there: it belongs into the C++ function, where C++ hosts get it, too.
 - **Enumerations** have the C++ values, each held by a `static_assert`.
 - **Header and library belong together.** Until 1.0 a host is compiled with the header of its library, and no struct promises to stay. `LR_TARGET_INIT` has

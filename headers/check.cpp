@@ -13,6 +13,7 @@
 
 #include "headers/arguments.hpp"
 #include "headers/check.hpp"
+#include "verify/answers.hpp"
 
 using namespace linkrule;
 
@@ -249,7 +250,7 @@ llvm::json::Object values_of(const Headers& read) {
 int main(int argc, char** argv) {
     llvm::sys::PrintStackTraceOnErrorSignal(argv[0]); // a crash has to say where
     Arguments arguments;
-    if (const int wrong = arguments.take(argc, argv, {"--mistake", "--sample", "--files-change", "--reader"})) return wrong > 0 ? wrong : 0;
+    if (const int wrong = arguments.take(argc, argv, {"--mistake", "--sample", "--files-change", "--reader", "--model"})) return wrong > 0 ? wrong : 0;
     HeaderRequest& request = arguments.request;
     const std::string mistake = arguments.texts["--mistake"], sample = arguments.texts["--sample"], changing = arguments.texts["--files-change"];
     if (!changing.empty()) {
@@ -291,7 +292,7 @@ int main(int argc, char** argv) {
     for (const Declaration& d : read->declarations) ++kinds[std::string(names[d.kind]) + (d.model ? "" : ", with a reason")];
     if (request.headers.empty() || request.macros) out["values"] = values_of(*read);
     out["errors"] = std::move(errors);
-    out["saved"] = through_a_file(*theirs, *read);
+    if (const std::string& model = arguments.texts["--model"]; !model.empty()) verify::write_with_answers(model, *theirs, context, *read);
     out["core"] = "Clang " + std::to_string(CLANG_VERSION_MAJOR) + "." + std::to_string(CLANG_VERSION_MINOR) + " for " + target_name(ourselves);
     out["read"] = by_name(kinds);
     llvm::outs() << llvm::formatv("{0:2}", llvm::json::Value(std::move(out))) << "\n";

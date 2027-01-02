@@ -1,5 +1,5 @@
 // The steps of a file (steps.hpp) done at once, as the runtime of a language does them: it loads the library and its wrappers, looks for the symbols, and
-// makes each call from its plan alone (by_plan.hpp). No compiler, and nothing of LLVM but the reader of the headers.
+// makes each call from its plan alone (by_plan.hpp). What it knows of the library is a model: no compiler, no headers, and nothing of LLVM.
 #include <cstdio>
 #include <deque>
 
@@ -235,10 +235,11 @@ private:
 
 int main(int argc, char** argv) {
     linkrule::Arguments arguments;
-    if (const int wrong = arguments.take(argc, argv, {"--steps", "--mistake", "--saved"}, {"--library"})) return wrong > 0 ? wrong : 0;
+    if (const int wrong = arguments.take(argc, argv, {"--model", "--steps", "--mistake"}, {"--library"})) return wrong > 0 ? wrong : 0;
     steps::Opened opened;
     try {
-        if (const int wrong = opened.open(arguments)) return wrong;
+        if (const int wrong = opened.open(arguments.texts["--model"])) return wrong;
+        opened.prepare(arguments.texts["--steps"]);
         Vm vm;
         vm.mistake = arguments.texts["--mistake"];
         for (const std::string& path : arguments.lists["--library"]) vm.load_library(path);

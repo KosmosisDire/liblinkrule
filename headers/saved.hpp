@@ -5,8 +5,11 @@
 #include <string>
 
 #include "linkrule/headers.hpp"
+#include "src/fields.hpp"
 
 namespace linkrule {
+
+LINKRULE_FIELDS(HeaderRequest, (target)(c)(c_std)(headers)(code)(macros)(include_paths)(cxx_library_paths)(system_include_paths)(defines)(flags)(clang_headers))
 
 // What Clang found when it looked for files, by their absolute paths.
 struct Inputs {
@@ -18,10 +21,6 @@ struct Inputs {
 };
 std::string hash_of(const char* data, size_t size);
 extern const char* const kReader; // stands for the sources of this reader: reader_hash.cmake
-
-std::string bytes_of(const Headers& headers);
-// Nothing if the bytes are not whole.
-std::optional<Headers> headers_from(Context& context, const std::string& bytes);
 
 std::optional<Headers> load(Context& context, const HeaderRequest& request, const std::string& file);
 // Whether it is in the file now.

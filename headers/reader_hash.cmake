@@ -6,8 +6,8 @@ function(linkrule_reader_hash root hash files)
     set(depends "")
   endif()
   file(GLOB reader ${depends} ${root}/headers/*.hpp ${root}/headers/*.cpp
-       ${root}/include/linkrule/abi.hpp ${root}/include/linkrule/evidence.hpp ${root}/include/linkrule/headers.hpp ${root}/include/linkrule/model.hpp
-       ${root}/include/linkrule/result.hpp ${root}/include/linkrule/target.hpp ${root}/src/evidence.hpp ${root}/src/model.cpp ${root}/src/target.cpp)
+       ${root}/include/linkrule/abi.hpp ${root}/include/linkrule/declarations.hpp ${root}/include/linkrule/evidence.hpp ${root}/include/linkrule/headers.hpp ${root}/include/linkrule/model.hpp
+       ${root}/include/linkrule/result.hpp ${root}/include/linkrule/target.hpp ${root}/src/evidence.hpp ${root}/src/fields.hpp ${root}/src/model.cpp ${root}/src/saved_model.cpp ${root}/src/saved_model.hpp ${root}/src/target.cpp)
   list(FILTER reader EXCLUDE REGEX "/(check[^/]*|client|real|arguments|table_order|c_api)\\.[ch]pp$")
   set(all "")
   foreach(file ${reader})

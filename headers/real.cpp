@@ -11,6 +11,7 @@
 #include "headers/arguments.hpp"
 #include "linkrule/abi.hpp"
 #include "linkrule/wrappers.hpp"
+#include "verify/answers.hpp"
 
 using namespace linkrule;
 
@@ -18,8 +19,9 @@ int main(int argc, char** argv) {
     Arguments arguments;
     // --own: part of the path of the files that are the library's. --absent: a file with symbols that the library does not have, so they
     // get wrappers. --wrappers: where to write them, FILE-0.cpp and on, --part in each.
-    // --first: what the wrappers include, a file with all the headers. --saved: the file that read_headers() keeps the model in.
-    if (const int wrong = arguments.take(argc, argv, {"--absent", "--wrappers", "--part", "--first", "--saved"}, {"--own"})) return wrong > 0 ? wrong : 0;
+    // --first: what the wrappers include, a file with all the headers. --saved: the file that read_headers() keeps the model in. --model: one for
+    // linkrule-open-model, with the answers about it.
+    if (const int wrong = arguments.take(argc, argv, {"--absent", "--wrappers", "--part", "--first", "--saved", "--model"}, {"--own"})) return wrong > 0 ? wrong : 0;
     std::set<std::string> absent;
     std::ifstream file(arguments.texts["--absent"]);
     for (std::string line; std::getline(file, line);) absent.insert(line);
@@ -30,6 +32,7 @@ int main(int argc, char** argv) {
     const Result<Abi> abi = make_abi(arguments.request.target);
     if (!abi) return std::cerr << abi.error().message << "\n", 2;
     const Session session(*abi);
+    if (const std::string& model = arguments.texts["--model"]; !model.empty()) verify::write_with_answers(model, session, context, *read);
 
     llvm::json::Array all, errors;
     std::vector<WrapperItem> wrapped;

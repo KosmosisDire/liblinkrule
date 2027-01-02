@@ -150,12 +150,16 @@ python headers/check.py --self-test    # one planted mistake in the reader at a 
   says so (`Declaration::members_left_out`). A real compiler that refuses more than a fifth of the questions fails the row.
 - **Rows of our own:** `odd` (`headers/odd.py`, small headers that once came out wrong), `surroundings` (nothing of the environment or the current folder is read), `values of ...` (constants, default arguments, macros: only
   Clang says these), `macros of GCC`, `dll` (a program that knows only the symbols and `dll_import` is linked with a DLL), `classes that only classes of calls need`, and `eigen`, which fails if the reader has not ended after two minutes.
-- **A saved model** has to come back the same byte for byte in every row. The row `saved model` changes what the file depends on, one thing at a time, and it must not be taken then.
+- **A model** is written in every row, here and for the real libraries, and opened by `linkrule-open-model` (`verify/open_model.cpp`), which is linked with the core alone: saved again it has to be the same bytes, and everything that
+  `verify/answers.cpp` asks, the text of the wrappers included, has to be what came out behind the headers. The self-test cuts a small model at every length and changes every byte. All of that is refused; with a checksum that
+  fits again some still open, and are then asked everything.
+- **The file that `read_headers` keeps:** the row `saved model` changes what it depends on, one thing at a time, and it must not be taken then.
+- **The version of the format:** `verify/c_names.py` fails if the fields or enumerators in a model change and `kFormat` does not.
 - On GitHub `.github/workflows/headers.yml` does the same on Ubuntu and on macOS with Apple's SDK.
 
 ## Real libraries
 `python headers/real.py` takes the public headers of a library, asks for everything they declare, looks the symbols up in the library that the compiler built, and compiles and links a wrapper for the rest. Then
-a client in LLVM IR, made from `headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. So has `linkrule-vm` (`headers/vm.cpp`), which does the same steps without a compiler, as the runtime
+a client in LLVM IR, made from `headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. So has `linkrule-vm` (`headers/vm.cpp`), which does the same steps from the model alone, without headers or a compiler, as the runtime
 of a language: `headers/by_plan.hpp` is the part that a host would copy.
 
 Functions and variables, 1 January 2027. *Wrapper* and *value* need no symbol in the library; *not for C++ either* are those that a C++ program cannot use; *left* are the ones

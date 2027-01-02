@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "linkrule/abi.hpp"
+#include "linkrule/declarations.hpp"
 #include "linkrule/linkrule.h"
 
 namespace linkrule {
@@ -132,9 +133,13 @@ struct lr_session {
     linkrule::Kept answers; // until lr_forget()
     std::unordered_map<const void*, const void*> views; // of declarations, in `answers`
     std::unordered_map<const lr_call_plan*, const linkrule::CallPlan*> plans;
+    std::unordered_map<const lr_headers*, const linkrule::Headers*> headers; // in `made`
 };
 
 namespace linkrule {
+
+// Keeps them in the session, however they came.
+const lr_headers* shown_headers(lr_session& s, const Result<Headers>& r);
 
 // `*out` becomes what `work` returns, if it returns.
 template <class T, class F> lr_status answer(lr_session* s, T* out, const F& work) {

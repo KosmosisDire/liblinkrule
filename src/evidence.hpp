@@ -13,6 +13,8 @@ inline bool may_answer(const Abi& abi, Question question) {
 // Whether cl takes code that is not C++, as with /permissive: by the flag, or by itself up to C++17.
 bool is_permissive(const Flags& flags, int cxx_std);
 
+// "GCC 13.2 on x86_64-linux-gnu in C++17", for people.
+std::string who_built(const Target& target);
 // Why not, with the nearest that was seen.
 Error unverified(const Target& target, Question question);
 

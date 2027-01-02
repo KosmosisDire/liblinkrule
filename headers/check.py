@@ -402,6 +402,21 @@ def ask_compiler(row, sample, stem):
     return result
 
 
+def open_model(tool, model, *more):
+    """What a program without Clang says is wrong with a model that was written by one with it: see verify/open_model.cpp."""
+    code, said = run.output_of([str(tool.with_name("linkrule-open-model" + tool.suffix)), str(model), *more])[:2]
+    return said.splitlines() or [f"exit code {code & 0xffffffff:#x}"] if code else []
+
+
+def opened_alike(tool, model):
+    """The same for the answers that were written beside it: from the model they have to be those from the headers."""
+    answers = pathlib.Path(str(model) + ".txt")
+    wrong = open_model(tool, model, str(answers))
+    if not wrong:
+        answers.unlink()  # some ten times as large as the model
+    return wrong
+
+
 def read(tool, row, mistake=None):
     stem = re.sub(r"[^a-zA-Z0-9.=+]+", "-", f"{row.name} {mistake or ''}").strip("-")
     sample = None if row.compiler == "clang" or row.refused or not row.real else WORK[0] / f"{stem}.json"
@@ -410,12 +425,16 @@ def read(tool, row, mistake=None):
     command += ["--c"] if row.std == "c" else ["--std", str(row.std)]
     command += [a for h in row.headers for a in ("--header", h)] + (["--mistake", mistake] if mistake else [])
     command += ["--sample", str(sample)] if sample else []
+    model = None if mistake or row.refused else WORK[0] / f"{stem}.model"
+    command += ["--model", str(model)] if model else []
     try:
         done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=120)
     except subprocess.TimeoutExpired:
         return None, "no end after two minutes"
     try:
         answer = json.loads(done.stdout)
+        if model:
+            answer["opened"] = opened_alike(tool, model)
         if sample:
             answer["sample"] = ask_compiler(row, json.loads(sample.read_text(encoding="utf-8")), stem)
         return answer, done.stderr
@@ -432,7 +451,7 @@ def wrong_with(row, answer, said):
         return [f"no answer: {said[-600:]}"]
     # The core answers here as for the Clang that reads, and for one before 20 it knows no names with `auto` in Microsoft's way. cl's own are asked of cl.
     unseen = ["for a compiler of which no such name was seen"] if re.match(r"Clang 1\d\..*msvc", answer["core"]) else []
-    problems = [f"Clang: {e}" for e in answer["errors"][:5]] + [f"through a file: {p}" for p in answer["saved"]]
+    problems = [f"Clang: {e}" for e in answer["errors"][:5]] + [f"opened without Clang: {p}" for p in answer["opened"]]
     for kind in KINDS:
         c = answer[kind]
         problems += c["differences"]
@@ -468,6 +487,11 @@ def wrong_with(row, answer, said):
     return problems
 
 
+# One of each thing that a model can have, in few bytes: each is changed.
+FOR_DAMAGE = """struct B { long long a; char c : 3; virtual ~B(); virtual int f(int) const; B(const volatile B&); };
+struct V : virtual B { int f(int) const override; }; template <class T, int N = 3> struct Box { T t[N]; Box(const Box&); };
+enum class E : short { A, Bb = 5 }; typedef int B::*Member; typedef int Arr[3]; inline namespace n { Box<B*> f(const B&, int (*)(E), ...);
+inline int g(double d = 1.5, const char* s = "x") { return 1; } extern const int k; template <class... T> void h(T...); extern template void h(int, V*); }"""
 # What the libraries of Clang 18 and 20 ask the environment for (the names were searched for in them), and what Microsoft's tools set.
 SURROUNDINGS = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "NCC_C_INCLUDE_PATH", "NCC_CPLUS_INCLUDE_PATH",
                 "XCC_C_INCLUDE_PATH", "XCC_CPLUS_INCLUDE_PATH", "INCLUDE", "EXTERNAL_INCLUDE", "LIBRARY_PATH", "COMPILER_PATH", "SDKROOT", "VCToolsInstallDir", "VCINSTALLDIR",
@@ -635,7 +659,7 @@ def forgotten_sources():
     for file in files:
         (there / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / file, there / file)
-    used, left = set(), [pathlib.Path(f"headers/{name}.cpp") for name in ("parse", "reader", "values", "saved")] + [pathlib.Path("src/model.cpp"), pathlib.Path("src/target.cpp")]
+    used, left = set(), [pathlib.Path(f"headers/{name}.cpp") for name in ("parse", "reader", "values", "saved")] + [pathlib.Path(f"src/{name}.cpp") for name in ("model", "saved_model", "target")]
     while left:  # what these include, and what that includes
         file = left.pop()
         used.add(file)
@@ -659,9 +683,9 @@ def saved_model(tool, mistake=None):
 
 
 def saved_model_mistakes(tool):
-    """Mistakes in what is saved, and a field that model.hpp or headers.hpp gets and fields.hpp does not: the build has to stop."""
+    """Mistakes in when a saved file is taken, and a field that a struct gets and its list does not: the build has to stop."""
     failed = 0
-    for mistake in ("lost_in_the_file", "forgotten_headers", "forgotten_places", "forgotten_request", "forgotten_reader"):
+    for mistake in ("forgotten_headers", "forgotten_places", "forgotten_request", "forgotten_reader"):
         problems = saved_model(tool, mistake)
         noticed = bool(problems) and not problems[0].startswith("exit code")
         failed += not noticed
@@ -673,8 +697,9 @@ def saved_model_mistakes(tool):
     if not compiler:
         print("not here: a compiler for a new field in the model")
         return failed + 1
-    public = {file: (ROOT / "include" / "linkrule" / file).read_text(encoding="utf-8") for file in ("model.hpp", "headers.hpp", "target.hpp", "result.hpp")}
-    listed = re.findall(r"^LINKRULE_FIELDS\((\w+(?:::\w+)?),", (ROOT / "headers" / "fields.hpp").read_text(encoding="utf-8"), re.M)
+    public = {file: (ROOT / "include" / "linkrule" / file).read_text(encoding="utf-8") for file in ("model.hpp", "declarations.hpp", "headers.hpp", "target.hpp", "result.hpp")}
+    lists = [(ROOT / file).read_text(encoding="utf-8") for file in ("src/fields.hpp", "headers/saved.hpp")]
+    listed = re.findall(r"^LINKRULE_FIELDS\((\w+(?:::\w+)?),", "".join(lists), re.M)
 
     def compiles(struct):
         folder = WORK[0] / "fields" / struct.replace("::", "-")
@@ -685,7 +710,7 @@ def saved_model_mistakes(tool):
             planted += n
             (folder / "linkrule" / file).write_text(text, encoding="utf-8")
         assert planted == (struct != "nothing"), f"{struct} is defined {planted} times"
-        (folder / "fields.cpp").write_text('#include "headers/fields.hpp"\n', encoding="utf-8")
+        (folder / "fields.cpp").write_text('#include "headers/saved.hpp"\n', encoding="utf-8")
         code, said = run.output_of([compiler, "-std=c++17", "-fsyntax-only", "-I", str(folder), "-I", str(ROOT), str(folder / "fields.cpp")])
         return code == 0, said
 
@@ -697,6 +722,23 @@ def saved_model_mistakes(tool):
                 print(f"MISSED   a new field in {struct}: {said[:300]}")
     print(f"a new field in each of {len(listed)} structs, one at a time: {'the build stops' if not failed else 'see above'}")
     return failed
+
+
+def damaged_models(tool, wanted):
+    """Every length, every byte, and with a head that fits to them, for the small headers of each place; and the mistakes of the program that looks."""
+    failed = 0
+    for row in {(row.target, row.compiler): row for row in wanted}.values():
+        model = WORK[0] / f"damaged {row.name}.model".replace(" ", "-").replace(",", "")
+        command = [str(tool), "--target", row.target, "--compiler", row.compiler, "--version", row.version, "--std", str(row.std if row.std != "c" else 17), "--code", FOR_DAMAGE, "--model", str(model)]
+        code, said = run.output_of(command)[:2]
+        problems = [said[-300:]] if code else [*open_model(tool, model, str(model) + ".txt"), *open_model(tool, model, "--damage")]
+        failed += bool(problems)
+        print(f"{'FAILED' if problems else 'passed'} a model of {model.stat().st_size if model.exists() else 0} bytes, damaged: {row.name} {' '.join(problems)[:600]}", flush=True)
+        for mistake, words in {"lost_field": (str(model) + ".txt",), "unchecked": ("--damage",)}.items():
+            noticed = [p for p in open_model(tool, model, *words, mistake) if not p.startswith("exit code")]
+            failed += not noticed
+            print(f"{'noticed' if noticed else 'MISSED ':8} {mistake:32} by {noticed[0][:120] if noticed else 'nothing'}", flush=True)
+    return failed or not wanted
 
 
 def self_test(tool, wanted):
@@ -765,7 +807,7 @@ def main():
     if not wanted and (options.self_test or not more):
         sys.exit("nothing to read here has such a name")
     if options.self_test:
-        sys.exit(1 if self_test(tool, wanted) + saved_model_mistakes(tool) else 0)
+        sys.exit(1 if self_test(tool, wanted) + saved_model_mistakes(tool) + damaged_models(tool, wanted) else 0)
     more_failed = 0
     for name, ask in more.items():
         problems, words = ask()

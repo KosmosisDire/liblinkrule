@@ -6,8 +6,6 @@
 #include <string>
 #include <vector>
 
-#include <clang/Basic/Version.h>
-
 #include "linkrule/headers.hpp"
 
 namespace linkrule {
@@ -29,7 +27,9 @@ struct Arguments {
         for (const std::string& name : own_lists) many[name] = &lists[name];
         for (int i = 1; i < argc; ++i) {
             const std::string name = argv[i];
+#ifdef CLANG_VERSION_MAJOR // for who has included clang/Basic/Version.h
             if (name == "--clang-version") return std::cout << CLANG_VERSION_MAJOR << "." << CLANG_VERSION_MINOR << "\n", -1;
+#endif
             if (name == "--macros" || name == "--c") {
                 (name == "--c" ? request.c : request.macros) = true;
                 continue;

@@ -268,6 +268,16 @@ Seen how_seen(const std::vector<Confirmed>& table, const Target& target, Questio
 }
 Seen how_seen(const Target& target, Question question) { return how_seen(confirmed(), target, question); }
 
+namespace {
+std::string built_with(const Target& t, const std::string& release) {
+    return compiler_text(t.compiler) + " " + release + " on " + target_name(t) + " in C++" + std::to_string(t.cxx_std) + mode_text(t.flags);
+}
+} // namespace
+
+std::string who_built(const Target& t) {
+    return built_with(t, t.compiler == Compiler::Msvc ? release_text(t.compiler, release_of(t)) : std::to_string(t.compiler_major) + "." + std::to_string(t.compiler_minor));
+}
+
 Error unverified(const Target& t, Question question) {
     const std::string name = target_name(t);
     const int release = release_of(t);
@@ -299,8 +309,7 @@ Error unverified(const Target& t, Question question) {
     } else if (!elsewhere.empty()) {
         seen = {"on " + listed(elsewhere)};
     }
-    return Error{Errc::Unverified, std::string(question_name(question)) + " for " + compiler_text(t.compiler) + " " +
-                                       release_text(t.compiler, release) + " on " + name + " in C++" + std::to_string(t.cxx_std) + mode_text(t.flags) +
+    return Error{Errc::Unverified, std::string(question_name(question)) + " for " + built_with(t, release_text(t.compiler, release)) +
                                        " were never confirmed: " + (seen.empty() ? "no compiler was asked" : "seen " + listed(seen)) +
                                        " (Target::accept_unverified skips this check)"};
 }

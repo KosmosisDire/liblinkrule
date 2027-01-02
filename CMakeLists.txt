@@ -17,7 +17,7 @@ add_library(linkrule
             src/overriders.cpp src/vtables.cpp src/vtables_itanium.cpp src/vtables_microsoft.cpp
             src/member_pointers.cpp src/type_info.cpp src/lifetime.cpp src/derived.cpp
             src/call.cpp src/llvm_view.cpp src/names.cpp src/names_itanium.cpp src/names_microsoft.cpp src/special_names.cpp
-            src/spelling.cpp src/wrappers.cpp)
+            src/spelling.cpp src/wrappers.cpp src/saved_model.cpp)
 add_library(linkrule::linkrule ALIAS linkrule)
 target_include_directories(linkrule PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_include_directories(linkrule PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -64,6 +64,12 @@ if(LINKRULE_BUILD_VERIFY)
   target_link_libraries(linkrule-gen PRIVATE linkrule)
   target_include_directories(linkrule-gen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   linkrule_strict(linkrule-gen)
+
+  # A model that the headers module wrote, for who has only the core: headers/check.py.
+  add_executable(linkrule-open-model verify/open_model.cpp verify/answers.cpp)
+  target_link_libraries(linkrule-open-model PRIVATE linkrule)
+  target_include_directories(linkrule-open-model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  linkrule_strict(linkrule-open-model)
 
   # How long the questions take, with and without a Session: a table, no check.
   add_executable(linkrule-repeat verify/repeat.cpp)
@@ -133,34 +139,44 @@ if(LINKRULE_HEADERS)
   endif()
 
   if(LINKRULE_BUILD_VERIFY)
-    add_executable(linkrule-headers-check headers/check.cpp headers/check_clang.cpp headers/check_compilers.cpp headers/check_saved.cpp headers/check_types.cpp verify/emit.cpp)
+    add_executable(linkrule-headers-check headers/check.cpp headers/check_clang.cpp headers/check_compilers.cpp headers/check_saved.cpp headers/check_types.cpp verify/emit.cpp verify/answers.cpp)
     linkrule_with_clang(linkrule-headers-check)
     target_link_libraries(linkrule-headers-check PRIVATE linkrule-headers clangFrontend clangSema clangAST clangBasic)
-    add_executable(linkrule-real headers/real.cpp)
+    add_executable(linkrule-real headers/real.cpp verify/answers.cpp)
     linkrule_with_clang(linkrule-real)
     target_link_libraries(linkrule-real PRIVATE linkrule-headers clangBasic)
+    foreach(target linkrule-headers-check linkrule-real) # their models are for it
+      add_dependencies(${target} linkrule-open-model)
+    endforeach()
     add_executable(linkrule-client headers/client.cpp verify/llvm.cpp)
     linkrule_with_clang(linkrule-client)
     target_link_libraries(linkrule-client PRIVATE linkrule-c linkrule)
+  endif()
+endif()
 
-    # The same steps done at once, as a runtime does them. Its assembly is that of the checks.
-    add_executable(linkrule-by-plan-stubs headers/by_plan_stubs.cpp verify/stubs.cpp)
-    target_link_libraries(linkrule-by-plan-stubs PRIVATE linkrule)
-    target_include_directories(linkrule-by-plan-stubs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    linkrule_strict(linkrule-by-plan-stubs)
-    set(by_plan ${CMAKE_CURRENT_BINARY_DIR}/by_plan)
-    file(MAKE_DIRECTORY ${by_plan})
-    add_custom_command(OUTPUT ${by_plan}/by_plan_stubs.inc ${by_plan}/by_plan_stubs.asm
-                       COMMAND linkrule-by-plan-stubs ${by_plan}/by_plan_stubs.inc ${by_plan}/by_plan_stubs.asm DEPENDS linkrule-by-plan-stubs)
-    add_executable(linkrule-vm headers/vm.cpp ${by_plan}/by_plan_stubs.inc)
-    linkrule_with_clang(linkrule-vm)
-    target_include_directories(linkrule-vm PRIVATE ${by_plan})
-    target_link_libraries(linkrule-vm PRIVATE linkrule-c linkrule ${CMAKE_DL_LIBS})
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-      enable_language(ASM_MASM)
-      add_library(linkrule-by-plan-asm OBJECT ${by_plan}/by_plan_stubs.asm) # its own target: cl's options are not ml64's
-      target_link_libraries(linkrule-vm PRIVATE linkrule-by-plan-asm)
-    endif()
+if(LINKRULE_BUILD_VERIFY AND (NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64"))
+  # The steps of headers/scenarios done at once, as a runtime does them, from a model. It needs no Clang; only headers/real.py runs it. Its
+  # assembly is that of the checks.
+  add_executable(linkrule-by-plan-stubs headers/by_plan_stubs.cpp verify/stubs.cpp)
+  target_link_libraries(linkrule-by-plan-stubs PRIVATE linkrule)
+  target_include_directories(linkrule-by-plan-stubs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  linkrule_strict(linkrule-by-plan-stubs)
+  set(by_plan ${CMAKE_CURRENT_BINARY_DIR}/by_plan)
+  file(MAKE_DIRECTORY ${by_plan})
+  add_custom_command(OUTPUT ${by_plan}/by_plan_stubs.inc ${by_plan}/by_plan_stubs.asm
+                     COMMAND linkrule-by-plan-stubs ${by_plan}/by_plan_stubs.inc ${by_plan}/by_plan_stubs.asm DEPENDS linkrule-by-plan-stubs)
+  add_executable(linkrule-vm headers/vm.cpp ${by_plan}/by_plan_stubs.inc)
+  linkrule_strict(linkrule-vm)
+  set_target_properties(linkrule-vm PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+  target_include_directories(linkrule-vm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${by_plan})
+  target_link_libraries(linkrule-vm PRIVATE linkrule-c linkrule ${CMAKE_DL_LIBS})
+  if(NOT LINKRULE_HEADERS)
+    set_target_properties(linkrule-vm PROPERTIES EXCLUDE_FROM_ALL ON)
+  endif()
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    enable_language(ASM_MASM)
+    add_library(linkrule-by-plan-asm OBJECT ${by_plan}/by_plan_stubs.asm) # its own target: cl's options are not ml64's
+    target_link_libraries(linkrule-vm PRIVATE linkrule-by-plan-asm)
   endif()
 endif()
 

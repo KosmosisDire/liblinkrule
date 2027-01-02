@@ -292,8 +292,13 @@ int main(int argc, char** argv) {
     if (const int wrong = arguments.take(argc, argv, {"--steps", "--out", "--mistake", "--saved"})) return wrong > 0 ? wrong : 0;
     steps::Opened opened;
     try {
-        if (const int wrong = opened.open(arguments)) return wrong;
+        if (const int wrong = opened.read(arguments)) return wrong;
+        opened.prepare(arguments.texts["--steps"], arguments.request.headers);
         const std::string out = arguments.texts["--out"];
+        const void* model; // for linkrule-vm, which has nothing else
+        size_t size;
+        if (lr_save_model(opened.session, opened.headers, &model, &size) != LR_OK) throw steps::Wrong(lr_message(opened.session));
+        std::ofstream(out + ".model", std::ios::binary).write(static_cast<const char*>(model), static_cast<std::streamsize>(size));
         if (opened.wrappers.source) std::ofstream(out + ".cpp", std::ios::binary).write(opened.wrappers.source, static_cast<std::streamsize>(opened.wrappers.source_length));
         Ir ir(opened.session);
         steps::Steps<Ir> client(opened.session, *opened.headers, opened.made, ir);

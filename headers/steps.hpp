@@ -1019,8 +1019,8 @@ struct Opened {
     Nothing first;
     ~Opened() { if (session) lr_close(session); }
 
-    // 0, or the exit code.
-    int open(linkrule::Arguments& arguments) {
+    // The headers, read with Clang. 0, or the exit code.
+    int read(const linkrule::Arguments& arguments) {
         const linkrule::HeaderRequest& asked = arguments.request;
         lr_target target = LR_TARGET_INIT;
         target.arch = static_cast<lr_arch>(asked.target.arch);
@@ -1045,18 +1045,35 @@ struct Opened {
         request.c = asked.c;
         request.c_std = asked.c_std;
         request.macros = true;
-        if (lr_read_headers(session, &request, arguments.texts["--saved"].c_str(), &headers) != LR_OK) return std::cerr << lr_message(session) << "\n", 1;
-        std::ifstream file(arguments.texts["--steps"]);
-        std::stringstream all;
-        all << file.rdbuf();
-        text = all.str();
+        if (lr_read_headers(session, &request, arguments.texts.at("--saved").c_str(), &headers) != LR_OK) return std::cerr << lr_message(session) << "\n", 1;
+        return 0;
+    }
+    // The same from a model, and nothing else. 0, or the exit code.
+    int open(const std::string& model) {
+        const std::string bytes = content(model);
+        lr_target target;
+        if (lr_model_target(bytes.data(), bytes.size(), &target) != LR_OK || lr_open(&target, &session) != LR_OK) return std::cerr << model << ": " << lr_message(nullptr) << "\n", 2;
+        if (lr_open_model(session, bytes.data(), bytes.size(), &headers) != LR_OK) return std::cerr << model << ": " << lr_message(session) << "\n", 1;
+        return 0;
+    }
+    // What the steps in this file need of them. `includes` are only for the text of the wrappers.
+    void prepare(const std::string& steps, const std::vector<std::string>& includes = {}) {
+        text = content(steps);
         Steps<Nothing>(session, *headers, made, first).read(text);
-        if (made.wrapped.empty()) return 0;
+        if (made.wrapped.empty()) return;
+        const std::vector<const char*> names = texts(includes);
         const lr_wrapper_request wanted = {"lr", names.data(), names.size(), made.wrapped.data(), made.wrapped.size(), nullptr};
         const lr_wrappers* written;
         if (lr_write_wrappers(session, &wanted, &written) != LR_OK) throw Wrong(std::string("wrappers: ") + lr_message(session));
         wrappers = *written;
-        return 0;
+    }
+
+private:
+    static std::string content(const std::string& path) {
+        std::ifstream file(path, std::ios::binary);
+        std::stringstream all;
+        all << file.rdbuf();
+        return all.str();
     }
 };
 

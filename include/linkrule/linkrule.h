@@ -1,14 +1,14 @@
 /* The library for hosts that are not written in C++. It is the C++ interface and nothing else: each function here asks the one of the same
-   name there (with `_of` behind it where a struct has that name), and each struct has the fields of the same name. What they mean is written once, in abi.hpp, model.hpp, headers.hpp and
-   wrappers.hpp; here is only what is different in C.
+   name there (with `_of` behind it where a struct has that name), and each struct has the fields of the same name. What they mean is written once, in abi.hpp, model.hpp, declarations.hpp,
+   headers.hpp and wrappers.hpp; here is only what is different in C.
 
    - Header and library belong together. Until 1.0 structs change between versions: compile a host with the header of its library.
      lr_open() compares LR_VERSION, which LR_TARGET_INIT sets, and refuses another one.
    - The session owns all that it gives out, and it stays where it is until lr_close(). The host frees nothing else. What the host gives in is
      copied before the call returns.
    - A type, class, function... is known by its address, as an `..._id`, for as long as the session. What there is to say of it is asked for by
-     lr_type(), lr_record(), lr_function()... Two ids can be one type: compare types with lr_same_type(). Each lr_read_headers() reads everything
-     anew: the same class has another id in each, and no function says that they are one.
+     lr_type(), lr_record(), lr_function()... Two ids can be one type: compare types with lr_same_type(). Each lr_read_headers() and lr_open_model() makes
+     everything anew: the same class has another id in each, and no function says that they are one.
    - Lists are an address and a count. Strings end with a zero, and have their length beside them where a zero can be inside.
    - What can fail returns an lr_status and writes `*out` only with LR_OK. What returns an address fails only for want of memory or without
      its argument, and returns null. lr_message() says why.
@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 /* Another number with every change of this file. */
-#define LR_VERSION 4
+#define LR_VERSION 5
 
 typedef struct lr_session lr_session;
 typedef struct lr_type_id lr_type_id;
@@ -289,7 +289,7 @@ LR_API lr_status lr_same_parameters(lr_session* session, const lr_function_type_
 LR_API lr_status lr_type_name(lr_session* session, lr_qual_type type, const char** out);
 LR_API bool lr_char_is_signed(const lr_session* session); /* whether `char` is, for the target */
 
-/* ---- Headers: headers.hpp ---- */
+/* ---- Headers: headers.hpp and declarations.hpp ---- */
 
 /* HeaderRequest. They are read for the target of the session. */
 typedef struct lr_header_request {
@@ -387,6 +387,16 @@ typedef struct lr_headers {
 
 /* `saved` is null or the file that keeps the answer. LR_UNSUPPORTED if the library was built without Clang (CMake: LINKRULE_HEADERS). */
 LR_API lr_status lr_read_headers(lr_session* session, const lr_header_request* request, const char* saved, const lr_headers** out);
+
+/* ---- Models: declarations.hpp. Headers that were read once, for every host without Clang. ---- */
+
+/* `headers` as bytes, for the host to write into a file. They end with lr_forget(). */
+LR_API lr_status lr_save_model(lr_session* session, const lr_headers* headers, const void** bytes, size_t* size);
+/* Whom to call lr_open() for, before there is a session. It fills all of `*out`; accept_unverified is false. lr_message(NULL) has the reason. */
+LR_API lr_status lr_model_target(const void* bytes, size_t size, lr_target* out);
+/* The bytes of such a file; they are not needed afterwards. The answer is what lr_read_headers() gave. LR_UNSUPPORTED: another version of the format.
+   LR_INVALID_INPUT: a model for another target than the session's, or cut, damaged or none. */
+LR_API lr_status lr_open_model(lr_session* session, const void* bytes, size_t size, const lr_headers** out);
 
 /* ---- Layout: abi.hpp, as all that follows ---- */
 

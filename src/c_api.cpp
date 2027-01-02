@@ -108,6 +108,13 @@ SAME(LR_TYPE_INFO_DESCRIPTOR, TypeInfoField::Descriptor); SAME(LR_TYPE_INFO_CONT
 SAME(LR_TYPE_INFO_OFFSET_IN_BASE, TypeInfoField::OffsetInBase); SAME(LR_TYPE_INFO_VBPTR_OFFSET, TypeInfoField::VbptrOffset);
 SAME(LR_TYPE_INFO_VBTABLE_OFFSET, TypeInfoField::VbtableOffset); SAME(LR_TYPE_INFO_ATTRIBUTES, TypeInfoField::Attributes);
 SAME(LR_FORM_NUMBER, TypeInfoField::Number); SAME(LR_FORM_ADDRESS, TypeInfoField::Address); SAME(LR_FORM_IMAGE_RELATIVE, TypeInfoField::ImageRelative);
+SAME(LR_VALUE_UNKNOWN, Value::Unknown); SAME(LR_VALUE_INTEGER, Value::Integer); SAME(LR_VALUE_FLOATING, Value::Floating); SAME(LR_VALUE_STRING, Value::String);
+SAME(LR_VALUE_ADDRESS, Value::Address);
+SAME(LR_DECLARATION_CLASS, Declaration::Class); SAME(LR_DECLARATION_ENUMERATION, Declaration::Enumeration); SAME(LR_DECLARATION_TYPEDEF, Declaration::Typedef);
+SAME(LR_DECLARATION_FUNCTION, Declaration::Function); SAME(LR_DECLARATION_VARIABLE, Declaration::Variable); SAME(LR_DECLARATION_TEMPLATE, Declaration::Template);
+SAME(LR_DECLARATION_OTHER, Declaration::Other);
+SAME(LR_SYMBOL_IN_LIBRARY, Declaration::InLibrary); SAME(LR_SYMBOL_IN_USERS, Declaration::InUsers); SAME(LR_SYMBOL_IN_EVERYBODY, Declaration::InEverybody);
+SAME(LR_SYMBOL_IN_NOBODY, Declaration::InNobody);
 #undef SAME
 
 void Why::set(const std::string& why) noexcept {
@@ -577,6 +584,79 @@ lr_wrappers view(Kept& k, const Wrappers& w) {
     return v;
 }
 
+lr_value view(Kept&, const Value& o) {
+    lr_value v = {};
+    v.kind = static_cast<lr_value_kind>(o.kind);
+    v.integer = o.integer;
+    v.floating = o.floating;
+    v.text = o.text.c_str();
+    v.text_length = o.text.size();
+    v.size = o.size;
+    v.is_signed = o.is_signed;
+    return v;
+}
+lr_constant view(Kept&, const Declaration::Constant& c) { return lr_constant{c.name.c_str(), c.value}; }
+lr_default_argument view(Kept& k, const Declaration::Default& d) { return lr_default_argument{d.parameter, d.written.c_str(), view(k, d.value)}; }
+lr_header_message view(Kept&, const Message& m) { return lr_header_message{m.is_error, m.text.c_str()}; }
+lr_macro view(Kept& k, const Macro& m) { return lr_macro{m.name.c_str(), m.file.c_str(), m.line, m.written.c_str(), view(k, m.value)}; }
+
+lr_declaration view(Kept& k, const Declaration& d) {
+    lr_declaration v = {};
+    v.kind = static_cast<lr_declaration_kind>(d.kind);
+    v.name = d.name.c_str();
+    v.file = d.file.c_str();
+    v.line = d.line;
+    v.dll_import = d.dll_import;
+    v.is_public = d.is_public;
+    v.members_left_out = d.members_left_out;
+    v.symbol = static_cast<lr_symbol>(d.symbol);
+    k.list(d.constants, v.constants, v.constant_count);
+    v.value = view(k, d.value);
+    k.list(d.defaults, v.defaults, v.default_count);
+    v.message = "";
+    if (!d.model) {
+        v.status = status_of(d.model.error().code);
+        v.message = d.model.error().message.c_str();
+        return v;
+    }
+    v.record = id(d.model->record);
+    v.enumeration = id(d.model->enumeration);
+    v.function = id(d.model->function);
+    v.variable = id(d.model->variable);
+    v.type = id(d.model->type);
+    return v;
+}
+
+lr_headers view(Kept& k, const Headers& h) {
+    lr_headers v = {};
+    k.list(h.declarations, v.declarations, v.declaration_count);
+    k.list(h.macros, v.macros, v.macro_count);
+    k.list(h.messages, v.messages, v.message_count);
+    v.has_errors = h.has_errors();
+    return v;
+}
+
+lr_target view(Kept&, const Target& t) {
+    lr_target v = LR_TARGET_INIT;
+    v.arch = static_cast<lr_arch>(t.arch);
+    v.os = static_cast<lr_os>(t.os);
+    v.env = static_cast<lr_env>(t.env);
+    v.compiler = static_cast<lr_compiler>(t.compiler);
+    v.compiler_major = t.compiler_major;
+    v.compiler_minor = t.compiler_minor;
+    v.cxx_std = t.cxx_std;
+    v.permissive = static_cast<lr_flag>(t.flags.permissive);
+    v.accept_unverified = t.accept_unverified;
+    return v;
+}
+
+const lr_headers* shown_headers(lr_session& s, const Result<Headers>& r) {
+    const Headers* const kept = s.made.keep(Headers(need(r)));
+    const lr_headers* const headers = s.made.keep(view(s.made, *kept));
+    s.headers[headers] = kept;
+    return headers;
+}
+
 namespace {
 
 // Keeps the answer and what C sees of it.
@@ -635,6 +715,8 @@ SpecialSymbol given_symbol(const lr_special_symbol& v) {
     s.attributes = v.attributes;
     return s;
 }
+
+std::string given_bytes(const void* bytes, size_t size) { return size ? std::string(static_cast<const char*>(&given(static_cast<const char*>(bytes), "bytes")), size) : std::string(); }
 
 ResultLayout given_result(const lr_result_layout& v) {
     ResultLayout r;
@@ -906,6 +988,31 @@ lr_status lr_allocation_of(lr_session* s, lr_qual_type type, lr_operator which, 
 
 lr_status lr_type_info_of(lr_session* s, lr_qual_type type, const lr_type_info** out) {
     return answer(s, out, [&] { return shown(s->answers, type_info_of(s->session, given_type(type))); });
+}
+
+// ---- Models
+
+lr_status lr_save_model(lr_session* s, const lr_headers* headers, const void** bytes, size_t* size) {
+    return answer(s, bytes, [&] {
+        given(size, "place for the size");
+        const auto known = s->headers.find(&given(headers, "headers"));
+        if (known == s->headers.end()) throw Stop{invalid("these headers are not from this session")};
+        const std::string& model = *s->answers.keep(save_model(*known->second, s->session.abi().target));
+        *size = model.size();
+        return static_cast<const void*>(model.data());
+    });
+}
+
+lr_status lr_model_target(const void* bytes, size_t size, lr_target* out) {
+    return guarded(why_without_session(), [&] {
+        given(out, "place for the answer");
+        Kept none;
+        *out = view(none, need(model_target(given_bytes(bytes, size))));
+    });
+}
+
+lr_status lr_open_model(lr_session* s, const void* bytes, size_t size, const lr_headers** out) {
+    return answer(s, out, [&] { return shown_headers(*s, open_model(s->context, s->session.abi().target, given_bytes(bytes, size))); });
 }
 
 // ---- Wrappers

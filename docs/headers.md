@@ -6,6 +6,7 @@ the library, or the files that use it, which then need [a wrapper](wrappers.md).
 `Declaration::value`, `defaults` and `Headers::macros` have the values of constants, default arguments and macros.
 
 With a file name, `read_headers` keeps what it read and takes it from there as long as nothing has changed that it depends on. Four threads may write and load one file at once.
+For a program without Clang, or another computer, `save_model()` writes a file of another kind: [Bindings ahead of time](ahead-of-time.md).
 
 It needs the libraries of Clang 18 or 20. LLVM's own archive for Windows needs `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` and, outside a Visual Studio prompt, `-DLINKRULE_DIAGUIDS=<Visual Studio>/DIA SDK/lib/amd64/diaguids.lib`; Microsoft's library from 19.50 on refuses Clang 18.
 

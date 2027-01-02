@@ -622,7 +622,10 @@ def row(tool, compiler, lib, jobs, mistake=""):
             raise RuntimeError(f"{lib.name}: exit code {done.returncode & 0xffffffff:#x}: {done.stderr[-600:]}")
         return json.loads(done.stdout)
     has = symbols_of(files)
-    first = ask()
+    model = where / "opened.model"
+    first = ask("--model", str(model))
+    if opened := check.opened_alike(tool, model):
+        return {"library": lib.name, "compiler": compiler.name, "linked": "", "errors": [f"opened without Clang: {p}" for p in opened], "absent": 0, "all": first["all"]}
     absent = sorted({d["symbol"] for d in first["all"] if d["how"] == "symbol" and not {d["symbol"], "__imp_" + d["symbol"]} & has})
     (where / "absent.txt").write_text("\n".join(absent), encoding="utf-8")
     answer = ask("--absent", str(where / "absent.txt"), "--wrappers", str(where / "part"), "--part", str(PART), "--first", "headers.hpp") if lib.std != "c" else first
@@ -748,7 +751,7 @@ def scenario(compiler, lib, mistake=""):
         has = symbols_of([*(f for f in files if f.is_file()), *objects["client"][1:]]) if count["perhaps"] else set()
         if why := compiler.loadable(objects["client"][1:], files, where / "loaded.dll", [*count["symbols"], *(s for s in count["perhaps"] if s in has)]):
             return f"vm: its library does not link: {why}"
-        ran("vm", [vm, *words, *(a for f in [where / "loaded.dll", *compiler.loaded(lib)] for a in ("--library", str(f)))])
+        ran("vm", [vm, "--model", str(where / "client.model"), "--steps", str(steps), "--mistake", mistake, *(a for f in [where / "loaded.dll", *compiler.loaded(lib)] for a in ("--library", str(f)))])
     theirs = printed["by-hand"]
     for name, ours in printed.items():
         for i, (a, b) in enumerate(zip(ours, theirs), 1):

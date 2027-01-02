@@ -373,6 +373,40 @@ static void with_headers(lr_session* s, const lr_headers* h) {
     HOLDS(strcmp(lr_function(s, area)->name, "area") == 0 && lr_record(s, shape)->field_count == 1 && strcmp(h->declarations[0].name, "") != 0);
 }
 
+/* What was read goes into bytes, and another session, which reads no headers, answers the same about them. */
+static void through_a_model(lr_session* from, const lr_headers* read) {
+    lr_session* s = from;
+    lr_session* wrong = NULL;
+    lr_target target;
+    const lr_headers *headers = NULL, unknown = {0};
+    const void* bytes = NULL;
+    size_t size = 0;
+    WRONG(LR_INVALID_INPUT, "not from this session", lr_save_model(s, &unknown, &bytes, &size));
+    WRONG(LR_INVALID_INPUT, "no place", lr_save_model(s, read, NULL, &size));
+    WRONG(LR_INVALID_INPUT, "no place", lr_save_model(s, read, &bytes, NULL));
+    FINE(lr_save_model(s, read, &bytes, &size));
+    if (!bytes) return;
+
+    s = NULL;
+    FINE(lr_model_target(bytes, size, &target));
+    HOLDS(target.version == LR_VERSION && target.compiler == LR_COMPILER_GCC && target.compiler_major == 13 && !target.accept_unverified);
+    target.compiler_major = 12;
+    FINE(lr_open(&target, &wrong));
+    target.compiler_major = 13;
+    FINE(lr_open(&target, &s));
+    if (!s || !wrong) return;
+    HOLDS(lr_open_model(wrong, bytes, size, &headers) == LR_INVALID_INPUT && strstr(lr_message(wrong), "the model is for GCC 13"));
+    lr_close(wrong);
+    WRONG(LR_INVALID_INPUT, "cut", lr_open_model(s, bytes, size - 1, &headers));
+    FINE(lr_open_model(s, bytes, size, &headers));
+    lr_forget(from); /* the bytes are gone */
+    if (headers) {
+        with_headers(s, headers);
+        more_with_headers(s, headers);
+    }
+    lr_close(s);
+}
+
 int main(void) {
     lr_session* s = NULL;
     lr_session* other = NULL;
@@ -433,11 +467,24 @@ int main(void) {
             more_with_headers(s, headers);
             FINE(lr_read_headers(s, &request, NULL, &again)); /* everything anew */
             HOLDS(find(again, "shop::Point")->record != find(headers, "shop::Point")->record);
+            through_a_model(s, headers);
         }
         request.header_count = 1;
         WRONG(LR_INVALID_INPUT, "no list", lr_read_headers(s, &request, NULL, &headers));
     }
+    {
+        const void* bytes = NULL;
+        size_t size = 0;
+        WRONG(LR_INVALID_INPUT, "no headers", lr_save_model(s, NULL, &bytes, &size));
+        WRONG(LR_INVALID_INPUT, "no model", lr_open_model(s, "linkrule", 8, &headers));
+        WRONG(LR_INVALID_INPUT, "no model", lr_open_model(s, NULL, 0, &headers));
+        WRONG(LR_INVALID_INPUT, "no bytes", lr_open_model(s, NULL, 8, &headers));
+        WRONG(LR_INVALID_INPUT, "no place", lr_open_model(s, "linkrule", 8, NULL));
+    }
     lr_close(s);
+    s = NULL;
+    WRONG(LR_INVALID_INPUT, "no model", lr_model_target("linkrule", 8, &target));
+    WRONG(LR_INVALID_INPUT, "no place", lr_model_target("linkrule", 8, NULL));
     if (failed) printf("%d failed\n", failed);
     else printf("all as it should be\n");
     return failed != 0;

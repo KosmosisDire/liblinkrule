@@ -2,11 +2,14 @@
 view() of its struct in src/c_api.cpp or headers/c_api.cpp, and where the host gives the struct, to be set by the function that takes it; every
 enumerator to be compared there, and every function to be asked. The compiler sees to it that what those two name is in linkrule.h, too.
 Then mistakes are planted, which it has to notice. With a folder in which linkrule-c was built as a shared library: whether that gives out the
-functions of linkrule.h and nothing else."""
-import pathlib, re, struct, subprocess, sys
+functions of linkrule.h and nothing else.
+
+And whether a model in a file (src/saved_model.cpp) still is what its version says: what is listed in src/fields.hpp, and the enumerators that
+stand in it as numbers."""
+import hashlib, pathlib, re, struct, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-HEADERS = ["target", "model", "abi", "evidence", "headers", "wrappers"]
+HEADERS = ["target", "model", "abi", "evidence", "declarations", "headers", "wrappers"]
 SOURCES = ["src/c_api.cpp", "src/c_api.hpp", "headers/c_api.cpp"]
 
 # What C does not have, and why. A struct or enumeration alone stands for all that is in it. Nothing here may be missing in C++.
@@ -154,6 +157,22 @@ PLANTED = [  # in the text of the sources: what is taken away, and what has to b
 ]
 
 
+# In the headers, in fields.hpp: what makes another format.
+FORMAT_PLANTED = [(0, "Thiscall, Vectorcall", "Vectorcall, Thiscall"), (1, "(is_virtual)(is_pure)", "(is_pure)(is_virtual)"), (1, "(record)(is_virtual)(access))", "(record)(is_virtual))")]
+
+
+def wrong_format(structs, fields, source):
+    """What to say if the fields or enumerators in a model are others than when kFormat got its number. `structs`: the headers that have them."""
+    lists = re.findall(r"^LINKRULE_FIELDS\((.*?)\)$", fields, re.M | re.S)
+    values = [name for kind, name in read(structs) if kind == "value"]
+    digits = hashlib.sha256(" ".join("".join(lists).split() + values).encode()).hexdigest()[:16]
+    number = re.search(r"^const unsigned kFormat = (\d+); // (\w+)$", source, re.M)
+    if not (lists and values and number):
+        return ["the format of a model was not found"]
+    return [] if number[2] == digits else [f"a model has other fields or enumerators than format {number[1]}: kFormat in src/saved_model.cpp needs the next number, if that one was "
+                                           f"ever in a release or on main, and behind it {digits}"]
+
+
 def dll_exports(data):
     """The names that a DLL gives out: the export directory of the file."""
     pe = struct.unpack_from("<I", data, 60)[0]
@@ -206,6 +225,13 @@ def main():
             lines.append(f"not noticed: without `{taken.strip()}`")
     if "the C interface lacks the field Headers::planted" not in found_out(declared + read("struct Headers { int a = 0, planted; };"), sources):
         lines.append("not noticed: a new field of a struct")
+    parts = ["".join(without_comments((ROOT / f"include/linkrule/{h}.hpp").read_text(encoding="utf-8")) for h in ("target", "model", "declarations", "result")),
+             *((ROOT / "src" / f).read_text(encoding="utf-8") for f in ("fields.hpp", "saved_model.cpp"))]
+    lines += wrong_format(*parts)
+    for at, taken, instead in FORMAT_PLANTED:
+        other = [p.replace(taken, instead) if i == at else p for i, p in enumerate(parts)]
+        if other == parts or not wrong_format(*other):
+            lines.append(f"not noticed: another format, with `{instead}` for `{taken}`")
     count = {k: sum(d[0] == k for d in declared) for k in ("field", "value", "function")}
     print(*lines, sep="\n", end="\n" if lines else "")
     if sys.argv[1:]:
@@ -216,7 +242,7 @@ def main():
         if len(wrong_exports(names - {"lr_open"} | {"_ZN8linkrule8make_abiE"})) < 2:
             lines.append("not noticed: a function that is not given out, and one that is not declared")
             print(lines[-1])
-    print(", ".join(f"{n} {k}s" for k, n in count.items()) + f" of the C++ headers looked for, {len(PLANTED) + 1} planted mistakes, {len(lines)} wrong")
+    print(", ".join(f"{n} {k}s" for k, n in count.items()) + f" of the C++ headers looked for, {len(PLANTED) + 1 + len(FORMAT_PLANTED)} planted mistakes, {len(lines)} wrong")
     return bool(lines)
 
 
