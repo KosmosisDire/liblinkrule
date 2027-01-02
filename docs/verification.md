@@ -172,7 +172,7 @@ that this library should be able to answer and does not. Versions and the other 
 | LLVM and Clang 18 | 70281 | 9963 | 78 | 56328 | 1221 | 2063 | 628 | no client |
 | LLVM 20.1.8, core and passes | 16326 | 2241 | 38 | 12984 | 380 | 526 | 157 | also Clang; GCC 13 on Linux with LLVM 18 |
 | Qt 6.8.3, Core, Gui and Widgets | 54144 | 15912 | 187 | 35146 | 640 | 1240 | 1019 | also Clang, MinGW |
-| JUCE 9.0.7, seven modules | 25783 | 6173 | 491 | 18217 | 237 | 268 | 397 | also `/MDd`, Clang; GCC 13 on Linux; Apple's Clang, both Macs |
+| JUCE 9.0.7, seven modules | 25783 | 6173 | 491 | 18217 | 237 | 268 | 397 | also `/MDd`, Clang; GCC 13 and Clang on Linux, also with libc++; Apple's Clang, both Macs |
 | JoltPhysics 5.7.0 | 20484 | 2358 | 170 | 17167 | 312 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
 | OpenCV 4.12.0, core and imgproc | 7630 | 907 | 76 | 5438 | 13 | 813 | 383 | also Clang, MinGW, GCC 11 on Linux |
 | bullet 3.25 | 4648 | 676 | 152 | 3736 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
@@ -183,15 +183,15 @@ that this library should be able to answer and does not. Versions and the other 
 | SFML | 1079 | 841 | 16 | 187 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
 | yaml-cpp 0.8.0 | 539 | 96 | 9 | 366 | 55 | 11 | 2 | the same |
-| Dawn of 23 April 2026, C++ (`dawn`), cl 19.50 | 1639 | 341 | 2 | 1111 | 159 | 2 | 24 | also Clang |
-| The same, C (`webgpu`), cl 19.50 | 316 | 276 | 0 | 0 | 39 | 1 | 0 | also Clang |
+| Dawn of 23 April 2026, C++ (`dawn`), cl 19.50 | 1639 | 341 | 2 | 1111 | 159 | 2 | 24 | also Clang; GCC 13 on Linux |
+| The same, C (`webgpu`), cl 19.50 | 316 | 276 | 0 | 0 | 39 | 1 | 0 | also Clang; GCC 13 on Linux |
 | RE2 2025-08-12 | 86 | 41 | 0 | 44 | 1 | 0 | 0 | the same |
 
 Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, and functions with a lambda or a class from inside a function in their type.
 What [each file has for itself](wrappers.md#what-each-file-has-for-itself) has no symbol and goes through a wrapper: 380 in OpenCV, among them `+` and `==` of `Point` and `Size`. The rows
 `..., libraries of ...` mix cl and Clang for Windows, both ways. Clang 20 on Linux runs beside GCC in [WSL](#the-rows-with-gcc-on-linux-in-wsl), and it and Apple's Clang on GitHub (`.github/workflows/real.yml`), where somebody has to start them.
 
-`--self-test` plants mistakes, gives `linkrule-bind` good functions beside broken ones in files of two sizes, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
+`--self-test` plants mistakes, gives `linkrule-bind` good functions beside broken ones in files of two sizes, puts a program in front of the compiler that breaks or is ended, gives it C headers over a library in C++ and a library that asks a client's classes by `dynamic_cast`, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
 
 - The defines of a library's build have to be given to the reader, since layouts depend on them (`debug` in `libraries.py`): a client that was not told so stops before its first line.
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.
@@ -222,6 +222,10 @@ What [each file has for itself](wrappers.md#what-each-file-has-for-itself) has n
 `wsl -d Ubuntu-22.04 -- sh headers/build_in_wsl.sh LLVM BUILD` builds `linkrule-bind` and the clients there with nothing installed: it wants the distribution's g++, CMake, make and Python, and LLVM's own archive
 `LLVM-20.1.8-Linux-X64.tar.xz` (SHA-256 `1ead36b3dfcb774b57be530df42bec70ab2d239fbce9889447c7a29a4ddc1ae6`), of which it needs `include`, `lib/*.a`, `lib/cmake`, `lib/clang`, `lib/x86_64-unknown-linux-gnu`, and of `bin`
 `clang-20`, `lld` and `llvm-ar`. BUILD has to be on a disk of Linux. Its last lines say how `real.py` is started there.
+
+`wsl -d Ubuntu-22.04 -- bash headers/ubuntu24_in_wsl.sh ARCHIVE PLACE --only llvm --compiler "Linux GCC"` runs rows as GitHub's Linux machines do, with Ubuntu 24.04's GCC 13 and LLVM 18: the rows of LLVM, `dawn` and
+`webgpu` need that. It is an Ubuntu of its own in the folder PLACE, again on a disk of Linux, from Ubuntu's base and packages, whose address and SHA-256 are in the script. Nothing is installed in the distribution around it.
+ARCHIVE keeps it packed, and is made the first time.
 
 ### One more library
 1. `SOURCES` in `headers/libraries.py` pins the archive, with options that leave out everything it would load or find on the computer; without a CMakeLists.txt of its own it gets one in `LISTS`. The repr of its

@@ -52,16 +52,42 @@ int main(int argc, char** argv) {
                                    "/lib/array.h:20:9: error: no match for 'operator<'\n/w/part-3.cc:70:1: note: candidate\n/w/part-3.cc:120:5: error: invalid cast\n",
                                    "part-3.cc")),
            "95 theirs error: no match for 'operator<';120 own error: invalid cast;");
+    expect("GCC's other word for an error",
+           lines(bind::refusals_of(bind::Style::NotesInFront, "/lib/a.h: In instantiation of 'void Holder<T>::go()':\n/w/part-3.cc:95:12:   required from here\n/lib/a.h:2:61: sorry, unimplemented: mangling noexcept_expr\n", "part-3.cc")),
+           "95 theirs sorry, unimplemented: mangling noexcept_expr;");
 
     // What says nothing of the code: no wrapper is left out for it.
-    const auto at_fault = [](int code, const char* text) { return std::string(bind::computer_failed({code, text}).empty() ? "the code" : "the computer"); };
+    const auto at_fault = [](int code, const char* text) {
+        const bind::Fault fault = bind::blame_in({code, text}).fault;
+        return std::string(fault == bind::Fault::Nobody ? "nobody" : fault == bind::Fault::Code ? "the code" : fault == bind::Fault::Compiler ? "the compiler" : "the computer");
+    };
+    expect("what went well", at_fault(0, "C:\\lib\\a.h(3): error C2065: 'x': undeclared identifier\n"), "nobody");
     for (const char* text : {"/w/part-3.cc:95:12: fatal error: error writing to /tmp/x.s: No space left on device\n", "C:\\w\\part-3.cc(95): fatal error C1060: compiler is out of heap space\n",
                              "C:\\w\\part-3.cc(95): fatal error C1076: compiler limit: internal heap limit reached\n", "cc1plus.exe: out of memory allocating 65536 bytes\n", "c1xx: error C3859: Failed to create virtual memory for PCH\n",
-                             "g++: fatal error: Killed signal terminated program cc1plus\n", "fatal error: error in backend: IO failure on output stream: no space on device\n", "part-3.cc\n", ""})
+                             "g++: fatal error: Killed signal terminated program cc1plus\n", "fatal error: error in backend: IO failure on output stream: no space on device\n", "part-3.cc\n", "",
+                             "terminate called after throwing an instance of 'std::bad_alloc'\n  what():  std::bad_alloc\n", "g++: internal compiler error: Killed (program cc1plus)\n", "error: unable to open output file 'x.o': 'Permission denied'\n",
+                             "C:\\w\\part-3.cc(95): error C2471: cannot update program database 'C:\\w\\objects.pdb'\n", "C:\\lib\\a.h(3): error C2065: 'x': undeclared identifier\nc1xx: error C3859: Failed to create virtual memory for PCH\n",
+                             "/lib/a.h:7:10: fatal error: b.h: Permission denied\n",
+                             "clang-20: error: unable to execute command: Killed\nclang-20: error: clang frontend command failed due to signal (use -v to see invocation)\n",
+                             "clang: error: unable to execute command: Killed: 9\n", "clang: error: unable to execute command: posix_spawn failed: Resource temporarily unavailable\n", "g++: internal compiler error: Terminated (program cc1plus)\n",
+                             "LLVM ERROR: out of memory\nclang++: error: clang frontend command failed with exit code 134 (use -v to see invocation)\n", "something new that nobody here has read before\n"})
         expect(text, at_fault(1, text), "the computer");
     for (const char* text : {"/w/part-3.cc:95:12: error: no matching function\n", "C:\\w\\part-3.cc(95): error C2338: static_assert failed\n", "C:\\w\\part-3.cc(900): fatal error C1003: error count exceeds 100; stopping compilation\n",
                              "/lib/a.h:3:5: fatal error: template instantiation depth exceeds maximum of 900\n", "/lib/a.h:3:5: fatal error: recursive template instantiation exceeded maximum depth of 1024\n",
-                             "/w/part-3.cc:95:34: internal compiler error: in tsubst, at cp/pt.cc:16725\n"})
+                             "/lib/a.h:2:61: sorry, unimplemented: mangling noexcept_expr\n",
+                             // Code has any words, and compilers quote it.
+                             "C:/lib/a.h: In instantiation of 'T* Pool<T>::make() [with T = std::bad_alloc]':\nC:/w/part-3.cc:95:12:   required from here\nC:/lib/a.h:6:17: error: no matching function for call to 'NoDefault::NoDefault()'\n"
+                             "    7 |     if (!p) throw std::bad_alloc(); // fatal error, out of memory\n      |             ^~~~~\nC:/lib/a.h:3:5: note: candidate: 'std::bad_alloc::bad_alloc()'\n",
+                             "C:\\lib\\a.h(6): error C2440: 'return': cannot convert from 'const T' to 'std::bad_alloc'\n        with\n        [\n            T=std::bad_alloc\n        ]\n", "C:\\lib\\a.h(6,17): error C2338: static_assert failed: 'out of memory'\n",
+                             "/lib/a.h:6:3: error: static assertion failed: Permission denied\n", "C:\\lib\\a.h(6): fatal error C1189: #error:  out of memory\n", "/lib/a.h:6:2: error: #error fatal error: No space left on device\n"})
+        expect(text, at_fault(1, text), "the code");
+
+    // The compiler's own error.
+    for (const char* text : {"/w/part-3.cc:95:34: internal compiler error: in tsubst, at cp/pt.cc:16725\n",
+                             "clang-20: error: unable to execute command: Segmentation fault (core dumped)\nclang-20: error: clang frontend command failed due to signal (use -v to see invocation)\n", "C:\\w\\part-3.cc(95): fatal error C1001: Internal compiler error.\n(compiler file 'msc1.cpp', line 1589)\n",
+                             "g++: internal compiler error: Segmentation fault signal terminated program cc1plus\n", "clang++: error: clang frontend command failed with exit code 139 (use -v to see invocation)\n"})
+        expect(text, at_fault(1, text), "the compiler");
+    for (const char* text : {"/lib/a.h:6:3: error: static assertion failed: internal compiler error\n", "C:\\lib\\a.h(6): error C2338: static_assert failed: 'Internal compiler error'\n", "C:\\lib\\a.h(6): error C2065: 'x'\n    7 | // internal compiler error\n"})
         expect(text, at_fault(1, text), "the code");
 
     // The library's own files, however somebody writes their folder; and nothing old beside what is new.

@@ -191,8 +191,11 @@ public:
 
         for (const std::string& f : o_.libraries)
             if (const Result<bool> found = bind::add_symbols(f, library_); !found) return fail(found.error().message);
+        bind::Symbols run_time;
         for (const std::string& f : compiler_.run_time())
-            if (const Result<bool> found = bind::add_symbols(f, library_); !found) return fail(found.error().message);
+            if (const Result<bool> found = bind::add_symbols(f, run_time); !found) return fail(found.error().message);
+        for (const std::string& s : run_time.in_static)
+            if (library_.in_static.insert(s).second) perhaps_.insert(s);
         const Session session(*abi);
         session_ = &session;
         decide(*read);
@@ -232,6 +235,7 @@ private:
     std::map<const Record*, std::vector<const Function*>> structors_; // that somebody wrote
     std::vector<std::string> first_objects_, tables_;
     std::set<std::string> of_run_time_;
+    std::set<std::string> perhaps_; // in a static part of the run time, which the linker may not take
     std::map<std::string, bool> own_;
     std::set<std::string> own_parts_; // those of --own that a file has
     std::mutex failing_;
@@ -490,7 +494,8 @@ private:
             if (!write(part.file, text)) return void(part.failed = "cannot write " + part.file);
             const bind::Said said = compiler_.compile(part.file, part.object, first_);
             if (said.code == 0) break;
-            if (const std::string why = bind::computer_failed(said); !why.empty()) return void(part.failed = compiler_failed(why, part.file));
+            const bind::Blame blame = bind::blame_in(said);
+            if (blame.fault == bind::Fault::Elsewhere) return void(part.failed = compiler_failed(blame.line, part.file));
             if (first) write(part.file + ".said.txt", said.text); // to look at: later ones only repeat some of it
             const auto starts = starts_in(text);
             std::set<Line*> bad;
@@ -519,14 +524,13 @@ private:
         if (stopped()) return "";
         bind::Said said{-1, "cannot write"};
         if (write(file, text_of(part, some))) said = compiler_.compile(file, file + ".o", first_);
-        if (said.code && llvm::StringRef(said.text).contains("internal compiler error")) said = compiler_.compile(file, file + ".o", first_); // it may do better the second time
         std::string why;
-        if (const std::string failed = bind::computer_failed(said); !failed.empty()) {
+        if (const bind::Blame blame = bind::blame_in(said); blame.fault == bind::Fault::Elsewhere) {
             std::lock_guard<std::mutex> hold(failing_);
-            computer_ = compiler_failed(failed, file);
+            computer_ = compiler_failed(blame.line, file);
         } else if (said.code) {
             const auto all = compiler_.refusals(said.text, llvm::sys::path::filename(file).str());
-            why = all.empty() ? "error: " + llvm::StringRef(said.text).trim().take_until([](char c) { return c == '\n'; }).str() : (all[0].in_source ? "" : kInHeaders) + all[0].error;
+            why = all.empty() ? blame.line : (all[0].in_source ? "" : kInHeaders) + all[0].error;
         }
         llvm::sys::fs::remove(file), llvm::sys::fs::remove(file + ".o");
         return why;
@@ -585,7 +589,7 @@ private:
             if (!p->failed.empty()) return fail(p->failed);
         for (Part* p : with_more)
             for (Line* l : p->lines)
-                if (l->suspect) l->suspect = false, refuse(*l, "compiles alone, and not beside the others of " + p->file);
+                if (l->suspect) l->suspect = false, l->leave_out("does not compile", "compiles alone, and not beside the others of " + p->file); // not in refused_: in other company it can stay
         std::string known = headers_key_ + "\n";
         for (const auto& k : refused_) known += k.first + "\t" + k.second + "\n";
         write(work_ + "/refused.txt", known);
@@ -651,10 +655,15 @@ private:
             }
         for (const Part& p : parts_)
             if (const auto read = uses.add(p.object); !read) return fail(read.error().message);
-        // The global new and delete, and what the type info of a class of the language's own begins with. Elsewhere they are in a library that is loaded anyway; here they can be in a static part of the run time.
-        if (compiler_.request().target.os != OS::Windows) of_run_time_.clear();
-        else if (compiler_.request().target.env == Env::Msvc) of_run_time_.insert("??_7type_info@@6B@");
-        else of_run_time_.insert({"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"});
+        // The global new and delete, and what the type info of a class of the language's own begins with. Two C++ libraries can be loaded, and then the one
+        // that the .so uses is not what it was linked with, but what the loader gave it: that of the program, if it has one. dlsym() on the .so finds the other, whose type info
+        // the first one's dynamic_cast does not understand. Only an address that the .so itself holds is the right one.
+        const Target& target = compiler_.request().target;
+        if (o_.c) of_run_time_.clear();
+        else if (target.env == Env::Msvc) of_run_time_.insert("??_7type_info@@6B@");
+        else
+            for (const char* name : {"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"})
+                of_run_time_.insert((target.os == OS::MacOS || target.os == OS::IOS ? "_" : "") + std::string(name));
         // LLVM has a malloc of its own. link.exe goes on behind the library that needs something, so the wrappers would get the run time's, and then there are two.
         std::vector<std::string> words = o_.link;
         if (compiler_.request().target.env == Env::Msvc)
@@ -677,7 +686,7 @@ private:
                 if (const auto written = bind::write_archive(wrappers, objects); !written) return fail(written.error().message);
                 files.push_back(wrappers);
             }
-            const bind::Said said = compiler_.link(first_objects_, files, words, out, gives);
+            const bind::Said said = compiler_.link(first_objects_, files, words, out, gives, library_.cxx);
             if (said.code == 0) break;
             std::set<Part*> touched;
             const auto leave_out = [&](Line& l, const std::string& how, const std::string& why) {
@@ -687,7 +696,10 @@ private:
             const std::vector<std::string> named = bind::missing_in(said.text);
             const std::set<std::string> missing(named.begin(), named.end());
             size_t loaded = 0; // MinGW's without -static: a program finds them in the run time's own DLL
-            for (const std::string& symbol : missing) loaded += of_run_time_.erase(symbol);
+            for (const std::string& symbol : missing) {
+                loaded += of_run_time_.erase(symbol);
+                if (perhaps_.erase(symbol)) loaded += library_.in_static.erase(symbol);
+            }
             if (loaded) continue;
             const auto look = [&] {
                 for (const std::string& symbol : missing) {

@@ -306,28 +306,194 @@ template <typename T, int n> inline Named<T, n>::Named(const T* all) : Row<T, n>
 template <typename T, int n> inline Named<T, n>::Named(std::initializer_list<T> all) : Row<T, n>(all.begin()) {}
 template <typename T, int n> inline Named<T, n>::Named(const Named<T, n>& o) : Row<T, n>(o.at) {}
 """
+# make() throws what a compiler without memory would name, and does not compile for NoDefault. Each go() compiles, but not both in one file. Only who is called back gets a Sent<short>.
+# GCC has no name for quiet(), and says "sorry, unimplemented" in place of "error" for go() of its user alone.
+ODD = """#include <new>
+struct NoDefault { explicit NoDefault(int a) : at(a) {} int at; };
+template <typename T> struct Pool { T* make() { T* p = new (std::nothrow) T(); if (!p) throw std::bad_alloc(); return p; } };
+template <typename T> struct Once { friend int only_one(int) { return sizeof(T); } };
+template <typename T> struct User { int go() { return sizeof(Once<T>); } };
+template <typename T> struct Sent { T at; T get() const { return at; } };
+inline int use(Pool<NoDefault>* a, User<char>* b, User<int>* c) { return a && b && c; }
+inline void listen(void (*back)(const Sent<short>& sent)) { (void)back; }
+template <typename T, bool fine> struct Pick { typedef int type; };
+template <typename T> typename Pick<T, noexcept(T())>::type quiet(T) { return 1; }
+struct Plain { int at; };
+template <typename T> struct Holder { int go() { return quiet(T()); } int good() { return 2; } };
+inline int hold(Holder<Plain>* a) { return a != 0; }
+"""
+# Stands in front of the compiler, under its name: for each file of wrappers it says LR_SAYS, LR_TIMES times, and then hands on to LR_COMPILER.
+STAND_IN = r"""#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        const size_t size = strlen(argv[i]);
+        if (argv[i][0] == '/' && argv[i][1] == 'F') continue;
+        if (!strstr(argv[i], "part-") || size < 3 || strcmp(argv[i] + size - 3, ".cc") || size > 900) continue;
+        char mark[1000];
+        int times = 0;
+        sprintf(mark, "%s.broke", argv[i]);
+        if (FILE* there = fopen(mark, "r")) { while (fgetc(there) != EOF) ++times; fclose(there); }
+        if (times >= atoi(getenv("LR_TIMES"))) continue;
+        FILE* const more = fopen(mark, "a");
+        fputc('.', more);
+        fclose(more);
+        puts(getenv("LR_SAYS"));
+        return 1;
+    }
+#ifdef _WIN32
+    STARTUPINFOA start = {sizeof(start)};
+    PROCESS_INFORMATION made;
+    const char* rest = GetCommandLineA(); // behind the name: GCC looks for its other programs beside that
+    for (bool quoted = false; *rest && (quoted || *rest != ' '); ++rest) quoted ^= *rest == '"';
+    char* const words = (char*)malloc(strlen(rest) + 1000);
+    sprintf(words, "\"%s\"%s", getenv("LR_COMPILER"), rest);
+    if (!CreateProcessA(getenv("LR_COMPILER"), words, 0, 0, TRUE, 0, 0, 0, &start, &made)) return 99;
+    WaitForSingleObject(made.hProcess, INFINITE);
+    DWORD code = 98;
+    GetExitCodeProcess(made.hProcess, &code);
+    return (int)code;
+#else
+    argv[0] = getenv("LR_COMPILER");
+    execv(argv[0], argv);
+    return 99;
+#endif
+}
+"""
+GOOD = "inline int one(int a) { return a + 1; }\ninline int two(int a) { return a + 2; }\ninline int three(int a) { return a + 3; }\n"
+
+
+def breaks_once(compiler, jobs):
+    """Whether all wrappers stay if the compiler has an error of its own once for each file, or is ended once, and the command ends without a list if it always is: what is wrong, or nothing."""
+    where, lib = OUT / "stand-in", Library("rows", "microsoft", 17, [])
+    shutil.rmtree(where, ignore_errors=True)
+    where.mkdir(parents=True)
+    (where / "good.hpp").write_text(GOOD, encoding="utf-8")
+    (where / "front.cpp").write_text(STAND_IN, encoding="utf-8")
+    command = compiler.command(lib)
+    real = shutil.which(command[0], path=compiler.env.get("PATH", compiler.env.get("Path")))
+    front = where / pathlib.Path(real).name
+    code, text = compiler.compile(lib, where / "front.cpp", where / "front.obj")
+    if why := text[-600:] if code else compiler.program(lib, [where / "front.obj"], [], front):
+        return f"the program in front of the compiler: {why}"
+    like_cl = isinstance(compiler, Cl)
+    ended = "clang-20: error: unable to execute command: Killed"
+    for says, times, good in ((r"C:\lib\good.hpp(1): fatal error C1001: Internal compiler error." if like_cl else "g++: internal compiler error: Segmentation fault signal terminated program cc1plus", 1, True), (ended, 1, True), (ended, 99, False)):
+        made = where / f"made-{times}{'-ended' * (says == ended)}"
+        done = subprocess.run([str(program("bind")), "--out", str(made), "--header", "good.hpp", "--jobs", str(jobs), "--", str(front), *command[1:], f"{'/I' if like_cl else '-I'}{where}/"],
+                              env={**os.environ, **compiler.env, "LR_SAYS": says, "LR_TIMES": str(times), "LR_COMPILER": real}, capture_output=True, text=True, errors="replace", timeout=300)
+        if not list((made / "work").glob("*.broke")):
+            return f"nothing was said in front of the compiler: {done.stderr[-600:]}"
+        if good and (done.returncode or (made / "list.txt").read_text(encoding="utf-8").count("\twrapper\t") != 3 + 1):  # and the line with the names of the columns
+            return f"{says}, once: exit code {done.returncode}: {done.stderr[-600:]}"
+        if not good and (not done.returncode or (made / "list.txt").exists() or "Killed" not in done.stderr):
+            return f"a compiler that was ended: exit code {done.returncode}: {done.stderr[-600:]}"
+    return ""
+
+
+def small_library(compiler, jobs, name, header, source, std=17):
+    """linkrule-bind for a static library of one header and one file in C++: the folder of what it made, and what is wrong, or nothing."""
+    where, lib = OUT / name, Library("rows", "microsoft", 17, [])
+    shutil.rmtree(where, ignore_errors=True)
+    where.mkdir(parents=True)
+    (where / "small.h").write_text(header, encoding="utf-8")
+    (where / "small.cpp").write_text('#include "small.h"\n' + source, encoding="utf-8")
+    code, text = compiler.compile(lib, where / "small.cpp", where / "small.o")
+    tool = shutil.which("llvm-ar") or shutil.which("ar")
+    if code or subprocess.run([tool, "rcs", str(where / "libsmall.a"), str(where / "small.o")]).returncode:
+        return where, f"the library: {text[-600:]}"
+    done = subprocess.run([str(program("bind")), "--out", str(where / "made"), *["--c"] * (std == "c"), "--header", "small.h", "--library", str(where / "libsmall.a"), "--jobs", str(jobs), "--",
+                           *compiler.command(lib._replace(std=std), std == "c"), f"{'/I' if isinstance(compiler, Cl) else '-I'}{where}/"],
+                          env={**os.environ, **compiler.env}, capture_output=True, text=True, errors="replace", timeout=300)
+    return where / "made", f"exit code {done.returncode}: {done.stderr[-600:]}" if done.returncode else ""
+
+
+def cxx_behind_c(compiler, jobs):
+    """Whether a C header over a static library written in C++ needs no word for that: what is wrong, or nothing."""
+    made, wrong = small_library(compiler, jobs, "cxx-behind-c", '#ifdef __cplusplus\nextern "C"\n#endif\nint label_size(int number);\n',
+                                '#include <cmath>\n#include <sstream>\nint label_size(int number) { std::ostringstream s; s << "number " << std::acos(number / 100.0); return (int)s.str().size(); }\n', "c")
+    if wrong:
+        return f"C over C++: {wrong}"
+    listed = (made / "list.txt").read_text(encoding="utf-8")
+    return "" if "\tsymbol\tlabel_size\t" in listed or "\tsymbol\t_label_size\t" in listed else f"C over C++: {listed[-600:]}"
+
+
+CAST = """
+derive mine Shape
+method Shape::corners
+give 3
+end
+end
+call n = corners_of mine
+print n
+call n = is_round mine
+print n
+derive problem std::exception
+method std::exception::what
+give "mine"
+end
+end
+call n = is_bad_cast problem
+print n
+"""
+
+
+def casts(compiler, jobs):
+    """Whether the library's dynamic_cast takes classes of a client that linkrule-vm runs, which may have another C++ library than the wrappers: what is wrong, or nothing."""
+    made, wrong = small_library(compiler, jobs, "casts", "#include <exception>\nstruct Shape { virtual ~Shape(); virtual int corners() const; };\nstruct Round : Shape { int corners() const override; };\n"
+                                "int corners_of(const Shape&);\nint is_round(const Shape&);\nint is_bad_cast(const std::exception&);\n",
+                                "#include <typeinfo>\nShape::~Shape() {}\nint Shape::corners() const { return 4; }\nint Round::corners() const { return 0; }\nint corners_of(const Shape& s) { return s.corners(); }\n"
+                                "int is_round(const Shape& s) { return dynamic_cast<const Round*>(&s) != nullptr; }\nint is_bad_cast(const std::exception& e) { return dynamic_cast<const std::bad_cast*>(&e) != nullptr; }\n")
+    if wrong:
+        return f"casts: {wrong}"
+    (made / "casts.steps").write_text(CAST, encoding="utf-8")
+    # MinGW's without -static: what the run time has is in a DLL of its own, which a client loads, too.
+    theirs = [pathlib.Path(shutil.which(compiler.cxx)).with_name("libstdc++-6.dll")] if run.WINDOWS and isinstance(compiler, Gnu) else []
+    code, text, said = compiler.run(Library("rows", "microsoft", 17, []), program("vm"), "--model", made / "wrappers.model", "--steps", made / "casts.steps", *(a for f in [loaded_of(made)[0], *theirs] for a in ("--library", f)))
+    return "" if not code and text.split() == ["3", "0", "0"] else f"casts: exit code {code & 0xffffffff:#x} behind {text.split()}: {said[-600:]}"
 
 
 def only_the_refused(compiler, jobs):
     """Whether linkrule-bind leaves out of SHARED what does not compile, all of it and nothing else, whatever stands in one file: what is wrong, or nothing.
-    And whether --own may name a file that declares nothing, as ImGui's imconfig.h, but none that was not read."""
-    where, lists = OUT / "shared", []
+    The same of ODD, also behind a run with other files. And whether --own may name a file that declares nothing, as ImGui's imconfig.h, but none that was not read, and --header none of somebody else's."""
+    where = OUT / "shared"
     where.mkdir(parents=True, exist_ok=True)
     (where / "rows.hpp").write_text('#include "settings.hpp"\n' + SHARED, encoding="utf-8")
     (where / "settings.hpp").write_text("// #define WIDE\n", encoding="utf-8")
+    (where / "odd.hpp").write_text(ODD, encoding="utf-8")
     flag = "/I" if isinstance(compiler, Cl) else "-I"
-    for part, own in ((400, []), (7, ["rows.hpp", "settings.hpp"]), (7, ["rows.hpp", "nowhere.hpp"])):
-        shutil.rmtree(where / "made", ignore_errors=True)
-        done = subprocess.run([str(program("bind")), "--out", str(where / "made"), "--header", "rows.hpp", "--part", str(part), "--jobs", str(jobs), *(w for o in own for w in ("--own", o)), "--", *compiler.command(Library("rows", "microsoft", 17, [])), f"{flag}{where}/"],
+
+    def made(part, *words, to="made", new=True):
+        if new:
+            shutil.rmtree(where / to, ignore_errors=True)
+        done = subprocess.run([str(program("bind")), "--out", str(where / to), "--part", str(part), "--jobs", str(jobs), *words, "--", *compiler.command(Library("rows", "microsoft", 17, [])), f"{flag}{where}/"],
                               env={**os.environ, **compiler.env}, capture_output=True, text=True, errors="replace", timeout=300)
-        if "nowhere.hpp" in own:
-            if done.returncode and "'nowhere.hpp'" in done.stderr and not (where / "made" / "list.txt").exists():
-                continue
-            return f"--own with a file that nobody read: exit code {done.returncode}: {done.stderr[-600:]}"
         if done.returncode:
-            return f"exit code {done.returncode}: {done.stderr[-600:]}"
-        lists.append((where / "made" / "list.txt").read_text(encoding="utf-8"))
-    refused = collections.Counter(d["name"].split("::")[0] for d in csv.DictReader(lists[0].splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE) if d["how"] == "does not compile")
+            if (where / to / "list.txt").exists():
+                raise Failed(f"a list beside an error: {done.stderr[-600:]}")
+            return done.stderr
+        return (where / to / "list.txt").read_text(encoding="utf-8")
+
+    def lines(listed):
+        if not listed.startswith("declaration\t"):
+            raise Failed(listed[-600:])
+        return list(csv.DictReader(listed.splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE))
+    for words, wanted in ((["--header", "rows.hpp", "--own", "rows.hpp", "--own", "nowhere.hpp"], "'nowhere.hpp'"), (["--header", "rows.hpp", "--header", "vector"], "the header vector is not one of the library's own")):
+        if wanted not in (said := made(400, *words)):
+            return f"{' '.join(words)}: {said[-600:]}"
+    for part, to, new, both in ((400, "odd", True, False), (1, "odd", False, True), (1, "odd-new", True, True)):
+        listed = lines(made(part, "--header", "odd.hpp", to=to, new=new))
+        how = collections.Counter((d["name"], d["how"]) for d in listed)
+        if not how["Pool<NoDefault>::make", "does not compile"] or not how["Sent<short>::get", "wrapper"] or not how["Holder<Plain>::good", "wrapper"] or how["User<char>::go", "wrapper"] + how["User<int>::go", "wrapper"] != 1 + both:
+            return f"odd.hpp with --part {part} in {to}: {[k for k in how if k[0].startswith(('Pool', 'Sent', 'User', 'Holder'))]}"
+    lists = [made(400, "--header", "rows.hpp"), made(7, "--header", "rows.hpp", "--own", "rows.hpp", "--own", "settings.hpp")]
+    refused = collections.Counter(d["name"].split("::")[0] for d in lines(lists[0]) if d["how"] == "does not compile")
     wanted = {"Row<float, 2>": 1, "Named<float, 2>": 1, "Row<double, 2>": 1, "Named<double, 2>": 1, "Row<int, 1>": 2, "Named<int, 1>": 2}
     return "" if refused == wanted and lists[0] == lists[1] else f"refused are {dict(refused)}{'' if lists[0] == lists[1] else ', and files of another size give another list'}"
 
@@ -335,6 +501,11 @@ def only_the_refused(compiler, jobs):
 # Planted in the client: each has to make another line in the scenario of this library. A crash is not noticing.
 MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
             ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt"), ("ended_by_the_other", "skia"), ("type_info_of_base", "juce")]
+
+
+def loaded_of(made):
+    """What a program loads at run time of all that linkrule-bind made there."""
+    return [f for f in made.iterdir() if f.name.startswith(("wrappers.", "libwrappers.")) and f.suffix in (".dll", ".so", ".dylib")]
 
 
 def scenario(compiler, lib, mistake=""):
@@ -380,8 +551,7 @@ def scenario(compiler, lib, mistake=""):
         ran(name, [where / f"{name}.exe"])
         if name == "by-hand" and codes[name] == NOT_HERE:
             return (printed[name] or ["not here: it does not say what"])[-1]
-    loaded = [f for f in made.iterdir() if f.name.startswith(("wrappers.", "libwrappers.")) and f.suffix in (".dll", ".so", ".dylib")]
-    ran("vm", [program("vm"), *words, *(a for f in [*loaded, *compiler.loaded(lib)] for a in ("--library", str(f)))])
+    ran("vm", [program("vm"), *words, *(a for f in [*loaded_of(made), *compiler.loaded(lib)] for a in ("--library", str(f)))])
     theirs = printed["by-hand"]
     for name, ours in printed.items():
         for i, (a, b) in enumerate(zip(ours, theirs), 1):
@@ -559,7 +729,10 @@ def main():
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}", flush=True)
         for compiler in (c for c in microsoft + mixed + gnu if not c.builder and options.compiler in c.name):
-            wrong = only_the_refused(compiler, options.jobs)
+            try:
+                wrong = only_the_refused(compiler, options.jobs) or breaks_once(compiler, options.jobs) or cxx_behind_c(compiler, options.jobs) or casts(compiler, options.jobs)
+            except Failed as why:
+                wrong = str(why)
             failed += bool(wrong)
             print(f"{'NOT SO' if wrong else 'as it should be'} {compiler.name}, good wrappers beside broken ones: {wrong or 'they stay'}", flush=True)
         read = subprocess.run([str(program("bind-check")), *map(str, small_objects())], capture_output=True, text=True)

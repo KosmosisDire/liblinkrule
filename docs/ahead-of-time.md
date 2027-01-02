@@ -15,16 +15,23 @@ Behind `--` stands the compiler as a program that uses the library calls it. `li
 | File | What it is |
 |---|---|
 | `wrappers.model` | the **model**: what the headers declare |
-| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol. The library goes on with its own inline functions, not with the wrappers' |
+| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol. The library goes on with its own inline functions, not with the wrappers'. Its table `lr_addresses` also has the C++ run time's names that a client needs, `operator new` and what type info begins with. |
 | `wrappers-static.lib`, `libwrappers-static.a` | the wrappers alone, for a compiler that links. A linker takes only the functions that the program uses |
 | `list.txt` | every declaration of the library, how it is reached, and if it is not, why |
 | `work/` | what makes the next run quick. Not to be shipped |
 
 **Ship** the model, one of the two files with wrappers, and the library.
 
-It ends with an error if the headers have errors, if a header is not one of the library's own, if a flag would change the library's interface in a way that the reader cannot be told, or if something fails that says nothing of a single function: no memory, a full disk, a compiler that was ended.
+It ends with an error if the headers have errors, if a header is not one of the library's own, if a flag would change the library's interface in a way that the reader cannot be told, or if something fails twice that says nothing of a single function: no memory, a full disk, a compiler that was ended.
 Then none of these files is there, also none of an earlier run.
 Called again with nothing changed it does nothing.
+
+### Who derives a class at run time
+The type info of a class of the client's own begins with the address of a table in the C++ run time (`_ZTVN10__cxxabiv120__si_class_type_infoE`). Take it from `lr_addresses` of `libwrappers.so`, never by `dlsym()`. A process can have two
+C++ libraries, as when a program built with GNU's loads wrappers built with LLVM's. The wrappers then use whichever the loader gave them, which is the program's own, loaded first, and not the one that they were linked with. `dlsym()` on
+them finds the other, and the next `dynamic_cast` in the library crashes, as in JUCE. Only an address that the `.so` itself holds is the right one.
+
+With MinGW and without `-static`, these names are in `libstdc++-6.dll` and not in `wrappers.dll`: load that as well.
 
 ### What gets a wrapper
 What has no symbol in the library (templates, inline functions, and what a header defines [for each file](wrappers.md#what-each-file-has-for-itself)), and what can throw, as no exception may pass a frame of the language. Besides the library's own declarations also:
@@ -35,7 +42,9 @@ What has no symbol in the library (templates, inline functions, and what a heade
 
 The wrappers are compiled for size, unless a flag behind `--` says something of optimization.
 
-The library's compiler is the judge. What it refuses in a file of its own is left out with its message from there, and so is what the linker finds nowhere.
+The library's compiler is the judge. What it refuses in a file of its own, with a complaint at a place in the code or twice with an error of the compiler's own, is left out with its message from there, and so is what the linker finds nowhere.
+
+A library with C headers (`--c`) can be written in C++: if a static one has or needs names of C++, its compiler's C++ library is linked, too, and with it the one for mathematics, as `g++` does. It is LLVM's if the names in the library are (`std::__1`).
 
 ### `list.txt`
 Columns with a tab between them, and their names in the first line:
@@ -50,7 +59,7 @@ Columns with a tab between them, and their names in the first line:
 | `name`, `at`, `why` | the C++ name, file and line, and the reason if it is not reached |
 
 ### What stays your choice
-- **Which templates with which types.** What a signature or a class of the library names (`std::vector<Shop>`), by value or behind pointers and references, comes by itself. What no header mentions has to be said: `--code "template class Array<MyType>;"`. A class that stays `incomplete`, or cannot be made, has the reason in `why`.
+- **Which templates with which types.** What a signature or a class of the library names (`std::vector<Shop>`), by value, behind pointers and references or in the type of a function that is called back, comes by itself. What no header mentions has to be said: `--code "template class Array<MyType>;"`. A class that stays `incomplete`, or cannot be made, has the reason in `why`.
 - **`--link`**: what the library needs of the system, as for any program that links with it.
 - **`--own`**, if other headers than the library's stand in the folders of `-I`, or the library's own do not, as in `/usr/include`. Each has to be a part of the path of a file that was read.
 - **`--unit`**, for several libraries in one program: two with the same unit have some names twice.

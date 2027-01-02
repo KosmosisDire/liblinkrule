@@ -43,7 +43,7 @@ aborts because its options are registered twice: link what you load with `-Wl,-B
 ## A static library whose symbols are hidden
 Skia and OpenCV are compiled with `-fvisibility=hidden`. A program links with such a static library as with any other, but a `.so` or `.dylib` made of it
 gives none of its symbols out, whatever the linker is told, so `dlsym()` finds none. A language that loads its libraries links a table of its own into
-the `.so`: the names it will ask for, each with its address, under one visible symbol. Code in the same link may name what is hidden
+the `.so`: the names it will ask for, each with its address, under one visible symbol. The names of the C++ run time that it needs belong there, too ([why](ahead-of-time.md#who-derives-a-class-at-run-time)). Code in the same link may name what is hidden
 (`linkrule-bind` writes the table, `symbol()` in `headers/vm.cpp` reads it). On Windows a `.def` file with the names is enough, up to the 65535 that a DLL can
 give out. In a larger one the wrappers are in such a table, too, `lr_addresses`, and the library's own symbols are not.
 

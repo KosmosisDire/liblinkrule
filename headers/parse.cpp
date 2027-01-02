@@ -16,6 +16,7 @@
 #include <clang/Frontend/Utils.h>
 #include <clang/Lex/Preprocessor.h>
 #include <clang/Lex/PreprocessorOptions.h>
+#include <clang/Sema/Scope.h>
 #include <clang/Sema/Sema.h>
 #include <clang/Sema/SemaConsumer.h>
 #include <llvm/Support/FileSystem.h>
@@ -390,7 +391,16 @@ public:
         if (gcc_) sema.getPreprocessor().getIdentifierInfo("__builtin_isinf")->setBuiltinID(clang::Builtin::BI__builtin_isinf_sign);
     }
     void ForgetSema() override { sema_ = nullptr; }
-    void HandleTranslationUnit(clang::ASTContext&) override { read_(*sema_); }
+    void HandleTranslationUnit(clang::ASTContext& ast) override {
+        // Clang is done with the scope of the whole file by now, but what the reader has it make can still declare something there: a class that passes
+        // an object through `...` inside decltype gets __builtin_trap, and Clang 18 to 20 would crash without the scope.
+        clang::Scope whole(nullptr, clang::Scope::DeclScope, sema_->getDiagnostics());
+        whole.setEntity(ast.getTranslationUnitDecl());
+        clang::Scope* const was = sema_->TUScope;
+        sema_->TUScope = &whole;
+        read_(*sema_);
+        sema_->TUScope = was;
+    }
 
 private:
     const Reader& read_;

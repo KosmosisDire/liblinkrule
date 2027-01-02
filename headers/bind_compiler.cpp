@@ -35,24 +35,74 @@ Said run(const std::vector<std::string>& words, unsigned seconds) {
     return said;
 }
 
-std::string computer_failed(const Said& said) {
-    if (said.code == 0) return "";
-    const StringRef text(said.text);
-    // Fatal errors that are about the code all the same: limits of the language's nesting, too many errors, #error. Any other fatal one is not.
-    static const char* const of_code[] = {"C1003", "C1004", "C1009", "C1010", "C1012", "C1016", "C1017", "C1019", "C1020", "C1021", "C1026", "C1054", "C1055", "C1057", "C1061", "C1063", "C1064", "C1067", "C1070", "C1071", "C1073", "C1075",
-                                          "C1091", "C1126", "C1128", "C1189", "C1201", "C1202", "C1903", "C1001", "template instantiation", "maximum depth", "too many errors", "recursion"};
-    static const char* const of_computer[] = {"No space left on device", "not enough space on the disk", "out of memory", "virtual memory exhausted", "annot allocate memory", "bad_alloc", "Killed signal", "unable to open output file", "ould not write", "error writing to",
-                                              "error: unable to rename temporary", "Permission denied", "Input/output error", "C2471", "C3859", "error creating or communicating with child process", "Disk quota exceeded"};
-    llvm::SmallVector<StringRef, 64> lines;
-    text.split(lines, '\n');
-    for (const StringRef line : lines) {
-        for (const char* one : of_computer)
-            if (line.contains(one)) return line.trim().str();
-        const size_t fatal = line.find("fatal error");
-        if (fatal != StringRef::npos && std::none_of(std::begin(of_code), std::end(of_code), [&](const char* one) { return line.drop_front(fatal).contains(one); })) return line.trim().str();
+namespace {
+// "/lib/a.h:3:5: error: ..." or "C:\\lib\\a.h(3): error C2065: ...": where it goes on behind the place in the code, or npos.
+size_t behind_place(StringRef line) {
+    const auto digits = [&](size_t at) { return line.find_first_not_of("0123456789", at); };
+    for (size_t at = line.find_first_of(":("); at != StringRef::npos; at = line.find_first_of(":(", at + 1)) {
+        const bool like_cl = line[at] == '(';
+        size_t end = digits(at + 1);
+        if (end == at + 1 || end == StringRef::npos) continue;
+        const size_t more = line[end] == (like_cl ? ',' : ':') ? digits(end + 1) : end; // the column
+        if (more != end && more != end + 1 && more != StringRef::npos) end = more;
+        if (like_cl) {
+            if (line[end] != ')') continue;
+            end = line.find_first_not_of(' ', end + 1);
+            if (end == StringRef::npos) continue;
+        }
+        if (line[end] == ':') return line.find_first_not_of(' ', end + 1);
     }
-    if (!text.contains_insensitive("error")) return "the compiler ended with " + std::to_string(said.code) + " and no error" + (text.trim().empty() ? "" : ": " + text.trim().substr(0, 300).str());
-    return "";
+    return StringRef::npos;
+}
+
+// Where a compiler complains about a place in the code: what begins such a complaint, and nothing else does. npos if the line is none.
+size_t error_in(StringRef line) {
+    static const char* const begins[] = {"error", "fatal error", "internal compiler error", "sorry, unimplemented"}; // the last is GCC's: its makers have not written that yet
+    const size_t at = line.starts_with(" ") || line.starts_with("\t") ? StringRef::npos : behind_place(line); // a compiler quotes the source behind blanks
+    return at != StringRef::npos && std::any_of(std::begin(begins), std::end(begins), [&](const char* one) { return line.drop_front(at).starts_with_insensitive(one); }) ? at : StringRef::npos;
+}
+std::vector<StringRef> lines_of(StringRef text) {
+    std::vector<StringRef> lines;
+    for (auto both = text.split('\n'); !both.first.empty() || !both.second.empty(); both = both.second.split('\n')) lines.push_back(both.first);
+    return lines;
+}
+bool has_one(StringRef line, std::initializer_list<const char*> of) {
+    return std::any_of(of.begin(), of.end(), [&](const char* one) { return line.contains_insensitive(one); });
+}
+} // namespace
+
+Blame blame_in(const Said& said) {
+    if (said.code == 0) return {};
+    Blame code, compiler, other;
+    const auto take = [](Blame& to, Fault fault, StringRef line) {
+        if (to.fault == Fault::Nobody) to = {fault, line.trim().str()};
+    };
+    for (const StringRef line : lines_of(said.text)) {
+        const size_t at = error_in(line);
+        const StringRef text = at == StringRef::npos ? line : line.drop_front(at);
+        if (has_one(text, {"error C2471:", "error C3859:"})) return {Fault::Elsewhere, line.trim().str()}; // cl's own files, or memory for them: what it says besides comes from that
+        if (at == StringRef::npos) {
+            if (has_one(line, {"internal compiler error", "fatal error C1001"}) && !has_one(line, {"Killed", "Terminated signal", "Terminated (program"})) take(compiler, Fault::Compiler, line);
+            else if (has_one(line, {"error"})) take(other, Fault::Elsewhere, line);
+        } else if (text.starts_with_insensitive("internal compiler error") || text.starts_with("fatal error C1001")) {
+            take(compiler, Fault::Compiler, text);
+        } else if (text.starts_with_insensitive("fatal error") &&
+                   !has_one(text, {"C1003", "C1004", "C1009", "C1010", "C1012", "C1016", "C1017", "C1019", "C1020", "C1021", "C1026", "C1054", "C1055", "C1057", "C1061", "C1063", "C1064", "C1067", "C1070", "C1071", "C1073", "C1075", "C1091", "C1126",
+                                   "C1128", "C1189", "C1201", "C1202", "C1903", "template instantiation", "maximum depth", "too many errors", "recursion"})) {
+            return {Fault::Elsewhere, line.trim().str()}; // no memory, no space, no file. Of the code are only limits of the language's nesting, too many errors and #error
+        } else {
+            take(code, Fault::Code, line);
+        }
+    }
+    if (code.fault != Fault::Nobody) return code;
+    // Clang has no word of its own for that: its driver says that the rest of it crashed. If it was ended, or had no memory, another line says so.
+    const StringRef text(said.text);
+    const StringRef ended = text.split("unable to execute command: ").second;
+    const bool crashed = ended.empty() || ended.starts_with("Segmentation fault") || ended.starts_with("Abort") || ended.starts_with("Illegal instruction") || ended.starts_with("Bus error");
+    if (text.contains("frontend command failed") && crashed && !has_one(text, {"LLVM ERROR", "fatal error", "bad_alloc", "out of memory"})) take(compiler, Fault::Compiler, other.line);
+    if (compiler.fault != Fault::Nobody) return compiler;
+    take(other, Fault::Elsewhere, "the compiler ended with " + std::to_string(said.code) + " and no error" + (text.trim().empty() ? "" : ": " + text.trim().substr(0, 300).str()));
+    return other;
 }
 
 bool is_within(const std::string& file, const std::string& folder) {
@@ -165,15 +215,6 @@ int as_number(const std::map<std::string, std::string>& macros, const char* name
     return found == macros.end() ? 0 : std::atoi(found->second.c_str());
 }
 
-// "x: error C2065: 'y'" or "fatal error:": where that begins, or npos.
-size_t error_in(StringRef line) {
-    for (size_t at = line.find("error"); at != StringRef::npos; at = line.find("error", at + 1)) {
-        StringRef behind = line.drop_front(at + 5);
-        if (behind.consume_front(" C") || behind.consume_front(" LNK")) behind = behind.ltrim("0123456789");
-        if (behind.starts_with(":")) return at >= 6 && line.substr(at - 6, 6) == "fatal " ? at - 6 : at;
-    }
-    return StringRef::npos;
-}
 // The line N of `name:N` or `name(N`, 0 without one.
 unsigned line_in(StringRef text, StringRef name) {
     for (size_t at = text.find(name); at != StringRef::npos; at = text.find(name, at + 1)) {
@@ -192,11 +233,6 @@ Refusal refusal(StringRef line, const std::vector<StringRef>& about, StringRef s
     for (const StringRef one : about)
         if (!r.line) r.line = line_in(one, source);
     return r;
-}
-std::vector<StringRef> lines_of(StringRef text) {
-    std::vector<StringRef> lines;
-    for (auto both = text.split('\n'); !both.first.empty() || !both.second.empty(); both = both.second.split('\n')) lines.push_back(both.first);
-    return lines;
 }
 } // namespace
 
@@ -246,6 +282,13 @@ std::vector<std::string> missing_in(const std::string& text) {
 }
 
 namespace {
+// Every call of the compiler for an object file: once more if it failed and that was not about the code.
+Said compiled(const std::vector<std::string>& words) {
+    const Said said = run(words, 3600);
+    const Fault fault = blame_in(said).fault;
+    return fault == Fault::Compiler || fault == Fault::Elsewhere ? run(words, 3600) : said;
+}
+
 // The source of a table `lr_addresses` with these names and their addresses, for what a DLL or .so cannot give out by name.
 std::string table_of(const std::vector<std::string>& symbols, const std::string& visible, bool any_name) {
     std::string text, rows;
@@ -275,7 +318,7 @@ public:
     }
     std::vector<Refusal> refusals(const std::string& text, const std::string& source) const override { return refusals_of(Style::NotesBehind, text, source); }
 
-    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols) override {
+    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols, Cxx /*cxx: link.exe finds that in the objects*/) override {
         std::string def = "EXPORTS\n", files;
         std::vector<std::string> in_table;
         for (const std::string& s : symbols)
@@ -286,7 +329,7 @@ public:
             if (!write(table, table_of(in_table, "__declspec(dllexport)", false))) return {-1, "cannot write beside " + out};
             std::vector<std::string> words = words_;
             words.insert(words.end(), {"/nologo", "/c", "/w", "/TP", "/Fo" + object, table});
-            const Said made = run(words, 3600);
+            const Said made = compiled(words);
             if (made.code) return made;
             files += "\"" + object + "\" ";
         }
@@ -314,7 +357,8 @@ private:
             words.push_back(w);
         if (!has_word({"O", "RTC"})) words.push_back("/O1");
         if (request_.target.compiler == linkrule::Compiler::Clang) words.insert(words.begin() + 1, {"/clang:-ferror-limit=0", "/clang:-ftemplate-backtrace-limit=0", "/clang:-fno-caret-diagnostics"});
-        return run(words, 3600);
+        words.push_back("/diagnostics:classic"); // no lines of the source
+        return compiled(words);
     }
 };
 
@@ -333,7 +377,7 @@ public:
         return refusals_of(request_.target.compiler == linkrule::Compiler::Gcc ? Style::NotesInFront : Style::NotesBehind, text, source);
     }
 
-    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols) override {
+    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols, Cxx cxx) override {
         const OS os = request_.target.os;
         std::vector<std::string> own;
         std::string files;
@@ -350,7 +394,7 @@ public:
             if (!write(table, table_of(symbols, "__attribute__((visibility(\"default\")))", true)) || !write(map, "{ global: lr_addresses; local: *; };\n")) return {-1, "cannot write beside " + out};
             std::vector<std::string> words = words_;
             words.insert(words.end(), {"-w", "-fPIC", "-xc++", "-c", table, "-o", object});
-            const Said made = run(words, 3600);
+            const Said made = compiled(words);
             if (made.code) return made;
             files += quoted(object);
             // And it uses its own: a program can have another copy of the same library inside, and what a program has comes first.
@@ -361,6 +405,12 @@ public:
         for (const std::string& l : libraries) files += quoted(l);
         for (const std::string& m : more) files += "\"" + escaped(m) + "\"\n";
         if (groups) files += "-Wl,--end-group\n";
+        if (c_ && cxx != Cxx::None) { // what g++ adds to gcc, or clang++ to clang
+            const bool llvms = cxx == Cxx::Llvms;
+            if (request_.target.compiler == linkrule::Compiler::Gcc) own.insert(own.end(), {llvms ? "-lc++" : "-lstdc++", "-lm"});
+            else own.push_back("--driver-mode=g++");
+            if (llvms && request_.target.compiler == linkrule::Compiler::Clang) own.push_back("-stdlib=libc++"); // Apple's has no other
+        }
         own.push_back("-Wl,--no-demangle"); // for Apple's linker, which has no such word, Clang takes it itself
         if (!write(out + ".rsp", files)) return {-1, "cannot write beside " + out};
         std::vector<std::string> words = words_;
@@ -389,11 +439,13 @@ private:
         if (request_.target.os == OS::Windows) words.push_back("-Wa,-mbig-obj");
         else words.push_back("-fPIC");
         if (request_.target.compiler != linkrule::Compiler::Gcc) words.insert(words.end(), {"-ftemplate-backtrace-limit=0", "-fno-caret-diagnostics"});
+        else words.push_back("-fno-diagnostics-show-caret");
+        words.push_back("-fdiagnostics-color=never"); // its marks would stand between the words
         if (!has_word({"O"})) words.push_back("-Os");
         words.insert(words.end(), {"-w", "-fmax-errors=0", "-ffunction-sections", "-fdata-sections", language});
         if (!first.empty()) words.insert(words.end(), {"-include", first});
         words.insert(words.end(), {"-c", source, "-o", object});
-        return run(words, 3600);
+        return compiled(words);
     }
 };
 } // namespace
