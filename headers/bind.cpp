@@ -294,6 +294,9 @@ private:
                     l.how = plan ? "table" : "declined";
                     if (!plan) l.why = "call: " + plan.error().message;
                     else if (!f->type->is_noexcept && !f->type->variadic) wrap(l, f);
+                } else if (v && v->is_thread_local) { // its symbol is no address: each thread has another, which the wrapper returns
+                    if (o_.c) l.how = "declined", l.why = "a variable that each thread has for itself, and C gets no wrappers";
+                    else wrap(l, v);
                 } else if (!is_in_users && symbol && plan && there) {
                     l.how = "symbol";
                     if (f && !o_.c && !f->type->is_noexcept && !f->type->variadic) wrap(l, f);
