@@ -442,7 +442,9 @@ def users_in(objects):
     for o in objects:
         names, at = set(), ""
         for line in subprocess.run(["llvm-objdump", "-dr", "--show-all-symbols", "--no-show-raw-insn", str(o)], capture_output=True, text=True, errors="replace").stdout.splitlines():
-            if label := re.match(r"([0-9a-f]+) <([^.].*)>:$", line):  # not that of a section
+            if label := re.match(r"([0-9a-f]+) <(.+)>:$", line):
+                if label[2][0] in ".$":  # a section, or a place that cl calls $LN3 in many functions of every file
+                    continue
                 names = {*(names if at == label[1] else ()), label[2]}
                 at = label[1]
                 for name in names:
@@ -471,12 +473,38 @@ def wrappers_behind(users, wanted, wrappers):
 
 
 def two_names():
-    """An object in which wrappers call C1 of one class and C2 of another, and the first has both names and lacks a base."""
-    source = OUT / "two-names.s"
-    source.write_text(".text\nlr0_It:\n call _ZN2ItC1Ev@PLT\n ret\nlr0_other:\n call _ZN5OtherC2Ev@PLT\n ret\n"
-                      '.section .text._ZN2ItC2Ev,"ax",@progbits\n.weak _ZN2ItC2Ev\n.weak _ZN2ItC1Ev\n_ZN2ItC1Ev = _ZN2ItC2Ev\n_ZN2ItC2Ev:\n call _ZN4BaseC2Ev@PLT\n ret\n', encoding="utf-8", newline="\n")
-    subprocess.run(["clang++", "--target=x86_64-unknown-linux-gnu", "-c", str(source), "-o", str(source.with_suffix(".obj"))], check=True, timeout=60)
-    return source.with_suffix(".obj")
+    """Objects in which wrappers call C1 of one class and C2 of another. The first has both names and lacks a base, and both have places with cl's names."""
+    made = []
+    for name, text in {"two-names": """.text
+lr0_It:
+ call _ZN2ItC1Ev@PLT
+ ret
+lr0_other:
+ call _ZN5OtherC2Ev@PLT
+ ret
+.section .text._ZN2ItC2Ev,"ax",@progbits
+.weak _ZN2ItC2Ev
+.weak _ZN2ItC1Ev
+_ZN2ItC1Ev = _ZN2ItC2Ev
+"$LN3":
+_ZN2ItC2Ev:
+ nop
+"$LN4":
+ call _ZN4BaseC2Ev@PLT
+ ret
+""", "other-names": """.text
+.globl _ZN5OtherC2Ev
+"$LN3":
+_ZN5OtherC2Ev:
+ nop
+"$LN4":
+ ret
+"""}.items():
+        source = OUT / f"{name}.s"
+        source.write_text(text, encoding="utf-8", newline="\n")
+        made.append(source.with_suffix(".obj"))
+        subprocess.run(["clang++", "--target=x86_64-unknown-linux-gnu", "-c", str(source), "-o", str(made[-1])], check=True, timeout=60)
+    return made
 
 
 def alone(compiler, lib, source, lines, starts, ends):
@@ -822,7 +850,7 @@ def main():
                     table.append(method)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {method}: {said[:200]}")
         for name in ("_ZN2ItC1Ev", "_ZN2ItC2Ev", "_ZN4BaseC2Ev"):  # as GCC on Linux writes them, whoever compiles here
-            found = wrappers_behind(users_in([two_names()]), name, {"lr0_It", "lr0_other"})
+            found = wrappers_behind(users_in(two_names()), name, {"lr0_It", "lr0_other"})
             failed += found != {"lr0_It"}
             print(f"{'traced' if found == {'lr0_It'} else 'NOT TRACED'} {name}: {sorted(found)}")
         sys.exit(1 if failed or len(table) < len(MISTAKES) + len(WRONG_ROWS) else 0)
