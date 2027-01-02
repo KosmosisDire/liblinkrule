@@ -50,6 +50,6 @@ jobs:
           echo "LLVM=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
           echo "LINKER=-DCMAKE_EXE_LINKER_FLAGS=--ld-path=$RUNNER_TEMP/llvm/bin/ld64.lld" >> "$GITHUB_ENV" # its archives hold bitcode, too new for Apple's linker
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$LLVM" $LINKER
-      - run: cmake --build build --target linkrule-real linkrule-client linkrule-vm
+      - run: cmake --build build --target linkrule-bind linkrule-bind-check linkrule-client linkrule-vm linkrule-open-model
       # LLVM's clang++ and llvm-nm in front: for the client's IR, and for the Linux rows with Clang.
       - run: PATH="$LLVM/bin:$PATH" python3 headers/real.py --only ${{ matrix.library }} --compiler "${{ matrix.compiler }}" --jobs 3

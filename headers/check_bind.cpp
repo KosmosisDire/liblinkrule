@@ -61,13 +61,13 @@ int main(int argc, char** argv) {
     bind::Uses uses;
     for (int i = 1; i < argc; ++i)
         if (const auto read = uses.add(argv[i]); !read) expect(argv[i], read.error().message, "");
-    for (const char* symbol : {"_ZN2ItC1Ev", "_ZN2ItC2Ev", "_ZN4BaseC2Ev"}) {
+    for (const char* symbol : {"_ZN2ItC1Ev", "_ZN2ItC2Ev", "_ZN4BaseC2Ev", "gone"}) {
         std::string found;
         for (const std::string& by : uses.leading_to(symbol))
             if (by.compare(0, 3, "lr_") == 0) found += by + ";";
-        expect(std::string("who leads to ") + symbol, found, "lr_It;");
+        expect(std::string("who leads to ") + symbol, found, symbol == std::string("gone") ? "lr_Tables;" : "lr_It;");
     }
-    if (argc != 3) expect("the object files", std::to_string(argc - 1), "2");
+    if (argc != 4) expect("the object files", std::to_string(argc - 1), "3");
     std::cout << (wrong ? "" : "all as it should be\n");
     return wrong ? 1 : 0;
 }

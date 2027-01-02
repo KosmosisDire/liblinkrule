@@ -15,7 +15,7 @@ ln -sf "$llvm/bin/llvm-ar" "$build/bin/llvm-ranlib"
 cat "$llvm"/lib/cmake/llvm/LLVMExports*.cmake "$llvm"/lib/cmake/clang/ClangTargets*.cmake | grep -o '{_IMPORT_PREFIX}/[^"; )]*' | sed 's/^{_IMPORT_PREFIX}//' | sort -u | while read -r file; do
     [ -e "$llvm$file" ] || { mkdir -p "$(dirname "$llvm$file")"; : > "$llvm$file"; }
 done
-cmake -S "$here" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$llvm" -DLINKRULE_CLANG_HEADERS="$llvm/lib/clang/20" \
+cmake -S "$here" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$llvm" -DLINKRULE_CLANG_HEADERS="$llvm/lib/clang/20" -DLINKRULE_CLANG="$build/bin/clang" \
     -DCMAKE_C_COMPILER="$build/bin/clang" -DCMAKE_CXX_COMPILER="$build/bin/clang++" -DCMAKE_AR="$build/bin/llvm-ar" -DCMAKE_RANLIB="$build/bin/llvm-ranlib" \
     -DCMAKE_CXX_FLAGS="-stdlib=libc++ --no-default-config" -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -static-libstdc++ --ld-path=$build/bin/ld.lld -Wl,--thinlto-jobs=2"
 cmake --build "$build" -j 2 --target linkrule-bind linkrule-client linkrule-vm linkrule-open-model

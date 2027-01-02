@@ -32,10 +32,10 @@ VCPKG = pathlib.Path("C:/tools/vcpkg/installed/x64-windows")
 
 
 def own_llvm():
-    """The LLVM that linkrule-real is built with, and whether that has the static runtime of cl."""
+    """The LLVM that linkrule-bind is built with, and whether that has the static runtime of cl."""
     for cache in ROOT.glob("build*/CMakeCache.txt"):
         kept = dict(re.findall(r"^(\w+):\w+=(.*)$", cache.read_text(encoding="utf-8", errors="replace"), re.M))
-        if "LLVM_DIR" in kept and next(cache.parent.glob("linkrule-real*"), None):
+        if "LLVM_DIR" in kept and next(cache.parent.glob("linkrule-bind*"), None):
             # Resolved: Ubuntu has llvm-18/cmake, a link to llvm-18/lib/cmake/llvm, and CMake finds that first.
             above = pathlib.Path(kept["LLVM_DIR"]).resolve().parents  # lib/cmake/llvm, or share/llvm of vcpkg
             return next((f for f in above if (f / "include/llvm").is_dir()), pathlib.Path("no LLVM")), kept.get("CMAKE_MSVC_RUNTIME_LIBRARY") == "MultiThreaded"
@@ -258,7 +258,7 @@ def bind(compiler, lib, jobs, where=None, flags=(), more=()):
 
 
 def program(name):
-    return next(f for f in ROOT.glob(f"build*/linkrule-{name}*") if f.suffix in ("", ".exe"))
+    return next(f for f in ROOT.glob("build*/*") if f.name in (f"linkrule-{name}", f"linkrule-{name}.exe"))
 
 
 SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
@@ -326,7 +326,7 @@ def scenario(compiler, lib, mistake=""):
 def tell(compiler, lib, all_of_it):
     c = collections.Counter(d["how"] for d in all_of_it if d["kind"] in ("function", "variable"))
     public = sum(c.values()) - c["private"]
-    nobody = sum(d["how"] != "private" and d["kind"] in ("function", "variable") and NOBODY.search(d["why"]) is not None for d in all_of_it)
+    nobody = sum(d["how"] not in ("private", "symbol", "table", "wrapper", "value") and d["kind"] in ("function", "variable") and NOBODY.search(d["why"]) is not None for d in all_of_it)
     ours = public - c["symbol"] - c["table"] - c["wrapper"] - c["value"] - nobody
     print(f"{lib.name} {compiler.name}: {public} public functions and variables: {c['symbol']} by a symbol that is in the library, {c['table']} by the table, {c['wrapper']} by a wrapper, {c['value']} constants by their value, "
           f"{nobody} that C++ cannot use either, {ours} not")
@@ -345,8 +345,9 @@ def tell(compiler, lib, all_of_it):
             "nor C++": nobody, "not": ours, "besides": sum(besides.values())}
 
 
-def two_names():
-    """Objects in which wrappers call C1 of one class and C2 of another. The first has both names and lacks a base, and both have places with cl's names."""
+def small_objects():
+    """Two in which wrappers call C1 of one class and C2 of another. The first has both names and lacks a base, and both have places with cl's names. In the third,
+    of Windows, what lr_Tables lacks is asked for by a section that only belongs to it, as its tables for exceptions do."""
     made = []
     for name, text in {"two-names": """.text
 lr_It:
@@ -372,11 +373,21 @@ _ZN5OtherC2Ev:
  nop
 "$LN4":
  ret
+""", "windows-tables": """.section .text,"xr",one_only,lr_Tables
+.globl lr_Tables
+lr_Tables:
+ ret
+.section .text,"xr",one_only,lr_next
+.globl lr_next
+lr_next:
+ ret
+.section .xdata,"dr",associative,lr_Tables
+.rva gone
 """}.items():
         source = OUT / f"{name}.s"
         source.write_text(text, encoding="utf-8", newline="\n")
         made.append(source.with_suffix(".obj"))
-        subprocess.run(["clang++", "--target=x86_64-unknown-linux-gnu", "-c", str(source), "-o", str(made[-1])], check=True, timeout=60)
+        subprocess.run(["clang++", "--target=x86_64-" + ("windows-msvc" if name == "windows-tables" else "unknown-linux-gnu"), "-c", str(source), "-o", str(made[-1])], check=True, timeout=60)
     return made
 
 
@@ -452,7 +463,7 @@ def main():
                     failed += not noticed
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}", flush=True)
-        read = subprocess.run([str(program("bind-check")), *map(str, two_names())], capture_output=True, text=True)
+        read = subprocess.run([str(program("bind-check")), *map(str, small_objects())], capture_output=True, text=True)
         failed += read.returncode != 0
         print(f"what compilers, linkers and object files say: {read.stdout.strip()}")
         sys.exit(1 if failed or len(table) < (1 if options.only else len(tests)) else 0)

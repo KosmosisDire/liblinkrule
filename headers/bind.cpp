@@ -137,6 +137,7 @@ struct Line {
     bool wrapped = false;        // also what has a symbol, if it can throw: a language that no exception may pass calls the wrapper
     size_t part = 0;
     std::string wrapper, linked; // the wrapper as its source says it, and its symbol: a Mac's has one more '_'
+    const Line* same = nullptr;  // the one that has the wrapper, if it is the same C++ for both: two templates that only a constraint tells apart
     void leave_out(const std::string& now, const std::string& reason) {
         wrapped = false;
         if (how == "wrapper") how = now, why = reason;
@@ -159,6 +160,9 @@ public:
         request.headers = o_.headers;
         request.code = o_.code;
         request.macros = true;
+        const std::string self = llvm::sys::fs::getMainExecutable(nullptr, nullptr);
+        const std::string beside = llvm::sys::path::parent_path(llvm::sys::path::parent_path(self)).str() + "/share/linkrule/clang"; // cmake/install.cmake
+        if (llvm::sys::fs::exists(beside + "/include/stddef.h")) request.clang_headers = beside;
         request.target.accept_unverified = o_.accept_unverified;
         const std::string saved = work_ + "/headers.saved";
         const Result<Headers> read = read_headers(context_, request, saved);
@@ -168,7 +172,7 @@ public:
         const Result<Abi> abi = make_abi(request.target);
         if (!abi) return fail(abi.error().message);
         std::string tool = kReader;
-        tool += state_of(llvm::sys::fs::getMainExecutable(nullptr, nullptr));
+        tool += state_of(self);
         headers_key_ = short_hash(tool + compiler_.identity() + content(saved)); // which has the hash of every header
 
         std::string asked = headers_key_ + o_.unit + "\n" + o_.name + "\n" + (o_.accept_unverified ? "1" : "0");
@@ -316,9 +320,12 @@ private:
             parts_.push_back(std::move(p));
             text_of(parts_.back(), parts_.back().lines);
         }
-        std::set<std::string> names; // one unit for all files, so that a program can tell the name of a wrapper without a list
-        for (Line* l : wrapped)
-            if (l->wrapped && !names.insert(l->wrapper).second) l->leave_out("declined", "wrapper: the same is wrapped twice");
+        std::map<std::string, const Line*> names; // one unit for all files, so that a program can tell the name of a wrapper without a list
+        for (Line* l : wrapped) {
+            if (!l->wrapped) continue;
+            const Line* const first = names.emplace(l->wrapper, l).first->second;
+            if (first != l) l->same = first, l->wrapped = false;
+        }
     }
 
     // The classes in a type, with what they are made of and derived from.
@@ -377,12 +384,14 @@ private:
         const Result<Wrappers> text = write_wrappers(*session_, context_, o_.unit, {"headers.hpp"}, items);
         for (size_t i = 0; i < some.size(); ++i) {
             Line& l = *some[i];
-            const Error* const why = !text ? &text.error() : !text->items[i] ? &text->items[i].error() : nullptr;
-            if (why) {
-                l.leave_out("declined", "wrapper: " + why->message);
+            const Result<Wrappers> alone = text && text->items[i] ? Result<Wrappers>(Wrappers()) : write_wrappers(*session_, context_, o_.unit, {"headers.hpp"}, {l.item}); // it may only be there already
+            const Result<Wrappers>& its = text && text->items[i] ? text : alone;
+            const Result<Wrapper>* const item = !its ? nullptr : &its->items[&its == &text ? i : 0];
+            if (!item || !*item) {
+                l.leave_out("declined", "wrapper: " + (item ? item->error() : its.error()).message);
                 continue;
             }
-            const Function& f = *text->items[i]->function;
+            const Function& f = *(*item)->function;
             l.wrapper = f.name;
             if (l.linked.empty())
                 if (const auto symbol = symbol_name(*session_, f, StructorVariant::Complete)) l.linked = *symbol;
@@ -414,7 +423,8 @@ private:
         std::string text = text_of(part, left_of(part));
         const std::string asked = short_hash(headers_key_ + text), kept = part.file + ".kept";
         std::map<std::string, Line*> by_name;
-        for (Line* l : part.lines) by_name[l->wrapper] = l;
+        for (Line* l : part.lines)
+            if (!l->same) by_name[l->wrapper] = l;
         const auto refuse = [&](const std::string& name, const std::string& why) {
             by_name.at(name)->leave_out("does not compile", why);
         };
@@ -525,7 +535,7 @@ private:
         std::map<std::string, Line*> by_linked, by_symbol;
         for (const Part& p : parts_)
             for (Line* l : p.lines) {
-                if (!l->linked.empty()) by_linked[l->linked] = l;
+                if (!l->linked.empty() && !l->same) by_linked[l->linked] = l;
                 if (!l->symbol.empty()) by_symbol[l->symbol] = l;
             }
         for (const Part& p : parts_)
@@ -608,6 +618,11 @@ private:
             if (library_.in_static.count(t)) all.insert(t);
         const std::string mac = compiler_.request().target.os == OS::MacOS ? "_" : "";
         if (!parts_.empty()) all.insert(mac + o_.unit + "_free");
+        // What the type info of a class of the language's own begins with. Elsewhere it is in a library that is loaded anyway; here it is in a static part of the run time.
+        if (!parts_.empty() && compiler_.request().target.os == OS::Windows) {
+            if (compiler_.request().target.env == Env::Msvc) all.insert("??_7type_info@@6B@");
+            else all.insert({"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"});
+        }
         return std::vector<std::string>(all.begin(), all.end());
     }
 
@@ -621,6 +636,8 @@ private:
             return s;
         };
         for (const auto& l : lines_) {
+            if (l->same && l->same->wrapped) l->wrapped = true;
+            else if (l->same) l->leave_out(l->same->how, l->same->why);
             ++counts[l->kind][l->how == "symbol" && l->wrapped ? "symbol and wrapper" : l->how];
             list += std::to_string(l->index) + "\t" + l->kind + "\t" + l->how + "\t" + l->symbol + "\t" + (l->wrapped ? l->linked : "") + "\t" + plain(l->name) + "\t" + plain(l->at) + "\t" + plain(l->why) + "\n";
         }

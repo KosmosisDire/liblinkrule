@@ -133,7 +133,7 @@ struct PartReader {
             if (coff) {
                 const object::COFFSymbolRef symbol = coff->getCOFFSymbol(s);
                 const object::coff_aux_section_definition* const about = symbol.getSectionDefinition();
-                if (about && about->Selection == llvm::COFF::IMAGE_COMDAT_SELECT_ASSOCIATIVE) sections[at].parent = about->getNumber(symbol.isBigObj());
+                if (about && about->Selection == llvm::COFF::IMAGE_COMDAT_SELECT_ASSOCIATIVE) sections[at].parent = about->getNumber(symbol.isBigObj()) - 1; // in the file the first is 1, and for LLVM 0
                 if (about) continue;
             }
             const auto name = value(s.getName());
