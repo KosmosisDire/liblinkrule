@@ -87,6 +87,12 @@ LIBRARIES = [
             code="typedef int* Int; typedef cv::_InputArray In; typedef cv::_OutputArray Out; typedef cv::_InputOutputArray InOut;"  # in another namespace with /MDd
                  "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);",
             own=["/opencv2/"], libs=["opencv_*", "zlib*"]),
+    Library("juce", "source", 17, [f"juce_{m}/juce_{m}.h" for m in ("core", "events", "data_structures", "graphics", "gui_basics", "audio_basics", "audio_processors_headless")],
+            code="typedef float* Float; typedef unsigned int* Pixels; typedef std::unique_ptr<juce::AudioProcessor> Owner; typedef std::optional<juce::AudioProcessorGraph::NodeID> Number;"
+                 "template class juce::AudioBuffer<float>; template class juce::NormalisableRange<float>; template juce::ParameterID::ParameterID(juce::String&, int);"
+                 "template void Owner::reset(juce::AudioProcessor*);",
+            own=["/include/juce_"], libs=["juce*"], defines=["NDEBUG", "JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "JUCE_USE_CURL=0", "JUCE_USE_WEBP=0"],  # the last three are those of LISTS
+            needs=["-lfreetype", "-lfontconfig"], refused={"MinGW": "juce_TargetPlatform.h has an #error for it"}),
 ]
 
 
@@ -122,9 +128,10 @@ SOURCES = {
                                               "BUILD_EXAMPLES BUILD_DOCS BUILD_WITH_STATIC_CRT PARALLEL_ENABLE_PLUGINS OPENCV_GENERATE_PKGCONFIG OPENCV_GENERATE_SETUPVARS").split()] +
                      ["-DBUILD_LIST=core,imgproc", "-DBUILD_ZLIB=ON", "-DCPU_BASELINE=", "-DCPU_DISPATCH=", "-DOPENCV_INCLUDE_INSTALL_PATH=include",
                       "-DOPENCV_LIB_INSTALL_PATH=lib", "-DOPENCV_3P_LIB_INSTALL_PATH=lib"]),
+    "juce": Source("9.0.7", "https://github.com/juce-framework/JUCE/archive/refs/tags/9.0.7.tar.gz", "3c05d36036cd218d4102183e202175a73560b97b083ae3b31a39e02ea012d4d9", []),
 }
 
-# The CMakeLists.txt of those that have none.
+# The CMakeLists.txt of those that have none, or, as JUCE, one that first builds a program of its own and installs no library.
 LISTS = {
     "imgui": """cmake_minimum_required(VERSION 3.15)
 project(imgui CXX)
@@ -132,6 +139,31 @@ add_library(imgui STATIC imgui.cpp imgui_demo.cpp imgui_draw.cpp imgui_tables.cp
 target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS) # no imm32.lib; the headers do not ask for it
 install(TARGETS imgui ARCHIVE DESTINATION lib)
 install(FILES imgui.h imconfig.h imgui_internal.h imstb_rectpack.h imstb_textedit.h imstb_truetype.h DESTINATION include)
+""",
+    "juce": """cmake_minimum_required(VERSION 3.15)
+project(juce C CXX)
+set(kind cpp)
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 17)
+  set(kind mm)
+endif()
+set(names core events data_structures graphics gui_basics audio_basics audio_processors_headless)
+add_library(juce STATIC)
+foreach(name ${names})
+  file(GLOB parts modules/juce_${name}/juce_${name}_*.cpp modules/juce_${name}/juce_${name}_*.c)
+  target_sources(juce PRIVATE modules/juce_${name}/juce_${name}.${kind} ${parts})
+  install(DIRECTORY modules/juce_${name} DESTINATION include FILES_MATCHING PATTERN "*.h")
+endforeach()
+target_include_directories(juce PRIVATE modules)
+target_compile_definitions(juce PRIVATE JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_USE_CURL=0 JUCE_USE_WEBP=0)
+if(MSVC)
+  target_compile_options(juce PRIVATE /bigobj)
+elseif(NOT APPLE)
+  find_package(Freetype REQUIRED)
+  target_include_directories(juce PRIVATE ${FREETYPE_INCLUDE_DIRS})
+endif()
+install(TARGETS juce ARCHIVE DESTINATION lib)
 """,
 }
 

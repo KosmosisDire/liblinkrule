@@ -67,6 +67,7 @@ class Compiler:
     prefix = ""
     place = None  # a build.InWsl, if it is not started here
     builder = None  # another Compiler, whose libraries this one's wrappers and clients are to work with
+    packages = False  # whether the system has libraries of its own that a row's needs name, as words for the linker (-lNAME)
 
     def at(self, lib):
         """The folder with its include, lib and bin."""
@@ -91,7 +92,7 @@ class Compiler:
 
         def find(folder, patterns):
             return {f for pattern in patterns for f in (folder / "lib").glob(self.prefix + pattern + self.suffix)}
-        system = [pathlib.Path(n) for n in lib.needs if n.startswith("-l") and self.suffix == ".a"]  # words for the linker, which a list of files takes, too
+        system = [pathlib.Path(n) for n in lib.needs if n.startswith("-l") and self.packages]  # words for the linker, which a list of files takes, too
         return sorted(find(self.at(lib), lib.libs)), sorted({f for o in self.others(lib) for f in find(o, lib.needs)}) + system
 
     def loaded(self, lib):
@@ -293,6 +294,7 @@ class Gnu(Compiler):
 class LinuxGnu(Gnu):
     """The g++ or clang++ of this Linux, or of the WSL distribution whose headers headers/check.py reads. `libcxx`: with LLVM's library."""
     triple, words, static, shared, SYSTEM = f"{'x86_64' if run.WINDOWS else platform.machine()}-unknown-linux-gnu", ["-fPIC"], [], ["-Wl,-z,defs"], ["-pthread"]
+    packages = True
 
     def __init__(self, target, compiler, version, paths, libcxx=False):
         self.name, self.env, self.place = f"Linux {'Clang' if compiler == 'clang' else 'GCC'} {version}{' libc++' * libcxx}", {}, build.InWsl(check.wsl(), run.OUT) if run.WINDOWS else None
@@ -350,7 +352,8 @@ class LinuxGnu(Gnu):
 
 class Apple(LinuxGnu):
     """Apple's Clang and libc++. Not the clang++ in the PATH, which is LLVM's, for the client's IR."""
-    cxx, cc, shared, group, SYSTEM = "/usr/bin/clang++", "/usr/bin/clang", [], ("", ""), ["-framework", "CoreFoundation"]
+    cxx, cc, shared, group, packages = "/usr/bin/clang++", "/usr/bin/clang", [], ("", ""), False
+    SYSTEM = [w for f in "CoreFoundation Cocoa IOKit Security QuartzCore Metal MetalKit Accelerate CoreAudio CoreMIDI AudioToolbox".split() for w in ("-framework", f)]
 
     def __init__(self, target, compiler, version, paths):
         super().__init__(target, compiler, version, paths)
@@ -739,6 +742,9 @@ def main():
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not (lib.libs or lib.place == "source"):
             continue
         for compiler in compilers.get(lib.place, []):
+            if refused := [why for part, why in lib.refused.items() if part in compiler.name]:
+                print(f"left out: {lib.name} with {compiler.name}: {refused[0]}")
+                continue
             try:
                 result = row(tool, compiler, lib, 1 if isinstance(compiler.place, build.InWsl) else options.jobs)
             except (RuntimeError, subprocess.TimeoutExpired) as why:

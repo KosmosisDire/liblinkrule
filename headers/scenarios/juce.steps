@@ -1,0 +1,384 @@
+# The same as juce.cpp, for a client that knows no C++.
+call juce::initialiseJuce_GUI
+
+# Texts.
+room name juce::String
+call `juce::String::String(char const*)` name "bolts"
+call `juce::String::operator+=(char const*)` name " of steel"
+call n = juce::String::length name
+print n
+room word juce::StringRef
+call `juce::StringRef::StringRef(char const*)` word "steel"
+call n = `juce::String::indexOf(juce::StringRef) const` name word
+print n
+call loud = juce::String::toUpperCase name
+call t = juce::String::toRawUTF8 loud
+text t
+end loud
+call sized = juce::String::fromUTF8 "Größe" -1
+call n = juce::String::length sized
+print n
+call both = `juce::operator+(juce::String, juce::String const&)` sized name
+call t = juce::String::toRawUTF8 both
+text t
+end both
+
+# JSON and what it is made of.
+room json juce::String
+call `juce::String::String(char const*)` json "{\"bolts\": [1, 2.5, \"steel\"], \"on\": true}"
+call read = `juce::JSON::parse(juce::String const&)` json
+end json
+call bolts = `juce::var::operator[](char const*)` read "bolts"
+call n = juce::var::size bolts
+print n
+call one = `juce::var::operator[](int)` bolts 1
+call weight = `juce::var::operator double` one
+print weight
+call one = `juce::var::operator[](int)` bolts 2
+call said = juce::var::toString one
+call t = juce::String::toRawUTF8 said
+text t
+end said
+call said = `juce::JSON::toString(juce::var const&, bool, int)` read 1 15
+call t = juce::String::toRawUTF8 said
+text t
+end said
+end read
+
+# A tree, and a listener that JUCE calls.
+derive watch juce::ValueTree::Listener
+method juce::ValueTree::Listener::valueTreePropertyChanged tree property
+call said = juce::Identifier::toString property
+call t = juce::String::toRawUTF8 said
+text t
+call n = juce::ValueTree::getNumProperties tree
+print n
+end
+method juce::ValueTree::Listener::valueTreeChildAdded tree child
+call type = juce::ValueTree::getType child
+call said = juce::Identifier::toString type
+call t = juce::String::toRawUTF8 said
+text t
+end said
+end type
+end
+end
+room id juce::Identifier
+call `juce::Identifier::Identifier(char const*)` id "stock"
+room stock juce::ValueTree
+call `juce::ValueTree::ValueTree(juce::Identifier const&)` stock id
+call juce::ValueTree::addListener stock &watch
+room count juce::Identifier
+call `juce::Identifier::Identifier(char const*)` count "count"
+room v juce::var
+call `juce::var::var(int)` v 42
+call juce::ValueTree::setProperty stock count v null
+room called juce::Identifier
+call `juce::Identifier::Identifier(char const*)` called "name"
+room v2 juce::var
+call `juce::var::var(juce::String const&)` v2 name
+call juce::ValueTree::setProperty stock called v2 null
+room weighs juce::Identifier
+call `juce::Identifier::Identifier(char const*)` weighs "weight"
+room v3 juce::var
+call `juce::var::var(double)` v3 2.5
+call juce::ValueTree::setProperty stock weighs v3 null
+room shelfid juce::Identifier
+call `juce::Identifier::Identifier(char const*)` shelfid "shelf"
+room shelf juce::ValueTree
+call `juce::ValueTree::ValueTree(juce::Identifier const&)` shelf shelfid
+call juce::ValueTree::appendChild stock shelf null
+call got = `juce::ValueTree::getProperty(juce::Identifier const&)` stock count
+call n = `juce::var::operator int` got
+print n
+room format juce::XmlElement::TextFormat
+call juce::XmlElement::TextFormat::TextFormat format
+call single = juce::XmlElement::TextFormat::singleLine format
+call xml = juce::ValueTree::toXmlString stock single
+call t = juce::String::toRawUTF8 xml
+text t
+call again = `juce::ValueTree::fromXml(juce::String const&)` xml
+call n = juce::ValueTree::getNumChildren again
+print n
+call got = `juce::ValueTree::getProperty(juce::Identifier const&)` again weighs
+call weight = `juce::var::operator double` got
+print weight
+call juce::ValueTree::removeListener stock &watch
+call juce::ValueTree::removeProperty stock called null
+call n = juce::ValueTree::getNumProperties stock
+print n
+end again
+end xml
+end single
+end format
+end shelf
+end v3
+end v2
+end v
+end stock
+
+# A component of the client's own with one of JUCE's in it, drawn into a picture.
+derive panel juce::Component
+method juce::Component::paint g
+call n = juce::Component::getWidth &panel
+print n
+room colour juce::Colour
+call `juce::Colour::Colour(unsigned int)` colour 0xff203040
+call `juce::Graphics::fillAll(juce::Colour)` g colour
+call `juce::Colour::Colour(unsigned int)` colour 0xffff8000
+call juce::Graphics::setColour g colour
+call `juce::Graphics::fillRect(int, int, int, int)` g 4 4 20 10
+call `juce::Graphics::fillEllipse(float, float, float, float)` g 30.5 4.25 24.0 18.0
+call `juce::Graphics::drawLine(float, float, float, float, float)` g 2.0 2.0 60.0 40.0 1.5
+room label juce::String
+call `juce::String::String(char const*)` label "Gain"
+room left juce::Justification
+call `juce::Justification::Justification(int)` left juce::Justification::centredLeft
+call `juce::Graphics::drawText(juce::String const&, int, int, int, int, juce::Justification, bool)` g label 4 26 50 16 left 1
+end label
+end
+method juce::Component::resized
+call n = juce::Component::getHeight &panel
+print n
+end
+end
+room slider juce::Slider
+call `juce::Slider::Slider()` slider
+derive moved juce::SliderListener<juce::Slider>
+method juce::SliderListener<juce::Slider>::sliderValueChanged who
+call now = juce::Slider::getValue who
+print now
+end
+end
+call juce::Slider::addListener slider &moved
+call `juce::Slider::setRange(double, double, double)` slider 0.0 10.0 0.5
+call `juce::Slider::setValue(double, juce::NotificationType)` slider 7.3 juce::sendNotificationSync
+call `juce::Component::setBounds(int, int, int, int)` slider 4 44 56 16
+call `juce::Component::addAndMakeVisible(juce::Component&, int)` panel slider -1
+call juce::Component::setSize panel 64 64
+room software juce::SoftwareImageType
+call juce::SoftwareImageType::SoftwareImageType software
+room image juce::Image
+call `juce::Image::Image(juce::Image::PixelFormat, int, int, bool, juce::ImageType const&)` image juce::Image::ARGB 64 64 1 software
+room g juce::Graphics
+call `juce::Graphics::Graphics(juce::Image const&)` g image
+call `juce::Component::paintEntireComponent(juce::Graphics&, bool)` panel g 0
+end g
+call colour = juce::Image::getPixelAt image 10 10
+call argb = juce::Colour::getARGB colour
+print argb
+call colour = juce::Image::getPixelAt image 0 63
+call argb = juce::Colour::getARGB colour
+print argb
+room data juce::Image::BitmapData
+call `juce::Image::BitmapData::BitmapData(juce::Image const&, juce::Image::BitmapData::ReadWriteMode)` data image juce::Image::BitmapData::readOnly
+room at Pixels
+set at data.data
+room sum i64
+repeat 4096
+let more = sum + at.0
+set sum more
+let next = at + 4
+set at next
+end
+print sum
+end data
+call juce::Slider::removeListener slider &moved
+end image
+end software
+end slider
+end panel
+
+# A processor of the client's own, with a parameter, in JUCE's graph, which calls it and owns it: what it gets to delete comes from operator new.
+room amount ptr
+derive gain juce::AudioProcessor
+method juce::AudioProcessor::getName
+room r result
+call `juce::String::String(char const*)` r "Gain"
+give r
+end
+method juce::AudioProcessor::prepareToPlay rate block
+print rate
+print block
+end
+method juce::AudioProcessor::releaseResources
+end
+method `juce::AudioProcessor::processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&)` buffer midi
+call n = juce::AudioBuffer<float>::getNumSamples buffer
+print n
+call n = juce::MidiBuffer::getNumEvents midi
+print n
+call factor = juce::AudioParameterFloat::get amount
+call `juce::AudioBuffer<float>::applyGain(float)` buffer factor
+end
+method juce::AudioProcessor::getTailLengthSeconds
+give 0.5
+end
+method juce::AudioProcessor::acceptsMidi
+give 1
+end
+method juce::AudioProcessor::producesMidi
+give 1
+end
+method juce::AudioProcessor::createEditor
+give null
+end
+method juce::AudioProcessor::hasEditor
+give 0
+end
+method juce::AudioProcessor::getNumPrograms
+give 1
+end
+method juce::AudioProcessor::getCurrentProgram
+give 0
+end
+method juce::AudioProcessor::setCurrentProgram index
+end
+method juce::AudioProcessor::getProgramName index
+room r result
+call `juce::String::String(char const*)` r "one"
+give r
+end
+method juce::AudioProcessor::changeProgramName index to
+end
+method juce::AudioProcessor::getStateInformation to
+room now float
+call factor = juce::AudioParameterFloat::get amount
+set now factor
+call juce::MemoryBlock::append to &now 4
+end
+method juce::AudioProcessor::setStateInformation from size
+print size
+room state Float
+set state from
+call juce::AudioProcessorParameter::setValueNotifyingHost amount state.0
+end
+end
+room key juce::String
+call `juce::String::String(char const*)` key "gain"
+room known juce::ParameterID
+call juce::ParameterID::ParameterID known key 1
+room title juce::String
+call `juce::String::String(char const*)` title "Gain"
+room range juce::NormalisableRange<float>
+call `juce::NormalisableRange<float>::NormalisableRange(float, float)` range 0.0 2.0
+room attributes juce::AudioParameterFloatAttributes
+call juce::AudioParameterFloatAttributes::AudioParameterFloatAttributes attributes
+call memory = `operator new(size_t)` sizeof:juce::AudioParameterFloat
+set amount memory
+call `juce::AudioParameterFloat::AudioParameterFloat(juce::ParameterID const&, juce::String const&, juce::NormalisableRange<float>, float, juce::AudioParameterFloatAttributes const&)` amount known title range 1.0 attributes
+call juce::AudioProcessor::addParameter gain amount
+derive heard juce::AudioProcessorParameter::Listener
+method juce::AudioProcessorParameter::Listener::parameterValueChanged index value
+print index
+print value
+end
+method juce::AudioProcessorParameter::Listener::parameterGestureChanged index starts
+end
+end
+
+room graph juce::AudioProcessorGraph
+call juce::AudioProcessorGraph::AudioProcessorGraph graph
+call juce::AudioProcessor::setPlayConfigDetails graph 2 2 48000.0 16
+call juce::AudioProcessor::setPlayConfigDetails gain 2 2 48000.0 16
+call juce::AudioProcessorParameter::addListener amount &heard
+room none Number
+room owner Owner
+call memory = `operator new(size_t)` sizeof:juce::AudioProcessorGraph::AudioGraphIOProcessor
+call juce::AudioProcessorGraph::AudioGraphIOProcessor::AudioGraphIOProcessor memory juce::AudioProcessorGraph::AudioGraphIOProcessor::audioInputNode
+call Owner::reset owner memory
+call in = juce::AudioProcessorGraph::addNode graph owner none juce::AudioProcessorGraph::UpdateKind::sync
+room owner Owner
+call memory = `operator new(size_t)` sizeof:juce::AudioProcessorGraph::AudioGraphIOProcessor
+call juce::AudioProcessorGraph::AudioGraphIOProcessor::AudioGraphIOProcessor memory juce::AudioProcessorGraph::AudioGraphIOProcessor::audioOutputNode
+call Owner::reset owner memory
+call out = juce::AudioProcessorGraph::addNode graph owner none juce::AudioProcessorGraph::UpdateKind::sync
+room owner Owner
+call memory = `operator new(size_t)` sizeof:juce::AudioProcessorGraph::AudioGraphIOProcessor
+call juce::AudioProcessorGraph::AudioGraphIOProcessor::AudioGraphIOProcessor memory juce::AudioProcessorGraph::AudioGraphIOProcessor::midiInputNode
+call Owner::reset owner memory
+call notes = juce::AudioProcessorGraph::addNode graph owner none juce::AudioProcessorGraph::UpdateKind::sync
+room owner Owner
+call Owner::reset owner &gain
+call middle = juce::AudioProcessorGraph::addNode graph owner none juce::AudioProcessorGraph::UpdateKind::sync
+call processor = juce::AudioProcessorGraph::Node::getProcessor middle.referencedObject
+call called = juce::AudioProcessor::getName processor
+call t = juce::String::toRawUTF8 called
+text t
+end called
+room way juce::AudioProcessorGraph::Connection
+room c int
+repeat 2
+set way.source.nodeID.uid in.referencedObject.nodeID.uid
+set way.source.channelIndex c
+set way.destination.nodeID.uid middle.referencedObject.nodeID.uid
+set way.destination.channelIndex c
+call ok = juce::AudioProcessorGraph::addConnection graph way juce::AudioProcessorGraph::UpdateKind::sync
+print ok
+set way.source.nodeID.uid middle.referencedObject.nodeID.uid
+set way.destination.nodeID.uid out.referencedObject.nodeID.uid
+call ok = juce::AudioProcessorGraph::addConnection graph way juce::AudioProcessorGraph::UpdateKind::sync
+print ok
+let next = c + 1
+set c next
+end
+set way.source.nodeID.uid notes.referencedObject.nodeID.uid
+set way.source.channelIndex juce::AudioProcessorGraph::midiChannelIndex
+set way.destination.nodeID.uid middle.referencedObject.nodeID.uid
+set way.destination.channelIndex juce::AudioProcessorGraph::midiChannelIndex
+call ok = juce::AudioProcessorGraph::addConnection graph way juce::AudioProcessorGraph::UpdateKind::sync
+print ok
+call juce::AudioProcessor::prepareToPlay graph 48000.0 16
+
+room buffer juce::AudioBuffer<float>
+call `juce::AudioBuffer<float>::AudioBuffer(int, int)` buffer 2 16
+call `juce::AudioBuffer<float>::clear()` buffer
+room i int
+repeat 16
+call juce::AudioBuffer<float>::setSample buffer 0 i 0.5
+let next = i + 1
+set i next
+end
+call juce::AudioBuffer<float>::setSample buffer 1 3 -0.75
+room midi juce::MidiBuffer
+call juce::MidiBuffer::MidiBuffer midi
+call note = `juce::MidiMessage::noteOn(int, int, float)` 1 60 0.5
+call `juce::MidiBuffer::addEvent(juce::MidiMessage const&, int)` midi note 3
+end note
+call juce::AudioProcessorParameter::setValueNotifyingHost amount 0.25
+call `juce::AudioProcessor::processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&)` graph buffer midi
+call level = juce::AudioBuffer<float>::getSample buffer 0 15
+print level
+call level = `juce::AudioBuffer<float>::getMagnitude(int, int, int)` buffer 1 0 16
+print level
+call level = juce::AudioBuffer<float>::getRMSLevel buffer 0 0 16
+print level
+
+# What a host does with it, by its table.
+room state juce::MemoryBlock
+call `juce::MemoryBlock::MemoryBlock()` state
+call juce::AudioProcessor::getStateInformation gain state
+call n = juce::MemoryBlock::getSize state
+print n
+call from = juce::MemoryBlock::getData state
+call juce::AudioProcessor::setStateInformation gain from n
+call `juce::AudioProcessor::processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&)` graph buffer midi
+call level = juce::AudioBuffer<float>::getSample buffer 0 15
+print level
+call tail = juce::AudioProcessor::getTailLengthSeconds gain
+print tail
+call juce::AudioProcessor::releaseResources graph
+end state
+end midi
+end buffer
+end middle
+end notes
+end out
+end in
+end graph
+end attributes
+end title
+end known
+end key
+end name
+call juce::shutdownJuce_GUI
