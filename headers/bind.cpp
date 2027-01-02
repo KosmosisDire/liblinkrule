@@ -219,6 +219,7 @@ private:
     std::vector<Part> parts_;
     std::map<const Record*, std::vector<const Function*>> structors_; // that somebody wrote
     std::vector<std::string> first_objects_, tables_;
+    std::set<std::string> of_run_time_;
     std::string first_; // the file with all headers
 
     bool made_is_there(const std::string& done) const {
@@ -372,6 +373,9 @@ private:
             const bool trivial = traits && (kind == FunctionKind::Constructor ? traits->default_ctor : traits->dtor).trivial; // need not be called
             if (!trivial && !(traits && traits->abstract && kind == FunctionKind::Constructor)) wrap(line(index, kind == FunctionKind::Constructor ? "unwritten constructor" : "unwritten destructor", d), *f);
         }
+        for (const Operator which : {Operator::New, Operator::NewArray, Operator::Delete, Operator::DeleteArray})
+            if (const auto memory = allocation(*session_, context_.record(&r), which); memory && memory->owned) // those of a class are declarations
+                if (const auto name = symbol_name(*session_, *memory->function, StructorVariant::Complete)) of_run_time_.insert(*name);
         const auto tables = virtual_tables(*session_, r);
         if (!tables || tables->vtables.empty()) return;
         for (const Function* f : structors)
@@ -646,8 +650,9 @@ private:
             if (library_.in_static.count(t)) all.insert(t);
         const std::string mac = compiler_.request().target.os == OS::MacOS ? "_" : "";
         if (!parts_.empty()) all.insert(mac + o_.unit + "_free");
-        // What the type info of a class of the language's own begins with. Elsewhere it is in a library that is loaded anyway; here it is in a static part of the run time.
+        // The global new and delete, and what the type info of a class of the language's own begins with. Elsewhere they are in a library that is loaded anyway; here in a static part of the run time.
         if (!parts_.empty() && compiler_.request().target.os == OS::Windows) {
+            all.insert(of_run_time_.begin(), of_run_time_.end());
             if (compiler_.request().target.env == Env::Msvc) all.insert("??_7type_info@@6B@");
             else all.insert({"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"});
         }
