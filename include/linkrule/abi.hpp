@@ -232,8 +232,6 @@ struct LlvmCall {
 // "@@8" and the like to the name of a function with Vectorcall unless it starts with '?' or '\1'.
 Result<LlvmCall> llvm_call(const Session& session, const FunctionType& type, const CallPlan& plan);
 
-// ---- Names --------------------------------------------------------------------------------------------------
-
 // Microsoft constructors only have Complete, and only Microsoft has a destructor that deletes arrays as well.
 enum class StructorVariant { Complete, Base, Deleting, VectorDeleting };
 

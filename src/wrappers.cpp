@@ -223,10 +223,9 @@ private:
     }
     std::string spell(QualType type) { return speller_.type(type); }
 
-    std::string add(const std::string& name, QualType type) {
+    void add(const std::string& name, QualType type) {
         signature_.params.push_back(type);
         names_.push_back(name);
-        return name;
     }
 
     // A name for a type, and that the compiler has the same idea of it. Without an answer there is nothing to compare, and a name that is

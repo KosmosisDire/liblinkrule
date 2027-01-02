@@ -752,7 +752,12 @@ public:
         if (s.how == Shape::Address) return address_of(s, place(address_shape(f_), variadic_arg));
         ArgPlan plan;
         plan.callee_destroys = s.callee_destroys;
-        if (rules_.by_position) return place_at(s, position_, floats_twice);
+        if (rules_.by_position) {
+            if (s.never_on_stack && position_ >= ints_.size()) return nowhere(s); // and the position is still free
+            const size_t position = position_;
+            reserve();
+            return at_position(s, position, floats_twice);
+        }
         if ((variadic_arg && f_.variadic_args_on_stack) || !take_registers(s, plan)) {
             if (s.never_on_stack) return nowhere(s);
             plan.parts.push_back(take_stack(s, f_.stack_args_packed && !variadic_arg && !s.whole_slots));
@@ -844,12 +849,6 @@ private:
         part.extend = extended ? s.extend : Part::None;
         part.extend_to = part.extend == Part::None ? 0 : 4;
         return part;
-    }
-
-    ArgPlan place_at(const Shape& s, size_t position, bool floats_twice) {
-        if (s.never_on_stack && position >= ints_.size()) return nowhere(s); // and the position is still free
-        reserve();
-        return at_position(s, position, floats_twice);
     }
 
     ArgPlan at_position(const Shape& s, size_t position, bool floats_twice) {
@@ -949,9 +948,7 @@ private:
     uint64_t stack_;
     uint64_t stack_align_ = 16;
 };
-} // namespace
 
-namespace {
 // What a constructor or destructor takes and returns that its declaration does not show.
 struct Structor {
     std::vector<CallPlan::Hidden> behind_this, last;

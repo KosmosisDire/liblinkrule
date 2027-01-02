@@ -68,6 +68,7 @@ private:
     bool is_hidden(Access access);
     bool has_hidden_address(const std::vector<TemplateArg>& args);
     std::string alias(const std::string& plain);
+    template <class Written> std::string introduced(const Written& written);
 
     const SpellingPlace place_;
     const Function* const pattern_of_;

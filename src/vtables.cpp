@@ -147,6 +147,15 @@ PlacedSubobjects::PlacedSubobjects(TableContext& context, const Record& r, int64
     }
 }
 
+size_t PlacedSubobjects::primary_of(TableContext& context, size_t node) const {
+    const ClassLayout& layout = context.layout(record(node));
+    if (!layout.primary_base) return 0;
+    if (layout.primary_base_is_virtual) return virtuals.at(layout.primary_base);
+    for (size_t b : nodes[node].bases)
+        if (!nodes[b].is_virtual && nodes[b].record == layout.primary_base) return b;
+    return 0;
+}
+
 size_t PlacedSubobjects::virtual_around(size_t node) const {
     while (node && !nodes[node].is_virtual) node = nodes[node].in;
     return node;

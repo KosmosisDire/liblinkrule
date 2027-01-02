@@ -63,25 +63,19 @@ Shift shift_to(TableContext& context, const Record& derived, const Record& base)
     return all.shift(0, found);
 }
 
-bool has_base(const Record& r, const Record& base) {
-    std::set<const Record*> all;
-    collect_bases(r, all);
-    return all.count(&base) != 0;
-}
-
 // How many steps it is from a class to a base that it has once.
 int levels(const Record& r, const Record& base) {
     if (&r == &base) return 0;
     for (const Base& b : r.bases)
-        if (b.record == &base || has_base(*b.record, base)) return 1 + levels(*b.record, base);
+        if (is_or_has_base(*b.record, base)) return 1 + levels(*b.record, base);
     return 0;
 }
 
 MemberPointerConversion conversion(TableContext& context, const Record& from, const Record& to, bool function) {
     MemberPointerConversion out;
     if (!known(context, from) || !known(context, to)) return out;
-    const bool up = has_base(to, from); // from a base to the class, which is up for an object
-    if (!up && !has_base(from, to)) {
+    const bool up = &to != &from && is_or_has_base(to, from); // from a base to the class, which is up for an object
+    if (!up && (&to == &from || !is_or_has_base(from, to))) {
         context.fail(invalid("a conversion between pointers to members of '" + from.name + "' and '" + to.name + "', of which none is a base of the other"));
         return out;
     }
@@ -215,7 +209,7 @@ Result<MemberPointerValue> member_pointer_value(TableContext& context, const Rec
         return invalid("a pointer to member only points to a member function that is not static, deleted, a constructor or a destructor");
     const Record& in = *f.scope->record;
     if (!known(context, in)) return context.error;
-    if (&in != &of && !has_base(of, in)) return invalid("class '" + in.name + "' is no base of '" + of.name + "'");
+    if (!is_or_has_base(of, in)) return invalid("class '" + in.name + "' is no base of '" + of.name + "'");
     typedef MemberPointerField Field;
     const Result<std::vector<Field>> fields = member_pointer_fields(context.records, in, true);
     if (!fields) return fields.error();
@@ -252,7 +246,7 @@ Result<MemberPointerValue> member_pointer_value(TableContext& context, const Rec
 
 Result<MemberPointerValue> member_pointer_value(TableContext& context, const Record& of, const Record& in, uint64_t offset) {
     if (!known(context, in)) return context.error;
-    if (&in != &of && !has_base(of, in)) return invalid("class '" + in.name + "' is no base of '" + of.name + "'");
+    if (!is_or_has_base(of, in)) return invalid("class '" + in.name + "' is no base of '" + of.name + "'");
     // Where a virtual base is depends on the whole object.
     if (has_virtual_bases(in) && offset >= context.layout(in).nv_size)
         return invalid("at this offset class '" + in.name + "' has only its virtual bases, which no pointer to a member leads into");

@@ -2,6 +2,7 @@
 // class once, however often and by whichever question it is asked for. It knows a class by its address: never give it one that is made
 // for a question and gone afterwards (member_pointer_form() has Records of its own for that). Layouts are in layout*.cpp, traits in traits.cpp.
 #pragma once
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <set>
@@ -28,6 +29,16 @@ QualType element_of(QualType type); // what an array of arrays consists of in th
 // Whether an array without elements is anywhere inside: `T x[0]` or `T x[]`, or with `unsized` only the second. Compilers let
 // such a class be few things but the last field of another.
 bool holds_empty_array(const Record& r, bool unsized = false);
+// Whether this is so for a class or any of its bases.
+template <class Is> bool any_in_hierarchy(const Record& r, const Is& is) {
+    return is(r) || std::any_of(r.bases.begin(), r.bases.end(), [&is](const Base& b) { return any_in_hierarchy(*b.record, is); });
+}
+inline bool is_or_has_base(const Record& r, const Record& base) {
+    return any_in_hierarchy(r, [&base](const Record& one) { return &one == &base; });
+}
+inline bool meet(const std::set<const Record*>& a, const std::set<const Record*>& b) {
+    return std::any_of(a.begin(), a.end(), [&b](const Record* r) { return b.count(r) != 0; });
+}
 bool is_std(const Scope* scope);    // the namespace std
 inline bool is_reference(QualType type) {
     return type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef;
@@ -177,6 +188,17 @@ private:
 
     const Abi abi_;
     const AbiFacts& facts_;
+    template <class T> const Result<T>& once(std::map<const Record*, std::unique_ptr<Result<T>>>& known, const Record& r, Result<T> (Records::*work_out)(const Record&)) {
+        std::unique_ptr<Result<T>>& slot = known[&r];
+        if (!slot) {
+            // Replaced below; a class that contains itself finds this error.
+            slot.reset(new Result<T>(invalid("class '" + r.name + "' contains itself")));
+            const Result<T> done = (this->*work_out)(r);
+            *slot = done;
+        }
+        return *slot;
+    }
+
     std::map<const Record*, std::unique_ptr<Result<ClassLayout>>> layouts_;
     std::map<const Record*, std::unique_ptr<Result<RecordTraits>>> traits_;
     std::map<const Record*, std::unique_ptr<Result<CallTraits>>> calls_;

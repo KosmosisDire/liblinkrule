@@ -61,9 +61,6 @@ std::string md5(std::string data) {
     return hex;
 }
 
-std::string with_prefix(const Abi& abi, const std::string& symbol) {
-    return abi.facts.underscore_prefix ? "_" + symbol : symbol;
-}
 
 // The C name of a __vectorcall function is f@@N, N being the bytes of its arguments in whole words.
 Result<std::string> vectorcall_c_name(Records& all, const Function& f) {
@@ -71,12 +68,15 @@ Result<std::string> vectorcall_c_name(Records& all, const Function& f) {
     for (QualType p : f.type->params) {
         Result<SizeAlign> layout = all.size_of(p);
         if (!layout) return layout.error();
-        const uint64_t word = all.facts().pointer_size;
-        bytes += (layout->size + word - 1) / word * word;
+        bytes += round_up(layout->size, all.facts().pointer_size);
     }
     return f.name + "@@" + std::to_string(bytes);
 }
 } // namespace
+
+std::string with_prefix(const Abi& abi, const std::string& symbol) {
+    return abi.facts.underscore_prefix ? "_" + symbol : symbol;
+}
 
 bool has_plain_name(const AbiFacts& facts, const Function& f) {
     if (f.extern_c) return true;

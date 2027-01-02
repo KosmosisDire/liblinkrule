@@ -18,14 +18,8 @@ template <class T> T* own(std::vector<std::unique_ptr<T>>& all) {
 }
 
 Type blank(TypeKind kind) {
-    Type t;
+    Type t = Type();
     t.kind = kind;
-    t.count = 0;
-    t.unsized = false;
-    t.function = nullptr;
-    t.member_of = nullptr;
-    t.record = nullptr;
-    t.enumeration = nullptr;
     return t;
 }
 

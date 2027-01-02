@@ -536,15 +536,19 @@ private:
             if (function && a.function->is_virtual) {
                 for (const NamePiece& p : virtual_call_thunk(abi_, *a.function, value->thunk.offset)) piece(p);
             } else if (function) {
-                as_written_ = !raw_; // a declaration again
-                encoding(*a.function, StructorVariant::Base);
-                as_written_ = false;
+                declaration(*a.function);
             }
         }
         for (size_t i = function ? 1 : 0; i < numbers.size(); ++i) {
             const int64_t n = numbers[i]; // of a function an offset below 0 is written as 32 bits, but the -1 of a null pointer is not
             out_ += n >= 0 || null || !function ? microsoft_number(static_cast<uint64_t>(n < 0 ? -n : n), n < 0) : microsoft_number(static_cast<uint32_t>(n), false);
         }
+    }
+    // In full, even for extern "C", and with what is seen only outside template arguments.
+    void declaration(const Function& f) {
+        as_written_ = !raw_;
+        encoding(f, StructorVariant::Base);
+        as_written_ = false;
     }
     // What a value starts with: $ and `code`, between them its type if the parameter is declared with auto.
     void value_code(const TemplateArg& a, const std::string& code) {
@@ -584,9 +588,7 @@ private:
             // As a signed 64-bit number whatever the type: the highest unsigned long long is -1.
             const linkrule::Result<bool> fits = check_integral(all_, a);
             if (!fits) return fail(fits.error());
-            const bool negative = a.value < 0;
-            const uint64_t bits = static_cast<uint64_t>(a.value);
-            value_code(a, "0" + microsoft_number(negative ? 0 - bits : bits, negative));
+            value_code(a, "0" + signed_number(a.value));
             return;
         }
         case TemplateArg::NullPointer:
@@ -598,9 +600,7 @@ private:
             if (a.type.type && a.type.type->kind == TypeKind::MemberPointer) return member_pointer(a, of_function);
             if (a.function->kind == FunctionKind::Method) return fail(invalid("a pointer to a member function that is not of such a type"));
             value_code(a, "1?");
-            as_written_ = !raw_; // a declaration again
-            encoding(*a.function, StructorVariant::Base); // in full, even for extern "C"
-            as_written_ = false;
+            declaration(*a.function);
             return;
         case TemplateArg::VariableAddress:
             if (!a.variable) return fail(invalid("a template argument points to nothing"));
@@ -639,6 +639,9 @@ std::string microsoft_number(uint64_t magnitude, bool negative) {
         magnitude >>= 4;
     } while (magnitude);
     return sign + digits + "@";
+}
+std::string signed_number(int64_t n) {
+    return microsoft_number(n < 0 ? 0 - static_cast<uint64_t>(n) : static_cast<uint64_t>(n), n < 0);
 }
 
 Result<std::string> microsoft_name(Records& all, const std::vector<NamePiece>& pieces) {

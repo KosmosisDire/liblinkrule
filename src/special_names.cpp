@@ -126,9 +126,6 @@ Result<Pieces> itanium_pieces(const Abi& abi, const SpecialSymbol& s) {
 
 // ---- Microsoft ----
 
-std::string signed_number(int64_t n) {
-    return microsoft_number(n < 0 ? 0 - static_cast<uint64_t>(n) : static_cast<uint64_t>(n), n < 0);
-}
 std::string number32(int64_t n) { return microsoft_number(static_cast<uint32_t>(n), false); }
 
 } // namespace
@@ -381,17 +378,8 @@ Result<std::string> name_of(Records& all, const SpecialSymbol& symbol) {
         if (s.offset < 0 || s.offset % abi.facts.pointer_size) return invalid("a virtual table has no function there");
         break;
     case SpecialKind::PureVirtual:
-    case SpecialKind::DeletedVirtual: {
-        Function f;
-        f.name = abi.facts.cxx_abi == CxxAbi::Microsoft ? "_purecall" : s.kind == SpecialKind::PureVirtual ? "__cxa_pure_virtual" : "__cxa_deleted_virtual";
-        f.extern_c = true;
-        FunctionType type;
-        Type nothing = Type();
-        nothing.kind = TypeKind::Void;
-        type.result = QualType(&nothing);
-        f.type = &type;
-        return name_of(all, f, StructorVariant::Complete);
-    }
+    case SpecialKind::DeletedVirtual:
+        return with_prefix(abi, abi.facts.cxx_abi == CxxAbi::Microsoft ? "_purecall" : s.kind == SpecialKind::PureVirtual ? "__cxa_pure_virtual" : "__cxa_deleted_virtual");
     }
     if (s.kind == SpecialKind::Guard || s.kind == SpecialKind::ReferenceTemporary || s.kind == SpecialKind::ReferenceTemporaryGuard) {
         const Result<bool> known = check_thread_local(abi, *s.variable);

@@ -12,10 +12,7 @@ bool may_return_instead(QualType own, QualType overridden) {
     if (same_type(own, overridden)) return true;
     const Record* const from = covariant_class(own);
     const Record* const to = covariant_class(overridden);
-    std::set<const Record*> bases;
-    if (!from || !to || own.type->kind != overridden.type->kind) return false;
-    collect_bases(*from, bases);
-    return bases.count(to) != 0;
+    return from && to && own.type->kind == overridden.type->kind && is_or_has_base(*from, *to);
 }
 } // namespace
 

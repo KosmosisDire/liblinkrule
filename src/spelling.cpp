@@ -146,24 +146,22 @@ std::string Speller::with_args(const std::string& name, const std::vector<Templa
     return name + (ends(name, "operator<") ? " <" : "<") + inside + (ends(inside, "operator>") ? " >" : ">");
 }
 
+// An alias for what `written` writes when nothing is hidden.
+template <class Written> std::string Speller::introduced(const Written& written) {
+    introducing_ = true;
+    const std::string plain = written();
+    introducing_ = false;
+    return alias(plain);
+}
+
 std::string Speller::record(const Record& r) {
-    if (is_hidden(r.access) || has_hidden_address(r.template_args)) {
-        introducing_ = true;
-        const std::string plain = record(r);
-        introducing_ = false;
-        return alias(plain);
-    }
+    if (is_hidden(r.access) || has_hidden_address(r.template_args)) return introduced([&] { return record(r); });
     const std::string s = scope(r.scope) + named(r.name, "a class");
     return r.is_template ? with_args(s, r.template_args) : s;
 }
 
 std::string Speller::enumeration(const Enum& e) {
-    if (is_hidden(e.access)) {
-        introducing_ = true;
-        const std::string plain = enumeration(e);
-        introducing_ = false;
-        return alias(plain);
-    }
+    if (is_hidden(e.access)) return introduced([&] { return enumeration(e); });
     return scope(e.scope) + named(e.name, "an enumeration");
 }
 

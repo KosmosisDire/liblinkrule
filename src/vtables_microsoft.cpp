@@ -33,11 +33,6 @@ private:
     TableContext& c_;
     const PlacedSubobjects all_;
 
-    static bool meet(const std::set<const Record*>& a, const std::set<const Record*>& b) {
-        for (const Record* r : a)
-            if (b.count(r)) return true;
-        return false;
-    }
     // The virtual bases on the way to a node, all of them above `from`.
     std::set<const Record*> virtuals_between(size_t from, size_t to) const {
         std::set<const Record*> out;
@@ -48,7 +43,7 @@ private:
 
     std::vector<Pointer> pointers(size_t node, bool virtual_bases) {
         std::vector<Pointer> found;
-        const size_t shared = virtual_bases ? shared_vbptr(c_, all_, node) : primary_of(c_, all_, node);
+        const size_t shared = virtual_bases ? shared_vbptr(c_, all_, node) : all_.primary_of(c_, node);
         const ClassLayout& layout = c_.layout(record(node));
         if (!shared && (virtual_bases ? layout.vbptr_offset : layout.vptr_offset) >= 0) {
             Pointer own;
@@ -91,13 +86,7 @@ private:
     }
 
 public:
-    // The base that a class shares its vtable pointer or vbtable pointer with; 0 for none.
-    static size_t primary_of(TableContext& context, const PlacedSubobjects& all, size_t node) {
-        const Record* primary = context.layout(all.record(node)).primary_base;
-        for (size_t b : all.nodes[node].bases)
-            if (primary && !all.nodes[b].is_virtual && all.nodes[b].record == primary) return b;
-        return 0;
-    }
+    // The base that a class shares its vbtable pointer with; 0 for none.
     static size_t shared_vbptr(TableContext& context, const PlacedSubobjects& all, size_t node) {
         for (size_t b : all.nodes[node].bases)
             if (!all.nodes[b].is_virtual && context.layout(all.record(b)).vbptr_offset >= 0) return b;
@@ -216,7 +205,6 @@ public:
     Table(TableContext& context, const Classes& classes, const Pointer& pointer)
         : c_(context), all_(classes.all()), at_(classes.offset(pointer.node)) {
         around_ = all_.virtual_around(pointer.node);
-        way_.push_back(pointer.node);
         find_way(pointer.node);
         std::vector<const Record*> visited;
         add_functions(0, way_.size() - 1, visited);
@@ -271,7 +259,7 @@ private:
     void add_functions(size_t node, size_t left, std::vector<const Record*>& visited) {
         const Record& r = all_.record(node);
         if (!c_.records.traits(r)->polymorphic) return;
-        const size_t next = left ? way_[left - 1] : Classes::primary_of(c_, all_, node);
+        const size_t next = left ? way_[left - 1] : all_.primary_of(c_, node);
         if (next) {
             add_functions(next, left ? left - 1 : 0, visited);
             visited.push_back(&all_.record(next));
@@ -282,7 +270,7 @@ private:
     // Whether the class shares the pointer, so that its new functions belong in this table.
     bool extends(size_t node) const {
         while (node != way_[0]) {
-            node = Classes::primary_of(c_, all_, node);
+            node = all_.primary_of(c_, node);
             if (!node) return false;
         }
         return true;
@@ -538,15 +526,13 @@ VirtualCall microsoft_call(TableContext& context, const PlacedSubobjects& all, s
     }
     call.slot = best.slot;
     const Shift to = classes.all().shift(0, best.node);
-    const Record* const best_base = to.virtual_base;
-    const int64_t best_offset = to.offset;
     int64_t offset = shift.offset;
-    if (best_base) {
+    if (to.virtual_base) {
         append(call.to_vptr, offset);
-        append_virtual_base(context, r, best_base, call.to_vptr);
+        append_virtual_base(context, r, to.virtual_base, call.to_vptr);
         offset = 0;
     }
-    append(call.to_vptr, offset + best_offset);
+    append(call.to_vptr, offset + to.offset);
     call.to_this = call.to_vptr;
     call.this_in_class = wanted_this(context, r, 0, function);
     if (function.kind == FunctionKind::Destructor)

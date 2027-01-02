@@ -74,6 +74,8 @@ Result<std::string> microsoft_name(Records& all, const std::vector<NamePiece>& p
 // one digit, one less. Others are hexadecimal with the digits A to P, ended by @.
 std::string itanium_sequence(size_t index);
 std::string microsoft_number(uint64_t magnitude, bool negative);
+std::string signed_number(int64_t n); // Microsoft's
+std::string with_prefix(const Abi& abi, const std::string& symbol); // the target's "_", if it has one
 
 // The first error wins; what is written after it does not matter.
 class NameWriter {

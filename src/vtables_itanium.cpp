@@ -43,10 +43,10 @@ private:
 
     void add_all(size_t node, bool is_virtual) {
         const ClassLayout& layout = c_.layout(all_.record(node));
-        const size_t primary = primary_of(c_, all_, node);
+        const size_t primary = all_.primary_of(c_, node);
         if (primary) add_all(primary, layout.primary_base_is_virtual);
         add_virtual_bases(node);
-        if (is_virtual) add_vcall_offsets(node, primary && !layout.primary_base_is_virtual ? primary : 0);
+        if (is_virtual) add_vcall_offsets(node);
     }
     void add_virtual_bases(size_t node) {
         for (size_t b : all_.nodes[node].bases) {
@@ -58,8 +58,10 @@ private:
             add_virtual_bases(b);
         }
     }
-    void add_vcall_offsets(size_t node, size_t primary) {
-        if (primary) add_vcall_offsets_of(primary);
+    void add_vcall_offsets(size_t node) {
+        size_t primary = all_.primary_of(c_, node);
+        if (primary && all_.nodes[primary].is_virtual) primary = 0;
+        if (primary) add_vcall_offsets(primary);
         for (const Function* f : c_.functions(all_.record(node))) {
             if (front.of(*f)) continue;
             front.vcall_offsets.push_back(std::make_pair(f, next()));
@@ -67,24 +69,10 @@ private:
             add_entry(VtableEntry::VcallOffset, all_.offsets[o.node] - all_.offsets[top_], nullptr, o.function);
         }
         for (size_t b : all_.nodes[node].bases)
-            if (!all_.nodes[b].is_virtual && b != primary) add_vcall_offsets_of(b);
-    }
-    void add_vcall_offsets_of(size_t node) {
-        const size_t primary = primary_of(c_, all_, node);
-        add_vcall_offsets(node, primary && !all_.nodes[primary].is_virtual ? primary : 0);
+            if (!all_.nodes[b].is_virtual && b != primary) add_vcall_offsets(b);
     }
 
 public:
-    // The base whose vtable pointer the class at `node` shares, 0 for none.
-    static size_t primary_of(TableContext& context, const PlacedSubobjects& all, size_t node) {
-        const ClassLayout& layout = context.layout(all.record(node));
-        if (!layout.primary_base) return 0;
-        if (layout.primary_base_is_virtual) return all.virtuals.at(layout.primary_base);
-        for (size_t b : all.nodes[node].bases)
-            if (!all.nodes[b].is_virtual && all.nodes[b].record == layout.primary_base) return b;
-        return 0;
-    }
-
 private:
     TableContext& c_;
     const PlacedSubobjects& all_;
@@ -134,7 +122,7 @@ private:
     int64_t size_ = 0;
 
     const Record& record(size_t node) const { return all_.record(node); }
-    size_t primary_of(size_t node) { return FrontBuilder::primary_of(c_, all_, node); }
+    size_t primary_of(size_t node) { return all_.primary_of(c_, node); }
 
     // `on_virtual_way`: a virtual base, or in one.
     void add_with_secondaries(size_t node, bool is_virtual, bool on_virtual_way) {
@@ -283,13 +271,11 @@ private:
     bool converts(const Record& r, size_t below, const Function& f) {
         const PlacedSubobjects own(c_, r, 0, r);
         size_t node = 0;
-        while (below--) node = FrontBuilder::primary_of(c_, own, node);
+        while (below--) node = own.primary_of(c_, node);
         return !c_.result_shift(*own.overrider(c_, node, f).function, f).empty();
     }
     bool overrides_in(const Record& derived, const Record& base, const Function& f) {
-        std::set<const Record*> bases;
-        collect_bases(derived, bases);
-        return bases.count(&base) && c_.same_in(base, f);
+        return is_or_has_base(derived, base) && c_.same_in(base, f);
     }
 
     void adjust_this(const Function& f, const Slot& slot, size_t first, Vtable& t) {
@@ -343,7 +329,6 @@ private:
     const PlacedSubobjects all_;
     Group& own_;
     VirtualTables& out_;
-    std::set<const Record*> visited_;
 
     const Record& record(size_t node) const { return all_.record(node); }
 
@@ -387,7 +372,7 @@ private:
         for (size_t b : all_.nodes[node].bases) {
             const bool is_virtual = all_.nodes[b].is_virtual;
             if (!c_.records.traits(record(b))->dynamic || (is_virtual && !visited.insert(&record(b)).second)) continue;
-            const bool shares = !is_virtual && FrontBuilder::primary_of(c_, all_, node) == b;
+            const bool shares = !is_virtual && all_.primary_of(c_, node) == b;
             if (!shares && (has_virtual_bases(record(b)) || on_virtual_way || is_virtual)) add_pointer(b, group, construction);
             add_secondary_pointers(b, on_virtual_way || is_virtual, group, construction, visited);
         }
