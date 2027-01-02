@@ -181,8 +181,8 @@ that this library should be able to answer and does not. Versions and the other 
 | SFML | 1079 | 841 | 16 | 187 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
 | yaml-cpp 0.8.0 | 539 | 96 | 9 | 366 | 55 | 11 | 2 | the same |
-| Dawn of 23 April 2026, C++ (`dawn`), cl 19.50 | 1639 | 341 | 2 | 1111 | 159 | 2 | 24 | also Clang |
-| The same, C (`webgpu`), cl 19.50 | 316 | 276 | 0 | 0 | 39 | 1 | 0 | also Clang |
+| Dawn of 23 April 2026, C++ (`dawn`), cl 19.50 | 1639 | 341 | 2 | 1111 | 159 | 2 | 24 | also Clang; GCC 13 on Linux |
+| The same, C (`webgpu`), cl 19.50 | 316 | 276 | 0 | 0 | 39 | 1 | 0 | also Clang; GCC 13 on Linux |
 | RE2 2025-08-12 | 86 | 41 | 0 | 44 | 1 | 0 | 0 | the same |
 
 Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, functions with a lambda or a class from inside a function in their type, and
