@@ -6,8 +6,8 @@ import collections
 # folder: what has to be searched for its headers, below the place's own. headers: a name with * stands for all such files, without those
 # in `without`. code: what templates are to be made. own: parts of the paths of its files. libs: what it was built to, below the
 # place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
-# debug: what its debug build defines besides, and its users have to.
-Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug", defaults=("", "", (), (), (), (), (), (), ()))
+# debug: what its debug build defines besides, and its users have to. refused: {a part of a compiler's name: why the library cannot be built with it}.
+Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug refused", defaults=("", "", (), (), (), (), (), (), (), {}))
 
 # The components of LLVM that core, support and scalaropts need, by `llvm-config --link-static --libnames core scalaropts`.
 LLVM = [f"LLVM{c}" for c in ("Core Support ScalarOpts InstCombine AggressiveInstCombine TransformUtils Analysis ProfileData Symbolize DebugInfoBTF DebugInfoPDB DebugInfoMSF DebugInfoCodeView "
