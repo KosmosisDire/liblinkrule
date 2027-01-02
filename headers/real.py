@@ -801,10 +801,18 @@ def main():
     compilers = {place: [c for c in some if options.compiler in c.name] for place, some in (("microsoft", [] if options.debug else microsoft), ("ours", [] if options.debug else with_ours),
                                                                                               ("source", microsoft + mixed + gnu), ("prebuilt", [] if options.debug else [*microsoft, *(c for c in mixed if not c.builder), *gnu]))}
     table, failed = [], 0
+
+    def takers(lib):
+        for compiler in compilers.get(lib.place, []):
+            if refused := [why for part, why in lib.refused.items() if part in compiler.name]:
+                print(f"left out: {lib.name} with {compiler.name}: {refused[0]}")
+            else:
+                yield compiler
+
     if options.self_test:
         for mistake, name in MISTAKES:
             for lib in every:
-                for compiler in compilers.get(lib.place, []) if lib.name == name else []:
+                for compiler in takers(lib) if lib.name == name else []:
                     said = scenario(compiler, lib, mistake)
                     noticed = said.startswith("line ")
                     failed += not noticed
@@ -812,7 +820,7 @@ def main():
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}")
         for name, method, planted, words in WRONG_ROWS:
             for lib in every:
-                for compiler in compilers.get(lib.place, []) if lib.name == name else []:
+                for compiler in takers(lib) if lib.name == name else []:
                     real_one = getattr(compiler, method)
                     setattr(compiler, method, planted(real_one))
                     try:
@@ -831,10 +839,7 @@ def main():
     for lib in every:
         if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not (lib.libs or lib.place == "source"):
             continue
-        for compiler in compilers.get(lib.place, []):
-            if refused := [why for part, why in lib.refused.items() if part in compiler.name]:
-                print(f"left out: {lib.name} with {compiler.name}: {refused[0]}")
-                continue
+        for compiler in takers(lib):
             try:
                 result = row(tool, compiler, lib, 1 if isinstance(compiler.place, build.InWsl) else options.jobs)
             except (RuntimeError, subprocess.TimeoutExpired) as why:
