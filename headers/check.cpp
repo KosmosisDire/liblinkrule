@@ -128,6 +128,22 @@ bool plant(const std::string& mistake, Context& context, const Parsed& parsed, c
              });
          }},
         {"lost_field_access", [&](Record& r) { return each_field(r, [](Field& f) { return lose(f.access, Access::Public); }); }},
+        {"unmarked_destructor", [&](Record& r) { // the virtual one that nobody wrote, as the core would make it without Function::symbol
+             const std::function<bool(const Record&)> has = [&](const Record& of) {
+                 return llvm::any_of(of.methods, [](const Function* f) { return f->kind == FunctionKind::Destructor && f->is_virtual; }) ||
+                        llvm::any_of(of.bases, [&](const Base& b) { return has(*b.record); });
+             };
+             if (r.dtor != Special::Implicit || !has(r) || llvm::any_of(r.methods, [](const Function* f) { return f->kind == FunctionKind::Destructor; })) return false;
+             FunctionType type;
+             type.result = context.scalar(TypeKind::Void);
+             Function& f = *context.new_function();
+             f.kind = FunctionKind::Destructor;
+             f.scope = context.scope_of(&r);
+             f.type = context.function(type)->function;
+             f.is_virtual = f.is_inline = true;
+             r.methods.push_back(&f);
+             return true;
+         }},
         {"lost_record_tags", [](Record& r) { return !r.abi_tags.empty() && (r.abi_tags.clear(), true); }},
     };
     const std::map<std::string, InFunction> in_functions = {

@@ -843,6 +843,7 @@ def main():
             if answer:
                 calls = answer["calls"]
                 print(f"       calls: {calls['answered']} functions with an answer" + "".join(f"\n           {n:6} without: {why}" for why, n in sorted(calls["refused"].items(), key=lambda r: -r[1])))
+                print("".join(f"       {n} classes or enumerations without a name for others: {why}\n" for why, n in sorted(answer["not_named"].items(), key=lambda r: -r[1])), end="")
             if answer and "sample" in answer:
                 sample = answer["sample"]
                 for kind in ASKED:

@@ -45,7 +45,7 @@ public:
 
     // Whether the core says how a function is called: if not, by reason, and those behind the headers by name.
     unsigned called = 0;
-    std::map<std::string, unsigned> not_called;
+    std::map<std::string, unsigned> not_called, not_named; // functions, and classes and enumerations in a name
     std::vector<std::string> called_in_code, not_called_in_code;
     Count classes, functions, variables, typedefs, enumerations, tables; // tables: the virtual ones, one for each class with any
 
@@ -467,7 +467,7 @@ private:
         s.kind = SpecialKind::TypeInfo;
         s.type = ours;
         const Result<std::string> name = symbol_name(abi_, s);
-        if (!name) return; // the core says why where the name is needed
+        if (!name) return void(++not_named[general(name.error().message)]);
         std::string text;
         llvm::raw_string_ostream out(text);
         mangler_->mangleCXXRTTI(theirs, out);
@@ -765,7 +765,7 @@ std::string general(const std::string& reason) {
 llvm::json::Object compare_with_clang(const Abi& abi, const Parsed& parsed) {
     Comparison c(abi, parsed);
     c.all();
-    return llvm::json::Object{{"calls", llvm::json::Object{{"answered", c.called}, {"refused", by_name(c.not_called)}, {"in_code", c.called_in_code}, {"refused_in_code", c.not_called_in_code}}},
+    return llvm::json::Object{{"calls", llvm::json::Object{{"answered", c.called}, {"refused", by_name(c.not_called)}, {"in_code", c.called_in_code}, {"refused_in_code", c.not_called_in_code}}}, {"not_named", by_name(c.not_named)},
                               {"classes", to_json(c.classes)}, {"functions", to_json(c.functions)}, {"variables", to_json(c.variables)},
                               {"typedefs", to_json(c.typedefs)}, {"enumerations", to_json(c.enumerations)}, {"tables", to_json(c.tables)}};
 }
