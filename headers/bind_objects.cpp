@@ -51,6 +51,21 @@ Result<bool> each_object(const std::string& file, const std::function<void(const
 }
 } // namespace
 
+// One function of a DLL, in an import library. Microsoft's have a format of their own for it, GNU's are made of plain object files, with a jump and the address.
+static bool is_import(const object::SymbolicFile& member) {
+    if (llvm::isa<object::COFFImportFile>(member)) return true;
+    if (!llvm::isa<object::COFFObjectFile>(member)) return false;
+    for (const auto& s : member.symbols()) {
+        const std::optional<uint32_t> flags = value(s.getFlags());
+        std::string name;
+        llvm::raw_string_ostream out(name);
+        if (llvm::Error wrong = s.printName(out)) llvm::consumeError(std::move(wrong));
+        out.flush();
+        if (flags && !(*flags & object::BasicSymbolRef::SF_Undefined) && llvm::StringRef(name).starts_with("__imp_")) return true;
+    }
+    return false;
+}
+
 Result<bool> add_symbols(const std::string& file, Symbols& to) {
     auto read = llvm::MemoryBuffer::getFile(file, false, false);
     if (!read) return invalid(file + ": " + read.getError().message());
@@ -80,7 +95,7 @@ Result<bool> add_symbols(const std::string& file, Symbols& to) {
                 llvm::consumeError(member.takeError());
                 continue;
             }
-            if (const auto* const one = llvm::dyn_cast<object::SymbolicFile>(member->get())) take(*one, llvm::isa<object::COFFImportFile>(one));
+            if (const auto* const one = llvm::dyn_cast<object::SymbolicFile>(member->get())) take(*one, is_import(*one));
         }
         if (wrong) return refused(file, std::move(wrong));
         return true;
