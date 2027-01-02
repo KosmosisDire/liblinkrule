@@ -1,15 +1,8 @@
 # Backlog
 
 ## Working now
-- **Everything finished so far is in one tip, `t/everything`**, and goes to main in one step when GitHub has passed it: eleven real libraries used by a
-  program that knows no C++ (zlib, SFML, FLAC++, spdlog, Bullet, yaml-cpp, RE2, JoltPhysics, nlohmann/json, LLVM, Abseil), by a compiler and without one at
-  run time; Eigen's headers read in 12 seconds; wrappers; the C API (`include/linkrule/linkrule.h`); saved models; names with `auto`; the README's example
-- On GitHub: the same libraries on Linux (x64, arm64) and Mac
-- Clang 7: functions with private types are refused, as it does not take the text of their wrappers
-- Dear ImGui is done. OpenCV works on Windows; with GCC on Linux one constructor's symbol is missing, which is being repaired
-- JUCE used by a program that knows no C++
-- Qt 6 (Core, Gui, Widgets), with signals and classes of the language derived from its own
-- On GitHub: the library as others take it into their project (`cmake --install`, `find_package`, FetchContent); goes to main as the second step
+- Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows, its Linux row is being repaired
+- JUCE, with audio: done with cl 19.43, the other compilers are running
 - One clean-up of everything that came in: "Known inconsistencies" in docs/abstractions.md, what is there twice, shorter docs
 
 ## Next
