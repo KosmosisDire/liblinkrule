@@ -279,12 +279,8 @@ class Gnu(Compiler):
         """As Cl.loadable(). The linker takes from a static library only what somebody asks for, as `-u` does."""
         listed = out.with_suffix(".def")
         listed.write_text("EXPORTS\n" + "".join(f"  {s}\n" for s in symbols), encoding="utf-8", newline="\n")
-        code, text = self.linked(["-shared", *self.private(listed, symbols), *(f"-Wl,-u,{s}" for s in symbols)], [*objects, *([listed] if run.WINDOWS else [])], files, out)
+        code, text = self.linked(["-shared", *(f"-Wl,-u,{s}" for s in symbols)], [*objects, listed], files, out)
         return "" if code == 0 else text[-600:]
-
-    def private(self, listed, symbols):
-        """Words for a library that gives out only these, as the list does on Windows."""
-        return []
 
     def missing(self, text):
         lost, by = [], None
@@ -328,10 +324,21 @@ class LinuxGnu(Gnu):
     def reading(self, lib):
         return [*self.words_to_read, *self.own_paths(lib), *self.paths]
 
-    def private(self, listed, symbols):
-        """And that uses its own: linkrule-vm can have another LLVM inside, and what a program has comes first."""
-        kept = listed.with_suffix(".map")
-        kept.write_text("{ global: " + "".join(f"{s}; " for s in symbols) + "local: *; };\n", encoding="utf-8", newline="\n")
+    def loadable(self, objects, files, out, symbols):
+        """As Cl.loadable(), by a table of names and addresses: a symbol that its makers hid (-fvisibility=hidden) is not given out by any word for the linker,
+        but what is linked with it can still name it."""
+        table = out.with_suffix(".c")
+        table.write_text("".join(f'extern char s{i}[] __asm__("{s}");\n' for i, s in enumerate(symbols)) + "const struct { const char* name; void* address; } lr_addresses[] = {\n" +
+                         "".join(f'    {{"{s}", s{i}}},\n' for i, s in enumerate(symbols)) + "    {0, 0}};\n", encoding="utf-8", newline="\n")
+        code, text = self.execute([self.cc, *self.words, "-c", self.path(table), "-o", self.path(table.with_suffix(".o"))])
+        if code == 0:
+            code, text = self.linked(["-shared", *self.private(table)], [*objects, table.with_suffix(".o")], files, out)
+        return "" if code == 0 else text[-600:]
+
+    def private(self, table):
+        """Words for a library that gives out only the table and uses its own: linkrule-vm can have another LLVM inside, and what a program has comes first."""
+        kept = table.with_suffix(".map")
+        kept.write_text("{ global: lr_addresses; local: *; };\n", encoding="utf-8", newline="\n")
         return ["-Wl,-Bsymbolic", f"-Wl,--version-script={self.path(kept)}"]
 
     def packaged(self, lib):
@@ -401,7 +408,7 @@ class Apple(LinuxGnu):
     def linked(self, words, objects, files, out):
         return super().linked([*self.words, *words], objects, files, out)
 
-    def private(self, listed, symbols):
+    def private(self, table):
         return []  # its linker takes none of these words, and a symbol is bound to the library that it was linked with
 
     def missing(self, text):

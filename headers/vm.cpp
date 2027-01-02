@@ -92,10 +92,20 @@ public:
         for (void* library : libraries_) {
 #ifdef _WIN32
             if (const auto at = GetProcAddress(static_cast<HMODULE>(library), name.c_str())) return address(reinterpret_cast<void*>(at));
-#elif defined(__APPLE__)
+#else
+            struct Entry {
+                const char* name;
+                void* address;
+            };
+            // What a static library hides, dlsym() does not find. LinuxGnu.loadable() in real.py links a table with it.
+            if (auto entry = static_cast<const Entry*>(dlsym(library, "lr_addresses")))
+                for (; entry->name; ++entry)
+                    if (name == entry->name) return address(entry->address);
+#ifdef __APPLE__
             if (void* const at = dlsym(library, name.c_str() + 1)) return address(at); // it adds the '_' itself
 #else
             if (void* const at = dlsym(library, name.c_str())) return address(at);
+#endif
 #endif
         }
         throw steps::Wrong("no library has the symbol " + name);

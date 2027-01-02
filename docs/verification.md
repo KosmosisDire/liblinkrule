@@ -1176,7 +1176,7 @@ With `/MDd` OpenCV has its classes in a namespace `debug_build_guard` of their o
 **Functions that are `static` in a header** have no symbol, and a wrapper for them is not built yet, though it could call them as every C++ program does: its file includes the header. It needs a mark in `Function`, so that `symbol_name()` refuses.
 OpenCV has most of them, and its users need them: `+`, `-` and `==` of `Point`, `Size`, `Vec` and `Scalar`, `saturate_cast`, `cvRound`. LLVM with Clang has 26 in its headers, Jolt 8, nlohmann/json, Abseil and LLVM alone 2 each, bullet 1, and spdlog 1 with GCC.
 
-OpenCV hides its symbols on Linux even in a static library, so a `.so` made of it for the vm gives none of them out; its row sets `OPENCV_SKIP_VISIBILITY_HIDDEN`. GCC and Clang on Linux can give a constructor two names, `C1` and `C2`, at one address: the linker names one as missing where a wrapper calls the other, so `real.py` follows all names of an address to find the wrapper to leave out.
+OpenCV and Skia hide their symbols on Linux even in a static library, so a `.so` made of one for the vm gives none of them out: `real.py` links a [table of addresses](c-api.md#a-static-library-whose-symbols-are-hidden) with it. GCC and Clang on Linux can give a constructor two names, `C1` and `C2`, at one address: the linker names one as missing where a wrapper calls the other, so `real.py` follows all names of an address to find the wrapper to leave out.
 
 For an error in a member of a class template cl names two places: first who used the class first, and behind that who used the member. Until OpenCV, `real.py` blamed the first, and counted functions that C++ can call as some that it cannot: 869 of OpenCV's.
 
