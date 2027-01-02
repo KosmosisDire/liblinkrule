@@ -516,7 +516,7 @@ private:
         if (stopped()) return "";
         bind::Said said{-1, "cannot write"};
         if (write(file, text_of(part, some))) said = compiler_.compile(file, file + ".o", first_);
-        if (said.code && llvm::StringRef(said.text).contains("internal compiler error")) said = compiler_.compile(file, file + ".o", first_); // it may do better the second time
+        if (bind::compiler_broke(said)) said = compiler_.compile(file, file + ".o", first_); // it may do better the second time
         std::string why;
         if (const std::string failed = bind::computer_failed(said); !failed.empty()) {
             std::lock_guard<std::mutex> hold(failing_);
@@ -582,7 +582,7 @@ private:
             if (!p->failed.empty()) return fail(p->failed);
         for (Part* p : with_more)
             for (Line* l : p->lines)
-                if (l->suspect) l->suspect = false, refuse(*l, "compiles alone, and not beside the others of " + p->file);
+                if (l->suspect) l->suspect = false, l->leave_out("does not compile", "compiles alone, and not beside the others of " + p->file); // not in refused_: in other company it can stay
         std::string known = headers_key_ + "\n";
         for (const auto& k : refused_) known += k.first + "\t" + k.second + "\n";
         write(work_ + "/refused.txt", known);

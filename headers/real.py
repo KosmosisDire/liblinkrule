@@ -306,28 +306,53 @@ template <typename T, int n> inline Named<T, n>::Named(const T* all) : Row<T, n>
 template <typename T, int n> inline Named<T, n>::Named(std::initializer_list<T> all) : Row<T, n>(all.begin()) {}
 template <typename T, int n> inline Named<T, n>::Named(const Named<T, n>& o) : Row<T, n>(o.at) {}
 """
+# make() throws what a compiler without memory would name, and does not compile for NoDefault. Each go() compiles, but not both in one file. Only who is called back gets a Sent<short>.
+ODD = """#include <new>
+struct NoDefault { explicit NoDefault(int a) : at(a) {} int at; };
+template <typename T> struct Pool { T* make() { T* p = new (std::nothrow) T(); if (!p) throw std::bad_alloc(); return p; } };
+template <typename T> struct Once { friend int only_one(int) { return sizeof(T); } };
+template <typename T> struct User { int go() { return sizeof(Once<T>); } };
+template <typename T> struct Sent { T at; T get() const { return at; } };
+inline int use(Pool<NoDefault>* a, User<char>* b, User<int>* c) { return a && b && c; }
+inline void listen(void (*back)(const Sent<short>& sent)) { (void)back; }
+"""
 
 
 def only_the_refused(compiler, jobs):
     """Whether linkrule-bind leaves out of SHARED what does not compile, all of it and nothing else, whatever stands in one file: what is wrong, or nothing.
-    And whether --own may name a file that declares nothing, as ImGui's imconfig.h, but none that was not read."""
-    where, lists = OUT / "shared", []
+    The same of ODD, also behind a run with other files. And whether --own may name a file that declares nothing, as ImGui's imconfig.h, but none that was not read, and --header none of somebody else's."""
+    where = OUT / "shared"
     where.mkdir(parents=True, exist_ok=True)
     (where / "rows.hpp").write_text('#include "settings.hpp"\n' + SHARED, encoding="utf-8")
     (where / "settings.hpp").write_text("// #define WIDE\n", encoding="utf-8")
+    (where / "odd.hpp").write_text(ODD, encoding="utf-8")
     flag = "/I" if isinstance(compiler, Cl) else "-I"
-    for part, own in ((400, []), (7, ["rows.hpp", "settings.hpp"]), (7, ["rows.hpp", "nowhere.hpp"])):
-        shutil.rmtree(where / "made", ignore_errors=True)
-        done = subprocess.run([str(program("bind")), "--out", str(where / "made"), "--header", "rows.hpp", "--part", str(part), "--jobs", str(jobs), *(w for o in own for w in ("--own", o)), "--", *compiler.command(Library("rows", "microsoft", 17, [])), f"{flag}{where}/"],
+
+    def made(part, *words, to="made", new=True):
+        if new:
+            shutil.rmtree(where / to, ignore_errors=True)
+        done = subprocess.run([str(program("bind")), "--out", str(where / to), "--part", str(part), "--jobs", str(jobs), *words, "--", *compiler.command(Library("rows", "microsoft", 17, [])), f"{flag}{where}/"],
                               env={**os.environ, **compiler.env}, capture_output=True, text=True, errors="replace", timeout=300)
-        if "nowhere.hpp" in own:
-            if done.returncode and "'nowhere.hpp'" in done.stderr and not (where / "made" / "list.txt").exists():
-                continue
-            return f"--own with a file that nobody read: exit code {done.returncode}: {done.stderr[-600:]}"
         if done.returncode:
-            return f"exit code {done.returncode}: {done.stderr[-600:]}"
-        lists.append((where / "made" / "list.txt").read_text(encoding="utf-8"))
-    refused = collections.Counter(d["name"].split("::")[0] for d in csv.DictReader(lists[0].splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE) if d["how"] == "does not compile")
+            if (where / to / "list.txt").exists():
+                raise Failed(f"a list beside an error: {done.stderr[-600:]}")
+            return done.stderr
+        return (where / to / "list.txt").read_text(encoding="utf-8")
+
+    def lines(listed):
+        if not listed.startswith("declaration\t"):
+            raise Failed(listed[-600:])
+        return list(csv.DictReader(listed.splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE))
+    for words, wanted in ((["--header", "rows.hpp", "--own", "rows.hpp", "--own", "nowhere.hpp"], "'nowhere.hpp'"), (["--header", "rows.hpp", "--header", "vector"], "the header vector is not one of the library's own")):
+        if wanted not in (said := made(400, *words)):
+            return f"{' '.join(words)}: {said[-600:]}"
+    for part, to, new, both in ((400, "odd", True, False), (1, "odd", False, True), (1, "odd-new", True, True)):
+        listed = lines(made(part, "--header", "odd.hpp", to=to, new=new))
+        how = collections.Counter((d["name"], d["how"]) for d in listed)
+        if not how["Pool<NoDefault>::make", "does not compile"] or not how["Sent<short>::get", "wrapper"] or how["User<char>::go", "wrapper"] + how["User<int>::go", "wrapper"] != 1 + both:
+            return f"odd.hpp with --part {part} in {to}: {[k for k in how if k[0].startswith(('Pool', 'Sent', 'User'))]}"
+    lists = [made(400, "--header", "rows.hpp"), made(7, "--header", "rows.hpp", "--own", "rows.hpp", "--own", "settings.hpp")]
+    refused = collections.Counter(d["name"].split("::")[0] for d in lines(lists[0]) if d["how"] == "does not compile")
     wanted = {"Row<float, 2>": 1, "Named<float, 2>": 1, "Row<double, 2>": 1, "Named<double, 2>": 1, "Row<int, 1>": 2, "Named<int, 1>": 2}
     return "" if refused == wanted and lists[0] == lists[1] else f"refused are {dict(refused)}{'' if lists[0] == lists[1] else ', and files of another size give another list'}"
 
@@ -559,7 +584,10 @@ def main():
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}", flush=True)
         for compiler in (c for c in microsoft + mixed + gnu if not c.builder and options.compiler in c.name):
-            wrong = only_the_refused(compiler, options.jobs)
+            try:
+                wrong = only_the_refused(compiler, options.jobs)
+            except Failed as why:
+                wrong = str(why)
             failed += bool(wrong)
             print(f"{'NOT SO' if wrong else 'as it should be'} {compiler.name}, good wrappers beside broken ones: {wrong or 'they stay'}", flush=True)
         read = subprocess.run([str(program("bind-check")), *map(str, small_objects())], capture_output=True, text=True)

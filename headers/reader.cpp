@@ -185,8 +185,8 @@ private:
     bool open_ = true;
     std::set<const clang::Decl*> left_closed_; // the definitions
     std::set<const clang::Decl*> named_;       // complete_named() has looked at them
-    // No more than so many: in Eigen 400000 functions of classes that came in by the first step return yet another one. LLVM and Clang, which
-    // have most of the others, need 561.
+    // No more than so many: in Eigen 400000 functions of classes that came in by the first step return yet another one. None of the
+    // libraries in headers/libraries.py comes to that.
     static constexpr size_t kMostLeftClosed = 1000;
     // The template whose signature is being read: its parameters are allowed then.
     bool in_pattern_ = false;
@@ -993,14 +993,20 @@ private:
         fill(c, *r->getDecl());
         return c.unknown.get();
     }
-    // What a function of the library names behind pointers and references, also in the arguments of templates: nobody needs std::vector<int> complete to
+    // What a function of the library names behind pointers and references, also in the arguments of templates and in types of functions: nobody needs std::vector<int> complete to
     // call f(std::vector<int>*), but who calls it has to make one. Only for what the library itself declares, and not for what comes in by this, or there
     // would be no end. If a class cannot be made, that is said about the class: the function can be called all the same.
     void complete_named(clang::QualType t) {
         for (;;) {
             t = ast_.getBaseElementType(t.getNonReferenceType());
-            if (!t->isPointerType()) break;
-            t = t->getPointeeType();
+            if (const auto* const member = t->getAs<clang::MemberPointerType>()) t = member->getPointeeType();
+            else if (t->isPointerType()) t = t->getPointeeType();
+            else break;
+        }
+        if (const auto* const f = t->getAs<clang::FunctionProtoType>()) { // whoever is called back gets these
+            complete_named(f->getReturnType());
+            for (const clang::QualType& p : f->param_types()) complete_named(p);
+            return;
         }
         const auto* const r = t->getAs<clang::RecordType>();
         if (!r || !is_from_template(*r->getDecl()) || !named_.insert(r->getDecl()->getCanonicalDecl()).second) return;

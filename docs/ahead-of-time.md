@@ -50,7 +50,7 @@ Columns with a tab between them, and their names in the first line:
 | `name`, `at`, `why` | the C++ name, file and line, and the reason if it is not reached |
 
 ### What stays your choice
-- **Which templates with which types.** What a signature or a class of the library names (`std::vector<Shop>`), by value or behind pointers and references, comes by itself. What no header mentions has to be said: `--code "template class Array<MyType>;"`. A class that stays `incomplete`, or cannot be made, has the reason in `why`.
+- **Which templates with which types.** What a signature or a class of the library names (`std::vector<Shop>`), by value, behind pointers and references or in the type of a function that is called back, comes by itself. What no header mentions has to be said: `--code "template class Array<MyType>;"`. A class that stays `incomplete`, or cannot be made, has the reason in `why`.
 - **`--link`**: what the library needs of the system, as for any program that links with it.
 - **`--own`**, if other headers than the library's stand in the folders of `-I`, or the library's own do not, as in `/usr/include`. Each has to be a part of the path of a file that was read.
 - **`--unit`**, for several libraries in one program: two with the same unit have some names twice.

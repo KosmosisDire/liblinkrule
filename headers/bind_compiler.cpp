@@ -35,24 +35,79 @@ Said run(const std::vector<std::string>& words, unsigned seconds) {
     return said;
 }
 
-std::string computer_failed(const Said& said) {
-    if (said.code == 0) return "";
-    const StringRef text(said.text);
-    // Fatal errors that are about the code all the same: limits of the language's nesting, too many errors, #error. Any other fatal one is not.
-    static const char* const of_code[] = {"C1003", "C1004", "C1009", "C1010", "C1012", "C1016", "C1017", "C1019", "C1020", "C1021", "C1026", "C1054", "C1055", "C1057", "C1061", "C1063", "C1064", "C1067", "C1070", "C1071", "C1073", "C1075",
-                                          "C1091", "C1126", "C1128", "C1189", "C1201", "C1202", "C1903", "C1001", "template instantiation", "maximum depth", "too many errors", "recursion"};
-    static const char* const of_computer[] = {"No space left on device", "not enough space on the disk", "out of memory", "virtual memory exhausted", "annot allocate memory", "bad_alloc", "Killed signal", "unable to open output file", "ould not write", "error writing to",
-                                              "error: unable to rename temporary", "Permission denied", "Input/output error", "C2471", "C3859", "error creating or communicating with child process", "Disk quota exceeded"};
+namespace {
+// "/lib/a.h:3:5: error: ..." or "C:\\lib\\a.h(3): error C2065: ...": where it goes on behind the place in the code, or npos.
+size_t behind_place(StringRef line) {
+    const auto digits = [&](size_t at) { return line.find_first_not_of("0123456789", at); };
+    for (size_t at = line.find_first_of(":("); at != StringRef::npos; at = line.find_first_of(":(", at + 1)) {
+        const bool like_cl = line[at] == '(';
+        size_t end = digits(at + 1);
+        if (end == at + 1 || end == StringRef::npos) continue;
+        const size_t more = line[end] == (like_cl ? ',' : ':') ? digits(end + 1) : end; // the column
+        if (more != end && more != end + 1 && more != StringRef::npos) end = more;
+        if (like_cl) {
+            if (line[end] != ')') continue;
+            end = line.find_first_not_of(' ', end + 1);
+            if (end == StringRef::npos) continue;
+        }
+        if (line[end] == ':') return line.find_first_not_of(' ', end + 1);
+    }
+    return StringRef::npos;
+}
+
+// An error, or what one of the compiler's programs says of itself. Left out is what names or quotes code, which can have any words in it: notes,
+// for which use of a template it is, lines of the source.
+struct Complaint {
+    StringRef text;
+    bool in_code; // it is about a place there
+};
+std::vector<Complaint> complaints_in(StringRef text) {
+    std::vector<Complaint> all;
     llvm::SmallVector<StringRef, 64> lines;
     text.split(lines, '\n');
     for (const StringRef line : lines) {
-        for (const char* one : of_computer)
-            if (line.contains(one)) return line.trim().str();
-        const size_t fatal = line.find("fatal error");
-        if (fatal != StringRef::npos && std::none_of(std::begin(of_code), std::end(of_code), [&](const char* one) { return line.drop_front(fatal).contains(one); })) return line.trim().str();
+        if (line.empty() || ((line[0] == ' ' || line[0] == '\t') && !line.ltrim().starts_with("what():"))) continue;
+        const size_t place = behind_place(line);
+        if (place != StringRef::npos) {
+            const StringRef said = line.drop_front(place);
+            for (const char* one : {"error", "fatal error", "internal compiler error"})
+                if (said.starts_with_insensitive(one)) all.push_back({said, true});
+        } else if (!line.contains(": In ") && !line.starts_with("In file included")) {
+            all.push_back({line, false});
+        }
     }
-    if (!text.contains_insensitive("error")) return "the compiler ended with " + std::to_string(said.code) + " and no error" + (text.trim().empty() ? "" : ": " + text.trim().substr(0, 300).str());
+    return all;
+}
+} // namespace
+
+std::string computer_failed(const Said& said) {
+    if (said.code == 0) return "";
+    // Fatal errors that are about the code all the same: limits of the language's nesting, too many errors, #error. Any other fatal one is not.
+    static const char* const of_code[] = {"C1003", "C1004", "C1009", "C1010", "C1012", "C1016", "C1017", "C1019", "C1020", "C1021", "C1026", "C1054", "C1055", "C1057", "C1061", "C1063", "C1064", "C1067", "C1070", "C1071", "C1073", "C1075",
+                                          "C1091", "C1126", "C1128", "C1189", "C1201", "C1202", "C1903", "C1001", "template instantiation", "maximum depth", "too many errors", "recursion"};
+    static const char* const of_computer[] = {"No space left on device", "not enough space on the disk", "out of memory", "virtual memory exhausted", "annot allocate memory", "bad_alloc", "Killed signal", "Killed (program", "unable to open output file", "ould not write", "error writing to",
+                                              "error: unable to rename temporary", "Permission denied", "Input/output error", "error creating or communicating with child process", "Disk quota exceeded"};
+    bool any_error = false;
+    for (const Complaint& c : complaints_in(said.text)) {
+        any_error |= c.text.contains_insensitive("error");
+        for (const char* one : {"error C2471:", "error C3859:"}) // of its own files, also at a place in the code
+            if (c.text.contains(one)) return c.text.trim().str();
+        for (const char* one : of_computer)
+            if (!c.in_code && c.text.contains(one)) return c.text.trim().str();
+        const size_t fatal = c.in_code && !c.text.starts_with_insensitive("fatal error") ? StringRef::npos : c.text.find_insensitive("fatal error");
+        if (fatal != StringRef::npos && std::none_of(std::begin(of_code), std::end(of_code), [&](const char* one) { return c.text.drop_front(fatal).contains(one); })) return c.text.trim().str();
+    }
+    const StringRef text(said.text);
+    if (!any_error) return "the compiler ended with " + std::to_string(said.code) + " and no error" + (text.trim().empty() ? "" : ": " + text.trim().substr(0, 300).str());
     return "";
+}
+
+bool compiler_broke(const Said& said) {
+    const auto all = complaints_in(said.text);
+    return said.code && std::any_of(all.begin(), all.end(), [](const Complaint& c) {
+        return c.in_code ? c.text.starts_with_insensitive("internal compiler error") || c.text.starts_with("fatal error C1001")
+                         : c.text.contains_insensitive("internal compiler error") || c.text.contains("fatal error C1001") || c.text.contains("frontend command failed");
+    });
 }
 
 bool is_within(const std::string& file, const std::string& folder) {
@@ -314,6 +369,7 @@ private:
             words.push_back(w);
         if (!has_word({"O", "RTC"})) words.push_back("/O1");
         if (request_.target.compiler == linkrule::Compiler::Clang) words.insert(words.begin() + 1, {"/clang:-ferror-limit=0", "/clang:-ftemplate-backtrace-limit=0", "/clang:-fno-caret-diagnostics"});
+        words.push_back("/diagnostics:classic"); // no lines of the source
         return run(words, 3600);
     }
 };
@@ -389,6 +445,8 @@ private:
         if (request_.target.os == OS::Windows) words.push_back("-Wa,-mbig-obj");
         else words.push_back("-fPIC");
         if (request_.target.compiler != linkrule::Compiler::Gcc) words.insert(words.end(), {"-ftemplate-backtrace-limit=0", "-fno-caret-diagnostics"});
+        else words.push_back("-fno-diagnostics-show-caret");
+        words.push_back("-fdiagnostics-color=never"); // its marks would stand between the words
         if (!has_word({"O"})) words.push_back("-Os");
         words.insert(words.end(), {"-w", "-fmax-errors=0", "-ffunction-sections", "-fdata-sections", language});
         if (!first.empty()) words.insert(words.end(), {"-include", first});
