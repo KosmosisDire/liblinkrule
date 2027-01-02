@@ -390,11 +390,11 @@ LR_API lr_status lr_read_headers(lr_session* session, const lr_header_request* r
 
 /* ---- Models: declarations.hpp. Headers that were read once, for every host without Clang. ---- */
 
-/* `headers` as bytes, for the host to write into a file. They end with lr_forget(). LR_UNSUPPORTED if types are nested deeper than lr_open_model() takes. */
+/* `headers` as bytes, for the host to write into a file. They end with lr_forget(). LR_UNSUPPORTED if types are nested deeper, or texts repeated more, than lr_open_model() takes. */
 LR_API lr_status lr_save_model(lr_session* session, const lr_headers* headers, const void** bytes, size_t* size);
 /* Whom to call lr_open() for, before there is a session. It fills all of `*out`; accept_unverified is false. lr_message(NULL) has the reason. */
 LR_API lr_status lr_model_target(const void* bytes, size_t size, lr_target* out);
-/* The bytes of such a file; they are not needed afterwards. The answer is what lr_read_headers() gave. LR_UNSUPPORTED: another version of the format, or nested too deep.
+/* The bytes of such a file; they are not needed afterwards. The answer is what lr_read_headers() gave. LR_UNSUPPORTED: another version of the format, nested too deep, or too much repeated text.
    LR_INVALID_INPUT: a model for another target than the session's, or cut, damaged or none. */
 LR_API lr_status lr_open_model(lr_session* session, const void* bytes, size_t size, const lr_headers** out);
 

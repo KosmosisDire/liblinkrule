@@ -734,7 +734,7 @@ def damaged_models(tool, wanted):
         problems = [said[-300:]] if code else [*open_model(tool, model, str(model) + ".txt"), *open_model(tool, model, "--damage")]
         failed += bool(problems)
         print(f"{'FAILED' if problems else 'passed'} a model of {model.stat().st_size if model.exists() else 0} bytes, damaged: {row.name} {' '.join(problems)[:600]}", flush=True)
-        for mistake, words in {"lost_field": (str(model) + ".txt",), "unchecked": ("--damage",), "deeper": ("--damage",)}.items():
+        for mistake, words in {"lost_field": (str(model) + ".txt",), "unchecked": ("--damage",), "deeper": ("--damage",), "whole": ("--damage",)}.items():
             noticed = [p for p in open_model(tool, model, *words, mistake) if not p.startswith("exit code")]
             failed += not noticed
             print(f"{'noticed' if noticed else 'MISSED ':8} {mistake:32} by {noticed[0][:120] if noticed else 'nothing'}", flush=True)

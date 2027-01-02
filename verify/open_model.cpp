@@ -2,7 +2,7 @@
 //   linkrule-open-model MODEL              prints everything that the library answers about it
 //   linkrule-open-model MODEL ANSWERS      compares that with a file, which whoever read the headers has written
 //   linkrule-open-model MODEL --damage     cuts it at every length and changes every byte. Nothing may crash, and no answer may take for ever
-// Behind it a mistake, for the self-test: lost_field, unchecked, or deeper.
+// Behind it a mistake, for the self-test: lost_field, unchecked, deeper, or whole (nothing is missing where it should be).
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -126,7 +126,47 @@ void nested(const Nested& one, const Target& target, bool deeper) {
     }
 }
 
-int damage(const std::string& whole, const Target& target, bool checked, bool deeper) {
+// A long text that everybody mentions: messages, and scopes, which the reader goes through twice. Who writes and who opens have the same limit.
+void long_text(unsigned times, const Target& target) {
+    for (const bool scopes : {false, true}) {
+        Context context, other;
+        Headers headers;
+        if (scopes) headers = nest(Nested::Namespace, times, context);
+        for (const Scope* s = scopes ? headers.declarations[0].model->record->scope : nullptr; s; s = s->parent) const_cast<Scope*>(s)->name.assign(100000, 'x');
+        for (unsigned i = 0; i < times && !scopes; ++i) headers.messages.push_back(Message{false, std::string(100000, 'x')});
+        const std::string what = "a text that " + std::to_string(times) + (scopes ? " scopes" : " messages") + " have";
+        const Result<std::string> saved = save_model(headers, target);
+        const Result<Headers> opened = open_model(other, target, unchecked_model(headers, target));
+        expect(static_cast<bool>(saved) == (times < 50), what + (saved ? " is written" : ": " + saved.error().message));
+        expect(static_cast<bool>(opened) == (times < 50), what + (opened ? " is opened" : ": " + opened.error().message));
+        if (!saved) expect(saved.error().code == Errc::Unsupported && saved.error().message.find("texts") != std::string::npos, what + " is refused for another reason");
+        if (!opened) expect(opened.error().code == Errc::Unsupported && opened.error().message.find("texts") != std::string::npos, what + " is refused for another reason");
+    }
+}
+
+// Made by hand, and something is null that the rules follow.
+void missing(const std::string& what, const Target& target, bool whole) {
+    Context context, other;
+    const Headers headers = nest(Nested::Field, 1, context);
+    Record& r = const_cast<Record&>(*headers.declarations[0].model->record);
+    Type atomic = *context.scalar(TypeKind::Int);
+    atomic.kind = TypeKind::Atomic;
+    if (whole) {} // the mistake
+    else if (what == "a field without a type") r.fields[0].type = QualType();
+    else if (what == "a field that is _Atomic of nothing") r.fields[0].type = QualType(&atomic);
+    else {
+        Function* f = context.new_function();
+        f->name = "f";
+        f->scope = context.scope_of(&r);
+        r.methods.push_back(f);
+    }
+    const Result<std::string> saved = save_model(headers, target);
+    const Result<Headers> opened = open_model(other, target, unchecked_model(headers, target));
+    expect(!saved && saved.error().code == Errc::InvalidInput && saved.error().message.find("not whole") != std::string::npos, what + (saved ? " is written" : ": " + saved.error().message));
+    expect(!opened && opened.error().code == Errc::InvalidInput, what + (opened ? " is opened" : ": " + opened.error().message));
+}
+
+int damage(const std::string& whole, const Target& target, const std::string& mistake) {
     const std::string body = whole.substr(kHead);
     const auto refused = [&](const std::string& bytes, Errc code, const std::string& what) {
         Context context;
@@ -139,7 +179,7 @@ int damage(const std::string& whole, const Target& target, bool checked, bool de
         for (const int bits : {1, 128, 255}) {
             std::string other = whole;
             other[i] = static_cast<char>(other[i] ^ bits);
-            if (!checked && i >= kHead) other = head_of(other.substr(kHead), kFormat) + other.substr(kHead);
+            if (mistake == "unchecked" && i >= kHead) other = head_of(other.substr(kHead), kFormat) + other.substr(kHead);
             refused(other, Errc::InvalidInput, "byte " + std::to_string(i) + " is another");
         }
     }
@@ -156,21 +196,15 @@ int damage(const std::string& whole, const Target& target, bool checked, bool de
         expect(!opened && opened.error().code == Errc::InvalidInput && opened.error().message.find("the model is for ") == 0, "opened for another target");
     }
 
-    for (const Nested& one : kNested) nested(one, target, deeper);
+    for (const Nested& one : kNested) nested(one, target, mistake == "deeper");
     for (const Nested::Way way : {Nested::Pointer, Nested::Argument, Nested::Pack}) { // writing ends by itself, before the stack does
         Context context;
         const Result<std::string> saved = save_model(nest(way, 3000, context), target);
         expect(!saved && saved.error().code == Errc::Unsupported, "3000 in each other are written");
     }
 
-    // A long text that everybody mentions.
-    for (const unsigned times : {20u, 100u}) {
-        Context context;
-        Headers headers;
-        for (unsigned i = 0; i < times; ++i) headers.messages.push_back(Message{false, std::string(100000, 'x')});
-        const Result<Headers> opened = open_model(context, target, *save_model(headers, target));
-        expect(static_cast<bool>(opened) == (times == 20), "a text that is there " + std::to_string(times) + " times");
-    }
+    for (const unsigned times : {45u, 55u}) long_text(times, target);
+    for (const char* const what : {"a field without a type", "a method without a type", "a field that is _Atomic of nothing"}) missing(what, target, mistake == "whole");
 
     // Somebody who means it makes the head right. Then it can open, and every question has to come to an end.
     std::mt19937 random(1);
@@ -241,7 +275,7 @@ int main(int argc, char** argv) {
     const Result<Headers> headers = open_model(context, *target, bytes);
     if (!headers) return std::cerr << headers.error().message << "\n", 1;
     if (argc > 2 && std::string(argv[2]) == "--damage") {
-        Work work = {[&] { return damage(bytes, *target, mistake != "unchecked", mistake == "deeper"); }, 1};
+        Work work = {[&] { return damage(bytes, *target, mistake); }, 1};
         return run(work) ? work.result : (std::cerr << "no thread\n", 2);
     }
 
