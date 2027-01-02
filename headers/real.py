@@ -578,6 +578,10 @@ def row(tool, compiler, lib, jobs, mistake=""):
                 by_wrapper[name].update(how="not in the library", why="the library does not have the symbol") if own else by_wrapper[name].update(
                     how="does not link", why=(IN_HEADERS if by != name else "") + f"needs {symbol}")
                 gone.setdefault(by_wrapper[name]["part"], set()).add(name)
+        # cl gives two templates that differ only in a result that is `auto` one symbol, and its linker refuses a file with both.
+        if (twice := re.search(r"duplicate COMDAT '([^']+)'", text)) and by_wrapper.get(name := by_symbol.get(twice[1]), {}).get("how") == "wrapper":
+            by_wrapper[name].update(how="does not link", why=IN_HEADERS + f"another function has the same symbol: {twice[1]}")
+            gone.setdefault(by_wrapper[name]["part"], set()).add(name)
         if code == 0 or not gone:
             linked = "yes" if code == 0 else f"no: {len({s for s, _ in lost})} symbols missing, as {lost[0][0]}" if lost else "no: " + text[-300:]
             break

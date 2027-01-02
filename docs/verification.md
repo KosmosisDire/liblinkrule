@@ -1150,6 +1150,21 @@ a class from inside a function, 6 templates (`apply`, `try_emplace`) whose overl
 `enable_if`, which is in their names. With GCC 18 are ambiguous and 14 the same as another. 11 classes are declined: a template argument of theirs is a template, but not of classes.
 Its `TrivialDeleter` has a field only where `__cpp_sized_deallocation` is set: a reader with LLVM 18 once gave cl's the wrong size, and the assertion in its wrapper said so.
 
+Qt's client starts a `QApplication` with the platform plugin `offscreen`, so no window comes up. It passes texts, lists and variants there and back, lets a
+parent delete its children, connects signals of Qt to a function of the language by pointer to member and to a slot by name, and runs the event loop until a timer
+ends it. Classes of its own override `QObject::event` and `QWidget::paintEvent`, and the pixels of the painted image are summed. `QObject::connect` with a function is a template, so
+a language has to name the instantiation that it wants (`code` in `libraries.py`), with a pointer to a function in place of the lambda.
+
+A class of the language with signals and slots of its own needs what moc would write, and the client fills it in by hand. Everything it takes is known to the library but the layout of two arrays, which is
+moc's own format (revision 10 in Qt 6.8; Qt reads older ones, too):
+- a `QMetaObject`: `superdata` is the base's `staticMetaObject`, then `stringdata`, `data`, `static_metacall` and `metaTypes`;
+- `stringdata`: pairs of offset and length, then the names with a zero behind each; `data`: 14 numbers about the class, 6 for each signal or method, signals first, then the types of results and parameters;
+- `metaTypes`: a `QMetaTypeInterface` for each type, which `QMetaType(id).iface()` gives for Qt's own;
+- an override of `metaObject()` that returns it, and a function `static_metacall(object, call, index, values)` that calls the slot. To emit is `QMetaObject::activate(object, meta, index, values)`.
+
+That is enough to connect by name and to emit. `qt_metacast` and `qt_metacall` were not needed for it; `inherits()` asks the first, so
+it knows the class itself only with an override of it. What goes by index through the object, as properties do, asks the second and was not tried. `derive` does not write the two arrays: they are Qt's format and no part of an ABI, so they belong in the language's binding for Qt.
+
 **Libraries that their makers built.** What takes long to build from source comes from `PREBUILT` in `libraries.py`; `unpacked()` in `build.py` gets it, and
 nothing is unpacked whose SHA-256 is another. What the next one has to know:
 - Its defines and language words must be those of its build. Layouts depend on them, and the archive does not say so: look in its CMake or pkg-config files, or

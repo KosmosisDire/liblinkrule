@@ -291,11 +291,16 @@ private:
         return "static_cast<" + from + ">(*" + name + ")";
     }
 
-    // Why C++ does not surely find this friend by its arguments, or null. It looks into the class of an argument, its bases and the class around it.
+    // Why C++ does not surely find this friend by its arguments, or null. It looks into the class of an argument, its bases and the class around it,
+    // and for an enumeration into the class around it (Qt's Q_ENUM).
     static const char* unreachable_friend(const Function& f) {
         if (f.is_template) return "a template that only a class declares, as its friend: nobody can say which one is meant";
         for (QualType p : f.type->params) {
             while (p.type && (is_reference(p) || p.type->kind == TypeKind::Pointer)) p = p.type->element;
+            if (p.type && p.type->kind == TypeKind::Enum) {
+                const Scope* const around = p.type->enumeration->scope;
+                if (around && around->kind == ScopeKind::Record && around->record == f.friend_of) return nullptr;
+            }
             if (!p.type || p.type->kind != TypeKind::Record) continue;
             const Record& r = *p.type->record;
             std::set<const Record*> looked_at;
@@ -303,7 +308,7 @@ private:
             if (r.scope && r.scope->kind == ScopeKind::Record) looked_at.insert(r.scope->record);
             if (looked_at.count(f.friend_of)) return nullptr;
         }
-        return "a friend that only its class declares, and that takes neither it nor a class derived from it or inside it: C++ has no way to call it";
+        return "a friend that only its class declares, and that takes neither it, nor a class derived from it, nor a type inside it: C++ has no way to call it";
     }
 
     std::string function(const Function& f) {

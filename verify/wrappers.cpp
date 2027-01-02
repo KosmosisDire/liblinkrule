@@ -620,7 +620,8 @@ private:
                  "    friend void reset(Long* a) { a->n = 9; }\n};\n"
                  "inline Long operator*(const Long& a, double) { return a; }\ntemplate <class T> char compare(const T&, const T&) { return 'x'; }\n} }\n"
                  "template <class D> struct Facade {\n    friend D operator+(int n, const D& d) { D r = d; r.n += n; return r; }\n};\nstruct Index : Facade<Index> {\n    int n;\n};\n"
-                 "struct Holder {\n    struct Part { int n; };\n    friend int more_of(const Part& p, int more) { return p.n + more; }\n    int n;\n};\n";
+                 "struct Holder {\n    struct Part { int n; };\n    friend int more_of(const Part& p, int more) { return p.n + more; }\n    int n;\n};\n"
+                 "struct Dial {\n    enum Turn : int { Left, Right };\n    enum class Step : unsigned char { One };\n    friend int degrees(Turn t) { return static_cast<int>(t) + 7; }\n    friend int degrees(Step s) { return static_cast<int>(s) + 70; }\n    int n;\n};\n";
         Scope* const text = c_.new_scope();
         text->name = "text";
         Scope* const inside = c_.new_scope();
@@ -658,6 +659,16 @@ private:
         const Record* const piece = made("Part", c_.scope_of(holder), integer, {});
         wrap(facade.record, "", Operator::Plus, c_.record(index), {integer, constant(index)}, "Index a; a.n = attempt;", "3, &a", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
         wrap(holder, "more_of", Operator::None, integer, {constant(piece), integer}, "Holder::Part a = {attempt};", "&a, 3", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+        // By an enumeration inside it, as Qt's Q_ENUM declares them.
+        const Record* const dial = made("Dial", nullptr, integer, {});
+        for (const bool scoped : {false, true}) {
+            Enum& e = *c_.new_enum();
+            e.name = scoped ? "Step" : "Turn";
+            e.scope = c_.scope_of(dial);
+            e.scoped = scoped;
+            e.underlying = scoped ? c_.scalar(TypeKind::UChar) : integer;
+            wrap(dial, "degrees", Operator::None, integer, {c_.enumeration(&e)}, "", scoped ? "static_cast<unsigned char>(attempt)" : "attempt", std::string("lr_number(r.value, 4) == static_cast<unsigned>(attempt) + ") + (scoped ? "70" : "7"));
+        }
     }
     // Classes that nothing has needed yet. By value one of a template, which the call fills in (LLVM's reverse_iterator, fmt's named_arg);
     // by reference and pointer one that is only declared.
