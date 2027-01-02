@@ -43,7 +43,7 @@ Columns with a tab between them, and their names in the first line:
 | `declaration` | its place among the declarations of the model |
 | `kind` | `function`, `variable`, `class`, `enumeration`, `typedef`, `template`; with more words for what is listed besides: `unwritten constructor`, `destructor for a part`, `function from elsewhere` |
 | `how` | `symbol`, `wrapper`, `table` (pure virtual: through the virtual table), `value` (a constant that the model has), `answered` (classes and types), `template` (not made with any types) |
-| | not reached: `private`, `incomplete`, `declined` (this library has no answer), `does not compile`, `not in the library`, `does not link` |
+| | not reached: `private` (or protected: a `symbol` is then there for classes of the language that derive), `incomplete`, `declined` (this library has no answer), `does not compile`, `not in the library`, `does not link` |
 | `symbol`, `wrapper` | the names for a linker. What has a wrapper besides a symbol or a place in the table can be called either way; only the wrapper catches exceptions |
 | `name`, `at`, `why` | the C++ name, file and line, and the reason if it is not reached |
 

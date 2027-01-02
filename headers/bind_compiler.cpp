@@ -415,8 +415,8 @@ Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& 
         if (t.compiler == linkrule::Compiler::Msvc && macros["__cplusplus"] != "199711L") request.flags.push_back("-D__cplusplus=" + macros["__cplusplus"]);
     }
     for (const std::string& w : asking) {
-        if (like_cl && StringRef(w).drop_front() == "permissive-") t.flags.permissive = Flag::Off;
-        if (like_cl && StringRef(w).drop_front() == "permissive") t.flags.permissive = Flag::On;
+        if (t.compiler == linkrule::Compiler::Msvc && StringRef(w).drop_front() == "permissive-") t.flags.permissive = Flag::Off;
+        if (t.compiler == linkrule::Compiler::Msvc && StringRef(w).drop_front() == "permissive") t.flags.permissive = Flag::On;
     }
     std::vector<std::string> given; // in front of the user's own
     for (const char* n : of_words) given.push_back(is(n) ? std::string("-D") + n + "=" + macros[n] : std::string("-U") + n);

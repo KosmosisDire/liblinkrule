@@ -260,7 +260,16 @@ private:
         const auto one = [&](size_t i, const std::string& kind) {
             const Declaration& d = read.declarations[i];
             Line& l = line(i, kind, d);
-            if (!d.is_public) l.how = "private";
+            if (!d.is_public) {
+                l.how = "private";
+                const Function* const f = d.model ? d.model->function : nullptr;
+                if (!f || f->access != Access::Protected || d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody) return;
+                for (const StructorVariant variant : {StructorVariant::Complete, StructorVariant::Base, StructorVariant::Deleting}) // a class of the language's own can derive, and call it
+                    if (const auto symbol = symbol_name(*session_, *f, variant); symbol && library_.has(*symbol)) {
+                        tables_.push_back(*symbol);
+                        if (l.symbol.empty()) l.symbol = *symbol;
+                    }
+            }
             else if (d.kind == Declaration::Template) l.how = "template";
             else if (d.kind == Declaration::Variable && d.symbol == Declaration::InUsers && d.value.kind != Value::Unknown) l.how = "value"; // needs no address
             else if (!d.model) l.how = "declined", l.why = d.model.error().message;
