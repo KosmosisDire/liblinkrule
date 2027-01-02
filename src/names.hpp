@@ -131,6 +131,8 @@ bool has_plain_name(const AbiFacts& facts, const Function& function);
 // explicitly specialized, which the model does not say.
 enum class Files { Many, Unknown, One };
 Files files_with(const Abi& abi, QualType type);
+// Who has the symbol of a constructor or destructor that nobody wrote: for whoever makes one.
+Symbol symbol_of_unwritten(const Abi& abi, const Record& record);
 
 // The type that typeid sees; `made` holds the array types that this needs.
 QualType typeid_type(const Abi& abi, QualType type, std::deque<Type>& made);

@@ -432,6 +432,7 @@ private:
         const Scope* s = enclosing_function(scope);
         if (!s) return;
         if (!s->function) return fail(invalid("a function scope has no function"));
+        if (s->function->symbol == Symbol::InEachFile) return fail(unsupported("something inside of a function that each source file has for itself"));
         const std::set<std::string> before = used_tags_;
         out_ += "Z";
         encoding(*s->function, StructorVariant::Complete, true);

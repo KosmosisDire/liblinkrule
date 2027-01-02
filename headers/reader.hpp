@@ -18,8 +18,6 @@ class Sema;
 
 namespace linkrule {
 
-// Not a gap: static, or in an anonymous namespace. Each source file that includes the header has its own.
-
 // Pragmas that Clang acts on and does not keep, or not all of it. In the order of the source.
 struct Pragmas {
     std::vector<clang::SourceLocation> packs; // #pragma pack and the like

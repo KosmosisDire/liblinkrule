@@ -145,8 +145,8 @@ enum class Symbol {
                  // body here, or a constant with its value in the class. To reach it, compile a wrapper
     InEverybody, // every source file that includes the headers has it: defined here and not inline
     InEachFile,  // every source file that includes the headers has one of its own, which no other can link with: `static`, in an unnamed
-                 // namespace, a constant in a namespace that is not `extern`, or with a type in it that only this file has. There is no
-                 // answer to what its symbol is. A wrapper calls it, or gives the address of the one in the wrapper's own file
+                 // namespace, a constant in a namespace that is not `extern`, or with a type in it that only this file has. Also if
+                 // it is deleted. There is no answer to what its symbol is. A wrapper calls it, or gives the address of the one in the wrapper's own file
     InNobody,    // deleted, consteval, pure virtual without a body (the virtual table leads to what overrides it), or a template or inline
                  // function whose body is not here. A library can have instantiated such a template all the same
 };

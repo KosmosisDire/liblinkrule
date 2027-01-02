@@ -198,7 +198,7 @@ private:
         return nullptr;
     }
 
-    // Who has the symbol, by the words of the source: the reader asks Clang for the linkage.
+    // Who has the symbol, by the words of the source, where the reader asks Clang for the linkage. Only what no other file sees both ask Clang for.
     Symbol who_has(const clang::Decl& d) const {
         const char* const how = in_a_library(d);
         if (!clang::cast<clang::NamedDecl>(d).isExternallyVisible()) return Symbol::InEachFile;
@@ -462,7 +462,7 @@ private:
 
     // The name of a class or enumeration as others have it in theirs, by its type info.
     void compare_type_name(One& one, QualType ours, clang::QualType theirs) {
-        if (!ast_.getLangOpts().CPlusPlus || !theirs->getAsTagDecl()->isExternallyVisible() || !theirs->getAsTagDecl()->hasNameForLinkage()) return;
+        if (!ast_.getLangOpts().CPlusPlus || !theirs->getAsTagDecl()->hasNameForLinkage()) return;
         SpecialSymbol s;
         s.kind = SpecialKind::TypeInfo;
         s.type = ours;
@@ -479,6 +479,10 @@ private:
     void compare_traits(One& one, const Record& r, const clang::CXXRecordDecl& c) {
         const Result<RecordTraits> t = record_traits(abi_, r);
         if (!t) return;
+        for (const FunctionKind kind : {FunctionKind::Constructor, FunctionKind::Destructor}) { // the core makes those that nobody wrote
+            const Result<const Function*> made = unwritten_structor(abi_, context_, r, kind);
+            if (made) one.same("who has a constructor or destructor that nobody wrote", int((*made)->symbol), int(c.isExternallyVisible() ? Symbol::InUsers : Symbol::InEachFile));
+        }
         const clang::QualType type = ast_.getRecordType(&c);
         one.same("polymorphic", t->polymorphic, c.isPolymorphic());
         one.same("abstract", t->abstract, c.isAbstract());
@@ -636,8 +640,9 @@ private:
         }
         const Result<std::string> name = symbol_name(abi_, e);
         if (!name && e.function->symbol == Symbol::InEachFile) return "in each file " + e.function->name;
-        return name ? *name : "no name: " + name.error().message;
+        return (name ? *name : "no name: " + name.error().message) + has_it(e.function->symbol);
     }
+    static std::string has_it(Symbol s) { return ", who has it: " + std::to_string(int(s)); }
     std::string plain_name(const VtableEntry& e) const {
         // The entry of a pure destructor does not hold a destructor, so there is none to name but the class's.
         const Result<std::string> name = symbol_name(abi_, *e.function, StructorVariant::Base);
@@ -662,12 +667,12 @@ private:
         if (m->isPureVirtual()) return "pure " + (own.empty() ? mangled(plain) : own);
         if (m->isDeleted()) return "deleted " + (own.empty() ? mangled(plain) : own);
         if (!own.empty()) return own;
-        if (!thunk || thunk->isEmpty()) return mangled(d);
+        if (!thunk || thunk->isEmpty()) return mangled(d) + has_it(who_has(*m));
         std::string s;
         llvm::raw_string_ostream out(s);
         mangle_thunk(*mangler_, d, *thunk, out);
         out.flush();
-        return as_symbol(s);
+        return as_symbol(s) + has_it(who_has(*m));
     }
     void lines(const clang::VTableLayout& layout, std::vector<std::string>& out) {
         std::map<uint64_t, const clang::ThunkInfo*> thunks;

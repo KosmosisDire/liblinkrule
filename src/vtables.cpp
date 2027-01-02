@@ -1,6 +1,7 @@
 // Virtual tables: what both ABIs share, and the questions. The tables themselves are in vtables_itanium.cpp and
 // vtables_microsoft.cpp.
 #include "evidence.hpp"
+#include "names.hpp"
 #include "vtables.hpp"
 
 namespace linkrule {
@@ -63,6 +64,7 @@ const std::vector<const Function*>& TableContext::functions(const Record& r) {
     f.scope = &scope;
     f.type = &owned->signatures.back();
     f.is_virtual = f.is_inline = true;
+    f.symbol = symbol_of_unwritten(abi, r);
     all.push_back(&f);
     return all;
 }

@@ -204,7 +204,7 @@ typedef enum lr_function_kind {
     LR_FUNCTION_FREE, LR_FUNCTION_METHOD, LR_FUNCTION_STATIC_METHOD, LR_FUNCTION_CONSTRUCTOR, LR_FUNCTION_DESTRUCTOR, LR_FUNCTION_CONVERSION,
     LR_FUNCTION_LITERAL
 } lr_function_kind;
-/* Who has the symbol of a function or variable. IN_EACH_FILE: each source file for itself, so it has none to link with; a wrapper reaches it. */
+/* Who has the symbol of a function or variable. IN_EACH_FILE: each source file for itself, so it has none to link with; only a wrapper can reach it. */
 typedef enum lr_symbol { LR_SYMBOL_IN_LIBRARY, LR_SYMBOL_IN_USERS, LR_SYMBOL_IN_EVERYBODY, LR_SYMBOL_IN_EACH_FILE, LR_SYMBOL_IN_NOBODY } lr_symbol;
 typedef struct lr_function_view {
     const char* name;
@@ -800,7 +800,7 @@ typedef struct lr_result_layout {
 typedef enum lr_wrapper_way { LR_WAY_CALLS, LR_WAY_DEFINES, LR_WAY_DEFINES_OWN, LR_WAY_CALLS_FOR_PART } lr_wrapper_way;
 typedef struct lr_wrapper_item {
     const lr_function_id* function; /* or */
-    const lr_variable_id* variable;
+    const lr_variable_id* variable; /* the wrapper returns its address. With LR_SYMBOL_IN_EACH_FILE: of the one in the wrappers' own file, another object than the library's */
     const lr_result_layout* result; /* null: the usual one */
     lr_wrapper_way way;
 } lr_wrapper_item;

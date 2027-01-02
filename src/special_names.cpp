@@ -154,6 +154,7 @@ public:
     explicit Sharing(const Abi& abi) : linkage_(abi.facts.guards_follow_linkage) {}
 
     Files with(QualType t) const { return type(t); }
+    Files with(const Record& r) const { return record(r); }
     // Which have the same function, and share the variables in it.
     Files of(const Function& f) const {
         if (f.symbol == Symbol::InEachFile) return Files::One;
@@ -302,6 +303,7 @@ Result<std::string> microsoft_special(Records& all, const SpecialSymbol& s) {
 } // namespace
 
 Files files_with(const Abi& abi, QualType type) { return Sharing(abi).with(type); }
+Symbol symbol_of_unwritten(const Abi& abi, const Record& record) { return Sharing(abi).with(record) == Files::One ? Symbol::InEachFile : Symbol::InUsers; }
 
 QualType typeid_type(const Abi& abi, QualType type, std::deque<Type>& made) {
     if (type.type->kind == TypeKind::Array && abi.facts.type_info_keeps_array_quals) return type;

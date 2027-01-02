@@ -74,7 +74,7 @@ Result<std::string> vectorcall_c_name(Records& all, const Function& f) {
 }
 } // namespace
 
-Error only_in_its_file() { return unsupported("each source file has this for itself, so it has no symbol to link with: a wrapper reaches it"); }
+Error only_in_its_file() { return unsupported("each source file has this for itself, so it has no symbol to link with: only a wrapper can reach it"); }
 
 std::string with_prefix(const Abi& abi, const std::string& symbol) {
     return abi.facts.underscore_prefix ? "_" + symbol : symbol;

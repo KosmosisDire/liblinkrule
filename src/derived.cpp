@@ -1,6 +1,7 @@
 // Declarations that no header has: a class of the language's own, and the constructor or destructor that nobody wrote.
 #include <algorithm>
 
+#include "names.hpp"
 #include "overriders.hpp"
 #include "vtables.hpp"
 
@@ -87,7 +88,7 @@ Result<const Function*> unwritten_structor(const Session& session, Context& cont
     f.kind = kind;
     f.scope = context.scope_of(&record);
     f.is_inline = true;
-    f.symbol = Symbol::InUsers;
+    f.symbol = symbol_of_unwritten(session.abi(), record);
     f.is_virtual = !constructor && has_virtual_dtor(record);
     FunctionType type;
     type.result = context.scalar(TypeKind::Void);
