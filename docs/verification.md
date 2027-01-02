@@ -167,10 +167,10 @@ that this library should be able to answer and does not. Versions and the other 
 | LLVM 20.1.8, core and passes | 15762 | 2241 | 38 | 12442 | 380 | 503 | 158 | also Clang; GCC 13 on Linux with LLVM 18 |
 | Qt 6.8.3, Core, Gui and Widgets | 53217 | 15912 | 187 | 34257 | 634 | 1230 | 997 | also Clang, MinGW |
 | JoltPhysics 5.7.0 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
-| OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 | also Clang, MinGW |
+| OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 | also Clang, MinGW, GCC 11 on Linux |
 | bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
 | Abseil 20250512.1 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 | also Clang, MinGW |
-| Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW |
+| Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW, GCC 11 on Linux |
 | nlohmann/json 3.12.0 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 | also Clang, MinGW, GCC 11 on Linux |
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
@@ -183,7 +183,7 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
 
 - The defines of a library's build have to be given to the reader, since layouts depend on them (`debug` in `libraries.py`): a client that was not told so stops before its first line.
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.
-- OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`.
+- OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`. On Linux it hides its symbols even in a static library; `OPENCV_SKIP_VISIBILITY_HIDDEN` gives them out.
 - Bullet with `/MDd`: the client prints the same, and `linkrule-vm` 0.49999997 for 0.5. Bullet's own files have two versions of `btVector3::normalize()` then, and the linker takes the exact one for the programs and the other for the DLL.
 - LLVM is built without type info and exceptions, which changes none of our answers ([wrappers](wrappers.md)).
 

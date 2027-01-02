@@ -7,8 +7,13 @@
   `cmake --install`, `find_package` and FetchContent
 - On GitHub: the same libraries on Linux (x64, arm64) and Mac
 - Dear ImGui and OpenCV as real libraries; Qt 6 (Core, Gui, Widgets), with signals and classes of the language derived from its own
+- JUCE used by a program that knows no C++
 
 ## Next
+- Functions that are `static` in a header are called through a wrapper, as a C++ program calls them: OpenCV has 380, among them + - == of its points and
+  vectors. Takes a mark on Function that it has no symbol: model, names, C API, saved model, reader.
+- Real libraries the human asked for (1 Jan), a new thread for each, each used by a program that knows no C++: Skia, then Google's Dawn, its C++ API
+  as well as the C one
 - A check with random functions for the wrappers in the other direction, C++ that calls the language: so far only real libraries use them
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
 
