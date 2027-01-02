@@ -44,7 +44,7 @@ shop_name_5d1c0a97e2b4f683(&r, shop, 3); /* state 0: end r.u.value with the wrap
 - The standard does not promise the address of a member of the standard library; it works everywhere we look.
 
 Refused, with the reason: functions that are private, protected or deleted; making an abstract class; `...`; names in functions or unnamed namespaces; types without a name; parameters that can be neither
-moved nor copied, and before C++17 such results; a friend that only its class declares if it is a template or takes neither the class nor one derived from it or inside it. Left out: default arguments, a base's version of a
+moved nor copied, and before C++17 such results; a friend that only its class declares if it is a template or takes neither the class, nor one derived from it, nor a class or enumeration inside it. Left out: default arguments, a base's version of a
 virtual function, coroutines, Windows' structured exceptions. A thread that is cancelled in a wrapper (`pthread_cancel`) ends the program with glibc.
 
 A library without type info, as LLVM's own build: GCC and Clang need `-fno-rtti` for its wrappers, as for any C++ that uses it, or the linker misses the type info of bases. cl needs nothing.

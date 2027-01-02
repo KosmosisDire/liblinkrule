@@ -18,6 +18,7 @@ jobs:
           - {with: Apple arm64, os: macos-26, compiler: Apple Clang} # macos-15 has version 17, which was never seen calling anything on arm64
           - {with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
           - {library: llvm, with: GCC, os: ubuntu-24.04, compiler: Linux GCC} # Ubuntu's own build, the one that linkrule has here
+          - {library: qt, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: qt6-base-dev}
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120  # RE2 on an Intel Mac took more than 60
@@ -26,7 +27,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build \
-            llvm-18-dev libclang-18-dev clang-18 libc++-18-dev libc++abi-18-dev libzstd-dev zlib1g-dev
+            llvm-18-dev libclang-18-dev clang-18 libc++-18-dev libc++abi-18-dev libzstd-dev zlib1g-dev ${{ matrix.packages }}
           echo "LLVM=/usr/lib/llvm-18" >> "$GITHUB_ENV"
       - if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |

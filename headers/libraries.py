@@ -2,12 +2,13 @@
 import collections
 
 # place: whose build of it: "gnu" what Ubuntu installs, "microsoft" what vcpkg has built with cl, "ours" the LLVM
-# that linkrule itself is built with, "source" what headers/build.py builds with the compiler of the row. std: the C++ standard, or "c".
+# that linkrule itself is built with, "source" what headers/build.py builds with the compiler of the row, "prebuilt" an archive of PREBUILT
+# that its makers built, or what the Linux distribution installs. std: the C++ standard, or "c".
 # folder: what has to be searched for its headers, below the place's own. headers: a name with * stands for all such files, without those
 # in `without`. code: what templates are to be made. own: parts of the paths of its files. libs: what it was built to, below the
 # place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
-# debug: what its debug build defines besides, and its users have to.
-Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug", defaults=("", "", (), (), (), (), (), (), ()))
+# debug: what its debug build defines besides, and its users have to. strict: with cl it wants /Zc:__cplusplus and /permissive-, which its own CMake files give.
+Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug strict", defaults=("", "", (), (), (), (), (), (), (), False))
 
 # The components of LLVM that core, support and scalaropts need, by `llvm-config --link-static --libnames core scalaropts`.
 LLVM = [f"LLVM{c}" for c in ("Core Support ScalarOpts InstCombine AggressiveInstCombine TransformUtils Analysis ProfileData Symbolize DebugInfoBTF DebugInfoPDB DebugInfoMSF DebugInfoCodeView "
@@ -87,6 +88,11 @@ LIBRARIES = [
             code="typedef int* Int; typedef cv::_InputArray In; typedef cv::_OutputArray Out; typedef cv::_InputOutputArray InOut;"  # in another namespace with /MDd
                  "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);",
             own=["/opencv2/"], libs=["opencv_*", "zlib*"]),
+    Library("qt", "prebuilt", 17, ["QtCore/QtCore", "QtGui/QtGui", "QtWidgets/QtWidgets"],
+            code="typedef void (*Gone)(QObject*); typedef void (*Clicked)(bool);"
+                 "template QMetaObject::Connection QObject::connect<void (QObject::*)(QObject*), Gone>(const QObject*, void (QObject::*)(QObject*), const QObject*, Gone&&, Qt::ConnectionType);"
+                 "template QMetaObject::Connection QObject::connect<void (QAbstractButton::*)(bool), Clicked>(const QAbstractButton*, void (QAbstractButton::*)(bool), const QObject*, Clicked&&, Qt::ConnectionType);",
+            own=["/QtCore/", "/QtGui/", "/QtWidgets/"], libs=["Qt6Core", "Qt6Gui", "Qt6Widgets"], strict=True),
 ]
 
 
@@ -133,6 +139,21 @@ target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIO
 install(TARGETS imgui ARCHIVE DESTINATION lib)
 install(FILES imgui.h imconfig.h imgui_internal.h imstb_rectpack.h imstb_textedit.h imstb_truetype.h DESTINATION include)
 """,
+}
+
+
+# What its makers built, for place "prebuilt". archives: for the triple of a compiler, the URL and the SHA-256; zip, 7z or tar, with include, lib and bin.
+# linux: where a distribution's package has the headers, below /usr/include; * is the processor's folder.
+Prebuilt = collections.namedtuple("Prebuilt", "version archives linux")
+
+QT = "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_"
+PREBUILT = {
+    "qt": Prebuilt("6.8.3", {
+        "x86_64-pc-windows-msvc": (QT + "msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z",
+                                   "41688269fac0565db956c66d9eecae777d16197e0c02cd81b88640c1f5d73d3f"),
+        "x86_64-w64-windows-gnu": (QT + "mingw/6.8.3-0-202503201308qtbase-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+                                   "a2cd09053e907b161d84696ec5f1c316cfc089482c5b04de9141b949fa19acd1"),
+    }, "*/qt6"),
 }
 
 

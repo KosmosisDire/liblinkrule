@@ -28,6 +28,9 @@ Microsoft's `abstract` behind the name of a class; pointers to members whose for
 inside of a signature; a `thread_local` with `constinit`, which may be used without its wrapper; a function with `target("...")` that takes or
 returns more than 16 bytes that are or may hold a vector; variables of typedefs with an alignment of their own.
 
+What a function calls itself in `__PRETTY_FUNCTION__` and `__FUNCSIG__` is another text for cl, GCC and Clang, and headers that want the name of a type count its characters (Qt's `QMetaType`).
+Where that decides a type or a constant, it is a reason, unless the library was made with Clang. In a function that does so, what Clang finds wrong is no error of the headers.
+
 Every attribute that `headers/attributes.hpp` does not list, on a class, enumeration, typedef, function, parameter, field, variable or type,
 is a reason with its name in it: `transparent_union`, `pass_object_size` and `interrupt` are, and so is what a newer Clang adds. The list has two
 parts: what the reader looks at itself or Clang puts into the type, and what changes no name, layout or call. For a new one: find out which it is

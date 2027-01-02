@@ -165,6 +165,7 @@ that this library should be able to answer and does not. Versions and the other 
 |---|---|---|---|---|---|---|---|---|
 | LLVM and Clang 18 | 68730 | 9963 | 78 | 54903 | 1221 | 1869 | 696 | no client |
 | LLVM 20.1.8, core and passes | 15762 | 2241 | 38 | 12442 | 380 | 503 | 158 | also Clang; GCC 13 on Linux with LLVM 18 |
+| Qt 6.8.3, Core, Gui and Widgets | 53217 | 15912 | 187 | 33742 | 634 | 1538 | 1204 | also Clang, MinGW |
 | JoltPhysics 5.7.0 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
 | OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 | also Clang, MinGW |
 | bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
@@ -194,8 +195,20 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
 3. `NAME.cpp` and `NAME.steps` print the same: integers in decimal, the bits of floating point with `%016llx`. Something printed has to depend on each step.
 4. `python headers/real.py --only NAME` with cl, MinGW and Clang, then `--version 19.50` (needs a reader with LLVM 20) and `--debug`; `MISTAKES` in `real.py`, the matrix in `.github/workflows/real.yml` and the table above.
 
+A library that its maker built (`PREBUILT`) is unpacked only if its SHA-256 is right. Its defines and language words must be those of its build, and the archive does not say so: look in its CMake or pkg-config files. With cl Qt
+wants `/Zc:__cplusplus /permissive-` (`strict`). One archive serves cl and Clang for Windows, MinGW needs its own, and `--debug` leaves these rows out. On Linux it is the distribution's package, so the row runs only on GitHub.
+
 JUCE 9 is not done: its headers stop MinGW with an `#error`, so its row needs a way to leave a compiler out. Its modules are `.cpp` files that want `JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1` for library, program and
 reader. It is under the AGPLv3: nothing of it belongs into this repository.
+
+### Qt without moc
+A class of the language with signals and slots of its own needs what moc would write; `qt.steps` fills it in by hand. Only the layout of two arrays is moc's own format (revision 10 in Qt 6.8):
+- a `QMetaObject`: `superdata` is the base's `staticMetaObject`, then `stringdata`, `data`, `static_metacall` and `metaTypes`;
+- `stringdata`: pairs of offset and length, then the names with a zero behind each; `data`: 14 numbers about the class, 6 for each signal or method, signals first, then the types of results and parameters;
+- `metaTypes`: a `QMetaTypeInterface` for each type, which `QMetaType(id).iface()` gives for Qt's own;
+- an override of `metaObject()` that returns it, and a function `static_metacall(object, call, index, values)` that calls the slot. To emit is `QMetaObject::activate(object, meta, index, values)`.
+
+That is enough to connect by name and to emit. `inherits()` also needs an override of `qt_metacast`; properties, which go through `qt_metacall`, were not tried. `QObject::connect` with a function is a template: `code` names the instantiation.
 
 ## README, package and C interface
 - `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print; with `LINKRULE_HEADERS` also the project that goes from a header to a call.
