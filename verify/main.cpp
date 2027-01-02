@@ -292,8 +292,10 @@ int main(int argc, char** argv) {
         if (!write(stem + ".refused.cpp", program.refused[i].first) || !write(stem + ".parts.cpp", program.refused[i].second))
             return fail("cannot write beside --out");
     }
-    for (const auto& file : std::map<std::string, std::string>{{".strict.cpp", program.strict}, {".asm", program.assembly}, {".ll", program.llvm}, {".places", program.places}})
+    for (const auto& file : std::map<std::string, std::string>{{".strict.cpp", program.strict}, {".asm", program.assembly}, {".ll", program.llvm}})
         if (!file.second.empty() && !write(options["--out"] + file.first, file.second)) return fail("cannot write beside --out");
+    // Also when there are none: run.py has to see that nothing was compared.
+    if (!program.llvm.empty() && !write(options["--out"] + ".places", program.places)) return fail("cannot write beside --out");
     std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"declined\":%s,\"skipped\":%s,\"known_broken\":%s%s",
                 program.cases, program.unsupported, static_cast<unsigned>(program.refused.size()),
                 json(program.declined).c_str(), json(program.skipped).c_str(), json(program.known_broken).c_str(),
