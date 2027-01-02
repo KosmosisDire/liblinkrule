@@ -189,7 +189,7 @@ Clients for zlib and FLAC++ print the same with cl, too. Most of what is left ar
 functions that are `static` in a header: they have no symbol, and a wrapper for them, which could call them, is not built yet. OpenCV has 380 of those, among them `+` and `==` of `Point` and `Size`. The rows
 `..., libraries of ...` mix cl and Clang for Windows, both ways. Clang 20 on Linux runs beside GCC in [WSL](#the-rows-with-gcc-on-linux-in-wsl), and it and Apple's Clang on GitHub (`.github/workflows/real.yml`), where somebody has to start them.
 
-`--self-test` plants mistakes, gives `linkrule-bind` good functions beside broken ones in files of two sizes, puts a program in front of the compiler that breaks or is ended, gives it C headers over a library in C++, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
+`--self-test` plants mistakes, gives `linkrule-bind` good functions beside broken ones in files of two sizes, puts a program in front of the compiler that breaks or is ended, gives it C headers over a library in C++ and a library that asks a client's classes by `dynamic_cast`, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
 
 - The defines of a library's build have to be given to the reader, since layouts depend on them (`debug` in `libraries.py`): a client that was not told so stops before its first line.
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.

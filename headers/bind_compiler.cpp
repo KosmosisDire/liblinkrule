@@ -318,7 +318,7 @@ public:
     }
     std::vector<Refusal> refusals(const std::string& text, const std::string& source) const override { return refusals_of(Style::NotesBehind, text, source); }
 
-    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols, bool /*with_cxx: link.exe finds that in the objects*/) override {
+    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols, Cxx /*cxx: link.exe finds that in the objects*/) override {
         std::string def = "EXPORTS\n", files;
         std::vector<std::string> in_table;
         for (const std::string& s : symbols)
@@ -377,7 +377,7 @@ public:
         return refusals_of(request_.target.compiler == linkrule::Compiler::Gcc ? Style::NotesInFront : Style::NotesBehind, text, source);
     }
 
-    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols, bool with_cxx) override {
+    Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols, Cxx cxx) override {
         const OS os = request_.target.os;
         std::vector<std::string> own;
         std::string files;
@@ -405,9 +405,11 @@ public:
         for (const std::string& l : libraries) files += quoted(l);
         for (const std::string& m : more) files += "\"" + escaped(m) + "\"\n";
         if (groups) files += "-Wl,--end-group\n";
-        if (c_ && with_cxx) { // what g++ adds to gcc. Clang finds the library of this system, or of -stdlib=
-            if (request_.target.compiler == linkrule::Compiler::Gcc) own.insert(own.end(), {"-lstdc++", "-lm"});
+        if (c_ && cxx != Cxx::None) { // what g++ adds to gcc, or clang++ to clang
+            const bool llvms = cxx == Cxx::Llvms;
+            if (request_.target.compiler == linkrule::Compiler::Gcc) own.insert(own.end(), {llvms ? "-lc++" : "-lstdc++", "-lm"});
             else own.push_back("--driver-mode=g++");
+            if (llvms && request_.target.compiler == linkrule::Compiler::Clang) own.push_back("-stdlib=libc++"); // Apple's has no other
         }
         own.push_back("-Wl,--no-demangle"); // for Apple's linker, which has no such word, Clang takes it itself
         if (!write(out + ".rsp", files)) return {-1, "cannot write beside " + out};

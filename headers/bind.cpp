@@ -191,8 +191,11 @@ public:
 
         for (const std::string& f : o_.libraries)
             if (const Result<bool> found = bind::add_symbols(f, library_); !found) return fail(found.error().message);
+        bind::Symbols run_time;
         for (const std::string& f : compiler_.run_time())
-            if (const Result<bool> found = bind::add_symbols(f, library_); !found) return fail(found.error().message);
+            if (const Result<bool> found = bind::add_symbols(f, run_time); !found) return fail(found.error().message);
+        for (const std::string& s : run_time.in_static)
+            if (library_.in_static.insert(s).second) perhaps_.insert(s);
         const Session session(*abi);
         session_ = &session;
         decide(*read);
@@ -232,6 +235,7 @@ private:
     std::map<const Record*, std::vector<const Function*>> structors_; // that somebody wrote
     std::vector<std::string> first_objects_, tables_;
     std::set<std::string> of_run_time_;
+    std::set<std::string> perhaps_; // in a static part of the run time, which the linker may not take
     std::map<std::string, bool> own_;
     std::set<std::string> own_parts_; // those of --own that a file has
     std::mutex failing_;
@@ -648,10 +652,14 @@ private:
             }
         for (const Part& p : parts_)
             if (const auto read = uses.add(p.object); !read) return fail(read.error().message);
-        // The global new and delete, and what the type info of a class of the language's own begins with. Elsewhere they are in a library that is loaded anyway; here they can be in a static part of the run time.
-        if (compiler_.request().target.os != OS::Windows) of_run_time_.clear();
-        else if (compiler_.request().target.env == Env::Msvc) of_run_time_.insert("??_7type_info@@6B@");
-        else of_run_time_.insert({"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"});
+        // The global new and delete, and what the type info of a class of the language's own begins with: those that the library itself has. Who looks for them by name
+        // can find others, as two C++ libraries can be loaded, and dynamic_cast of one does not understand the type info of the other.
+        const Target& target = compiler_.request().target;
+        if (o_.c) of_run_time_.clear();
+        else if (target.env == Env::Msvc) of_run_time_.insert("??_7type_info@@6B@");
+        else
+            for (const char* name : {"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"})
+                of_run_time_.insert((target.os == OS::MacOS || target.os == OS::IOS ? "_" : "") + std::string(name));
         // LLVM has a malloc of its own. link.exe goes on behind the library that needs something, so the wrappers would get the run time's, and then there are two.
         std::vector<std::string> words = o_.link;
         if (compiler_.request().target.env == Env::Msvc)
@@ -674,7 +682,7 @@ private:
                 if (const auto written = bind::write_archive(wrappers, objects); !written) return fail(written.error().message);
                 files.push_back(wrappers);
             }
-            const bind::Said said = compiler_.link(first_objects_, files, words, out, gives, library_.from_cxx);
+            const bind::Said said = compiler_.link(first_objects_, files, words, out, gives, library_.cxx);
             if (said.code == 0) break;
             std::set<Part*> touched;
             const auto leave_out = [&](Line& l, const std::string& how, const std::string& why) {
@@ -684,7 +692,10 @@ private:
             const std::vector<std::string> named = bind::missing_in(said.text);
             const std::set<std::string> missing(named.begin(), named.end());
             size_t loaded = 0; // MinGW's without -static: a program finds them in the run time's own DLL
-            for (const std::string& symbol : missing) loaded += of_run_time_.erase(symbol);
+            for (const std::string& symbol : missing) {
+                loaded += of_run_time_.erase(symbol);
+                if (perhaps_.erase(symbol)) loaded += library_.in_static.erase(symbol);
+            }
             if (loaded) continue;
             const auto look = [&] {
                 for (const std::string& symbol : missing) {

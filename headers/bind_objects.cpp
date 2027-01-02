@@ -80,7 +80,7 @@ Result<bool> add_symbols(const std::string& file, Symbols& to) {
             llvm::raw_string_ostream out(name);
             if (llvm::Error wrong = s.printName(out)) return llvm::consumeError(std::move(wrong));
             out.flush();
-            to.from_cxx |= !shared && (name.compare(0, 2, "_Z") == 0 || name.compare(0, 3, "__Z") == 0);
+            if (!shared && (name.compare(0, 2, "_Z") == 0 || name.compare(0, 3, "__Z") == 0)) to.cxx = std::max(to.cxx, name.find("St3__1") == std::string::npos ? Cxx::Some : Cxx::Llvms);
             if (*flags & object::BasicSymbolRef::SF_Undefined || !(*flags & object::BasicSymbolRef::SF_Global)) return;
             (shared ? to.in_shared : to.in_static).insert(elf && shared ? name.substr(0, name.find('@')) : name);
         };

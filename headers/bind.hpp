@@ -51,6 +51,9 @@ enum class Style { NotesBehind, NotesInFront };
 std::vector<Refusal> refusals_of(Style style, const std::string& text, const std::string& source);
 std::vector<std::string> missing_in(const std::string& text); // the symbols that a linker, whichever it is, did not find
 
+// Whether a library has or needs names of C++, as GCC and Clang write them, and whether they are those of LLVM's C++ library.
+enum class Cxx { None, Some, Llvms };
+
 // The compiler of the library with the words that its user gives it, as they were given. One of two command lines: cl's, which clang-cl has too, or GCC's.
 class Compiler {
 public:
@@ -70,9 +73,9 @@ public:
     virtual Said compile(const std::string& source, const std::string& object, const std::string& first) = 0;
     virtual std::vector<Refusal> refusals(const std::string& text, const std::string& source) const = 0;
     // A library to load, which gives out `symbols`. `libraries` are searched for what is missing, `more` are words for the linker.
-    // `with_cxx`: a library is written in C++, which the linker of a C compiler does not know.
+    // `cxx`: what the libraries are written in, which the linker of a C compiler does not know.
     virtual Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out,
-                      const std::vector<std::string>& symbols, bool with_cxx) = 0;
+                      const std::vector<std::string>& symbols, Cxx cxx) = 0;
     virtual std::vector<std::string> run_time() const { return {}; }            // C++'s own library, where a DLL has it inside and has to give it out like the library
     virtual std::string loadable(const std::string& name) const = 0;             // the files' names
     virtual std::string archive(const std::string& name) const = 0;
@@ -93,7 +96,7 @@ protected:
 // What the linker can get from libraries.
 struct Symbols {
     std::set<std::string> in_static, in_shared; // in a static library; given out by a shared one, or by its import library
-    bool from_cxx = false; // a static library has or needs names of C++, as GCC and Clang write them
+    Cxx cxx = Cxx::None; // of the static ones
     bool has(const std::string& symbol) const { return in_static.count(symbol) || in_shared.count(symbol); }
 };
 // The reason if it cannot be read.

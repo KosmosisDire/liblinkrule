@@ -8,7 +8,8 @@ archive=$(realpath -m "$1") place=$(realpath -m "$2") here=$(cd "$(dirname "$0")
 shift 2
 base=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz
 sum=e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86
-packages="g++ cmake ninja-build python3 gdb ca-certificates llvm-18-dev libclang-18-dev clang-18 libc++-18-dev libc++abi-18-dev libzstd-dev zlib1g-dev libvulkan1 mesa-vulkan-drivers"
+packages="g++ cmake ninja-build python3 gdb ca-certificates llvm-18-dev libclang-18-dev clang-18 libc++-18-dev libc++abi-18-dev libzstd-dev zlib1g-dev libvulkan1 mesa-vulkan-drivers
+    libfreetype-dev libfontconfig-dev fonts-dejavu-core libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev libxrender-dev libxi-dev"
 root=$place/root
 inside() { # a command in there, and its words
     unshare -rmpf bash -c 'mount --rbind /dev "$0/dev" && mount -t proc proc "$0/proc" && cat /etc/resolv.conf > "$0/etc/resolv.conf" && exec chroot "$0" /usr/bin/env -i HOME=/root PATH=/usr/lib/llvm-18/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 bash -c "$@"' "$root" "$@"

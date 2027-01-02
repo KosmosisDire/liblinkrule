@@ -15,7 +15,7 @@ Behind `--` stands the compiler as a program that uses the library calls it. `li
 | File | What it is |
 |---|---|
 | `wrappers.model` | the **model**: what the headers declare |
-| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol. The library goes on with its own inline functions, not with the wrappers' |
+| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol. The library goes on with its own inline functions, not with the wrappers'. Its table `lr_addresses` also has the C++ run time's names that a client needs, `operator new` and what type info begins with. Ask there first: a process can have two C++ libraries, and `dynamic_cast` of one fails or crashes on type info of the other |
 | `wrappers-static.lib`, `libwrappers-static.a` | the wrappers alone, for a compiler that links. A linker takes only the functions that the program uses |
 | `list.txt` | every declaration of the library, how it is reached, and if it is not, why |
 | `work/` | what makes the next run quick. Not to be shipped |
@@ -37,7 +37,7 @@ The wrappers are compiled for size, unless a flag behind `--` says something of 
 
 The library's compiler is the judge. What it refuses in a file of its own, with a complaint at a place in the code or twice with an error of the compiler's own, is left out with its message from there, and so is what the linker finds nowhere.
 
-A library with C headers (`--c`) can be written in C++: if a static one has or needs names of C++, its compiler's C++ library is linked, too, and with it the one for mathematics, as `g++` does.
+A library with C headers (`--c`) can be written in C++: if a static one has or needs names of C++, its compiler's C++ library is linked, too, and with it the one for mathematics, as `g++` does. It is LLVM's if the names in the library are (`std::__1`).
 
 ### `list.txt`
 Columns with a tab between them, and their names in the first line:

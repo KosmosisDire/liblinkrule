@@ -397,23 +397,66 @@ def breaks_once(compiler, jobs):
     return ""
 
 
-def cxx_behind_c(compiler, jobs):
-    """Whether a C header over a static library written in C++ needs no word for that: what is wrong, or nothing."""
-    where, lib = OUT / "cxx-behind-c", Library("rows", "microsoft", 17, [])
+def small_library(compiler, jobs, name, header, source, std=17):
+    """linkrule-bind for a static library of one header and one file in C++: the folder of what it made, and what is wrong, or nothing."""
+    where, lib = OUT / name, Library("rows", "microsoft", 17, [])
     shutil.rmtree(where, ignore_errors=True)
     where.mkdir(parents=True)
-    (where / "label.h").write_text('#ifdef __cplusplus\nextern "C"\n#endif\nint label_size(int number);\n', encoding="utf-8")
-    (where / "label.cpp").write_text('#include "label.h"\n#include <cmath>\n#include <sstream>\nint label_size(int number) { std::ostringstream s; s << "number " << std::acos(number / 100.0); return (int)s.str().size(); }\n', encoding="utf-8")
-    code, text = compiler.compile(lib, where / "label.cpp", where / "label.o")
+    (where / "small.h").write_text(header, encoding="utf-8")
+    (where / "small.cpp").write_text('#include "small.h"\n' + source, encoding="utf-8")
+    code, text = compiler.compile(lib, where / "small.cpp", where / "small.o")
     tool = shutil.which("llvm-ar") or shutil.which("ar")
-    if code or subprocess.run([tool, "rcs", str(where / "liblabel.a"), str(where / "label.o")]).returncode:
-        return f"the library: {text[-600:]}"
-    done = subprocess.run([str(program("bind")), "--out", str(where / "made"), "--c", "--header", "label.h", "--library", str(where / "liblabel.a"), "--jobs", str(jobs), "--", *compiler.command(lib._replace(std="c"), True), f"{'/I' if isinstance(compiler, Cl) else '-I'}{where}/"],
+    if code or subprocess.run([tool, "rcs", str(where / "libsmall.a"), str(where / "small.o")]).returncode:
+        return where, f"the library: {text[-600:]}"
+    done = subprocess.run([str(program("bind")), "--out", str(where / "made"), *["--c"] * (std == "c"), "--header", "small.h", "--library", str(where / "libsmall.a"), "--jobs", str(jobs), "--",
+                           *compiler.command(lib._replace(std=std), std == "c"), f"{'/I' if isinstance(compiler, Cl) else '-I'}{where}/"],
                           env={**os.environ, **compiler.env}, capture_output=True, text=True, errors="replace", timeout=300)
-    if done.returncode:
-        return f"C over C++: exit code {done.returncode}: {done.stderr[-600:]}"
-    listed = (where / "made" / "list.txt").read_text(encoding="utf-8")
+    return where / "made", f"exit code {done.returncode}: {done.stderr[-600:]}" if done.returncode else ""
+
+
+def cxx_behind_c(compiler, jobs):
+    """Whether a C header over a static library written in C++ needs no word for that: what is wrong, or nothing."""
+    made, wrong = small_library(compiler, jobs, "cxx-behind-c", '#ifdef __cplusplus\nextern "C"\n#endif\nint label_size(int number);\n',
+                                '#include <cmath>\n#include <sstream>\nint label_size(int number) { std::ostringstream s; s << "number " << std::acos(number / 100.0); return (int)s.str().size(); }\n', "c")
+    if wrong:
+        return f"C over C++: {wrong}"
+    listed = (made / "list.txt").read_text(encoding="utf-8")
     return "" if "\tsymbol\tlabel_size\t" in listed or "\tsymbol\t_label_size\t" in listed else f"C over C++: {listed[-600:]}"
+
+
+CAST = """
+derive mine Shape
+method Shape::corners
+give 3
+end
+end
+call n = corners_of mine
+print n
+call n = is_round mine
+print n
+derive problem std::exception
+method std::exception::what
+give "mine"
+end
+end
+call n = is_bad_cast problem
+print n
+"""
+
+
+def casts(compiler, jobs):
+    """Whether the library's dynamic_cast takes classes of a client that linkrule-vm runs, which may have another C++ library than the wrappers: what is wrong, or nothing."""
+    made, wrong = small_library(compiler, jobs, "casts", "#include <exception>\nstruct Shape { virtual ~Shape(); virtual int corners() const; };\nstruct Round : Shape { int corners() const override; };\n"
+                                "int corners_of(const Shape&);\nint is_round(const Shape&);\nint is_bad_cast(const std::exception&);\n",
+                                "#include <typeinfo>\nShape::~Shape() {}\nint Shape::corners() const { return 4; }\nint Round::corners() const { return 0; }\nint corners_of(const Shape& s) { return s.corners(); }\n"
+                                "int is_round(const Shape& s) { return dynamic_cast<const Round*>(&s) != nullptr; }\nint is_bad_cast(const std::exception& e) { return dynamic_cast<const std::bad_cast*>(&e) != nullptr; }\n")
+    if wrong:
+        return f"casts: {wrong}"
+    (made / "casts.steps").write_text(CAST, encoding="utf-8")
+    # MinGW's without -static: what the run time has is in a DLL of its own, which a client loads, too.
+    theirs = [pathlib.Path(shutil.which(compiler.cxx)).with_name("libstdc++-6.dll")] if run.WINDOWS and isinstance(compiler, Gnu) else []
+    code, text, said = compiler.run(Library("rows", "microsoft", 17, []), program("vm"), "--model", made / "wrappers.model", "--steps", made / "casts.steps", *(a for f in [loaded_of(made)[0], *theirs] for a in ("--library", f)))
+    return "" if not code and text.split() == ["3", "0", "0"] else f"casts: exit code {code & 0xffffffff:#x} behind {text.split()}: {said[-600:]}"
 
 
 def only_the_refused(compiler, jobs):
@@ -460,6 +503,11 @@ MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropp
             ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt"), ("ended_by_the_other", "skia"), ("type_info_of_base", "juce")]
 
 
+def loaded_of(made):
+    """What a program loads at run time of all that linkrule-bind made there."""
+    return [f for f in made.iterdir() if f.name.startswith(("wrappers.", "libwrappers.")) and f.suffix in (".dll", ".so", ".dylib")]
+
+
 def scenario(compiler, lib, mistake=""):
     """The steps of NAME.steps by what linkrule-bind made alone, in LLVM IR linked with its static library, and done at once by linkrule-vm, which loads the other one.
     The program NAME.cpp has to print the same: "equal", or what is wrong. None: there is none."""
@@ -503,8 +551,7 @@ def scenario(compiler, lib, mistake=""):
         ran(name, [where / f"{name}.exe"])
         if name == "by-hand" and codes[name] == NOT_HERE:
             return (printed[name] or ["not here: it does not say what"])[-1]
-    loaded = [f for f in made.iterdir() if f.name.startswith(("wrappers.", "libwrappers.")) and f.suffix in (".dll", ".so", ".dylib")]
-    ran("vm", [program("vm"), *words, *(a for f in [*loaded, *compiler.loaded(lib)] for a in ("--library", str(f)))])
+    ran("vm", [program("vm"), *words, *(a for f in [*loaded_of(made), *compiler.loaded(lib)] for a in ("--library", str(f)))])
     theirs = printed["by-hand"]
     for name, ours in printed.items():
         for i, (a, b) in enumerate(zip(ours, theirs), 1):
@@ -683,7 +730,7 @@ def main():
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}", flush=True)
         for compiler in (c for c in microsoft + mixed + gnu if not c.builder and options.compiler in c.name):
             try:
-                wrong = only_the_refused(compiler, options.jobs) or breaks_once(compiler, options.jobs) or cxx_behind_c(compiler, options.jobs)
+                wrong = only_the_refused(compiler, options.jobs) or breaks_once(compiler, options.jobs) or cxx_behind_c(compiler, options.jobs) or casts(compiler, options.jobs)
             except Failed as why:
                 wrong = str(why)
             failed += bool(wrong)
