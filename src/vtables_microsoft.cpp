@@ -244,11 +244,12 @@ private:
         // the first one of all, and mixes them up where a class on another one converts.
         const bool first_only = c_.facts().covariant_ways_are_mixed_up;
         const std::vector<std::vector<size_t>>& asked = first_only ? ways : kept;
+        const std::vector<size_t> from = first_only ? way_ : std::vector<size_t>(1, node); // with a name, as GCC 13 warns of a wrong delete without
         for (const std::vector<size_t>& w : asked)
             for (size_t n : w) {
                 if (first_only && ways[0] == way_ && is_on(n, way_)) continue;
                 if (std::all_of(asked.begin(), asked.end(), [&](const std::vector<size_t>& other) { return is_on(n, other); })) continue;
-                for (size_t above : first_only ? way_ : std::vector<size_t>(1, node))
+                for (size_t above : from)
                     for (const Function* f : c_.functions(all_.record(above)))
                         if (const Function* o = all_.contains(n, above) ? c_.same_in(all_.record(n), *f) : nullptr)
                             if (!c_.result_shift(*o, *f).empty())

@@ -1,7 +1,7 @@
 // A model as bytes: a head (saved_model.hpp), the target, and tables. Pointers are numbers in the tables, from 1 on, and 0 is null; every number
 // has seven bits in a byte, the lowest first. Nothing here knows a struct: fields.hpp has the lists.
 //
-// Bytes can come from anybody. Whatever they are, reading stays inside of them, ends, and makes nothing that is much larger than they are; and
+// Bytes can come from anybody. Whatever they are, reading stays inside of them, ends, and makes at most some 50 times as much of them; and
 // what comes out has every pointer that the rules follow without a look, no value that its enumeration has not, and nothing that is inside of itself.
 #include "saved_model.hpp"
 
@@ -26,6 +26,107 @@ const char kMagic[] = "linkrule model\n";
 
 template <class T> struct IsNumber : std::integral_constant<bool, std::is_enum<T>::value || std::is_integral<T>::value> {};
 
+// Whether following a class into what it holds, or a name into what it is made of, comes to an end, and before the stack does.
+class Ends {
+public:
+    explicit Ends(unsigned deepest) : deepest_(deepest) {}
+    template <class T> void holds(const std::vector<T*>& records) {
+        for (const Record* r : records) held(r);
+    }
+    template <class T> void named(const std::vector<T*>& all) {
+        for (const T* one : all) name(one);
+    }
+    bool too_deep() const { return too_deep_; }
+    bool endless() const { return bad_ && !too_deep_; }
+
+private:
+    static const unsigned kOpen = ~0u;
+    const unsigned deepest_;
+    bool too_deep_ = false;
+    std::unordered_map<const void*, unsigned> heights_;
+    unsigned depth_ = 0;
+    bool bad_ = false;
+
+    template <class T, class Inside> unsigned height(const T* p, const Inside& inside) {
+        if (!p || bad_) return 0;
+        unsigned& known = heights_[p];
+        if (known && known != kOpen) return known;
+        if (known == kOpen) return bad_ = true, 0;
+        if (++depth_ > deepest_) return bad_ = too_deep_ = true, 0;
+        known = kOpen;
+        const unsigned all = inside() + 1;
+        --depth_;
+        if (all > deepest_ && !bad_) bad_ = too_deep_ = true;
+        return known = all;
+    }
+    unsigned held(const Record* r) {
+        return height(r, [&] {
+            unsigned most = 0;
+            for (const Base& b : r->bases) most = std::max(most, held(b.record));
+            for (const Field& f : r->fields) most = std::max(most, held(f.type.type));
+            return most;
+        });
+    }
+    unsigned held(const Type* t) {
+        while (t->kind == TypeKind::Array || t->kind == TypeKind::Atomic) t = t->element.type;
+        return held(t->record);
+    }
+
+    unsigned name(const Type* t) {
+        return height(t, [&] {
+            return std::max({name(t->element.type), t->function ? signature(*t->function, true) : 0, name(t->member_of), name(t->record), name(t->enumeration)});
+        });
+    }
+    unsigned signature(const FunctionType& f, bool result) {
+        unsigned most = result ? name(f.result.type) : 0;
+        for (const QualType& p : f.params) most = std::max(most, name(p.type));
+        return most;
+    }
+    unsigned name(const Scope* s) {
+        return height(s, [&] { return std::max({name(s->parent), name(s->record), name(s->enumeration), name(s->function)}); });
+    }
+    unsigned name(const Record* r) {
+        return height(r, [&] { return std::max(name(r->scope), name(r->template_args)); });
+    }
+    unsigned name(const Enum* e) {
+        return height(e, [&] { return name(e->scope); });
+    }
+    unsigned name(const Variable* v) {
+        return height(v, [&] { return std::max(name(v->scope), name(v->type.type)); });
+    }
+    unsigned name(const Function* f) {
+        // A deduced result can be a class inside of the function.
+        return height(f, [&] { return std::max({name(f->scope), name(f->template_args), signature(*f->type, !f->deduced_result), f->pattern ? signature(*f->pattern, true) : 0}); });
+    }
+    unsigned name(const std::vector<TemplateArg>& args) {
+        unsigned most = 0;
+        for (const TemplateArg& a : args) most = std::max({most, name(a.type.type), name(a.function), name(a.variable), name(a.scope), a.pack.empty() ? 0 : packed(a.pack)});
+        return most;
+    }
+    unsigned packed(const std::vector<TemplateArg>& pack) { // is one deeper, as it takes a call more
+        if (bad_ || ++depth_ > deepest_) return bad_ ? 0 : (bad_ = too_deep_ = true, 0);
+        const unsigned inside = name(pack) + 1;
+        --depth_;
+        return inside;
+    }
+};
+
+Error nonsense() { return invalid("the model is damaged: what is in it does not fit together"); }
+Error too_deep(const std::string& what, unsigned deepest) {
+    return unsupported(what + " more than " + std::to_string(deepest) + " deep, and a model that says so would take more stack than some threads have");
+}
+// The same for who writes a model and who reads one, so that nobody writes what cannot be opened.
+template <class R, class T, class S, class F, class V, class E>
+Result<bool> ends(const std::vector<R*>& records, const std::vector<T*>& types, const std::vector<S*>& scopes, const std::vector<F*>& functions, const std::vector<V*>& variables, const std::vector<E*>& enums) {
+    Ends holding(kDeepestClasses), names(kDeepestNames);
+    holding.holds(records);
+    names.named(types), names.named(scopes), names.named(records), names.named(functions), names.named(variables), names.named(enums);
+    if (holding.endless() || names.endless()) return nonsense();
+    if (holding.too_deep()) return too_deep("classes are in or below each other", kDeepestClasses);
+    if (names.too_deep()) return too_deep("what the name of a type is made of is nested", kDeepestNames);
+    return true;
+}
+
 class Writer {
 public:
     template <class... T> void operator()(const T&... all) {
@@ -41,6 +142,11 @@ public:
         out_ = &whole;
         for (const size_t count : {string_count_, records_.all.size(), functions_.all.size(), variables_.all.size(), enums_.all.size(), scopes_.all.size(), type_count_}) number(count);
         return whole + strings_ + types_ + scopes_.bytes + records_.bytes + functions_.bytes + variables_.bytes + enums_.bytes + first_;
+    }
+    // Of what all() wrote.
+    Result<bool> fine() const {
+        if (too_deep_) return too_deep("what the name of a type is made of is nested", kDeepestNames);
+        return ends(records_.all, all_types_, scopes_.all, functions_.all, variables_.all, enums_.all);
     }
     std::string all(const Target& target) {
         put(target);
@@ -61,7 +167,10 @@ private:
     Table<Scope> scopes_;
     std::unordered_map<std::string, uint64_t> string_numbers_;
     std::unordered_map<const void*, uint64_t> type_numbers_; // of a function type by its FunctionType
+    std::vector<const Type*> all_types_;
     size_t string_count_ = 0, type_count_ = 0;
+    unsigned inside_ = 0; // types in types, and packs in packs
+    bool too_deep_ = false;
     std::string first_, strings_, types_;
     std::string* out_ = &first_;
 
@@ -88,7 +197,18 @@ private:
     void put(const Variable* p) { mention(variables_, p); }
     void put(const Enum* p) { mention(enums_, p); }
     void put(const Scope* p) { mention(scopes_, p); }
-    void put(const Type* p) { number(!p ? 0 : p->function ? type_number(p->function, *p->function) : type_number(p, *p)); }
+    void put(const Type* p) {
+        if (!p) return number(0);
+        const size_t before = type_count_;
+        number(p->function ? type_number(p->function, *p->function) : type_number(p, *p));
+        if (type_count_ != before) all_types_.push_back(p);
+    }
+    void put(const TemplateArg& a) {
+        if (deeper()) fields(a, *this);
+        --inside_;
+    }
+    // Far more than fine() lets pass, which looks when all is written: until then only the stack has to hold.
+    bool deeper() { return ++inside_ <= 2 * kDeepestNames || !(too_deep_ = true); }
     void put(const FunctionType* p) { number(p ? type_number(p, *p) : 0); }
     void put_kind(const FunctionType&) { put(TypeKind::FunctionProto); }
     void put_kind(const Type&) {} // its first field
@@ -99,7 +219,8 @@ private:
         std::string bytes, *const before = out_;
         out_ = &bytes;
         put_kind(type);
-        fields(type, *this);
+        if (deeper()) fields(type, *this);
+        --inside_;
         out_ = before;
         types_ += bytes;
         return type_numbers_[key] = ++type_count_;
@@ -204,84 +325,9 @@ bool sound(const Declaration& d) {
     return false;
 }
 
-// Whether following a class into what it holds, or a name into what it is made of, comes to an end, and before the stack does.
-class Ends {
-public:
-    bool holds(const std::vector<Record*>& records) {
-        for (const Record* r : records) held(r);
-        return !bad_;
-    }
-    template <class T> bool named(const std::vector<T*>& all) {
-        for (const T* one : all) name(one);
-        return !bad_;
-    }
-
-private:
-    static const unsigned kDeepest = 1000, kOpen = ~0u; // headers that Clang takes have some ten
-    std::unordered_map<const void*, unsigned> heights_;
-    unsigned depth_ = 0;
-    bool bad_ = false;
-
-    template <class T, class Inside> unsigned height(const T* p, const Inside& inside) {
-        if (!p || bad_) return 0;
-        unsigned& known = heights_[p];
-        if (known && known != kOpen) return known;
-        if (known == kOpen || ++depth_ > kDeepest) return bad_ = true, 0;
-        known = kOpen;
-        const unsigned all = inside() + 1;
-        --depth_;
-        if (all > kDeepest) bad_ = true;
-        return known = all;
-    }
-    unsigned held(const Record* r) {
-        return height(r, [&] {
-            unsigned most = 0;
-            for (const Base& b : r->bases) most = std::max(most, held(b.record));
-            for (const Field& f : r->fields) most = std::max(most, held(f.type.type));
-            return most;
-        });
-    }
-    unsigned held(const Type* t) {
-        while (t->kind == TypeKind::Array || t->kind == TypeKind::Atomic) t = t->element.type;
-        return held(t->record);
-    }
-
-    unsigned name(const Type* t) {
-        return height(t, [&] {
-            return std::max({name(t->element.type), t->function ? signature(*t->function, true) : 0, name(t->member_of), name(t->record), name(t->enumeration)});
-        });
-    }
-    unsigned signature(const FunctionType& f, bool result) {
-        unsigned most = result ? name(f.result.type) : 0;
-        for (const QualType& p : f.params) most = std::max(most, name(p.type));
-        return most;
-    }
-    unsigned name(const Scope* s) {
-        return height(s, [&] { return std::max({name(s->parent), name(s->record), name(s->enumeration), name(s->function)}); });
-    }
-    unsigned name(const Record* r) {
-        return height(r, [&] { return std::max(name(r->scope), name(r->template_args)); });
-    }
-    unsigned name(const Enum* e) {
-        return height(e, [&] { return name(e->scope); });
-    }
-    unsigned name(const Variable* v) {
-        return height(v, [&] { return std::max(name(v->scope), name(v->type.type)); });
-    }
-    unsigned name(const Function* f) {
-        // A deduced result can be a class inside of the function.
-        return height(f, [&] { return std::max({name(f->scope), name(f->template_args), signature(*f->type, !f->deduced_result), f->pattern ? signature(*f->pattern, true) : 0}); });
-    }
-    unsigned name(const std::vector<TemplateArg>& args) {
-        unsigned most = 0;
-        for (const TemplateArg& a : args) most = std::max({most, name(a.type.type), name(a.function), name(a.variable), name(a.scope), name(a.pack)});
-        return most;
-    }
-};
-
 class Loader {
 public:
-    Loader(Context& context, const std::string& bytes, size_t from) : context_(context), at_(bytes.data() + from), end_(bytes.data() + bytes.size()), text_left_((bytes.size() - from) * 1000) {}
+    Loader(Context& context, const std::string& bytes, size_t from) : context_(context), at_(bytes.data() + from), end_(bytes.data() + bytes.size()), text_left_(static_cast<uint64_t>(bytes.size() - from) * kTextTimes) {}
 
     template <class... T> void operator()(T&... all) {
         const int in_order[] = {(get(all), 0)...};
@@ -293,7 +339,13 @@ public:
         return !bad_;
     }
     // Behind the target.
-    bool all(Headers& to) {
+    Result<bool> all(Headers& to) {
+        if (!tables(to)) return too_deep_ ? too_deep("packs of template arguments are in each other", kDeepestNames) : nonsense();
+        return ends(records_, types_, scopes_, functions_, variables_, enums_);
+    }
+
+private:
+    bool tables(Headers& to) {
         size_t counts[7];
         const size_t least[] = {1, fields_in<Record>(), fields_in<Function>(), fields_in<Variable>(), fields_in<Enum>(), fields_in<Scope>(), fields_in<FunctionType>()};
         for (size_t i = 0; i < 7; ++i) counts[i] = count(least[i]);
@@ -330,17 +382,15 @@ public:
         fill(variables_);
         fill(enums_);
         get(to);
-        if (bad_ || at_ != end_) return false;
-        Ends names, holding;
-        return holding.holds(records_) && names.named(types_) && names.named(scopes_) && names.named(records_) && names.named(functions_) && names.named(variables_) && names.named(enums_);
+        return !bad_ && at_ == end_;
     }
 
-private:
     Context& context_;
     const char *at_, *const end_;
-    uint64_t text_left_; // one long text that is mentioned everywhere could fill all memory
+    static const unsigned kTextTimes = 50; // real models have up to 4 times their size
+    uint64_t text_left_; // a text is there once for all who mention it, and each gets one of its own: a long one could fill all memory
     unsigned inside_ = 0; // packs in packs
-    bool bad_ = false;
+    bool bad_ = false, too_deep_ = false;
     std::vector<std::string> strings_;
     std::vector<Record*> records_;
     std::vector<Function*> functions_;
@@ -452,7 +502,7 @@ private:
         else get(e), model = e;
     }
     void get(TemplateArg& a) {
-        if (++inside_ > 100) bad_ = true;
+        if (++inside_ > kDeepestNames) bad_ = too_deep_ = true;
         else fields(a, *this);
         --inside_;
     }
@@ -509,7 +559,6 @@ Result<bool> whole(const std::string& bytes) {
     if (number_at(bytes, magic + 12, 8) != checksum(bytes, kHead)) return invalid("the model is damaged: its checksum is another one");
     return true;
 }
-Error nonsense() { return invalid("the model is damaged: what is in it does not fit together"); }
 
 std::string bytes_of(Target target) {
     target.accept_unverified = false;
@@ -525,8 +574,16 @@ std::string head_of(const std::string& body, unsigned format) {
     return head;
 }
 
-std::string save_model(const Headers& headers, const Target& target) {
+std::string unchecked_model(const Headers& headers, const Target& target) {
     const std::string body = bytes_of(target) + Writer().all(headers);
+    return head_of(body, kFormat) + body;
+}
+
+Result<std::string> save_model(const Headers& headers, const Target& target) {
+    Writer writer;
+    const std::string body = bytes_of(target) + writer.all(headers);
+    const Result<bool> fine = writer.fine();
+    if (!fine) return fine.error();
     return head_of(body, kFormat) + body;
 }
 
@@ -545,7 +602,8 @@ Result<Headers> open_model(Context& context, const Target& target, const std::st
     const std::string asked = bytes_of(target);
     if (bytes_of(*made_for) != asked) return invalid("the model is for " + who_built(*made_for) + ", and not for " + who_built(target));
     Headers headers;
-    if (!Loader(context, bytes, kHead + asked.size()).all(headers)) return nonsense();
+    const Result<bool> fine = Loader(context, bytes, kHead + asked.size()).all(headers);
+    if (!fine) return fine.error();
     return headers;
 }
 

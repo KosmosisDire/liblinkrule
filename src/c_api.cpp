@@ -997,7 +997,7 @@ lr_status lr_save_model(lr_session* s, const lr_headers* headers, const void** b
         given(size, "place for the size");
         const auto known = s->headers.find(&given(headers, "headers"));
         if (known == s->headers.end()) throw Stop{invalid("these headers are not from this session")};
-        const std::string& model = *s->answers.keep(save_model(*known->second, s->session.abi().target));
+        const std::string& model = *s->answers.keep(need(save_model(*known->second, s->session.abi().target)));
         *size = model.size();
         return static_cast<const void*>(model.data());
     });

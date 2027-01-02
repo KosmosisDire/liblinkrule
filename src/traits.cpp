@@ -166,7 +166,7 @@ bool can_be_const(const Record& r, const AbiFacts& facts) {
 
 // Itself or from a base.
 template <class Is> bool has_field(const Record& r, const Is& is) {
-    return any_in_hierarchy(r, [&is](const Record& one) { return std::any_of(one.fields.begin(), one.fields.end(), is); });
+    return any_in_hierarchy(r, [is](const Record& one) { return std::any_of(one.fields.begin(), one.fields.end(), is); }); // a copy, or GCC 13 warns
 }
 bool has_members(const Record& r) { return has_field(r, is_member); }
 bool has_overlapping_fields(const Record& r) {

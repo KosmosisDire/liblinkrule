@@ -66,8 +66,11 @@ if(LINKRULE_BUILD_VERIFY)
   linkrule_strict(linkrule-gen)
 
   # A model that the headers module wrote, for who has only the core: headers/check.py.
+  if(NOT WIN32)
+    find_package(Threads REQUIRED) # for one with a small stack
+  endif()
   add_executable(linkrule-open-model verify/open_model.cpp verify/answers.cpp)
-  target_link_libraries(linkrule-open-model PRIVATE linkrule)
+  target_link_libraries(linkrule-open-model PRIVATE linkrule $<$<NOT:$<BOOL:${WIN32}>>:Threads::Threads>)
   target_include_directories(linkrule-open-model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   linkrule_strict(linkrule-open-model)
 
