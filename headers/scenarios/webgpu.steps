@@ -1,0 +1,222 @@
+# The same as webgpu.cpp, for a client that knows no C.
+room mark int
+set mark 1
+callback got_adapter WGPURequestAdapterCallback status adapter message to at
+print status
+print message.length
+room n int
+copy &n at 4
+print n
+copy to &adapter 8
+end
+callback got_device WGPURequestDeviceCallback status device message to at
+print status
+print message.length
+room n int
+copy &n at 4
+print n
+copy to &device 8
+end
+callback done WGPUQueueWorkDoneCallback status message to at
+print status
+room n int
+copy &n at 4
+print n
+end
+callback mapped WGPUBufferMapCallback status message to at
+print status
+print message.length
+room n int
+copy &n at 4
+print n
+end
+callback wrong WGPUPopErrorScopeCallback status type message to at
+print status
+print type
+text message.data message.length
+room n int
+copy &n at 4
+print n
+end
+callback lost WGPUDeviceLostCallback device reason message to at
+print reason
+text message.data message.length
+room n int
+copy &n at 4
+print n
+end
+
+room waits WGPUInstanceFeatureName
+set waits WGPUInstanceFeatureName_TimedWaitAny
+room how WGPUInstanceDescriptor
+set how.requiredFeatureCount 1
+set how.requiredFeatures &waits
+call instance = wgpuCreateInstance &how
+
+room adapter WGPUAdapter
+room on WGPURequestAdapterCallbackInfo
+set on.mode WGPUCallbackMode_WaitAnyOnly
+set on.callback got_adapter
+set on.userdata1 &adapter
+set on.userdata2 &mark
+room wait WGPUFutureWaitInfo
+call future = wgpuInstanceRequestAdapter instance null on
+set wait.future.id future.id
+call n = wgpuInstanceWaitAny instance 1 &wait -1
+print n
+print wait.completed
+room info WGPUAdapterInfo
+call n = wgpuAdapterGetInfo adapter &info
+print n
+print info.backendType
+print info.adapterType
+text info.vendor.data info.vendor.length
+text info.device.data info.device.length
+call wgpuAdapterInfoFreeMembers info
+
+set mark 2
+room off ptr
+set off "use_dxc"
+room toggles WGPUDawnTogglesDescriptor
+set toggles.chain.sType WGPUSType_DawnTogglesDescriptor
+set toggles.disabledToggleCount 1
+set toggles.disabledToggles &off
+room wanted WGPUDeviceDescriptor
+set wanted.nextInChain &toggles.chain
+set wanted.label.data "the device"
+set wanted.label.length -1
+set wanted.deviceLostCallbackInfo.mode WGPUCallbackMode_AllowSpontaneous
+set wanted.deviceLostCallbackInfo.callback lost
+set wanted.deviceLostCallbackInfo.userdata2 &mark
+room device WGPUDevice
+room on WGPURequestDeviceCallbackInfo
+set on.mode WGPUCallbackMode_WaitAnyOnly
+set on.callback got_device
+set on.userdata1 &device
+set on.userdata2 &mark
+room wait WGPUFutureWaitInfo
+call future = wgpuAdapterRequestDevice adapter &wanted on
+set wait.future.id future.id
+call n = wgpuInstanceWaitAny instance 1 &wait -1
+print n
+call queue = wgpuDeviceGetQueue device
+
+room source WGPUShaderSourceWGSL
+set source.chain.sType WGPUSType_ShaderSourceWGSL
+set source.code.data "@group(0) @binding(0) var<storage, read_write> all : array<u32>; @compute @workgroup_size(8) fn main(@builtin(global_invocation_id) at : vec3u) { var n = at.x + 1u; var steps = 0u; while (n != 1u) { n = select(n / 2u, 3u * n + 1u, n % 2u == 1u); steps++; } all[at.x] += steps; }"
+set source.code.length -1
+room of WGPUShaderModuleDescriptor
+set of.nextInChain &source.chain
+call module = wgpuDeviceCreateShaderModule device &of
+room steps WGPUComputePipelineDescriptor
+set steps.compute.module module
+set steps.compute.entryPoint.data "main"
+set steps.compute.entryPoint.length -1
+call pipeline = wgpuDeviceCreateComputePipeline device &steps
+
+room size WGPUBufferDescriptor
+set size.size 64
+let usage = WGPUBufferUsage_Storage + WGPUBufferUsage_CopySrc
+let usage = usage + WGPUBufferUsage_CopyDst
+set size.usage usage
+call numbers = wgpuDeviceCreateBuffer device &size
+room first int 2
+set first.0 1000
+set first.1 2000
+call wgpuQueueWriteBuffer queue numbers 0 &first 8
+let usage = WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+set size.usage usage
+call back = wgpuDeviceCreateBuffer device &size
+
+room entry WGPUBindGroupEntry
+set entry.buffer numbers
+set entry.size -1
+room group WGPUBindGroupDescriptor
+call layout = wgpuComputePipelineGetBindGroupLayout pipeline 0
+set group.layout layout
+set group.entryCount 1
+set group.entries &entry
+call bound = wgpuDeviceCreateBindGroup device &group
+call encoder = wgpuDeviceCreateCommandEncoder device null
+call pass = wgpuCommandEncoderBeginComputePass encoder null
+call wgpuComputePassEncoderSetPipeline pass pipeline
+call wgpuComputePassEncoderSetBindGroup pass 0 bound 0 null
+call wgpuComputePassEncoderDispatchWorkgroups pass 2 1 1
+call wgpuComputePassEncoderEnd pass
+call wgpuCommandEncoderCopyBufferToBuffer encoder numbers 0 back 0 64
+call commands = wgpuCommandEncoderFinish encoder null
+call wgpuQueueSubmit queue 1 &commands
+set mark 3
+room on WGPUQueueWorkDoneCallbackInfo
+set on.mode WGPUCallbackMode_WaitAnyOnly
+set on.callback done
+set on.userdata2 &mark
+room wait WGPUFutureWaitInfo
+call future = wgpuQueueOnSubmittedWorkDone queue on
+set wait.future.id future.id
+call n = wgpuInstanceWaitAny instance 1 &wait -1
+print n
+set mark 4
+room on WGPUBufferMapCallbackInfo
+set on.mode WGPUCallbackMode_WaitAnyOnly
+set on.callback mapped
+set on.userdata2 &mark
+room wait WGPUFutureWaitInfo
+call future = wgpuBufferMapAsync back WGPUMapMode_Read 0 64 on
+set wait.future.id future.id
+call n = wgpuInstanceWaitAny instance 1 &wait -1
+print n
+call result = wgpuBufferGetConstMappedRange back 0 64
+room all int 16
+copy &all result 64
+print all.0
+print all.1
+print all.2
+print all.3
+print all.4
+print all.5
+print all.6
+print all.7
+print all.8
+print all.9
+print all.10
+print all.11
+print all.12
+print all.13
+print all.14
+print all.15
+call wgpuBufferUnmap back
+
+set mark 5
+call wgpuDevicePushErrorScope device WGPUErrorFilter_Validation
+set size.label.data "one of no size that fits"
+set size.label.length -1
+set size.size 7
+set size.mappedAtCreation 1
+call none = wgpuDeviceCreateBuffer device &size
+room on WGPUPopErrorScopeCallbackInfo
+set on.mode WGPUCallbackMode_WaitAnyOnly
+set on.callback wrong
+set on.userdata2 &mark
+room wait WGPUFutureWaitInfo
+call future = wgpuDevicePopErrorScope device on
+set wait.future.id future.id
+call n = wgpuInstanceWaitAny instance 1 &wait -1
+print n
+set mark 6
+call wgpuDeviceDestroy device
+
+call wgpuBufferRelease none
+call wgpuCommandBufferRelease commands
+call wgpuComputePassEncoderRelease pass
+call wgpuCommandEncoderRelease encoder
+call wgpuBindGroupRelease bound
+call wgpuBindGroupLayoutRelease layout
+call wgpuBufferRelease back
+call wgpuBufferRelease numbers
+call wgpuComputePipelineRelease pipeline
+call wgpuShaderModuleRelease module
+call wgpuQueueRelease queue
+call wgpuDeviceRelease device
+call wgpuAdapterRelease adapter
+call wgpuInstanceRelease instance

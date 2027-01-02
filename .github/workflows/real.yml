@@ -27,6 +27,15 @@ jobs:
           - {library: skia, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libfontconfig-dev libgl-dev}
           - {library: skia, with: Apple arm64, os: macos-26, compiler: Apple Clang}
           - {library: skia, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
+          # Dawn's C++ interface, and with "webgpu" the C one. On Linux by Mesa's llvmpipe; the Macs need a Metal device, and say "not here" without one.
+          - {library: dawn, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: libvulkan1 mesa-vulkan-drivers}
+          - {library: dawn, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libvulkan1 mesa-vulkan-drivers}
+          - {library: dawn, with: Apple arm64, os: macos-26, compiler: Apple Clang}
+          - {library: dawn, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
+          - {library: webgpu, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: libvulkan1 mesa-vulkan-drivers}
+          - {library: webgpu, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libvulkan1 mesa-vulkan-drivers}
+          - {library: webgpu, with: Apple arm64, os: macos-26, compiler: Apple Clang}
+          - {library: webgpu, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.minutes || 120 }} # RE2 on an Intel Mac took more than 60

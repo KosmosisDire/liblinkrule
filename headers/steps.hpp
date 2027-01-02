@@ -22,6 +22,7 @@
 //   method FUNCTION NAME... ... end   the steps of an override and its parameters. `room NAME result` in it is for what it returns, by
 //   give VALUE                   the last step
 //   callback NAME TYPE PARAMETER... ... end   a function of the client's own, for a TYPE that points to functions; its steps are like those of a method
+//                                an object that either got by value is gone behind its last step, whoever ends it for this compiler: no `end` for it
 // PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, &PLACE, or &CLASS::FUNCTION for a pointer to a member.
 #pragma once
 #include <algorithm>
@@ -371,7 +372,7 @@ private:
     // `at`: the line before the steps, whose words from `first` on are the names of the parameters; 0 if there are no steps.
     Value handler(const lr_function_view& f, const lr_call_plan& plan, const std::vector<std::vector<std::string>>& lines, size_t at, size_t first) {
         const std::map<std::string, Var> seen = vars_;
-        return m_.handler(f, plan, [this, f, &lines, at, first, seen](typename Machine::Taken& taken) {
+        return m_.handler(f, plan, [this, f, &plan, &lines, at, first, seen](typename Machine::Taken& taken) {
             const std::map<std::string, Var> outer = vars_;
             const size_t line = line_;
             const lr_function_view* const before = inside_;
@@ -383,7 +384,12 @@ private:
                 const lr_qual_type type = f.type.params[i];
                 vars_[lines[at].at(first + i)] = {taken.parameter(i, is_reference(type) ? 8 : size_of(type).size), type, 1};
             }
-            if (at) run(lines, at + 1, block_end(lines, at));
+            if (at) {
+                run(lines, at + 1, block_end(lines, at));
+                for (size_t i = 0; i < f.type.param_count; ++i)
+                    if (const lr_record_id* const r = to_end(f.type.params[i]))
+                        if (ends(&plan.args[i], true)) call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {lines[at][first + i]}, "", false);
+            }
             taken_ = taken_before;
             inside_ = before;
             line_ = line;
@@ -908,16 +914,26 @@ private:
         vars_[result] = {out, f.type.result, 1};
     }
 
-    // What was passed by value. Microsoft's functions end it themselves, and for all others we do, and for a wrapper (no plan), which only moves from it.
+    // The class of a parameter by value that somebody has to end.
+    const lr_record_id* to_end(lr_qual_type type) {
+        const lr_record_id* const r = look(type).record;
+        return r && !ask<lr_record_traits>(look(r).name, lr_record_traits_of, r).dtor.trivial ? r : nullptr;
+    }
+    // Whether we end it, called or calling: Microsoft's functions do that themselves, for all others the caller does, also of a wrapper (no argument of a plan),
+    // which only moves from it.
+    bool ends(const lr_arg_plan* arg, bool called) const {
+        return (arg && arg->callee_destroys) == called != (arg && mistake == "ended_by_the_other");
+    }
+
+    // What was passed by value.
     void end_passed(const lr_function_view& f, const std::vector<std::string>& words, size_t first, const lr_call_plan* plan) {
         for (size_t i = 0; i < f.type.param_count; ++i) {
-            const lr_record_id* const r = look(f.type.params[i]).record;
-            if (!r || ask<lr_record_traits>(look(r).name, lr_record_traits_of, r).dtor.trivial) continue;
+            const lr_record_id* const r = to_end(f.type.params[i]);
+            if (!r) continue;
             const std::string& word = words[i + first];
             const auto v = vars_.find(word);
             if (v == vars_.end() || v->second.count != 1 || look(v->second.type).record != r) throw Wrong(word + " is passed by value and gone then, so it has to be a " + look(r).name + " with a name of its own");
-            const bool ended = plan && plan->args[i].callee_destroys;
-            if (ended == (plan && mistake == "ended_by_the_other")) call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {word}, "", false);
+            if (ends(plan ? &plan->args[i] : nullptr, false)) call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {word}, "", false);
             vars_.erase(word);
         }
     }
