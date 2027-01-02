@@ -25,15 +25,14 @@ if [ ! -e "$place/ready" ]; then
         inside 'apt-get -o APT::Sandbox::User=root update -qq && apt-get -o APT::Sandbox::User=root install -y -qq --no-install-recommends --download-only $0' "$packages"
         # Unpacked, not installed: who installs changes owners, which only root can.
         for package in "$root"/var/cache/apt/archives/*.deb; do dpkg-deb --fsys-tarfile "$package" | tar -x --keep-directory-symlink --no-same-owner -C "$root"; done
-        inside 'ldconfig; rm -f /var/cache/apt/archives/*.deb; rm -rf /var/lib/apt/lists/*'
+        inside 'ldconfig; cat /usr/share/ca-certificates/mozilla/*.crt > /etc/ssl/certs/ca-certificates.crt; rm -f /var/cache/apt/archives/*.deb; rm -rf /var/lib/apt/lists/*'
         mkdir -p "$(dirname "$archive")"
         tar -cf - -C "$root" --exclude='./dev/*' --exclude='./proc/*' . | xz -1 -T2 > "$archive.part"
         mv "$archive.part" "$archive"
     fi
     touch "$place/ready"
 fi
-mkdir -p "$root/work/rows/out"
-rm -rf "$root/work/rows/headers" "$root/work/rows/verify"
-tar -C "$here" -cf - CMakeLists.txt cmake headers include src verify | tar -xf - -C "$root/work/rows"
+mkdir -p "$root/work/rows"
+tar -C "$here" --exclude=./out --exclude='./build*' --exclude=./.git -cf - . | tar -xf - -C "$root/work/rows"
 inside 'cd /work/rows && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH=/usr/lib/llvm-18 &&
     cmake --build build -j 2 --target linkrule-bind linkrule-bind-check linkrule-client linkrule-vm linkrule-open-model && exec python3 headers/real.py --jobs 2 "$@"' real "$@"
