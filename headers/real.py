@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
 import check  # noqa: E402  beside this file: where Linux and its headers are
 import build  # noqa: E402  beside this file
-from libraries import LIBRARIES, PREBUILT, headers_of  # noqa: E402  beside this file
+from libraries import LIBRARIES, headers_of, prebuilt  # noqa: E402  beside this file
 
 OUT = run.OUT / "real"
 VCPKG = pathlib.Path("C:/tools/vcpkg/installed/x64-windows")
@@ -72,16 +72,20 @@ class Compiler:
     def at(self, lib):
         """The folder with its include, lib and bin."""
         if lib.place == "prebuilt":
-            return build.unpacked(lib.name, self.triple, run.OUT)
+            return build.unpacked(lib.archive or lib.name, self.triple, run.OUT)
         return VCPKG if lib.place == "microsoft" else own_llvm()[0] if lib.place == "ours" else self.built(lib.name)
 
     def packaged(self, lib):
         """Whether it is the package of a Linux distribution."""
         return False
 
+    def archive(self, lib):
+        """That of its makers for this compiler, if there is one."""
+        return prebuilt(lib).archives.get(self.triple) if lib.place == "prebuilt" and not self.packaged(lib) else None
+
     def row_of(self, lib):
         """Its row with what the archive for this compiler says besides."""
-        archive = PREBUILT[lib.name].archives.get(self.triple) if lib.place == "prebuilt" and not self.packaged(lib) else None
+        archive = self.archive(lib)
         return lib._replace(defines=[*lib.defines, *archive.defines], needs=[*lib.needs, *archive.system], words=[*lib.words, *archive.words]) if archive else lib
 
     def built(self, name):
@@ -94,7 +98,8 @@ class Compiler:
         return [self.built(n) for n in build.SOURCES[lib.name].after] if lib.place == "source" and self.at(lib) else []
 
     def folder(self, lib):
-        return (self.at(lib) or pathlib.Path("/nowhere")) / (PREBUILT[lib.name].include if lib.place == "prebuilt" else "include") / lib.folder
+        at, include = self.at(lib) or pathlib.Path("/nowhere"), prebuilt(lib).include if lib.place == "prebuilt" else "include"
+        return (next(at.glob(include), at / "nowhere") if "*" in include else at / include) / lib.folder
 
     def files(self, lib):
         """What it was built to, and what else it needs."""
@@ -104,14 +109,14 @@ class Compiler:
         def find(folder, patterns, lib="lib"):
             return {f for pattern in patterns for f in folder.glob(f"{lib}/{self.prefix}{pattern}{self.suffix}")}
         if lib.place == "prebuilt":
-            return sorted(find(self.at(lib), lib.libs, PREBUILT[lib.name].lib)), [pathlib.Path(n) for n in lib.needs]
+            return sorted(find(self.at(lib), lib.libs, prebuilt(lib).lib)), [pathlib.Path(n) for n in lib.needs]
         system = [pathlib.Path(n) for n in lib.needs if n.startswith("-l") and self.packages]  # words for the linker, which a list of files takes, too
         return sorted(find(self.at(lib), lib.libs)), sorted({f for o in self.others(lib) for f in find(o, lib.needs)}) + system
 
     def loaded(self, lib):
         """The DLLs that belong to import libraries among files()."""
         if lib.place == "prebuilt":
-            return [] if PREBUILT[lib.name].static else [self.at(lib) / "bin" / f"{name}.dll" for name in lib.libs]
+            return [] if prebuilt(lib).static else [self.at(lib) / "bin" / f"{name}.dll" for name in lib.libs]
         return sorted({f for pattern in lib.libs for f in (VCPKG / "bin").glob(pattern.removesuffix(".lib").rstrip("*") + "*.dll")}) if lib.place == "microsoft" else []
 
     def includes(self, lib):
@@ -348,7 +353,7 @@ class LinuxGnu(Gnu):
         return ["-Wl,-Bsymbolic", f"-Wl,--version-script={self.path(kept)}"]
 
     def packaged(self, lib):
-        return lib.place == "prebuilt" and bool(PREBUILT[lib.name].linux)
+        return lib.place == "prebuilt" and bool(prebuilt(lib).linux)
 
     def at(self, lib):
         if self.packaged(lib):
@@ -361,7 +366,7 @@ class LinuxGnu(Gnu):
     def folder(self, lib):
         if not self.packaged(lib):
             return super().folder(lib)
-        return next(iter([] if self.place else pathlib.Path("/usr/include").glob(PREBUILT[lib.name].linux)), pathlib.Path("/nowhere"))
+        return next(iter([] if self.place else pathlib.Path("/usr/include").glob(prebuilt(lib).linux)), pathlib.Path("/nowhere"))
 
     def files(self, lib):
         return super().files(lib) if not self.packaged(lib) else ([f for name in lib.libs for f in pathlib.Path("/usr/lib").glob(f"*/lib{name}.so")], [])
@@ -600,6 +605,10 @@ def wrong_with(result, ran):
     return "" if ran in (None, "equal") else f"scenario: {ran}"
 
 
+def number_of(version):
+    return tuple(map(int, version.split(".")))
+
+
 def short(why):
     """A reason without the names in it, so that the same ones count together."""
     return re.sub(r"\d+", "N", re.sub(r"'[^']*'|\"[^\"]*\"", "'...'", why))[:200]
@@ -695,6 +704,7 @@ def row(tool, compiler, lib, jobs, mistake=""):
     return result
 
 
+NOT_HERE = 77  # the exit code of a NAME.cpp that lacks something of this computer, as a graphics processor. Its last line says what: that row is no success
 SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 
 
@@ -703,7 +713,7 @@ WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal erro
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
 # Planted in the client: each has to make another line in the scenario of this library. A crash is not noticing.
 MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
-            ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt"), ("ended_by_the_other", "skia"), ("type_info_of_base", "juce")]
+            ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt"), ("ended_by_the_other", "skia"), ("ended_by_the_other", "dawn"), ("type_info_of_base", "juce")]
 
 
 def scenario(compiler, lib, mistake=""):
@@ -724,7 +734,7 @@ def scenario(compiler, lib, mistake=""):
                            capture_output=True, text=True, timeout=300)
     if clang.returncode:
         return f"LLVM: {clang.stderr[-600:]}"
-    objects = {"client": [where / "client.obj"], "by-hand": [where / "by-hand.obj"]}
+    objects = {"by-hand": [where / "by-hand.obj"], "client": [where / "client.obj"]}
     texts = [(by_hand, where / "by-hand.obj")]
     if count["wrappers"]:
         texts.append((where / "client.cpp", where / "wrappers.obj"))
@@ -733,6 +743,8 @@ def scenario(compiler, lib, mistake=""):
         code, text = compiler.compile(lib, source, made, "")
         if code:
             return f"{source.name}: {run.why_not(code, text)[:600]}"
+    for name in archive.beside if (archive := compiler.archive(lib)) else ():
+        shutil.copy(pathlib.Path(os.environ["SystemRoot"], "System32", name), where)
     printed, codes, last = {}, {}, {}
 
     def ran(name, program):
@@ -743,10 +755,15 @@ def scenario(compiler, lib, mistake=""):
         last[name] = " / ".join(said.splitlines()[-4:])[-500:]
         (where / f"{name}.txt").write_text(text, encoding="utf-8")
         codes[name], printed[name] = code, text.splitlines()
+        for line in said.splitlines() if name == "by-hand" else ():
+            if line.startswith("uses "):  # what of this computer, as a graphics processor: for the reader of the row, and not compared
+                print(f"       {line}")
     for name in objects:
         if why := compiler.program(objects[name], files, where / f"{name}.exe"):
             return f"{name} does not link: {why}"
         ran(name, [where / f"{name}.exe"])
+        if name == "by-hand" and codes[name] == NOT_HERE:
+            return (printed[name] or ["not here: it does not say what"])[-1]
     if not compiler.place:  # the same steps without a compiler: see vm.cpp
         has = symbols_of([*(f for f in files if f.is_file()), *objects["client"][1:]]) if count["perhaps"] else set()
         if why := compiler.loadable(objects["client"][1:], files, where / "loaded.dll", [*count["symbols"], *(s for s in count["perhaps"] if s in has)]):
@@ -812,7 +829,8 @@ def main():
     every = [lib._replace(defines=[*lib.defines, *lib.debug]) for lib in LIBRARIES] if options.debug else LIBRARIES
     OUT.mkdir(parents=True, exist_ok=True)
     tool = next(f for f in ROOT.glob("build*/linkrule-real*") if f.suffix in ("", ".exe"))
-    microsoft = [Cl(v, cl, env, options.debug) for cl, v, env in run.msvc_toolchains() if env and v == options.version] if run.WINDOWS else []
+    every_cl = sorted((number_of(v), v, cl, env) for cl, v, env in run.msvc_toolchains() if env) if run.WINDOWS else []
+    microsoft = [Cl(v, cl, env, options.debug) for _, v, cl, env in every_cl if v == options.version]
     mixed = []
     if run.WINDOWS:
         run.find_mingw()
@@ -834,9 +852,12 @@ def main():
             ours = Cl(options.version, c.cl, c.env, clang=(str(clang), number))
             mixed += [ours, Cl(options.version, c.cl, c.env, clang=(str(clang), number), builder=c), Cl(options.version, c.cl, c.env, builder=ours)]
 
-    def given(static):
-        """Those for a library that others built, on Windows with the runtime that it was built for."""
-        return [Cl(options.version, c.cl, c.env, clang=by, static=static) for c in microsoft for by in [None, (str(clang), number)][:1 + bool(mixed)]]
+    def given(static, least="0"):
+        """Those for a library that others built, on Windows with the runtime that it was built for. If its C++ library is that of a later cl than the one asked for, with the first here that has it."""
+        enough = [(v, cl, env) for n, v, cl, env in every_cl if n >= max(number_of(least), number_of(options.version))]
+        if least != "0" and not enough and every_cl:
+            print(f"not here: cl {least} or later, whose C++ library it needs")
+        return [Cl(v, cl, env, clang=by, static=static) for v, cl, env in enough[:1] for by in [None, (str(clang), number)][:1 + bool(mixed)] if least != "0" or v == options.version]
     with_gnu = [c for c in gnu if not c.library]  # what a distribution or the makers built on Linux is for GNU's library
 
     def rows(lib):
@@ -848,12 +869,14 @@ def main():
         elif lib.place == "ours":  # LLVM as linkrule has it: on Linux from the distribution
             some = given(own_llvm()[1]) if run.WINDOWS else with_gnu
         else:
-            some = [*given(PREBUILT[lib.name].static), *with_gnu] if lib.place == "prebuilt" else microsoft if lib.place == "microsoft" else []
+            some = [*(given(a.static_runtime, a.least or "0") if (a := prebuilt(lib).archives.get(Cl.triple)) else []), *with_gnu] if lib.place == "prebuilt" else microsoft if lib.place == "microsoft" else []
         for compiler in (c for c in some if options.compiler in c.name):
             if refused := [why for part, why in lib.refused.items() if part in compiler.name]:
                 print(f"left out: {lib.name} with {compiler.name}: {refused[0]}")
-            elif lib.place == "prebuilt" and not compiler.packaged(lib) and compiler.triple not in PREBUILT[lib.name].archives:
+            elif lib.place == "prebuilt" and not compiler.packaged(lib) and compiler.triple not in prebuilt(lib).archives:
                 print(f"left out: {lib.name} with {compiler.name}: its makers built none for it")
+            elif compiler in with_gnu and (archive := compiler.archive(lib)) and archive.least and number_of(place[2]) < number_of(archive.least):
+                print(f"left out: {lib.name} with {compiler.name}: it needs the C++ library of GCC {archive.least} or later")
             else:
                 yield compiler, compiler.row_of(lib)
 
