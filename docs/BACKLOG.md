@@ -1,14 +1,15 @@
 # Backlog
 
 ## Working now
-- Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows, its Linux row is being repaired
-- JUCE, with audio: done with cl 19.43, the other compilers are running
+- Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows and Linux, goes to main after the big version
+- JUCE, with audio: done with cl 19.43 and with GCC on Linux, the other compilers are running
+- Skia on the CPU, from a prebuilt release
 - One clean-up of everything that came in: "Known inconsistencies" in docs/abstractions.md, what is there twice, shorter docs
 
 ## Next
 - Functions that are `static` in a header are called through a wrapper, as a C++ program calls them: OpenCV has 380, among them + - == of its points and
   vectors. Takes a mark on Function that it has no symbol: model, names, C API, saved model, reader. After the clean-up, which touches the same files
-- Real libraries the human asked for (1 Jan), a new thread for each, each used by a program that knows no C++: Skia, then Google's Dawn, its C++ API
+- Real libraries the human asked for (1 Jan), a new thread for each, each used by a program that knows no C++: Google's Dawn, its C++ API
   as well as the C one
 - A check with random functions for the wrappers in the other direction, C++ that calls the language: so far only real libraries use them
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
