@@ -3,6 +3,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "linkrule/headers.hpp"
 #include "src/fields.hpp"
@@ -25,5 +26,7 @@ extern const char* const kReader; // stands for the sources of this reader: read
 std::optional<Headers> load(Context& context, const HeaderRequest& request, const std::string& file);
 // Whether it is in the file now.
 bool save(const Headers& headers, const HeaderRequest& request, const Inputs& inputs, const std::string& file);
+// The files that the headers in it were read from. None if it is no such file.
+std::vector<std::string> files_read(const std::string& file);
 
 } // namespace linkrule

@@ -262,8 +262,9 @@ private:
         const std::string advice = ". The library's own files are those below the folders of its compiler's words, or those that --own PART names";
         bool any = false;
         for (const Declaration& d : read.declarations) any |= is_own(d.file);
+        for (const std::string& f : files_read(work_ + "/headers.saved")) is_own(f); // one with macros alone declares nothing, and nothing of it is lost
         for (const std::string& part : o_.own)
-            if (!own_parts_.count(part)) return "no file with a declaration has '" + part + "' in its path, which --own names";
+            if (!own_parts_.count(part)) return "no file that was read has '" + part + "' in its path, which --own names";
         for (const std::string& h : o_.headers) {
             const std::string bare = h[0] == '<' || h[0] == '"' ? h.substr(1, h.size() - 2) : h;
             bool found = !o_.own.empty();
@@ -657,11 +658,13 @@ private:
             for (const std::string& s : uses.lacking())
                 if (s.find_first_of("?@") == std::string::npos && library_.in_static.count(s)) words.push_back("/INCLUDE:" + s);
         bool libraries_are_read = false;
-        const std::string file = compiler_.loadable(o_.name), out = work_ + "/" + file; // there, with all that linkers write beside it
-        const std::string archive = compiler_.archive(o_.name + "-static"), wrappers = work_ + "/" + archive;
+        const std::string file = compiler_.loadable(o_.name), archive = compiler_.archive(o_.name + "-static");
+        std::string folder, out, wrappers;
         for (;;) {
             const std::vector<std::string> gives = gives_out();
             if (gives.empty()) return 0;
+            if (const int wrong = new_folder(folder)) return wrong;
+            out = folder + "/" + file, wrappers = folder + "/" + archive;
             // The wrappers stand behind the library: of an inline function that both have, the linker keeps the one that it sees first, and
             // the library goes on with its own, as its makers compiled it: Jolt, built with /fp:fast, computed otherwise with ours.
             std::vector<std::string> files = o_.libraries, objects;
@@ -736,6 +739,17 @@ private:
         made_.push_back(o_.out + "/" + archive);
         if (llvm::sys::fs::rename(wrappers, made_.back())) return fail("cannot write " + made_.back());
         return 0;
+    }
+
+    // Where one call of the linker writes, with all that it puts beside: never over what an earlier one wrote, as Windows refuses that while a virus scanner still reads it.
+    int new_folder(std::string& folder) const {
+        for (size_t i = 0;; ++i) {
+            folder = work_ + "/link-" + std::to_string(i);
+            llvm::sys::fs::remove_directories(folder); // what cannot go yet goes the next time
+            const std::error_code wrong = llvm::sys::fs::create_directory(folder, /*IgnoreExisting=*/false);
+            if (!wrong) return 0;
+            if (i == 99) return fail(folder + ": " + wrong.message());
+        }
     }
 
     // What a program finds in the library that it loads: the wrappers, and what it asks a static library for.

@@ -52,7 +52,7 @@ Columns with a tab between them, and their names in the first line:
 ### What stays your choice
 - **Which templates with which types.** What a signature or a class of the library names (`std::vector<Shop>`), by value or behind pointers and references, comes by itself. What no header mentions has to be said: `--code "template class Array<MyType>;"`. A class that stays `incomplete`, or cannot be made, has the reason in `why`.
 - **`--link`**: what the library needs of the system, as for any program that links with it.
-- **`--own`**, if other headers than the library's stand in the folders of `-I`, or the library's own do not, as in `/usr/include`.
+- **`--own`**, if other headers than the library's stand in the folders of `-I`, or the library's own do not, as in `/usr/include`. Each has to be a part of the path of a file that was read.
 - **`--unit`**, for several libraries in one program: two with the same unit have some names twice.
 - **`--harmless FLAG`** for a flag that the command does not know and that you do.
 
