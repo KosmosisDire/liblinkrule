@@ -138,6 +138,7 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "longest_name") f.longest_name = 4095 + 4096 - f.longest_name;
     else if (fact == "deduced_results")
         f.deduced_results = f.deduced_results == DeducedResults::Word ? DeducedResults::AsWritten : DeducedResults::Word;
+    else if (fact == "auto_args") f.auto_args = f.auto_args == AutoArgs::Plain ? AutoArgs::All : AutoArgs::Plain;
     else if (fact == "windows_entry_points") f.windows_entry_points = !f.windows_entry_points;
     else if (fact == "null_data_member_by_class") f.null_data_member_by_class = !f.null_data_member_by_class;
     else if (fact == "null_data_member_by_template") f.null_data_member_by_template = !f.null_data_member_by_template;
@@ -167,6 +168,8 @@ bool sabotage(AbiFacts& f, const std::string& fact) {
     else if (fact == "tags_on_template_args") f.tags_on_template_args = !f.tags_on_template_args;
     else if (fact == "declares_empty_packs") f.declares_empty_packs = !f.declares_empty_packs;
     else if (fact == "declares_unlike_params") f.declares_unlike_params = !f.declares_unlike_params;
+    else if (fact == "declares_params_in_nested_names") f.declares_params_in_nested_names = !f.declares_params_in_nested_names;
+    else if (fact == "declares_dependent_types") f.declares_dependent_types = !f.declares_dependent_types;
     else if (fact == "tags_on_unscoped_templates") f.tags_on_unscoped_templates = !f.tags_on_unscoped_templates;
     else if (fact == "anonymous_names_marked") f.anonymous_names_marked = !f.anonymous_names_marked;
     else if (fact == "long_double_is_float128") f.long_double_is_float128 = !f.long_double_is_float128;
@@ -241,6 +244,7 @@ int main(int argc, char** argv) {
         {"member_pointers", verify::check_member_pointers},
         {"typeinfo", verify::check_typeinfo},
         {"casts", verify::check_casts},
+        {"wrappers", verify::check_wrappers},
     };
     if (argc == 2 && argv[1] == std::string("evidence")) return verify::check_evidence();
     if (argc < 2 || !checks.count(argv[1])) return fail("the first argument must name a check");
@@ -272,7 +276,7 @@ int main(int argc, char** argv) {
                                             "later_result_pieces", "eight_byte_integers", "member_offset", "member_slot", "member_null", "member_conversion", "member_vbtable", "lost_slot", "nothing_compared", "half_dropped",
                                             "objects_never_made", "templates_dropped", "allowed_misnamed", "virtual_bases_declined",
                                             "tables_too_small", "vtt_not_compared", "group_dropped", "base_places_moved", "always_wrong", "only_a_comment", "own_empty_arrays_declined", "moved_table_answered", "bases_not_public",
-                                            "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "flags_unsaid", "earlier_names_unsaid", "unaligned_unsaid"};
+                                            "part_copies_unsaid", "volatile_unsaid", "scope_unsaid", "explicit_copies_unsaid", "beaten_template_said", "vtordisp_pragma_unsaid", "flags_unsaid", "earlier_names_unsaid", "unaligned_unsaid", "no_catch_all", "text_not_copied", "neighbour_wrapped", "value_never_ended", "states_swapped", "other_state", "result_state", "result_value", "result_text", "result_length", "result_size"};
     const bool one_part = std::count(verify::answer_parts().begin(), verify::answer_parts().end(), mistake) != 0;
     if (!mistake.empty() && !mistakes.count(mistake) && !one_part) return fail("no such mistake");
     if (options.count("--sabotage") && !sabotage(abi->facts, options["--sabotage"])) return fail("no such fact");
@@ -327,6 +331,7 @@ int main(int argc, char** argv) {
         if (!write(stem + ".refused.cpp", program.refused[i].first) || !write(stem + ".parts.cpp", program.refused[i].second))
             return fail("cannot write beside --out");
     }
+    if (!program.strict.empty() && !write(options["--out"] + ".strict.cpp", program.strict)) return fail("cannot write beside --out");
     if (!program.assembly.empty() && !write(options["--out"] + ".asm", program.assembly)) return fail("cannot write beside --out");
     if (!program.llvm.empty() && !(write(options["--out"] + ".ll", program.llvm) && write(options["--out"] + ".places", program.places)))
         return fail("cannot write beside --out");

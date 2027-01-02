@@ -26,7 +26,7 @@ struct LrFrame {                   // registers by their hardware number
     unsigned long long sp;         // capture: the stack pointer at the call. invoke: the bytes the callee popped
 };
 #if defined(__x86_64__) && !defined(_WIN32)
-#define LR_STUB LR_WIN64           // so that one x86-64 stub serves both conventions
+#define LR_STUB __attribute__((ms_abi)) // so that one x86-64 stub serves both conventions
 #else
 #define LR_STUB
 #endif

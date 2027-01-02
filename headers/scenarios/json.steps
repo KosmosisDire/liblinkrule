@@ -1,0 +1,70 @@
+# The same as json.cpp, for a client that knows no C++. Everything here is a template or inline: no library is linked.
+room words std::string
+call `std::string::basic_string()` words
+call `std::string::assign(char const*)` words "{\"name\": \"bolt\", \"sizes\": [3, 4.5, -7], \"in\": {\"stock\": true, \"note\": null}}"
+room nobody `std::function<bool (int, nlohmann::detail::parse_event_t, nlohmann::basic_json<> &)>`
+call `std::function<bool (int, nlohmann::detail::parse_event_t, nlohmann::basic_json<> &)>::function()` nobody
+call part = `nlohmann::basic_json<>::parse<const std::basic_string<char> &>` words nobody 1 0
+call n = nlohmann::basic_json<>::size part
+print n
+call kind = nlohmann::basic_json<>::type part
+print kind
+
+call sizes = `nlohmann::basic_json<>::operator[]<const char>` part "sizes"
+call one = `nlohmann::basic_json<>::operator[](size_t)` sizes 0
+call n = `nlohmann::basic_json<>::get<int, int>` one
+print n
+call two = `nlohmann::basic_json<>::operator[](size_t)` sizes 1
+call x = `nlohmann::basic_json<>::get<double, double>` two
+print x
+call name = `nlohmann::basic_json<>::operator[]<const char>` part "name"
+call s = `nlohmann::basic_json<>::get<std::basic_string<char>, std::basic_string<char>>` name
+call t = std::string::c_str s
+text t
+
+# 11 behind the sizes, and a price that was not there.
+call `std::string::assign(char const*)` words "11"
+call more = `nlohmann::basic_json<>::parse<const std::basic_string<char> &>` words nobody 1 0
+call `nlohmann::basic_json<>::push_back(nlohmann::json const&)` sizes more
+call price = `nlohmann::basic_json<>::operator[]<const char>` part "price"
+call nlohmann::basic_json<>::operator= price more
+call `std::string::assign(char const*)` words "in"
+call there = `nlohmann::basic_json<>::contains(std::string const&)` part words
+print there
+call gone = `nlohmann::basic_json<>::erase(std::string const&)` part words
+print gone
+call there = `nlohmann::basic_json<>::contains(std::string const&)` part words
+print there
+call written = nlohmann::basic_json<>::dump part -1 32 0 nlohmann::detail::error_handler_t::strict
+call t = std::string::c_str written
+text t
+call wide = nlohmann::basic_json<>::dump part 2 32 0 nlohmann::detail::error_handler_t::strict
+call n = std::string::size wide
+print n
+
+call at = `nlohmann::basic_json<>::begin()` part
+call n = nlohmann::basic_json<>::size part
+print n
+repeat 3
+call key = `nlohmann::detail::iter_impl<nlohmann::basic_json<>>::key` at
+call t = std::string::c_str key
+text t
+call value = `nlohmann::detail::iter_impl<nlohmann::basic_json<>>::operator*` at
+call t = nlohmann::basic_json<>::type_name value
+text t
+call `nlohmann::detail::iter_impl<nlohmann::basic_json<>>::operator++()` at
+end
+
+# What C++ throws comes back as a value.
+call `std::string::assign(char const*)` words "{\"name\": bolt}"
+fail `nlohmann::basic_json<>::parse<const std::basic_string<char> &>` words nobody 1 0
+fail `nlohmann::basic_json<>::get<int, int>` name
+call `std::string::assign(char const*)` words "colour"
+fail `nlohmann::basic_json<>::at(std::string const&)` part words
+end wide
+end written
+end more
+end s
+end part
+end nobody
+end words

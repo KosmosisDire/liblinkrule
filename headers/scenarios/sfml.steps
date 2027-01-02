@@ -1,0 +1,134 @@
+# The same as sfml.cpp, for a client that knows no C++.
+room color sf::Color
+call `sf::Color::Color(unsigned char, unsigned char, unsigned char, unsigned char)` color 200 100 50 255
+call n = sf::Color::toInteger color
+print n
+room size sf::Vector2u
+set size.x 3
+set size.y 2
+room image sf::Image
+call `sf::Image::Image(sf::Vector2<unsigned int>, sf::Color)` image size color
+call v = sf::Image::getSize image
+print v.x
+print v.y
+room at sf::Vector2u
+set at.x 1
+room other sf::Color
+call `sf::Color::Color(unsigned char, unsigned char, unsigned char, unsigned char)` other 1 2 3 4
+call sf::Image::setPixel image at other
+call sf::Image::flipHorizontally image
+call sf::Image::flipVertically image
+set at.y 1
+call c = sf::Image::getPixel image at
+print c.a
+set at.x 0
+set at.y 0
+call c = sf::Image::getPixel image at
+print c.r
+call pixels = sf::Image::getPixelsPtr image
+print pixels.17
+
+room t sf::Transform
+call `sf::Transform::Transform()` t
+room by sf::Vector2f
+set by.x 10.5
+set by.y -4.0
+call sf::Transform::translate t by
+call angle = sf::degrees 30.0
+call `sf::Transform::rotate(sf::Angle)` t angle
+set by.x 2.0
+set by.y 3.0
+call `sf::Transform::scale(sf::Vector2<float>)` t by
+set by.x 1.25
+set by.y 7.0
+call p = sf::Transform::transformPoint t by
+print p.x
+print p.y
+call i = sf::Transform::getInverse t
+call m = sf::Transform::getMatrix i
+print m.0
+
+room locale std::locale
+call `std::locale::locale()` locale
+room s sf::String
+call `sf::String::String(char const*, std::locale const&)` s "a picture" locale
+room small sf::String
+call `sf::String::String(char const*, std::locale const&)` small "small " locale
+call sf::String::insert s 2 small
+call n = sf::String::getSize s
+print n
+room pic sf::String
+call `sf::String::String(char const*, std::locale const&)` pic "pic" locale
+call n = sf::String::find s pic 0
+print n
+call narrow = sf::String::toAnsiString s locale
+call n = std::string::size narrow
+print n
+call text = std::string::c_str narrow
+text text
+end narrow
+end pic
+end small
+end s
+end locale
+end image
+
+room broken sf::Image
+fail `sf::Image::Image(void const*, unsigned long long)` broken "no picture" 10
+
+room picture ptr
+set picture "P6 2 2 255\nabcdefghijkl"
+room position i64
+set position 3
+room reads i64
+derive stream sf::InputStream
+method sf::InputStream::read data size
+let left = 23 - position
+let n = size min left
+let from = picture + position
+copy data from n
+let next = position + n
+set position next
+let more = reads + 1
+set reads more
+room r result
+set r._Value n
+set r._Has_value 1
+give r
+end
+method sf::InputStream::seek to
+set position to
+room r result
+set r._Value to
+set r._Has_value 1
+give r
+end
+method sf::InputStream::tell
+room r result
+set r._Value position
+set r._Has_value 1
+give r
+end
+method sf::InputStream::getSize
+room r result
+set r._Value 23
+set r._Has_value 1
+give r
+end
+end
+room loaded sf::Image
+call `sf::Image::Image()` loaded
+call ok = sf::Image::loadFromStream loaded stream
+print ok
+call v = sf::Image::getSize loaded
+print v.x
+set at.x 1
+set at.y 1
+call c = sf::Image::getPixel loaded at
+print c.b
+set at.x 0
+set at.y 0
+call c = sf::Image::getPixel loaded at
+print c.r
+print reads
+end loaded

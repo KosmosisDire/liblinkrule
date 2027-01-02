@@ -169,6 +169,12 @@ void generate(Generator& generator, const Request& request) {
     generator.random_vtordisps(request.count);
 }
 
+// A mistake on purpose: the library declines what it can answer.
+bool forgotten(const Request& request, const VirtualTables& tables, Asking& asking) {
+    if (request.mistake != "virtual_bases_declined" || (tables.vtt.empty() && tables.vbtables.empty())) return false;
+    asking.declined(Error{Errc::Unsupported, "a virtual base"});
+    return true;
+}
 // What Record::earlier_names cannot mean has to be refused, not left out: a name behind the end, and one of no function.
 std::string refusals(const Abi& abi, const Abi& real) {
     if (abi.facts.cxx_abi != CxxAbi::Microsoft) return "";
@@ -196,13 +202,6 @@ std::string refusals(const Abi& abi, const Abi& real) {
     const Result<VirtualTables> tables = virtual_tables(abi, r); // cl has no slot for f then
     if (bool(tables) == (real.target.compiler == Compiler::Msvc)) wrong += std::string("a used name is ") + (tables ? "answered\n" : "declined\n");
     return wrong;
-}
-
-// A mistake on purpose: the library declines what it can answer.
-bool forgotten(const Request& request, const VirtualTables& tables, Asking& asking) {
-    if (request.mistake != "virtual_bases_declined" || (tables.vtt.empty() && tables.vbtables.empty())) return false;
-    asking.declined(Error{Errc::Unsupported, "a virtual base"});
-    return true;
 }
 
 class Tables {

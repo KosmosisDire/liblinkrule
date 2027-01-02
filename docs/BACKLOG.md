@@ -1,19 +1,17 @@
 # Backlog
 
 ## Working now
-- **Real libraries** (`t/real-libraries`, with the wrappers): zlib, SFML, FLAC++, spdlog, Bullet, yaml-cpp and RE2 are used by a program that knows
-  no C++ and prints the same as a C++ one. Goes to main when the full run on it has passed
-- **The same with Clang and on Macs, and a saved model** (`t/real-clang-mac`, contains `t/saved-model`, `t/friends-in-classes`): Windows done, Linux and Macs
-  run on GitHub. Behind the one above
-- What stops functions of several libraries: template parameters that are `auto` or whose type depends on another (`t/auto-template-params`), classes
-  that are incomplete in a call, and friends reached through a derived class (`t/incomplete-in-calls`)
-- An example in the README that a check compiles and runs (`t/readme-example`)
+- Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows and Linux, goes to main after the big version
+- JUCE, with audio: done with cl 19.43 and with GCC on Linux, the other compilers are running
+- Skia on the CPU, from a prebuilt release
+- One clean-up of everything that came in: "Known inconsistencies" in docs/abstractions.md, what is there twice, shorter docs
 
 ## Next
-- The rest of the table of real libraries, the reason that stops most functions first: signatures with an expression in GCC's names, private and protected types
-- The wrappers in the other direction, C++ that calls the language (`t/wrappers-back`), and a check for them
-- C API, from what the programs with real libraries called
-- "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`
+- Functions that are `static` in a header are called through a wrapper, as a C++ program calls them: OpenCV has 380, among them + - == of its points and
+  vectors. Takes a mark on Function that it has no symbol: model, names, C API, saved model, reader. After the clean-up, which touches the same files
+- Real libraries the human asked for (1 Jan), a new thread for each, each used by a program that knows no C++: Google's Dawn, its C++ API
+  as well as the C one
+- A check with random functions for the wrappers in the other direction, C++ that calls the language: so far only real libraries use them
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
 
 ## Refused by default, because no compiler was seen

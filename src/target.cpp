@@ -368,6 +368,8 @@ Result<AbiFacts> facts_for(const Target& t) {
     f.deduced_results = clang_before(20) ? DeducedResults::Word
                         : old_cl         ? DeducedResults::Unknown
                                          : DeducedResults::AsWritten;
+    // Seen with cl 19.30, 19.34, 19.36, 19.38, 19.40, 19.42, 19.43 and 19.50 and with Clang 20 to 22. Clang 18 says the type of numbers and not of addresses.
+    f.auto_args = msvc ? (!old_cl ? AutoArgs::All : AutoArgs::Unknown) : clang_before(20) ? AutoArgs::Unknown : AutoArgs::Plain;
     f.operators_name_their_thunks = t.compiler == Compiler::Msvc;
     f.converted_pointers_have_vbptr = t.compiler == Compiler::Msvc;
     f.null_data_member_by_template = t.compiler == Compiler::Msvc;
@@ -407,6 +409,8 @@ Result<AbiFacts> facts_for(const Target& t) {
     // From the source of both; GCC keeps the old names of empty packs on purpose. Seen with Clang 20.
     f.declares_empty_packs = t.compiler == Compiler::Clang && t.compiler_major >= 18;
     f.declares_unlike_params = f.declares_empty_packs || (gcc && t.compiler_major >= 14);
+    f.declares_params_in_nested_names = f.declares_empty_packs; // seen with GCC 14, 15 and 16
+    f.declares_dependent_types = f.declares_empty_packs; // this and `auto`: seen with GCC 14, 15 and 16, Clang 18 and 20
     f.tags_on_unscoped_templates = !gcc || t.compiler_major < 7 || t.compiler_major >= 14;
     f.anonymous_names_marked = gcc && t.compiler_major >= 15;
     f.long_double_is_float128 = t.os == OS::Android && t.arch == Arch::X86_64;

@@ -427,22 +427,33 @@ Declined: a class, complex number, vector or pointer to member that is itself `_
 target (cl's ABI: one argument for each field); a 16-byte number so passed, which no program confirmed (reading one takes libatomic); and T without a size (`int x[0]`), which gets one byte on Linux. T has to be trivially copyable.
 
 **Template parameters that the argument does not show.** Clang from 18 on writes the parameter in front of the argument in names of function
-templates, because two templates can differ in that alone; GCC from 14 on does so for some. Class templates cannot be overloaded, and their
+templates, because two templates can differ in that alone; GCC from 14 on does so for some, and only for a template outside of every namespace
+and class or directly in std: a name with `N...E` is as it ever was there, so the column for GCC is about the others alone. Class templates cannot be overloaded, and their
 arguments stay as they were:
 
-| Function template | Clang 18 and later | GCC 14 and later | Before, and Apple's Clang |
+| Function template | Clang 18 and later | GCC 14 and later, not nested | Before, and Apple's Clang |
 |---|---|---|---|
 | `template <int...>` with none | `ITpTniJEE` | `IJEE` | `IJEE` |
 | `template <template <class> class...>` with none | `ITpTtTyEJEE`, declined | `IJEE` | `IJEE` |
 | `template <class T, T...>` with `int` alone | `IiTpTnT_JEE`, declined | `IiJEE` | `IiJEE` |
 | `template <template <class...> class>` with `template <class T> struct V` | `ITtTpTyE1VE`, declined | the same, declined | `I1VE` |
 | `template <C T>` with `int` | `ITk1CiE`, declined | the same, declined | `IiE` |
-| `template <auto>` with 1 | declined | declined | declined |
+| `template <class T, T>` with `int`, 1 | `IiTnT_Li1EE`, declined | `IiLi1EE` | `IiLi1EE` |
+| `template <class T, enable_if_t<(sizeof(T) > 2), int> = 0>` with `int` | the whole expression, declined | `IiLi0EE` | `IiLi0EE` |
+| `template <auto>` with 1 | `ITnDaLi1EE` | the same | `ILi1EE` |
+| `template <auto*>`, `<auto&>`, `<decltype(auto)>` | `TnPDa`, `TnRDa`, `TnDc`, declined | the same, declined | as with `auto` |
+
+Microsoft names have the type of the value if the parameter is declared with `auto`, in class templates, too: `$MH00` for 1 and `$MPEAH1?v@@3HA` for
+`&v`. A type that depends on another parameter changes nothing there. cl 19.43 and 19.50 do the same for `auto*`, `auto&` and `decltype(auto)`, without the
+`&` of a reference, and write `$M$$VS` for an empty pack; Clang 20 writes `$S`, and for the others sometimes the type and sometimes not, so they are declined
+for it. Clang 18 leaves the type of addresses out. Declined as well: `auto` with cl before 19.29 and Clang before 20, null pointers to members, an array
+for `auto&` or as a pointer to its first element, and with cl a function with a `const` parameter: cl writes those in several ways.
 
 What is declined needs the parameter itself, which the model does not have; `TemplateArg::unlike_param` says that there is such a one.
-A front end has to set it, as `deduced_type`: the library cannot see that it is missing, and would answer with the older name. The rule is
-from the source of both compilers. The names check makes each kind but `auto` for every compiler, as functions with names inside of them, and the
-first also as members. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
+A front end has to set it, and `deduced_type` for `auto`: the library cannot see that it is missing, and would answer with the older name. The rule is
+from the source of both compilers. The names check makes each kind for every compiler, as functions with names inside of them: global, in a namespace, in an inline one
+and in std, and as members; `params_of_open_type` puts values of every type behind `auto` and behind a type that depends on another, in every place of a name. What both write for values was seen with GCC 14, 15 and 16, too
+(which also define the older name as an alias), and with Clang 18.1. That GCC leaves nested names alone was seen with all three, too. Seen with Clang 20.1 and GCC 13.1, and Clang 20.1 writing names as 17, 11 and 6 did.
 
 **ABI tags of a deduced result.** Clang and GCC add the tags of a function's result to its name, but forget them if they need the name
 before they have seen the `return`. That depends on the body, which the model does not have, so the library declines
@@ -884,6 +895,33 @@ delete[] p;       // reads one in front of p
 
 Not compared: what happens when a constructor of an array throws, and `new T[n]` with a count that is too large.
 
+## Wrappers
+**`wrappers`** checks the text of `write_wrappers()`. The program declares functions of every kind over many types (free, static and virtual
+ones, with every qualifier, operators, conversions, templates, copies, moves and destructors of nine classes, constructors that take each type, variables, some members of
+`std::string` and `std::vector`) and has the text of two units in it: one with the usual `ResultLayout`, one with places and states that the
+seed draws. Each wrapper is called by its C signature nine times: once so that nothing is thrown, and with a `std::exception` and with an `int`
+at each of the first four places that can throw, which are the constructors of parameters and results and the end of the function. Every
+call compares seven things: the state, which function ran, its `this`, its arguments (of references where they are), the value or the text, how many
+objects are alive after the value was ended, and that nothing beside the parts of the result was written.
+
+- The text also has to compile without a warning (`-Wall -Wextra -Wconversion -Wold-style-cast -Wshadow -Werror`, for GCC `-Wuseless-cast` too,
+  `/W4 /WX /permissive-`), with exceptions and without (`Program::strict`). There the functions around it count as a system header. Only
+  `-Wuseless-cast` is switched off in the text, by name: `#pragma GCC system_header` does nothing in a source file but warn about itself.
+- Friends that only a class declares have the shapes of bullet and fmt: in a class template, by value in an inline namespace, with a number beside
+  the class, by a pointer, and beside visible functions and templates of the same name; and of LLVM, found through a class derived from the one that
+  declares it, or inside it.
+- Classes that nothing needed before the call: one of a template by value, which the call fills in, and one that is only declared, by reference and pointer.
+  By value a class that is only declared is refused.
+- Private and protected types in the signatures of public functions, from C++14 on: classes, a class template's specialization, enumerations, one
+  inside another, and a private function's address as a template argument. C++11 has to refuse them, and Clang 7, which does not take the text for it.
+- Eleven texts for a wrong idea of the library must not compile (`Program::refused`): another size of a class, another parameter, result or `const` of
+  a function, another type of a variable, another parameter of a constructor or one more, another parameter or result of a friend. The right one must. What cannot be wrapped must be refused by the library, each wrong place in a
+  `ResultLayout` alone as well (`refusals()`).
+- Where programs cannot run, the text compiles, which holds its sizes and types, and the signatures are compared.
+- Each part of a result is planted wrong alone (`WRAPPER_MISTAKES`), and in the text: no `catch (...)`, the text of the exception not
+  copied, a neighbouring overload.
+- A constructor that the model describes wrongly is not always noticed: [wrappers.md](wrappers.md) says when.
+- With Microsoft's headers Clang needs C++14.
 ## The headers module
 
 Real headers go through `read_headers`, and the core answers for every declaration that came out:
@@ -917,7 +955,8 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 - **Planted mistakes** (`--self-test`): each is made in everything the reader said about a small header with something of everything. The comparison
   with Clang has to notice it; the real compilers are asked with the mistake, too, and the run says which part noticed.
 - **Nothing goes missing:** `check_clang.cpp` counts the declarations by a walk of its own. Each one is compared, declined with a
-  reason, or has nothing to link to (`static`, anonymous namespaces; static members are compared). A reason that is not in `DECLINED`
+  reason, has nothing to link to (`static`, anonymous namespaces; static members are compared), or is a member of a class that says so
+  (`Declaration::members_left_out`), which only one that Clang made from a template may. A reason that is not in `DECLINED`
   fails, and so do a difference, a row that compared nothing, a run whose `--only` chose no row, and a real compiler that refuses more than a fifth of the questions.
 - **Who has a symbol:** `Declaration::symbol` says whether a caller can link with the library (`InLibrary`), needs a wrapper (`InUsers`: inline, a
   template with its body in the header), or neither. The reader takes it from Clang's linkage, the check from the words of the source, and for headers of
@@ -928,6 +967,12 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 - **DLLs:** `Declaration::dll_import` says what is reached through `__imp_`. A program that knows only the symbols and this bool is linked with a
   DLL made for it (the row `dll`): every address has to be the one the DLL gives, a function also works by its own symbol, and a variable must
   not link by it. In the other rows cl has to ask for `__imp_` for exactly these functions.
+- **A saved model** (`read_headers` with a file): in every row the model goes through the file's tables and back, and has to be the same byte for byte and give the
+  same answers. The row `saved model` (`headers/check_saved.cpp`) changes what the file depends on, one thing at a time: a header (of the same length), one that
+  comes to stand in an earlier folder, one that `__has_include` asked for, each kind of thing in the request, the current folder, the reader, any byte of the file, its length. It must
+  not be taken then, and must be when all is as before. Four threads write and load one file at once. `--self-test` plants five mistakes in that, a word
+  in each source of the reader in turn, which has to change the key (`headers/reader_hash.cmake`), and a new field in each struct of the model, which
+  has to stop the build.
 - **On GitHub** (`.github/workflows/headers.yml`): Ubuntu with its GCC, GNU's and LLVM's library, and macOS on arm64 with Apple's SDK, compared with
   LLVM 20 and with Apple's own Clang. A new version there that the core was never checked with fails the row, as nothing can be asked then.
 - **What a user misses:** of what is declined, the run lists apart what a library can have a symbol for: `dllimport`, `extern template`, or
@@ -936,13 +981,13 @@ Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
 
 ### What Clang shows and the model cannot say
 
-With a reason, also for everything that has it by value: variable templates; template parameters declared `auto` or with a type that
-depends on others, in a function's pattern; template arguments that are alias templates, class values, floating-point numbers or wider
-than 64 bits; signatures that depend on a parameter through an expression; `requires` and `enable_if` on a function; `consteval`; `this`
+With a reason, also for everything that has it by value: variable templates; template arguments that are alias templates, class values, floating-point numbers or wider
+than 64 bits; signatures that depend on a parameter through an expression; signatures with `void_t<typename T::x>*`, which GCC abbreviates as `void*` and Clang does not;
+`requires` and `enable_if` on a function; `consteval`; `this`
 as a declared parameter; functions in several versions for different processors; things in an inner block of a function; an assignment that is itself
 `const` or `volatile`, unless it is deleted, or that only temporaries have (`operator=(...) &&`); a constructor from `volatile T&&`; a class whose copies or moves `requires` rules out;
 typedefs that change an alignment; `packed` on one field; `ms_struct`, `layout_version`, `randomize_layout`, mac68k alignment;
-`_Atomic`, vectors of `bool`, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
+`_Atomic` unless the compiler is Clang, vectors of `bool`, NEON's outside of a field, address spaces and other types the model lacks, among them `_Float32`, `_Float64`, `_Float128`, `_Float32x` and
 `_Float64x`, which are types of their own for GCC from version 13 on; `regparm`; outside of Windows, a type
 inside of another that is a function with a `noescape` parameter, because Clang's name says so and GCC's does not (for a function itself, neither its name nor its calls do); C functions without a prototype;
 Microsoft's `abstract` behind the name of a class; pointers to members whose form a pragma or a keyword chose
@@ -971,12 +1016,15 @@ each version: GCC 12.1 and the like can have an older one. A header that then us
 only `__builtin_isnanf`, `isnanl`, `isinff` and `isinfl` (OpenCV) are functions in front of the header, with
 the conversion to `float` or `long double` that GCC makes, `__builtin_isinf` is given the meaning of `__builtin_isinf_sign` (minus infinity is -1 for GCC), and
 the attribute `__assume__` (libstdc++ from 13) is one that says nothing. In C `_Float32` and its like are words for `float`, `double`, `long double` and `__float128`.
+On arm64 GCC has 30 vector types built in (`__Float32x4_t`, `__Int8x16_t`...), and glibc's `bits/math-vector.h` uses two of them, so every `<math.h>` does: each is a
+typedef of Clang's own NEON type in front of the headers, which has the same name in symbols.
 None of these is a macro, or `#ifdef`, `#` and `##` would show it. In C the four builtins have no value: the size of an array that needs one is an error. So is, once `_Float32` or
 its like was used, `_Generic` or `__builtin_types_compatible_p` outside of the body of a function: they are types of their own for GCC.
-Where `__cpp_sized_deallocation` is set, Clang reads with `-fsized-deallocation`. The row
-"macros of GCC" asks GCC for each. Still Clang's answers: `__has_builtin`, `__has_attribute` and `__has_cpp_attribute`; `__has_feature` and
-`__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `_MSC_VER` and its like are
-set, but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
+Whether `delete` is told the size comes from the core for every compiler (`has_sized_delete`), not from the Clang that reads: `__cpp_sized_deallocation` says it to headers, and the size of a class can depend on it. The row
+"macros of GCC" asks GCC for each. `__has_attribute` is asked as GCC understands it: also for the attributes of the standard (nlohmann/json puts `no_unique_address` on a field so),
+and not for Clang's own. Still Clang's answers: `__has_builtin`, `__has_cpp_attribute`, and no to an attribute that only GCC has; `__has_feature` and
+`__has_extension`, which GCC has from 14 on and Clang's own headers need; what flags such as `-fconcepts` change. For cl, `__has_attribute` is not defined, as
+cl has none (Abseil would put an `enable_if` on functions that cl's do not have); `_MSC_VER` and its like are set, and `__cplusplus` is 199711 as without `/Zc:__cplusplus` (with it: `defines`; yaml-cpp has two functions more then), but `__cpp_*` and `__clang__` are Clang's: in C++20 cl 19.43 has `__cpp_constexpr` 202002, `__cpp_consteval` 201811 and
 `__cpp_nontype_template_args` 201911, Clang 201907, 202211 and 201411.
 
 A class with `internal_linkage` has a reason, and so has what is in it or has it as a template argument: the names of its members and tables are
@@ -997,7 +1045,7 @@ and `A()` into what a specialization makes of them, out of the default of a para
 typedef among its arguments is a reason, `std::vector<int>` as well.
 `typedef const struct {...} X;` and `typedef struct {...} X[2];` name no class for Clang, so nothing with one in its type can be linked with; cl
 does link it, under a name that the model does not have: a reason there.
-`using X = struct {...};` has no name for GCC that others can link with.
+`using X = struct {...};` has no name for GCC that others can link with. What only holds such an X has one, as Jolt's `DVec3`.
 
 `void f() __restrict;`: the reader takes the word over as it is written. In which names it stands, and what the core declines, is said above under
 "`__restrict` behind a member function". Behind a header of Apple's system the word is a macro for nothing in C++
@@ -1027,6 +1075,189 @@ Without one, because sizes, places and names do not depend on it, but whoever li
   leaves out the private typedefs in `BY_VERSION` when it asks that compiler.
 - For cl Clang defines `__clang__`, so a header that asks for it shows Clang's side, not that of cl. The questions to the real compiler find
   differences in what both sides declare; what only one side declares is counted as refused.
+
+## Real libraries
+`python headers/real.py` takes the public headers of a library, asks for everything they declare, looks the symbols up in the library that
+the compiler built, and compiles and links a wrapper for the rest. Then a client in LLVM IR, made from the steps in
+`headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. So has `linkrule-vm` (`headers/vm.cpp`), which does the same steps
+without a compiler, as the runtime of a language: it loads a DLL with the library and its wrappers, looks the symbols up, and makes each call and each
+callback from the call plan alone, over the two assembly stubs of the calls check. `headers/by_plan.hpp` is the part that a host would copy. What was read stays in the library's folder in `out/real` (`real.model`, `client.model`), so only the
+first of several questions about the same headers reads them. 1 January 2027, functions and variables:
+
+| Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
+|---|---|---|---|---|---|---|---|---|
+| LLVM and Clang | cl 19.43 | 68730 | 9963 | 78 | 54903 | 1221 | 1869 | 696 |
+| LLVM 18.1.6, core and passes | cl 19.43 | 17546 | 2190 | 47 | 14078 | 378 | 765 | 88 |
+| LLVM 20.1.8, the same, static runtime | cl 19.43 | 15762 | 2241 | 38 | 12442 | 380 | 503 | 158 |
+| | Clang 20 for Windows | 15762 | 2241 | 38 | 12447 | 380 | 503 | 153 |
+| LLVM 18 of Ubuntu 24.04 | GCC 13 on Linux, x64 and arm64 | 17612 | 2219 | 47 | 14129 | 388 | 730 | 99 |
+| SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
+| bullet 3.25 | cl 19.43, 19.50, 19.43 `/MDd` | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 |
+| | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
+| | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
+| | GCC 11 on Linux | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
+| | Clang 20 for Windows | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
+| | GCC 13 for MinGW | 726 | 149 | 6 | 512 | 17 | 25 | 17 |
+| | GCC 11 on Linux | 726 | 148 | 6 | 513 | 17 | 25 | 17 |
+| yaml-cpp 0.8.0 | cl, the same three | 539 | 96 | 9 | 365 | 55 | 11 | 3 |
+| | Clang 20 for Windows | 541 | 96 | 9 | 367 | 55 | 11 | 3 |
+| | GCC 13 for MinGW | 547 | 96 | 9 | 373 | 55 | 11 | 3 |
+| | GCC 11 on Linux | 547 | 96 | 9 | 373 | 55 | 11 | 3 |
+| RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
+| | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
+| | GCC 11 on Linux | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
+| JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 |
+| | cl 19.43 `/MDd`, with `JPH_DEBUG` | 20319 | 2360 | 170 | 17004 | 308 | 458 | 19 |
+| | Clang 20 for Windows | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 |
+| | GCC 13 for MinGW, GCC 11 on Linux | 20289 | 2358 | 170 | 16975 | 306 | 458 | 22 |
+| nlohmann/json 3.12.0 | cl, the same three as for bullet | 1086 | 0 | 15 | 800 | 175 | 56 | 40 |
+| | Clang 20 for Windows | 1086 | 0 | 15 | 777 | 175 | 79 | 40 |
+| | GCC 13 for MinGW | 1044 | 0 | 17 | 784 | 144 | 61 | 38 |
+| | GCC 11 on Linux | 1044 | 0 | 17 | 783 | 144 | 62 | 38 |
+| Abseil 20250512.1 | cl 19.43 and 19.50 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 |
+| | Clang 20 for Windows | 4116 | 835 | 7 | 2944 | 175 | 68 | 87 |
+| | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
+| Dear ImGui 1.92.5 | cl 19.43 and 19.50 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 |
+| | Clang 20 for Windows, GCC 13 for MinGW, GCC 11 on Linux | 4019 | 1106 | 0 | 2592 | 0 | 321 | 0 |
+| OpenCV 4.12.0, core and imgproc | cl 19.43 and 19.50 | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 |
+| | Clang 20 for Windows | 7599 | 907 | 76 | 5392 | 13 | 813 | 398 |
+| | GCC 13 for MinGW, GCC 11 on Linux | 7518 | 907 | 76 | 5404 | 13 | 815 | 303 |
+
+FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
+SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui and OpenCV with every compiler of their rows. The row with Clang's own headers has no client.
+
+LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
+its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
+none of our answers ([wrappers](wrappers.md)). Reading its headers takes about 7 seconds for 18 and 5 for 20, and from the saved model (19 and 17 MB) about
+one; the computer was busy with other work. The place `ours` in `libraries.py` is the LLVM that linkrule itself was built with: on Linux that is the
+distribution's, and that row runs only on GitHub, where client and vm are equal on x64 and arm64. All LLVM rows are read with `NDEBUG`, as the libraries were built. Ours with cl, the largest first: 25 overloads of `isa` and its like that the text of a wrapper cannot
+tell apart, 16 that are in a block inside of a function, 10 whose `auto` result Clang finds a mistake in, and with LLVM 20 iterators over a lambda (76).
+
+Bullet with `/MDd`: the client prints the same, and `linkrule-vm` 0.49999997 for 0.5. Bullet defines `BT_USE_SSE_IN_API` in six of its own files only, so a debug build, which has nothing inlined,
+holds two versions of `btVector3::normalize()`, and the linker takes one for the whole program: the exact one for both programs, the one that estimates for the DLL. `/MAP` of the linker says from which file it is.
+
+The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. A debug build can have
+more of them (`debug` in `libraries.py`): with `/MDd` Jolt has `JPH_DEBUG`, which gives some classes more members, and a client that was not told so stops before its first line. Jolt's client makes a class of its own for each interface that Jolt
+leaves to its user, and lets a ball fall onto a floor. Ours with cl: 8 sort functions called with a lambda,
+8 that are `static` in the header, and 3 constructors of an allocator that can be neither copied nor moved. With GCC also 3 that take a vector class
+without a name. What C++ cannot use either is mostly members of Jolt's arrays, whose elements or allocators cannot be compared or assigned.
+
+nlohmann/json is only headers, so its client has nothing but wrappers to call, for the instantiations that its row names. Ours with cl: 33 overloads of
+`concat_into` that the text of a wrapper cannot tell apart, 3 that are the same function as another, 2 whose classes cannot be copied, and 2 that are
+`static` in the header. With GCC 33, 2, 1 and 2.
+
+Abseil's client joins and splits strings, makes and asks `Status` and `StatusOr<int>`, reads, adds and writes times, and fills, searches and walks through a
+`flat_hash_map<std::string, int>`; the types that its templates are made for stand in its row. Names leave out Abseil's inline namespace (`absl::Time`), symbols and wrappers
+have it. Ours with cl, the largest first: 18 that are the same function as another, 13 constructors of `civil_time` that are ambiguous for C++ as well, 12 with a lambda or
+a class from inside a function, 6 templates (`apply`, `try_emplace`) whose overload the text of a wrapper cannot name, 4 that take a `timeval`, which the headers only declare. With Clang also 26 with
+`enable_if`, which is in their names. With GCC 18 are ambiguous and 14 the same as another. 11 classes are declined: a template argument of theirs is a template, but not of classes.
+Its `TrivialDeleter` has a field only where `__cpp_sized_deallocation` is set: a reader with LLVM 18 once gave cl's the wrong size, and the assertion in its wrapper said so.
+
+Dear ImGui has no CMakeLists.txt, so `LISTS` in `libraries.py` has one. Its client makes four frames without a window, in which the mouse presses a button. Its own functions are called back for the
+size of the window and the heights of a plotted line, and what is to be drawn is counted. The texts go through `...`, where the client gives what C makes of each value: a `float` is a `double`
+there (the planted mistake `not_promoted` leaves it out). A function with `...` that only a wrapper reaches cannot be called; these headers have none that the client needs. Ours with cl: 10 members of
+`ImVector<stbrp_node>`, a class that the headers only declare; the other compilers' messages count them as what C++ cannot use. Those are `contains` and `find` of elements without `==`, and `clear_delete` of elements that are no pointers.
+
+OpenCV's client makes a picture, draws on it, converts, blurs and averages it, reads it through `at<>`, adds two pictures as a matrix expression, and gets two errors, each as a call of its own error callback and as the
+text of an exception. Built are two modules and OpenCV's own zlib, without all that it would load or look for. What C++ cannot use either are mostly `static_assert`s of `Vec` and `Matx`: constructors with more values than elements, and `cross` of other than three.
+Ours: 380 functions that are `static` in the headers (GCC 285), 16 constructors of `Ptr` that are the same function as another, and 2 with `GpuMat`, which these headers only declare.
+With `/MDd` OpenCV has its classes in a namespace `debug_build_guard` of their own, so the row names three of them by typedefs, and it writes a log with times to stdout: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`.
+
+**Functions that are `static` in a header** have no symbol, and a wrapper for them is not built yet, though it could call them as every C++ program does: its file includes the header. It needs a mark in `Function`, so that `symbol_name()` refuses.
+OpenCV has most of them, and its users need them: `+`, `-` and `==` of `Point`, `Size`, `Vec` and `Scalar`, `saturate_cast`, `cvRound`. LLVM with Clang has 26 in its headers, Jolt 8, nlohmann/json, Abseil and LLVM alone 2 each, bullet 1, and spdlog 1 with GCC.
+
+OpenCV hides its symbols on Linux even in a static library, so a `.so` made of it for the vm gives none of them out; its row sets `OPENCV_SKIP_VISIBILITY_HIDDEN`. GCC and Clang on Linux can give a constructor two names, `C1` and `C2`, at one address: the linker names one as missing where a wrapper calls the other, so `real.py` follows all names of an address to find the wrapper to leave out.
+
+For an error in a member of a class template cl names two places: first who used the class first, and behind that who used the member. Until OpenCV, `real.py` blamed the first, and counted functions that C++ can call as some that it cannot: 869 of OpenCV's.
+
+Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
+and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
+(`.github/workflows/real.yml`), where somebody has to start them. The row for arm64 needs `macos-26`: Apple's Clang 17 on `macos-15` was never
+seen calling anything there, so the library declines its constructors.
+
+What was ours and why, before and after private types got a name in wrappers and functions without a name of ours got a wrapper, too: C++
+knows what it calls, so a declined symbol or call is none of its business. The library names most of those with `auto` or a dependent type itself by now
+([above](#checks-of-symbols)); the numbers count both.
+
+| Reason | LLVM, cl | spdlog, cl | spdlog, MinGW | yaml-cpp, cl | yaml-cpp, MinGW |
+|---|---|---|---|---|---|
+| A private or protected type in a public signature | 2307 -> 0 | 0 | 0 | 9 -> 0 | 5 -> 0 |
+| No name: a template parameter that is `auto` or depends on another | 1037 -> 0 | 13 -> 0 | 16 -> 0 | 2 -> 0 | 1 -> 0 |
+| No name: an expression in the signature (GCC) | 0 | 0 | 10 -> 0 | 0 | 35 -> 0 |
+| A template that the library does not define (`convert<T>`): not for C++ either | 0 | 3 -> 0 | 0 | 9 -> 0 | 0 |
+| All | 4121 -> 836 | 20 -> 4 | 42 -> 17 | 23 -> 3 | 42 -> 3 |
+
+Left are shapes that one library has once, and nothing is planned for them: in LLVM `isa<To, From>`, two overloads that a call tells apart and an
+address does not (276); classes that the headers read here only declare, which C++ cannot use either before it includes the one that defines them
+(about 250); `OMPClauseVisitorBase` with an alias template as its argument (92); `StringLiteral`, whose `enable_if` only Clang sees (48). In fmt
+with GCC everything with `basic_format_arg` by value (12), a class about whose copies GCC changes its answer. In yaml-cpp `test(...)`, `Node(Zombie)`, which C++ cannot call, and a constructor that is there twice.
+
+A class is incomplete in a call only where the headers themselves just declare it, 25 functions of LLVM and Clang: C++ cannot call those either
+before it includes the header with the class.
+
+Classes that are only there because of a call can go on without end: in Eigen nearly every function returns another class made from a
+template, whose functions do the same. So the reader has at most 1000 such classes filled in
+(`kMostLeftClosed` in `headers/reader.cpp`), and a function that takes or returns yet another one is declined: "one of more than 1000 classes
+that only functions of such classes need". A class that `code` mentions does not count. LLVM and Clang need 561, nlohmann/json 122, all others fewer, so only Eigen
+comes that far: 130026 of 612336 declarations in its own headers with GNU's library, 143871 of 616057 with cl's. 1 January 2027, seconds to read the headers and
+to say what `linkrule-real` says of each declaration, on one computer:
+
+| Library | Compiler | Without the limit | With it |
+|---|---|---|---|
+| Eigen | GCC 11 | no end, more than 24 GB | 12 |
+| | Clang with LLVM's library | not measured alone | 12 |
+| | cl 19.43 | not measured alone | 12 |
+| LLVM and Clang | cl 19.43 | 7.4 | 7.0 |
+| spdlog of Ubuntu, with all that it includes | GCC 11 | 2.8 | 2.5 |
+| JoltPhysics | cl 19.43, GCC 13 for MinGW | 1.4, 1.7 | 1.4, 1.7 |
+| Abseil | cl 19.43, GCC 13 for MinGW | 1.3, 1.6 | 1.4, 1.4 |
+| nlohmann/json | cl 19.43, GCC 13 for MinGW | 1.0, 1.1 | 1.0, 1.1 |
+| All others of `headers/libraries.py` | theirs | at most 1.9 | at most 1.9 |
+
+But for Eigen, what is said is the same byte for byte in all 39 readings. Eigen's 12 seconds are the reading alone; with all
+that is said of its 612336 declarations it is 22, and 10 from the saved model, which has 104 MB. The row `classes that only classes of calls need` has 1002 of them, and the row `eigen` fails if the
+reader has not ended after two minutes.
+
+### One more library
+
+1. `SOURCES` in `headers/libraries.py` pins the archive, with options that leave out everything it would load or find on the computer; without a CMakeLists.txt of its own it gets one in `LISTS`.
+   The repr of its `Source` decides what is built again: a new field there builds every library again. `LIBRARIES` gets the row. `own` are parts of paths and have to fit the library's headers alone:
+   `/include/im` for Dear ImGui also took `immintrin.h`, and with it functions of the compiler. `defines` have to be those of the library's build.
+2. `code` instantiates what the steps call from templates, member by member: `template struct ImVector<int>;` also makes members that C++ cannot compile for `int`, and the reader says so.
+   Typedefs in it name what is long. Steps use the reader's spelling (`cv::Mat::at<cv::Vec<unsigned char, 3>>(int, int)`, not `Vec3b`; a conversion function as in the header, `cv::MatExpr::operator Mat`);
+   a wrong name is answered with what there is.
+3. `NAME.cpp` and `NAME.steps` print the same: integers in decimal, the bits of floating point with `%016llx`. Something printed has to depend on each step: what the callback of a plot returned was
+   at first in no line, and only the planted mistake `answer_dropped` showed it. It needs a `give` of a place, not of a number.
+4. `python headers/real.py --only NAME` with cl, MinGW and Clang, then `--version 19.50` (its library needs a reader with LLVM 20) and `--debug`; `MISTAKES` in `real.py`, the matrix in `.github/workflows/real.yml`
+   and the table above. Linux and Apple run there.
+
+JUCE 9 (not done): `juce_TargetPlatform.h` stops MinGW with an `#error`, so its row needs a way to leave a compiler out. Its modules are `.cpp` files (`.mm` on Apple) and want `JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1`
+for library, program and reader; `juce_audio_processors_headless` has `AudioProcessor` and needs only `juce_audio_basics` and `juce_events`, while `juce_audio_processors` needs `juce_gui_extra`. It is under the AGPLv3: nothing of it belongs into this repository.
+
+## The examples in the README
+`cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
+`LINKRULE_HEADERS` also the project that goes from a header to a call, configured on its own as by somebody who copies it, with the compiler of the
+build and the library that the build installs for it. Only the values of `CMAKE_PREFIX_PATH` and `BUILT_BY` are others than in the README. It needs a compiler whose calls were confirmed. The C example is
+compiled by the C compiler that belongs to it, and prints the same everywhere, since it asks for GCC on Linux.
+
+## In somebody's project
+`cmake --build build --target linkrule-install-check` installs the library into an empty folder below the build, static and shared, on Windows Release
+and Debug into the same one. Projects in folders of their own (`verify/project`), in C++11 and in C11, then find it, take it as a folder and take it by
+FetchContent, here from this checkout in place of GitHub; each is built and run. The lines for that are the blocks of `README.md`. Two projects that ask
+for what the package cannot give have to be refused with the reason. It builds without the headers module: an installed `linkrule::headers`
+is used by the project of `linkrule-readme`, which is not told where LLVM is.
+
+## The C interface
+`cmake --build build --target linkrule-c-check` builds and runs `verify/c_api.c`, a host in C11: it asks every function of `linkrule.h` once wrongly and
+looks at status and reason, and with the headers module in the library also once rightly. That the answers are all there shows `headers/client.cpp`, which
+knows the library only by this interface: the clients of the real libraries above are made through it.
+
+`python verify/c_names.py` compiles nothing: it looks for every field, enumerator and function of the public C++ headers in the C interface. A field has
+to be read by the `view()` of its struct, and where the host gives the struct, set by the function that takes it. It plants nine mistakes that it has to
+notice. What C leaves out on purpose is listed there with the reason. `python verify/c_names.py BUILD`, with a folder that was configured with
+`-DLINKRULE_C_LIBRARY=SHARED`, also compares what the library gives out with the functions of `linkrule.h`: nothing may be missing, and nothing of the
+core, of `std` or of Clang may be there, since a host can have its own. Before the linker was told so, the library on Linux gave out 423 such names.
 
 ## Compilers and versions
 `run.py --list` shows every toolchain with its version, and what is missing and why. They come from this system, from WSL

@@ -34,7 +34,8 @@ struct HeaderRequest {
     // Of the C library and the system, for Microsoft's also its C++ library. For GCC, `g++ -v` lists them: all but its own `include`. GCC 13
     // and an older glibc do not fit together without its `include-fixed`, where GCC keeps repaired copies.
     std::vector<std::string> system_include_paths;
-    std::vector<std::string> defines;              // "NAME" or "NAME=value"
+    // "NAME" or "NAME=value". For code that cl built with /Zc:__cplusplus also that, as "__cplusplus=201703L": without the flag it is 199711.
+    std::vector<std::string> defines;
     // -D, -U, -I, -include and -W... as for clang++, one word each. Any other is an error: what changes the binary interface is said in
     // `target`, or the core does not know of it, as of -fpack-struct or -fno-rtti.
     std::vector<std::string> flags;
@@ -86,6 +87,13 @@ struct Declaration {
     // Libraries often say it only if a define asks for it (Microsoft's: _DLL, as /MD sets it). False for a variable that is in a DLL all
     // the same: the headers were read without that define.
     bool dll_import;
+    // Whether code outside can name it: neither it nor a class around it is private or protected. A public function of a private class is not.
+    bool is_public;
+    // Class: its members are not among the declarations, though it has some. It is made from a template and only there because a function of
+    // another class that is only there for a function takes or returns it: in <valarray> of GNU's library that goes on without end. What is
+    // in it is in `model` all the same. To have its members, mention it in `code`. There are at most 1000 of these: a function that takes or
+    // returns yet another one is declined (Eigen).
+    bool members_left_out;
     // Function and Variable: who has the symbol, as far as the headers say. Nobody for the other kinds.
     enum Symbol {
         InLibrary,   // whoever made the library, so link with it: only declared here, instantiated by `extern template`, or dllimport
@@ -134,7 +142,8 @@ struct Message {
 
 struct Headers {
     // Each once, in the order of the source, but what a template makes behind the template, and at the end the classes that are only there
-    // because a function takes or returns them. Classes that those would need in turn stay incomplete until `code` asks for them.
+    // because a function takes or returns them. The classes that functions of those take or return are there, too, but without their members
+    // (Declaration::members_left_out).
     std::vector<Declaration> declarations;
     std::vector<Macro> macros; // if HeaderRequest::macros asks for them, in the order of the source
     // With errors the declarations are what Clang understood in spite of them: do not rely on them.
@@ -148,6 +157,12 @@ struct Headers {
 
 // `context` owns what the declarations point to and has to live as long. An error: nothing could be read at all, as for a target that
 // Clang does not know or a flag that is not in the list above.
-Result<Headers> read_headers(Context& context, const HeaderRequest& request);
+//
+// `saved` names a file that keeps the answer, since reading large headers takes seconds. If it holds the answer to this request, that is
+// taken from there and Clang does not run; it is the same answer. If not, the headers are read and the file is written: when it is not
+// there or damaged, the request, the current folder, a header or this library is another one, or a header is now in a folder where it is found first. All
+// headers are looked at each time to tell. The file can always be deleted, and is good for one request: another one replaces it. Several
+// programs may use it at the same time. Headers with errors are not kept, and if it cannot be written Headers::messages has a warning.
+Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::string& saved = std::string());
 
 } // namespace linkrule

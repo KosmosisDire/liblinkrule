@@ -51,9 +51,17 @@ def aligned(typedef, own, kinds):
 
 ALIGNED = {MICROSOFT: aligned("typedef __declspec(align({n})) {base} {name};", "__declspec(align({}))", [("int", 4), ("int", 8), ("int", 32), ("int", 2), ("double", 4), ("C", 4), ("C", 16), ("C", 2), ("int*", 8)]),
            GNU: aligned("typedef {base} {name} __attribute__((aligned({n})));", "__attribute__((aligned({})))", [("int", 4), ("int", 8), ("int", 32), ("C", 4), ("C", 16), ("int*", 8)])}
+MATH_VECTOR = ("#define __vpcs __attribute__((__aarch64_vector_pcs__))\ntypedef __Float32x4_t __f32x4_t; typedef __Float64x2_t __f64x2_t; typedef __SVFloat32_t __sv_f32_t; typedef __SVBool_t __sv_bool_t;\n"
+               "#ifdef __cplusplus\nextern \"C\" {\n#endif\n__vpcs __f32x4_t _ZGVnN4v_cosf(__f32x4_t); __vpcs __f64x2_t _ZGVnN2v_cos(__f64x2_t); __sv_f32_t _ZGVsMxv_cosf(__sv_f32_t, __sv_bool_t);\n"
+               "#ifdef __cplusplus\n}\n#endif\n")
+ARM64_VECTORS = ("__Int8x8_t __Int8x16_t __Int16x4_t __Int16x8_t __Int32x2_t __Int32x4_t __Int64x1_t __Int64x2_t __Uint8x8_t __Uint8x16_t __Uint16x4_t __Uint16x8_t __Uint32x2_t __Uint32x4_t "
+                 "__Uint64x1_t __Uint64x2_t __Poly8x8_t __Poly8x16_t __Poly16x4_t __Poly16x8_t __Poly64x1_t __Poly64x2_t __Float16x4_t __Float16x8_t __Float32x2_t __Float32x4_t __Float64x1_t "
+                 "__Float64x2_t __Bfloat16x4_t __Bfloat16x8_t").split()
 TABLE_ORDER = (pathlib.Path(__file__).parent / "table_order.hpp").read_text(encoding="utf-8")
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
 ODD = [
+    # cl says 199711 without /Zc:__cplusplus (yaml-cpp asks, for what takes a string_view).
+    Odd("fields by __cplusplus", BOTH, "struct S { int a;\n#if __cplusplus >= 201103L\nlong long b;\n#endif\n}; S f(S);"),
     # Microsoft puts a virtual function where the class first declares anything of its name.
     Odd("order, a template first", BOTH, "struct S { template <class T> void f(T); " + ORDER),
     Odd("order, a static template first", BOTH, "struct S { template <class T> static void f(T); " + ORDER),
@@ -123,6 +131,9 @@ ODD = [
     *(Odd(f"aligned typedefs, {pack or 'no'} pack", places, (f"#pragma pack({pack})\n" if pack else "") + ALIGNED[places[0]], reasons=dict.fromkeys(places, ("a typedef with an alignment of its own",)))
       for pack in ("", 1, 2, 4, 8, 16) for places in ((MICROSOFT,), (GNU, CLANG))),
     Odd("aligned typedefs, packed", (GNU, CLANG), ALIGNED[GNU].replace("struct S", "struct __attribute__((packed)) S"), reasons=dict.fromkeys((GNU, CLANG), ("a typedef with an alignment of its own",))),
+    # As in Eigen, where that has no end.
+    Odd("classes that only classes of calls need", EVERY, "template <class T, int N> struct Later { T t; }; template <class T> struct Has { " + " ".join(f"Later<T, {i}> f{i}();" for i in range(1002)) + " }; Has<int> make();",
+        reasons=dict.fromkeys(EVERY, ("one of more than 1000 classes that only functions of such classes need",))),
     Odd("aligned typedefs of aligned typedefs", MICROSOFT, "typedef __declspec(align(32)) int A; typedef __declspec(align(8)) A B; typedef B C; struct S { char c; B b; }; struct T { char c; C b; };", reasons={MICROSOFT: ("typedefs of typedefs with alignments", "a typedef with an alignment of its own")}),
     Odd("aligned typedefs behind decltype", MICROSOFT, "typedef __declspec(align(8)) int A; extern A a; struct S { char c; decltype(a) x; };", reasons={MICROSOFT: ("a typedef with an alignment behind decltype", "a typedef with an alignment of its own")}),
     Odd("aligned typedefs in a template", MICROSOFT, "typedef __declspec(align(32)) int A; template <class T> struct Has { T t; }; struct S { Has<A> h; }; struct U { Has<int> *p; }; struct V { Has<char> h; };", reasons={MICROSOFT: ("a class of a template with an aligned typedef", "a typedef with an alignment of its own")}),
@@ -155,6 +166,9 @@ ODD = [
            f"{word}(sizeof(STR(__builtin_isinff(0))) == 20 && sizeof(STR(_Float64x)) == 10 && sizeof(STR(__assume__(0))) == 14, \"\"); void __assume__(int); void d(int (__assume__(int)));", std, needs="gcc") for std, word in ((14, "static_assert"), ("c", "_Static_assert"))),
     Odd("a builtin in parentheses", GNU, 'void f(char (*)[3 + (__builtin_isinff)(-1e100)]); static_assert(sizeof(char[3 + (__builtin_isinff)(-1e100)]) == 2, "");', 14, needs="gcc"),
     Odd("a builtin without a value", GNU, "extern char a[3 + __builtin_isinff(1.0f)];", "c", refused="array", needs="gcc"),
+    # glibc's bits/math-vector.h, which every <math.h> includes, and then every type of the kind.
+    *(Odd(f"vectors that GCC for arm64 has built in{how}", GNU, MATH_VECTOR + "void one(__Float32x4_t); void other(const __Float64x2_t*); " + " ".join(f"struct S{i} {{ char c; {name} v; {name} two[2]; }}; struct S{i} f{i}(struct S{i});" for i, name in enumerate(ARM64_VECTORS)), std,
+          {GNU: ("the model has no type like", "the calling convention aarch64_vector_pcs")}, target="aarch64-linux-gnu", version="13.0", needs="gcc") for how, std in (("", 17), (" in C", "c"))),
     Odd("words of GCC in C", GNU, "extern _Float32 a; _Float64 b(_Float32x); _Complex _Float64x c(_Float64x*, _Complex _Float32); struct S { _Float128 q; const _Float64x x; unsigned char c; }; typedef _Float64x X; X d(X, _Float128);", "c", needs="gcc"),
     Odd("a question that tells _Float32 from float", GNU, "extern char a[_Generic((_Float32)0, float: 4, default: 2)];", "c", refused="types of their own for GCC", needs="gcc"),
     Odd("a question that tells _Float32 from float, by a typedef", GNU, "typedef _Float32 F; struct S { unsigned b : __builtin_types_compatible_p(F, float) ? 4 : 2; };", "c", refused="types of their own for GCC", needs="gcc"),
@@ -170,6 +184,7 @@ ODD = [
     Odd("nothing of the reader has a warning, not even with all of Clang's", EVERY, "extern int x;", "c", flags=("-Werror", "-Weverything")),
     Odd("an attribute that Clang reads in another way", GNU, "inline void f(int i) { __attribute__((__assume__(i < 4))); __attribute__((assume(i > 0), __assume__(i != 2))); }", flags=("-Werror", "-Wall"), version="13.0", needs="gcc"),
     Odd("a delete that is told the size", GNU, "#ifndef __cpp_sized_deallocation\n#error\n#endif\ninline void f(int* p) { __builtin_operator_delete(p, sizeof(int)); }", 14, version="15.0", needs="gcc"),
+    Odd("a class that depends on whether delete is told the size", EVERY, "#include <cstddef>\n#ifdef __cpp_sized_deallocation\nstruct S { explicit S(std::size_t); std::size_t size; };\n#else\nstruct S { explicit S(std::size_t); };\n#endif\nstruct H { char c; S s; }; S f(S, H);", 17),
     Odd("a builtin that only GCC has", GNU, "inline void* f() { return __builtin_apply_args(); }", refused="use of undeclared identifier '__builtin_apply_args'"),
     Odd("a pragma that only GCC knows", GNU, "#pragma scalar_storage_order big-endian\nstruct S { unsigned int x; };", "c", refused="Clang skips #pragma scalar_storage_order", flags=("-w",), needs="gcc"),
     Odd("attributes that Clang skips and nobody misses", GNU, "void f(const char*) __attribute__((__access__(__read_only__, 1), noipa)); int g(int) __attribute__((optimize(2))); enum [[gnu::flag_enum]] E { e = 1 }; void u(E); struct [[gnu::designated_init, nodiscard]] S { int i; }; inline int l(int i) { int a[2] = {1, 2}; int b[2] = {0, 1}; return a[b[i]]; }", flags=("-Wall",)),
@@ -178,7 +193,17 @@ ODD = [
     Odd("arguments that do not show their parameter", EVERY, "template <class T> struct V {}; template <class... T> struct M {}; template <template <class...> class T> void a(); extern template void a<V>(); extern template void a<M>(); "
         "template <class T, T... N> void b(T); extern template void b(int); extern template void b<int, 1>(int); template <template <class> class... T> void c(); extern template void c<>(); extern template void c<V>(); "
         "template <auto... N> void d(); extern template void d<>(); template <int... N> void e(); extern template void e<>(); extern template void e<1, 2>(); template <class... T> void g(T...); extern template void g(); extern template void g(int); "
-        "template <class T, T... N> struct Seq { T t; }; void h(Seq<int>);", reasons={**dict.fromkeys((GNU, CLANG), (UNLIKE, "a template parameter declared auto, or whose type depends on another")), MICROSOFT: ("a template parameter declared auto, or whose type depends on another",)}),
+        "template <class T, T... N> struct Seq { T t; }; void h(Seq<int>); template <class T, T N> struct Is { T t; }; void i(Is<bool, true>, Is<const int*, nullptr>); "
+        "template <bool, class T> struct If { typedef T type; }; template <class T, typename If<sizeof(T) == 4, int>::type = 0> void j(T); extern template void j(int);", reasons=dict.fromkeys((GNU, CLANG), (UNLIKE,))),
+    Odd("types as C++ writes them", EVERY, "struct S { int i; }; namespace n { enum class E : char { a, b }; template <class T, int N> struct A { T t; }; template <bool B, E W, unsigned long long U> struct V {}; } template <auto... N> struct Au {}; "
+        "typedef int (*T0)(char, const S&); typedef const char* const (*T1)[3]; typedef int S::*T2; typedef void (S::*T3)(int) const; typedef int (*(*T4)(int (*)(char), ...))[2][3]; typedef int T5(char); typedef int* (**const T6)(); "
+        "typedef n::A<int (*)(S*), -2> T7; typedef n::V<true, n::E::b, ~0ull> T8; typedef void (*T9)() noexcept; typedef const volatile int* const* T10; typedef Au<5, 6u, n::E::b, true> T11; typedef int (S::*const* T12)[4]; typedef const S T13[2]; "
+        "typedef n::A<const S&, 1>* (*T14)(n::A<int[2], 3>&&); typedef n::A<int(char), 0>* T15; typedef decltype(nullptr) T16; typedef int* S::* const T17; typedef const int (&(*T18)())[2]; void use(T0, T1, T2, T3, T4, T5*, T6, T7, T8, T9, T10);"),
+    Odd("parameters declared with auto", EVERY, "extern int x; void f(int); struct S { void m(); int i; }; enum class E : char { a, b }; template <auto N> struct An { int i; }; void a(An<5>, An<5u>, An<E::b>, An<&x>, An<&f>, An<&S::m>, An<nullptr>, An<5>); "
+        "template <auto N> void b(); extern template void b<5>(); extern template void b<&x>(); extern template void b<true>(); template <auto... N> struct Ap { int i; }; void c(Ap<>, Ap<1, 2u>);"),
+    Odd("an alias that drops its arguments", EVERY, "template <class...> using Void = void; struct S { typedef int a; typedef int b; }; template <class T> void f(Void<typename T::a>*, Void<typename T::b>*); extern template void f<S>(void*, void*); "
+        "template <class T> Void<typename T::a> g(T*, void*, void*); extern template void g(S*, void*, void*); template <class T> void h(Void<int>*, Void<int>*, T); extern template void h(void*, void*, S);",
+        reasons=dict.fromkeys((GNU, CLANG), ("the signature of this function cannot be expressed as it is written",))),
     Odd("arguments with a concept", (GNU, CLANG), "template <class T> concept C = sizeof(T) > 0; template <C T> void a(T); extern template void a(int); template <C... T> void b(T...); extern template void b(); extern template void b(int); template <class T> void c(T); extern template void c(int);", 20,
         reasons=dict.fromkeys((GNU, CLANG), ("the signature of this function cannot be expressed as it is written",))),
     Odd("who has the symbol", EVERY, "int lib(int); inline int own(int) { return 1; } constexpr int con(int i) { return i; } int all(int) { return 2; } inline int nowhere(); void gone() = delete; struct S { S(); S(const S&) = default; ~S(); void lib(); void own() {} void out(); static int count; static const int value = 3; virtual void pure() = 0; void all(); }; inline void S::out() {} void S::all() {} "
@@ -206,7 +231,15 @@ ODD = [
     Odd("__restrict behind a function", EVERY, "struct S { void r() __restrict; void c() const __restrict; void v() volatile __restrict; void l() __restrict &; void m() const __restrict &&; virtual void w() __restrict; }; struct D : S { void w(); };"),
     Odd("__restrict as a macro behind the header, as in Apple's sys/cdefs.h", EVERY, "struct S { void r() __restrict; void c() const __restrict; virtual void w() __restrict; };\n#define __restrict"),
     Odd("__restrict in a type", EVERY, "struct S; void f(void (S::*)() __restrict); void g(void (S::*)() const __restrict);", reasons={p: ("a type of a member function, or a template of one, with __restrict",) if p == MICROSOFT else ("a type of a member function with __restrict",) for p in BOTH}),
-    Odd("a class that only using names", EVERY, "using X = struct { int a; }; void f(X*); using E = enum { e }; void g(E); typedef struct { int a; } Y; void h(Y*); struct O { using I = struct { int b; }; void m(I*); };", reasons={GNU: ("a class or enumeration that only `using` names",)}),
+    Odd("a class that only using names", EVERY, "using X = struct { int a; }; void f(X*); using E = enum { e }; void g(E); typedef struct { int a; } Y; void h(Y*); struct O { using I = struct { int b; }; void m(I*); void n(); I i; }; void k(O);", reasons={GNU: ("the name of something that has none",)}),
+    Odd("__has_attribute, as nlohmann/json asks for no_unique_address", (GNU, CLANG), "#if __has_attribute(no_unique_address)\n#define EMPTY [[no_unique_address]]\n#else\n#define EMPTY\n#endif\n#if __has_attribute(trivial_abi)\n"
+        "#define TRIVIAL __attribute__((trivial_abi))\n#else\n#define TRIVIAL\n#endif\n#if __has_attribute(packed) && __has_attribute(__aligned__)\n#define PACKED __attribute__((packed, aligned(2)))\n#endif\n"
+        "struct E {}; struct S { int* p; EMPTY E e; }; struct TRIVIAL T { int i; ~T(); }; struct PACKED P { char c; int i; }; void f(S, T, P);"),
+    Odd("__has_attribute, where there may be none", EVERY, "#ifdef __has_attribute\n#define HAS(x) __has_attribute(x)\n#else\n#define HAS(x) 0\n#endif\n#if HAS(trivial_abi)\n#define TRIVIAL __attribute__((trivial_abi))\n#else\n#define TRIVIAL\n#endif\n"
+        "#if HAS(aligned)\n#define WIDE __attribute__((aligned(16)))\n#else\n#define WIDE\n#endif\nstruct TRIVIAL T { int i; ~T(); }; struct WIDE W { int i; }; void f(T, W); struct H { char c; W w; };"),
+    Odd("what is private of templates", EVERY, "class C { template <class T> class B { public: void m(); int i; }; template <class T> static void f(T); struct P { void p(); }; "
+        "public: struct D : B<int> { void d(); }; template <class T> struct Q { void q(); }; Q<int> o; protected: template <class T> struct R { void r(); }; R<int> x; }; template <> void C::f<int>(int);",
+        values={f"not public: C::{name}": "yes" for name in "B B<int> B<int>::m P P::p R R<int> R<int>::r f f<int>".split()}),
 
     # Clang writes noescape into the names of types, but not for the parameters of the function that is named.
     Odd("noescape, parameters of functions", (GNU, CLANG), "void f(int *p __attribute__((noescape))); extern \"C\" void g(int *p __attribute__((noescape))); struct S { virtual void m(int *p __attribute__((noescape))); static void s(int *p __attribute__((noescape))); }; template <class T> void t(T *p __attribute__((noescape))) {} template void t<int>(int *p __attribute__((noescape))); template <void (*)(int*)> struct A { int a; }; void h(A<&g>);"),
@@ -306,11 +339,11 @@ namespace n { int g(); } extern thread_local int tl; extern int ntl;
 template <class A, class B> struct T2 { A a; B b; }; void t(T2<int, char>); inline int in() { return 1; }
 struct Em {}; struct N { NO_ADDRESS Em e; int i; };
 class Pr { Pr(const Pr&) = default; Pr& operator=(const Pr&) = default; int i; friend struct Fr; public: Pr(); explicit Pr(int); }; struct Fr { Pr p; }; struct Np { Pr p; };
-struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; };
+struct Mu { int i; Mu& operator=(const volatile Mu&) = delete; }; struct Hm { Mu m; }; struct Fo { int i; friend bool operator==(const Fo& a, const Fo& b) { return a.i == b.i; } friend void both(Fo); }; void both(Fo);
 struct Or { template <class T> void f(T); virtual void g(); virtual void f(int); };
 struct Rq { void l() &; void r() &&; }; struct Re { void r() __restrict; }; struct Fi final { int i; }; struct Fv { virtual void f() final; virtual void g(); }; int va(const char*, ...);
-struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };
-template <int N> struct Tv { int a; }; void tv(Tv<-3>);
+class Hd { struct Pc { int i; }; template <class T> struct Pt { T t; }; protected: enum Pe { pe }; public: Pc a(Pe); Pt<int> b(); }; struct In { int a = 1; int b; }; struct Mv { Mv(); Mv(Mv&&); int i; }; inline namespace ni { int ig(int); } struct Ar { int m[2][3]; };
+template <int N> struct Tv { int a; }; void tv(Tv<-3>); template <auto N> void da(); extern template void da<5>();
 """
 _C = """struct s { int a; char b; unsigned bits : 3; }; typedef struct s s; typedef struct { char b[3]; int i; } t;
 #pragma pack(push, 1)

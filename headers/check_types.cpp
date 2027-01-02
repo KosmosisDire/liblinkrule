@@ -68,7 +68,11 @@ std::string at(const char* where, const std::string& wrong) { return wrong.empty
 
 } // namespace
 
-Types::Types(const Parsed& parsed) : ast_(parsed.sema.Context) {
+bool has_no_name_for_gcc(const clang::TagDecl& d, const Target& target) {
+    return target.compiler == Compiler::Gcc && !d.getIdentifier() && clang::isa_and_nonnull<clang::TypeAliasDecl>(d.getTypedefNameForAnonDecl());
+}
+
+Types::Types(const Parsed& parsed) : ast_(parsed.sema.Context), target_(parsed.target) {
     for (size_t i = 0; i < parsed.declarations.size(); ++i) {
         const Declaration& d = parsed.declarations[i];
         if (!d.model || (d.kind != Declaration::Class && d.kind != Declaration::Enumeration)) continue;
@@ -82,7 +86,7 @@ std::string Types::same_declaration(const void* ours, const std::string& name, c
     const clang::Decl* const canonical = d.getCanonicalDecl();
     const clang::Decl* const is = theirs_.emplace(ours, canonical).first->second;
     const void* const back = ours_.emplace(canonical, ours).first->second;
-    const std::string clangs = d.getTypedefNameForAnonDecl() ? d.getTypedefNameForAnonDecl()->getNameAsString() : d.getNameAsString();
+    const std::string clangs = has_no_name_for_gcc(d, target_) ? "" : d.getTypedefNameForAnonDecl() ? d.getTypedefNameForAnonDecl()->getNameAsString() : d.getNameAsString();
     return is == canonical && back == ours && name == clangs ? "" : "'" + name + "' instead of '" + ast_.getTypeDeclType(&d).getAsString() + "'";
 }
 
@@ -125,6 +129,10 @@ std::string Types::differs(QualType ours, clang::QualType theirs) {
     case TypeKind::Complex: {
         const auto* c = clang::dyn_cast<clang::ComplexType>(t);
         return c ? at("complex", differs(ours.type->element, c->getElementType())) : no("a complex number");
+    }
+    case TypeKind::Atomic: {
+        const auto* a = clang::dyn_cast<clang::AtomicType>(t);
+        return a ? at("_Atomic", differs(ours.type->element, a->getValueType())) : no("an _Atomic type");
     }
     case TypeKind::Vector: {
         const auto* v = clang::dyn_cast<clang::VectorType>(t);

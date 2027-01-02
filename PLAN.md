@@ -44,6 +44,8 @@ and platforms, so a language can link to C++ and be linked from it. Correctness 
   function. `noexcept` functions are refused, and the original exception is not kept: what is thrown is always the user's type.
 - **Finished branches go to main together** with one full run on GitHub, not one each (coordinator, 31 Dec).
 - **Calypso** only runs tests, never agents.
+- One thread, one purpose (the human, 1 Jan): named after it, archived when it is merged. New work gets a new thread; what the next one has to know stands in docs/.
+- Functions that are `static` in a header get wrappers, though they have no symbol (coordinator, 1 Jan): any C++ program can call them, and OpenCV's basic operators are such.
 
 ## Order
 Platforms: Windows x64, Linux x64 and arm64, macOS arm64 and x64, then wasm32, Windows arm64, x86-32, Android, iOS,
@@ -91,3 +93,11 @@ Decided on 30 Dec, the design is docs/wrappers.md on `t/wrappers`:
   caller's memory: a state, and the value or a copy of the exception's text. The layout is reported, and a caller may give their own.
 - The exception itself is not kept for now: the text is enough to report, and a later field breaks nobody, as the layout is reported.
 - First the way towards C++ with its check, then C++ calling the language, on a branch of its own.
+
+## C API (step 5)
+Decided on 1 Jan, the design is docs/c-api.md on `t/c-api`:
+- One thin layer in C11 over the public C++ functions: it converts and decides nothing. The session owns all it gives out, every call that can fail
+  returns a status, and no exception leaves it. `headers/client.cpp` moves onto it alone, so every real library checks it.
+- The host reads structs, no getters. Until 1.0 a host is compiled with the header of its library, and `lr_open` refuses another one: a struct
+  that grows in an array would move all behind it.
+- Describing classes by hand waits until a host without headers asks for it. `AbiFacts` stays out for good.

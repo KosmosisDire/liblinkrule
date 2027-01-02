@@ -27,6 +27,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
+from libraries import LIBRARIES, headers_of  # noqa: E402
 from odd import CLANG, GNU, ODD, SMALL, reasons_for  # noqa: E402  beside this file
 
 OUT = run.OUT / "headers"
@@ -39,9 +40,10 @@ ASKED = ("types", "slots", "functions")  # what check_compilers.cpp has question
 # Private typedefs of LLVM's library that stand for what a builtin of the reading Clang says; its next version may say another thing.
 BY_VERSION = re.compile(r"::__trivially_relocatable$")
 DECLINED = [
+    "one of more than 1000 classes that only functions of such classes need",
     "a function template with an argument that does not show its parameter",
     "a variable made from a template",
-    "a template parameter declared auto, or whose type depends on another",
+    "a template parameter declared with auto",
     "the model has no type like",
     "a template argument that is",
     "a template argument of more than 64 bits",
@@ -114,8 +116,45 @@ def linux_headers():
 
 def on_linux(*command, **kw):
     """What a command says where the GNU compiler and its headers are; nothing if it fails."""
-    code, said = (run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()).execute(list(command), **kw)
+    code, said = wsl().execute(list(command), **kw)
     return said.strip() if code == 0 else ""
+
+
+def wsl():
+    return run.Wsl("Ubuntu-22.04") if run.WINDOWS else run.Here()
+
+
+def gnu_place():
+    """What the reader is told about that compiler: target, compiler, version, paths. None if it is not here."""
+    linux = linux_headers()
+    triple = "x86_64-linux-gnu" if run.WINDOWS else f"{platform.machine()}-linux-gnu"
+    gnu = on_linux("g++", "-dumpversion").split(".")[0] if linux else ""  # others can be installed: these are the headers that it reads
+    if not gnu or not (linux / "c++" / gnu).exists():
+        return None
+    cxx = [linux / "c++" / gnu, linux / triple / "c++" / gnu]
+    return triple, "gcc", f"{gnu}.0", [*(a for p in cxx for a in ("--cxx-library", str(p))), "--system", str(linux / triple), "--system", str(linux)]
+
+
+def with_libcxx(libcxx, gnu):
+    """The paths of gnu_place() with LLVM's standard library in place of GNU's."""
+    return [*(a for p in libcxx for a in ("--cxx-library", p)), *gnu[3][-4:]]
+
+
+def apple_place():
+    """The same for Apple's Clang, its SDK and its libc++. None if this is no Mac, or has none."""
+    if sys.platform != "darwin":
+        return None
+    sdk = pathlib.Path(run.output_of(["xcrun", "--show-sdk-path"])[1].strip())
+    apple = re.search(r"Apple clang version (\d+\.\d+)", run.output_of(["xcrun", "clang++", "--version"])[1])
+    if not apple or not (sdk / "usr" / "include" / "c++" / "v1").exists():
+        return None
+    arch = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
+    return f"{arch}-macos", "appleclang", apple[1], ["--cxx-library", str(sdk / "usr" / "include" / "c++" / "v1"), "--system", str(sdk / "usr" / "include")]
+
+
+def apple_triple(target):
+    """With the system version that parse.cpp gives Clang."""
+    return f"{target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12"
 
 
 def libcxx_headers():
@@ -157,25 +196,17 @@ def rows(clang):
             places[f"microsoft-{version}"] = ("x86_64-windows-msvc", "msvc", version, paths)
         elif env:
             missing.append(f"microsoft-{version} (its library needs a newer Clang than the one this is built with)")
-    linux = linux_headers()
-    triple = "x86_64-linux-gnu" if run.WINDOWS else f"{platform.machine()}-linux-gnu"
-    gnu = on_linux("g++", "-dumpversion").split(".")[0] if linux else ""  # others can be installed: these are the headers that it reads
-    if gnu and (linux / "c++" / gnu).exists():
-        cxx = [linux / "c++" / gnu, linux / triple / "c++" / gnu]
-        system = ["--system", str(linux / triple), "--system", str(linux)]
-        places["gnu"] = (triple, "gcc", f"{gnu}.0", [a for p in cxx for a in ("--cxx-library", str(p))] + system)
+    gnu = gnu_place()
+    if gnu:
+        places["gnu"] = gnu
         libcxx = libcxx_headers()
         if libcxx:
-            places["llvm"] = (triple, "clang", clang, [a for p in libcxx for a in ("--cxx-library", p)] + system)
+            places["llvm"] = (gnu[0], "clang", clang, with_libcxx(libcxx, gnu))
         else:
             missing.append("LLVM's standard library")
     elif sys.platform == "darwin":
-        sdk = pathlib.Path(run.output_of(["xcrun", "--show-sdk-path"])[1].strip())
-        apple = re.search(r"Apple clang version (\d+\.\d+)", run.output_of(["xcrun", "clang++", "--version"])[1])
-        if apple and (sdk / "usr" / "include" / "c++" / "v1").exists():
-            arch = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
-            places["apple"] = (f"{arch}-macos", "appleclang", apple[1],
-                               ["--cxx-library", str(sdk / "usr" / "include" / "c++" / "v1"), "--system", str(sdk / "usr" / "include")])
+        if apple := apple_place():
+            places["apple"] = apple
         else:
             missing.append("Apple's SDK")
     else:
@@ -203,29 +234,22 @@ def rows(clang):
             add(f"std-{name}", where, std, headers, code)
         add(f"c-{name}", where, "c", C_LIBRARY)
 
-    def library(name, place, folder, std, headers, code="", more=()):
+    vcpkg = pathlib.Path("C:/tools/vcpkg/installed/x64-windows/include")
+    microsoft = max((p for p in places if p.startswith("microsoft")), default=None)
+    for lib in LIBRARIES:
+        if lib.place in ("source", "ours"):  # built and read by headers/real.py
+            continue
+        place, root = ("gnu", linux_headers()) if lib.place == "gnu" else (microsoft, vcpkg)
         if place not in places:
-            return
-        if (folder / headers[0]).exists():
-            add(name, places[place], std, headers, code, ["--include", str(folder), *more])
+            continue
+        folder = root / lib.folder
+        headers = headers_of(lib, folder)
+        if headers:
+            add(lib.name, places[place], lib.std, headers, lib.code, ["--include", str(folder), *(a for m in lib.more for a in ("--include", str(root / m)))])
         else:
-            missing.append(f"{name} for {place}")
-
-    if linux:
-        library("fmt", "gnu", linux, 17, ["fmt/format.h", "fmt/chrono.h", "fmt/ostream.h", "fmt/ranges.h"], "template class fmt::basic_memory_buffer<char, 100>;")
-        library("sdl", "gnu", linux / "SDL2", 17, ["SDL.h"], more=["--include", str(linux / "x86_64-linux-gnu")])
-        library("sdl", "gnu", linux / "SDL2", "c", ["SDL.h"], more=["--include", str(linux / "x86_64-linux-gnu")])
-        library("spdlog", "gnu", linux, 17, ["spdlog/spdlog.h", "spdlog/sinks/basic_file_sink.h"])
-        library("bullet", "gnu", linux / "bullet", 14, ["btBulletDynamicsCommon.h"])
-        library("eigen", "gnu", linux / "eigen3", 14, ["Eigen/Dense"], "typedef Eigen::Matrix4f M0; typedef Eigen::MatrixXd M1; typedef Eigen::Quaternionf M2;")
-        library("opencv", "gnu", linux / "opencv4", 14, ["opencv2/core.hpp", "opencv2/imgproc.hpp"])
-        library("gtest", "gnu", linux, 14, ["gtest/gtest.h"])
-    if run.WINDOWS:
-        vcpkg = pathlib.Path("C:/tools/vcpkg/installed/x64-windows/include")
-        for place in [p for p in places if p.startswith("microsoft")][-1:]:
-            library("sfml", place, vcpkg, 17, ["SFML/Audio.hpp", "SFML/Graphics.hpp", "SFML/Network.hpp", "SFML/System.hpp", "SFML/Window.hpp"])
-            library("clang", place, vcpkg, 17, ["clang/AST/ASTContext.h", "clang/AST/DeclCXX.h", "clang/AST/ExprCXX.h", "clang/Sema/Sema.h", "clang/Frontend/CompilerInstance.h"])
-            library("windows", place, pathlib.Path(next(p for p in places[place][3] if p.endswith("um"))), 17, ["windows.h"])
+            missing.append(f"{lib.name} for {place}")
+    if microsoft:
+        add("windows", places[microsoft], 17, ["windows.h"])
     return found, missing
 
 
@@ -248,8 +272,7 @@ def real_compiler(row):
         command = [*(["gcc", "-std=gnu17"] if row.std == "c" else ["g++", f"-std=c++{row.std}"]), "-c", "-w", *(f"-I{p.replace(root, '/usr/include')}".replace("\\", "/") for p in folders)]
         return lambda source, out: place.execute([*command, "-o", place.path(out), place.path(source)])
     if row.compiler == "appleclang":
-        # The system version that parse.cpp gives Clang.
-        command = ["xcrun", *(["clang", "-std=gnu17"] if row.std == "c" else ["clang++", f"-std=c++{row.std}"]), "-c", "-w", "-ferror-limit=0", "-target", f"{row.target.split('-')[0].replace('aarch64', 'arm64')}-apple-macos12",
+        command = ["xcrun", *(["clang", "-std=gnu17"] if row.std == "c" else ["clang++", f"-std=c++{row.std}"]), "-c", "-w", "-ferror-limit=0", "-target", apple_triple(row.target),
                    *(f"-I{p}" for p in folders)]
         return lambda source, out: run.output_of([*command, "-o", str(out), str(source)])
     return None
@@ -407,16 +430,18 @@ def wrong_with(row, answer, said):
     library = row.reasons is None or "#include" in row.code  # or a few lines of ours
     if answer is None:
         return [f"no answer: {said[-600:]}"]
-    problems = [f"Clang: {e}" for e in answer["errors"][:5]]
+    # The core answers here as for the Clang that reads, and for one before 20 it knows no names with `auto` in Microsoft's way. cl's own are asked of cl.
+    unseen = ["for a compiler of which no such name was seen"] if re.match(r"Clang 1\d\..*msvc", answer["core"]) else []
+    problems = [f"Clang: {e}" for e in answer["errors"][:5]] + [f"through a file: {p}" for p in answer["saved"]]
     for kind in KINDS:
         c = answer[kind]
         problems += c["differences"]
         if c["compared"] != c["equal"] and not c["differences"]:
             problems.append(f"{c['compared'] - c['equal']} {kind} differ")
-        if c["compared"] + c["declined"] + c["unlinked"] + c["unseen"] != c["there"]:
-            problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['unseen']} unseen")
+        if c["compared"] + c["declined"] + c["unlinked"] + c["left_out"] + c["unseen"] != c["there"]:
+            problems.append(f"{c['there']} {kind} are there, but {c['compared']} compared, {c['declined']} declined, {c['unlinked']} with nothing to link to, {c['left_out']} left out, {c['unseen']} unseen")
         problems += [f"declined for a reason that is not expected: {n} {kind}, {c['examples'][reason]}" for reason, n in c["reasons"].items()
-                     if not any(reason.startswith(("'...' ", "")) and known in reason for known in [*(row.reasons or ()), *(DECLINED if library else ())])]
+                     if not any(reason.startswith(("'...' ", "")) and known in reason for known in [*(row.reasons or ()), *unseen, *(DECLINED if library else ())])]
     # The core answers here as for Clang; what it declines for the compiler of the row is with what that one is asked.
     given = [*(r for k in KINDS for r in answer[k]["reasons"]), *answer.get("sample", {}).get("skipped", {})]
     problems += [f"not declined: {reason}" for reason in row.reasons or () if not any(reason in r for r in given)]
@@ -452,7 +477,7 @@ VERSIONS = {name: "14.0" for name in ("MACOSX_DEPLOYMENT_TARGET", "IPHONEOS_DEPL
 
 def by_surroundings(tool):
     """Whether something of the environment or of the current folder gets in: what is wrong."""
-    there = OUT / "surroundings"
+    there = WORK[0] / "surroundings"
     for folder in (there, there / "include", there / "usr" / "include"):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "lr_around.h").write_text("extern int around;\n")
@@ -548,7 +573,7 @@ def link_with_a_dll(tool, version):
     """Links a program with a DLL as another language would: by the symbols and `dll_import` alone, without the headers. The DLL says where
     each thing really is. What is wrong, as lines, and how many names were linked."""
     cl, env = next((cl, env) for cl, v, env in run.msvc_toolchains() if v == version)
-    there = OUT / f"dll-{version}"
+    there = WORK[0] / f"dll-{version}"
     there.mkdir(parents=True, exist_ok=True)
     (there / "shop.h").write_text(SHOP)
     done = subprocess.run([str(tool), "--target", "x86_64-windows-msvc", "--compiler", "msvc", "--version", version, "--include", str(there), "--header", "shop.h",
@@ -596,6 +621,82 @@ def link_with_a_dll(tool, version):
     if counts != SHOP_COUNTS:
         problems.append(f"imported, variables among them, and the others: {counts} instead of {SHOP_COUNTS}")
     return problems, len(names)
+
+
+def reader_hash(root):
+    """What the key of a saved model says for these sources: the build makes it by the same file."""
+    return run.output_of(["cmake", f"-DROOT={root.as_posix()}", "-P", str(ROOT / "headers" / "reader_hash.cmake")])[1].strip()
+
+
+def forgotten_sources():
+    """Sources of the reader that can change one word, and the key stays. The ones of this check may: no model depends on them."""
+    there = WORK[0] / "reader"
+    files = [f.relative_to(ROOT) for folder in ("headers", "include/linkrule", "src") for f in sorted((ROOT / folder).glob("*.[ch]pp"))]
+    for file in files:
+        (there / file).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / file, there / file)
+    used, left = set(), [pathlib.Path(f"headers/{name}.cpp") for name in ("parse", "reader", "values", "saved")] + [pathlib.Path("src/model.cpp"), pathlib.Path("src/target.cpp")]
+    while left:  # what these include, and what that includes
+        file = left.pop()
+        used.add(file)
+        for name in re.findall(r'^#include "([^"]+)"', (ROOT / file).read_text(encoding="utf-8"), re.M):
+            left += [f for f in (pathlib.Path(name), "include" / pathlib.Path(name), file.parent / name) if f in files and f not in used]
+    before, forgotten = reader_hash(there), []
+    for file in sorted(used):
+        text = (there / file).read_bytes()
+        (there / file).write_bytes(text + b"// changed\n")
+        forgotten += [file.as_posix()] * (reader_hash(there) == before)
+        (there / file).write_bytes(text)
+    return forgotten, len(used), len(before) == 64 and reader_hash(there) == before
+
+
+def saved_model(tool, mistake=None):
+    """What is wrong with a saved model when headers, the request or the file change."""
+    folder = WORK[0] / f"saved-{mistake or 'model'}"
+    folder.mkdir(exist_ok=True)
+    code, said = run.output_of([str(tool), "--files-change", str(folder), "--reader", reader_hash(ROOT), *(["--mistake", mistake] if mistake else [])])[:2]
+    return said.split("\n")[:-1] or ([f"exit code {code}"] if code else [])
+
+
+def saved_model_mistakes(tool):
+    """Mistakes in what is saved, and a field that model.hpp or headers.hpp gets and fields.hpp does not: the build has to stop."""
+    failed = 0
+    for mistake in ("lost_in_the_file", "forgotten_headers", "forgotten_places", "forgotten_request", "forgotten_reader"):
+        problems = saved_model(tool, mistake)
+        noticed = bool(problems) and not problems[0].startswith("exit code")
+        failed += not noticed
+        print(f"{'noticed' if noticed else 'MISSED ':8} {mistake:32} by {problems[0][:120] if problems else 'nothing'}")
+    forgotten, sources, sane = forgotten_sources()
+    failed += bool(forgotten) or not sane
+    print(f"one word more in each of {sources} sources of the reader: " + ("no saved model is taken" if sane and not forgotten else f"MISSED {forgotten or 'there is no hash'}"))
+    compiler = next((c for c in ("clang++", "clang++-20", "clang++-18", "g++") if shutil.which(c)), None)
+    if not compiler:
+        print("not here: a compiler for a new field in the model")
+        return failed + 1
+    public = {file: (ROOT / "include" / "linkrule" / file).read_text(encoding="utf-8") for file in ("model.hpp", "headers.hpp", "target.hpp", "result.hpp")}
+    listed = re.findall(r"^LINKRULE_FIELDS\((\w+(?:::\w+)?),", (ROOT / "headers" / "fields.hpp").read_text(encoding="utf-8"), re.M)
+
+    def compiles(struct):
+        folder = WORK[0] / "fields" / struct.replace("::", "-")
+        (folder / "linkrule").mkdir(parents=True, exist_ok=True)
+        planted = 0
+        for file, text in public.items():
+            text, n = re.subn(rf"^( *struct {struct.split('::')[-1]} \{{)", r"\1 int planted;", text, flags=re.M)
+            planted += n
+            (folder / "linkrule" / file).write_text(text, encoding="utf-8")
+        assert planted == (struct != "nothing"), f"{struct} is defined {planted} times"
+        (folder / "fields.cpp").write_text('#include "headers/fields.hpp"\n', encoding="utf-8")
+        code, said = run.output_of([compiler, "-std=c++17", "-fsyntax-only", "-I", str(folder), "-I", str(ROOT), str(folder / "fields.cpp")])
+        return code == 0, said
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for struct, (fine, said) in zip(["nothing", *listed], pool.map(compiles, ["nothing", *listed])):
+            noticed = fine if struct == "nothing" else not fine and "decomposes into" in said
+            failed += not noticed
+            if not noticed:
+                print(f"MISSED   a new field in {struct}: {said[:300]}")
+    print(f"a new field in each of {len(listed)} structs, one at a time: {'the build stops' if not failed else 'see above'}")
+    return failed
 
 
 def self_test(tool, wanted):
@@ -659,11 +760,18 @@ def main():
     gnu = next((row for row in found if row.compiler == "gcc"), None)
     if gnu and (options.only not in "macros of GCC" or (options.skip and options.skip in "macros of GCC")):
         gnu = None
-    if not wanted and (options.self_test or not (dlls or gnu or options.only in "surroundings")):
+    if not wanted and (options.self_test or not (dlls or gnu or options.only in "surroundings" or options.only in "saved model")):
         sys.exit("nothing to read here has such a name")
     if options.self_test:
-        sys.exit(1 if self_test(tool, wanted) else 0)
+        sys.exit(1 if self_test(tool, wanted) + saved_model_mistakes(tool) else 0)
     dll_failed = 0
+    if options.only in "saved model" and not (options.skip and options.skip in "saved model"):
+        problems = saved_model(tool)
+        dll_failed += bool(problems)
+        dlls_and_more += 1
+        print(f"{'FAILED' if problems else 'passed'} saved model: taken from its file as long as it holds")
+        for p in problems[:options.problems]:
+            print(f"       ! {p}")
     if options.only in "surroundings" and not (options.skip and options.skip in "surroundings"):
         problems = by_surroundings(tool)
         dll_failed += bool(problems)
@@ -691,7 +799,7 @@ def main():
 
     def numbers(kind, c):
         return (f"{kind}: {c['there']} there, {c['equal']} of {c['compared']} equal ({c['answers']} answers), {c['declined']} declined, "
-                f"{c['unlinked']} with nothing to link to, {c['unseen']} not looked at")
+                f"{c['unlinked']} with nothing to link to, {c['left_out']} left out with their class, {c['unseen']} not looked at")
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         for at, (row, (answer, said)) in enumerate(zip(wanted, pool.map(lambda r: read(tool, r), wanted))):

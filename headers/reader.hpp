@@ -6,6 +6,7 @@
 
 #include <clang/Basic/SourceLocation.h>
 
+#include "headers/saved.hpp"
 #include "linkrule/headers.hpp"
 
 namespace clang {
@@ -49,13 +50,16 @@ struct Parsed {
 // Turns everything that was parsed into declarations. `said` is what Clang says, and grows if working something out for us fails.
 void read_declarations(Context& context, const std::vector<Message>& said, Parsed& parsed);
 
+// Private or protected in the class that it stands in. A class made from a template has no access of its own for Clang: that is the template's.
+bool is_hidden(const clang::Decl& d);
+
 // What an expression comes to, if it is a constant.
 Value value_of(const clang::ASTContext& ast, const clang::Expr* e);
 // The macros without their values, and the lines that ask Clang for those behind the same headers. read_macros() finds the answers there.
 std::vector<Macro> macros_of(clang::Sema& sema, std::string& questions);
 void read_macros(clang::Sema& sema, std::vector<Macro>& macros);
 
-// read_headers(), and `look` sees Clang's side before it is gone. For the check.
-Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look);
+// read_headers(), and `look` sees Clang's side before it is gone, for the check. `inputs` gets what was read.
+Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look, Inputs* inputs = nullptr);
 
 } // namespace linkrule

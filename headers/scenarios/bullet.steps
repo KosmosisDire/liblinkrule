@@ -1,0 +1,102 @@
+# The same as bullet.cpp, for a client that knows no C++.
+room configuration btDefaultCollisionConfiguration
+room info btDefaultCollisionConstructionInfo
+call btDefaultCollisionConstructionInfo::btDefaultCollisionConstructionInfo info
+call btDefaultCollisionConfiguration::btDefaultCollisionConfiguration configuration info
+room dispatcher btCollisionDispatcher
+call btCollisionDispatcher::btCollisionDispatcher dispatcher &configuration
+room broadphase btDbvtBroadphase
+call btDbvtBroadphase::btDbvtBroadphase broadphase null
+room solver btSequentialImpulseConstraintSolver
+call btSequentialImpulseConstraintSolver::btSequentialImpulseConstraintSolver solver
+room world btDiscreteDynamicsWorld
+call btDiscreteDynamicsWorld::btDiscreteDynamicsWorld world &dispatcher &broadphase &solver &configuration
+room v btVector3
+set v.m_floats.1 -10.0
+call btDiscreteDynamicsWorld::setGravity world v
+call g = btDiscreteDynamicsWorld::getGravity world
+print g.m_floats.1
+
+room plane btStaticPlaneShape
+set v.m_floats.1 1.0
+call btStaticPlaneShape::btStaticPlaneShape plane v 0.0
+room sphere btSphereShape
+call btSphereShape::btSphereShape sphere 0.5
+room zero btVector3
+room still btRigidBody::btRigidBodyConstructionInfo
+call btRigidBody::btRigidBodyConstructionInfo::btRigidBodyConstructionInfo still 0.0 null &plane zero
+room ground btRigidBody
+call `btRigidBody::btRigidBody(btRigidBody::btRigidBodyConstructionInfo const&)` ground still
+call `btDiscreteDynamicsWorld::addRigidBody(btRigidBody*)` world &ground
+
+room where btTransform
+call btTransform::setIdentity where
+set v.m_floats.0 0.25
+set v.m_floats.1 3.0
+set v.m_floats.2 -1.0
+call btTransform::setOrigin where v
+room moved i64
+room touched i64
+derive motion btMotionState
+method btMotionState::getWorldTransform t
+copy &t &where sizeof:btTransform
+end
+method btMotionState::setWorldTransform t
+copy &where &t sizeof:btTransform
+let more = moved + 1
+set moved more
+end
+end
+room inertia btVector3
+call btSphereShape::calculateLocalInertia sphere 2.0 inertia
+print inertia.m_floats.0
+room falling btRigidBody::btRigidBodyConstructionInfo
+call btRigidBody::btRigidBodyConstructionInfo::btRigidBodyConstructionInfo falling 2.0 &motion &sphere inertia
+room body btRigidBody
+call `btRigidBody::btRigidBody(btRigidBody::btRigidBodyConstructionInfo const&)` body falling
+call `btDiscreteDynamicsWorld::addRigidBody(btRigidBody*)` world &body
+call n = btCollisionWorld::getNumCollisionObjects world
+print n
+
+repeat 12
+repeat 10
+call btDiscreteDynamicsWorld::stepSimulation world 0.0166 10 0.0166
+end
+call at = btRigidBody::getCenterOfMassPosition body
+print at.m_floats.0
+print at.m_floats.1
+print where.m_origin.m_floats.1
+call speed = btRigidBody::getLinearVelocity body
+print speed.m_floats.1
+end
+print moved
+
+derive contact btCollisionWorld::ContactResultCallback
+method btCollisionWorld::ContactResultCallback::addSingleResult point a part_a index_a b part_b index_b
+let more = touched + 1
+set touched more
+print point.m_normalWorldOnB.m_floats.1
+room r result
+give r
+end
+end
+set contact.m_closestDistanceThreshold 0.125
+print contact.m_collisionFilterMask
+call btCollisionWorld::contactTest world &body contact
+print touched
+set contact.m_collisionFilterGroup 0
+call btCollisionWorld::contactTest world &body contact
+print touched
+
+call btDiscreteDynamicsWorld::removeRigidBody world &body
+call btDiscreteDynamicsWorld::removeRigidBody world &ground
+call n = btCollisionWorld::getNumCollisionObjects world
+print n
+end contact
+end body
+end ground
+end world
+end solver
+end broadphase
+end dispatcher
+end configuration

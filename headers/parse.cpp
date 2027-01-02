@@ -25,6 +25,7 @@
 #include "headers/clang_version.hpp"
 #include "headers/gcc_macros.hpp"
 #include "headers/reader.hpp"
+#include "headers/watched_files.hpp"
 
 namespace linkrule {
 
@@ -97,11 +98,24 @@ std::string first_for_gcc(const HeaderRequest& request) {
         const std::string head = std::string("int ") + b.name + "(" + b.takes + " x)";
         text += request.c ? head + ";\n" : "constexpr " + head + " noexcept { return " + b.by + "(x); }\n";
     }
+    for (const GccVector& v : kGccArm64Vectors)
+        if (request.target.arch == Arch::AArch64 && v.gcc <= request.target.compiler_major)
+            text += std::string("typedef __attribute__((neon_") + (v.poly ? "poly" : "") + "vector_type(" + std::to_string(v.count) + "))) " + v.element + (request.target.os == OS::Windows && llvm::StringRef(v.element).ends_with("long") ? " long " : " ") + v.name + ";\n";
     if (request.c || request.target.compiler_major < 13) return text;
     for (const GccFloat& f : kGccFloats)
         text += "struct __attribute__((annotate(\"" + std::string(kOnlyGccHasIt) + "\"))) " + f.name + " { " + f.name + "() = default; constexpr " + f.name +
                 "(long double x) : value(x) {} constexpr operator long double() const { return value; } long double value; };\n";
     return text;
+}
+
+// cl says 199711 for every standard, unless /Zc:__cplusplus is given: then the request defines it, which comes behind this.
+std::string as_cl(std::string clangs) {
+    const std::string line = "#define __cplusplus ";
+    const size_t at = clangs.find(line);
+    if (at != std::string::npos) clangs.replace(at, clangs.find('\n', at) - at, line + "199711L");
+    // cl has none, and headers ask with #ifdef: Abseil then puts enable_if on functions, others trivial_abi on classes. Neither Clang's own
+    // headers nor Microsoft's library needs it.
+    return clangs.insert(std::min(clangs.find("# 1 \"<command line>\""), clangs.size()), "#undef __has_attribute\n");
 }
 
 // Only what cannot change an answer of the core, beside -D and -U, which the headers themselves ask about. What the others change is said in
@@ -133,7 +147,13 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     const std::string version = std::to_string(t.compiler_major) + "." + std::to_string(t.compiler_minor);
     if (t.compiler == Compiler::Msvc) args.push_back("-fms-compatibility-version=" + version);
     if (t.compiler == Compiler::Gcc) args.push_back("-fgnuc-version=" + version);
-    if (t.compiler == Compiler::Gcc && !request.c && gcc_has_sized_deallocation(t.compiler_major, t.cxx_std)) args.push_back("-fsized-deallocation");
+    // Said for every compiler: Clang's own default depends on its version, and headers ask by __cpp_sized_deallocation (Abseil's TrivialDeleter has a
+    // field then). libstdc++'s new_allocator.h is an error if the macro is there and Clang does not do it.
+    if (!request.c) {
+        const Result<AbiFacts> facts = facts_for(t);
+        if (!facts) return facts.error();
+        args.push_back(facts->has_sized_delete ? "-fsized-deallocation" : "-fno-sized-deallocation");
+    }
     const std::string own = request.clang_headers.empty() ? LINKRULE_CLANG_HEADERS : request.clang_headers;
     // Without them Clang goes on with headers of the same name from other compilers.
     if (!llvm::sys::fs::exists(own + "/include/stddef.h")) return invalid("Clang's own headers are not in '" + own + "': it has no include/stddef.h");
@@ -381,7 +401,8 @@ public:
         const std::string clangs = preprocessor.getPredefines();
         const clang::LangOptions& lang = compiler.getLangOpts();
         const bool gcc = target_.compiler == Compiler::Gcc;
-        preprocessor.setPredefines((first_.empty() ? "" : "# 1 \"<built-in>\" 3\n" + first_) + (gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : clangs));
+        const std::string own = gcc ? as_gcc(clangs, !lang.CPlusPlus, target_.compiler_major, target_.cxx_std) : target_.compiler == Compiler::Msvc ? as_cl(clangs) : clangs;
+        preprocessor.setPredefines((first_.empty() ? "" : "# 1 \"<built-in>\" 3\n" + first_) + own);
         if (gcc || target_.compiler == Compiler::Msvc) preprocessor.AddPragmaHandler(new SkippedPragma(said_)); // which owns it
         const std::shared_ptr<SkippedAttributes> attributes(skipped_ ? new SkippedAttributes(preprocessor, *skipped_) : nullptr);
         GccWords* const words = gcc ? new GccWords(compiler, target_, said_) : nullptr; // the preprocessor owns it
@@ -406,7 +427,7 @@ private:
 Error failed(const std::string& what, const Messages& messages) { return invalid(what + (messages.all.empty() ? "" : ": " + messages.all.front().text)); }
 
 // Clang on the headers and `behind` them, up to `reader`. What is given to it is filled by then.
-Result<bool> start(const HeaderRequest& request, const std::string& behind, const Reader& reader, Pragmas& pragmas, std::vector<Skipped>& skipped, Messages& messages) {
+Result<bool> start(const HeaderRequest& request, const std::string& behind, const Reader& reader, Pragmas& pragmas, std::vector<Skipped>& skipped, Messages& messages, Inputs* inputs) {
     const Result<std::vector<std::string>> args = arguments(request);
     if (!args) return args.error();
     std::vector<const char*> words;
@@ -426,6 +447,7 @@ Result<bool> start(const HeaderRequest& request, const std::string& behind, cons
     clang::CompilerInstance compiler;
     compiler.setInvocation(invocation);
     create_diagnostics(compiler, messages);
+    if (inputs) compiler.createFileManager(new WatchedFiles(*inputs));
     Action action(request.target, reader, first_for_gcc(request), pragmas, skips_the_same(request.target) ? nullptr : &skipped, messages.all);
     // Clang needs more stack than a thread has on Windows, and more than a caller will know of.
     llvm::thread with_room(std::optional<unsigned>(unsigned(clang::DesiredStackSize)), [&] { compiler.ExecuteAction(action); });
@@ -434,7 +456,7 @@ Result<bool> start(const HeaderRequest& request, const std::string& behind, cons
 }
 } // namespace
 
-Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look) {
+Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::function<void(const Parsed&)>& look, Inputs* inputs) {
     Headers out;
     Messages messages;
     std::string questions; // behind the headers, the second time
@@ -463,18 +485,25 @@ Result<Headers> read_headers(Context& context, const HeaderRequest& request, con
         if (request.macros) out.macros = macros_of(sema, questions);
         read = true;
     };
-    const Result<bool> started = start(request, "", reader, pragmas, skipped, messages);
+    const Result<bool> started = start(request, "", reader, pragmas, skipped, messages, inputs);
     if (!started) return started.error();
     if (!contradicts.empty()) return unsupported("Clang has another idea of " + contradicts + " than the core for this target");
     if (!read) return failed("Clang could not start", messages);
     if (questions.empty()) return out;
     // Many are no expressions, so there are errors, and they would be in the way of what the headers themselves declare.
     Messages of_macros;
-    const Result<bool> again = start(request, questions, [&](clang::Sema& sema) { read_macros(sema, out.macros); }, pragmas, skipped, of_macros);
+    const Result<bool> again = start(request, questions, [&](clang::Sema& sema) { read_macros(sema, out.macros); }, pragmas, skipped, of_macros, inputs);
     if (!again) return again.error();
     return out;
 }
 
-Result<Headers> read_headers(Context& context, const HeaderRequest& request) { return read_headers(context, request, nullptr); }
+Result<Headers> read_headers(Context& context, const HeaderRequest& request, const std::string& saved) {
+    if (saved.empty()) return read_headers(context, request, nullptr, nullptr);
+    if (std::optional<Headers> loaded = load(context, request, saved)) return std::move(*loaded);
+    Inputs inputs;
+    Result<Headers> read = read_headers(context, request, nullptr, &inputs);
+    if (read && !read->has_errors() && !inputs.changed && !save(*read, request, inputs, saved)) read->messages.push_back({false, "could not write '" + saved + "'"});
+    return read;
+}
 
 } // namespace linkrule

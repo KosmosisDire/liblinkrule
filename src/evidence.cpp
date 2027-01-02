@@ -214,6 +214,7 @@ const std::vector<Confirmed>& confirmed() {
         {"x86_64-windows-msvc", Compiler::Msvc, 1950, 1950, {14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-windows-msvc", Compiler::Msvc, 1952, 1952, {14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-windows-msvc", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kObjects, kNothing},
+        {"x86_64-windows-gnu", Compiler::Gcc, 13, 13, {11, 14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-windows-gnu", Compiler::Gcc, 15, 15, {11, 14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-windows-gnu", Compiler::Clang, 20, 20, {11, 14, 17, 20, 23}, kObjects, kNothing},
         {"x86_64-linux-gnu", Compiler::Gcc, 5, 6, {11, 14}, kObjects, kNothing},

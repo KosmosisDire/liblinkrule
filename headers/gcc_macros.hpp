@@ -63,16 +63,6 @@ inline long gcc_value(size_t& row, int gcc, int cxx) {
     return value;
 }
 
-// What a header is told by a macro Clang has to do as well: without it libstdc++'s new_allocator.h is an error.
-inline bool gcc_has_sized_deallocation(int gcc, int cxx) {
-    for (size_t i = 0; i < sizeof(kGccFeatures) / sizeof(*kGccFeatures);) {
-        const bool found = kGccFeatures[i].name == std::string("sized_deallocation");
-        const long value = gcc_value(i, gcc, cxx);
-        if (found) return value != 0;
-    }
-    return false;
-}
-
 // Builtins of GCC that Clang has under a general name alone: OpenCV's fast_math.hpp takes them where there is no __clang__. They convert what
 // they get. Nothing here is a macro: #ifdef, # and ## would show it. __builtin_isinf itself: see parse.cpp.
 struct GccBuiltin {
@@ -91,6 +81,25 @@ struct GccFloat {
     enum { Float, Double, LongDouble, Quad } in_c;
 };
 const GccFloat kGccFloats[] = {{"_Float32", GccFloat::Float}, {"_Float64", GccFloat::Double}, {"_Float32x", GccFloat::Double}, {"_Float64x", GccFloat::LongDouble}, {"_Float128", GccFloat::Quad}};
+
+// The vector types that GCC for arm64 has without a header (aarch64-simd-builtin-types.def); glibc's math-vector.h takes two of them, which every <math.h>
+// includes. To Clang they are the same types, with the same names in symbols, but nobody has declared them. Those of SVE Clang has built in itself.
+struct GccVector {
+    const char *name, *element; // long: where that has 64 bits, otherwise long long
+    int count, gcc; // from this version on
+    bool poly;
+};
+const GccVector kGccArm64Vectors[] = {
+    {"__Int8x8_t", "signed char", 8, 5, false}, {"__Int8x16_t", "signed char", 16, 5, false}, {"__Int16x4_t", "short", 4, 5, false}, {"__Int16x8_t", "short", 8, 5, false},
+    {"__Int32x2_t", "int", 2, 5, false}, {"__Int32x4_t", "int", 4, 5, false}, {"__Int64x1_t", "long", 1, 5, false}, {"__Int64x2_t", "long", 2, 5, false},
+    {"__Uint8x8_t", "unsigned char", 8, 5, false}, {"__Uint8x16_t", "unsigned char", 16, 5, false}, {"__Uint16x4_t", "unsigned short", 4, 5, false},
+    {"__Uint16x8_t", "unsigned short", 8, 5, false}, {"__Uint32x2_t", "unsigned int", 2, 5, false}, {"__Uint32x4_t", "unsigned int", 4, 5, false},
+    {"__Uint64x1_t", "unsigned long", 1, 5, false}, {"__Uint64x2_t", "unsigned long", 2, 5, false}, {"__Poly8x8_t", "unsigned char", 8, 5, true},
+    {"__Poly8x16_t", "unsigned char", 16, 5, true}, {"__Poly16x4_t", "unsigned short", 4, 5, true}, {"__Poly16x8_t", "unsigned short", 8, 5, true},
+    {"__Poly64x1_t", "unsigned long", 1, 5, true}, {"__Poly64x2_t", "unsigned long", 2, 5, true}, {"__Float16x4_t", "__fp16", 4, 5, false},
+    {"__Float16x8_t", "__fp16", 8, 5, false}, {"__Float32x2_t", "float", 2, 5, false}, {"__Float32x4_t", "float", 4, 5, false}, {"__Float64x1_t", "double", 1, 5, false},
+    {"__Float64x2_t", "double", 2, 5, false}, {"__Bfloat16x4_t", "__bf16", 4, 10, false}, {"__Bfloat16x8_t", "__bf16", 8, 10, false},
+};
 
 // The predefined macros of a GCC in place of those of Clang. `clangs`: what Clang has defined, one #define in each line, and behind
 // them what the request defines.
@@ -115,6 +124,9 @@ inline std::string as_gcc(const std::string& clangs, bool c, int gcc, int cxx) {
             if (value && clangs_own != std::string::npos) out.erase(clangs_own, out.find('\n', clangs_own) + 1 - clangs_own);
             if (value) out += line + std::to_string(value) + "L\n";
         }
+        // GCC says yes to the attributes of the standard here, too, and has none of those that only Clang has: `trivial_abi` changes calls.
+        // no_unique_address came with version 9.
+        out += std::string("#define __has_attribute(x) (") + (gcc < 9 ? "" : "__has_cpp_attribute(x) ? __has_cpp_attribute(x) : ") + "__has_cpp_attribute(gnu::x))\n";
     }
     // -fabi-version, the newest that each has.
     const int abi = gcc <= 7 ? gcc + 4 : gcc <= 9 ? 13 : gcc + 5;

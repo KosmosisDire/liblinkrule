@@ -5,6 +5,7 @@
 #include <clang/Sema/Sema.h>
 
 #include "headers/check.hpp"
+#include "headers/check_types.hpp"
 #include "verify/check.hpp"
 
 namespace linkrule {
@@ -133,12 +134,12 @@ private:
     std::map<std::string, unsigned> skipped_;
 
     // Why a program cannot write this name; nothing if it can.
-    static std::string unnameable(const clang::NamedDecl& d) {
+    std::string unnameable(const clang::NamedDecl& d) const {
         bool found = false; // by looking the name up. A function that only a class has declared, as its friend, is not
         for (const clang::Decl* one : d.redecls()) found = found || one->getFriendObjectKind() != clang::Decl::FOK_Undeclared;
         if (clang::isa<clang::FunctionDecl>(d) && !found) return "a friend that only its arguments find";
         for (const clang::Decl* at = &d; at; ) {
-            if (at->getAccess() == clang::AS_private || at->getAccess() == clang::AS_protected) return "private or protected";
+            if (is_hidden(*at)) return "private or protected";
             if (const auto* r = clang::dyn_cast<clang::CXXRecordDecl>(at)) {
                 if (r->isLambda()) return "a lambda";
                 if (const auto* s = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(r)) {
@@ -149,6 +150,8 @@ private:
             const auto* named = clang::dyn_cast<clang::NamedDecl>(at);
             const auto* tag = clang::dyn_cast<clang::TagDecl>(at);
             if (tag && !tag->getIdentifier() && !tag->getTypedefNameForAnonDecl()) return "without a name";
+            // `using X = struct {...};`: the core has no name for it either, and declines to write one. Any other refusal there still ends the check.
+            if (tag && has_no_name_for_gcc(*tag, abi_.target)) return "without a name for GCC, which `using` does not give";
             // `typedef struct {...} X __attribute__((aligned));`: X is more aligned than the class, which has no other name.
             if (tag && !tag->getIdentifier() && tag->getTypedefNameForAnonDecl()->getMaxAlignment()) return "named by a typedef with an alignment of its own";
             const clang::DeclContext* around = at->getDeclContext()->getRedeclContext();
@@ -162,7 +165,7 @@ private:
         }
         return "";
     }
-    static std::string unnameable(llvm::ArrayRef<clang::TemplateArgument> args) {
+    std::string unnameable(llvm::ArrayRef<clang::TemplateArgument> args) const {
         for (const clang::TemplateArgument& a : args) {
             std::string why;
             if (a.getKind() == clang::TemplateArgument::Type) why = unnameable(a.getAsType());
@@ -174,7 +177,7 @@ private:
         }
         return "";
     }
-    static std::string unnameable(clang::QualType t) {
+    std::string unnameable(clang::QualType t) const {
         t = t.getCanonicalType();
         if (const auto* tag = t->getAsTagDecl()) return unnameable(*tag);
         if (const auto* f = t->getAs<clang::FunctionProtoType>()) {
@@ -224,6 +227,12 @@ private:
         if (!can(question.empty() ? "a type that C spells differently with each compiler" : "")) return;
         Asked a;
         a.ask(question, 1);
+        if (!c_ && abi_.target.cxx_std >= 17) { // before, noexcept is not part of a type
+            const Result<std::string> name = type_name(d.model->type);
+            if (!name) std::fprintf(stderr, "no type_name(): %s: %s\n", d.name.c_str(), name.error().message.c_str()), std::exit(1);
+            // cl has vectors only as classes of <immintrin.h>.
+            if (abi_.target.compiler != Compiler::Msvc || name->find("vector_size") == std::string::npos) a.ask("std::is_same<LrT, " + *name + ">::value", 1);
+        }
         add(d, (c_ ? "" : "::") + d.name, a);
     }
 

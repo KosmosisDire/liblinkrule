@@ -65,6 +65,8 @@ struct Program {
     // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
     // which it has to accept.
     std::vector<std::pair<std::string, std::string>> refused;
+    // What the compiler has to accept without a warning, with exceptions and without.
+    std::string strict;
     std::string wrong;        // set when the library called something invalid that is meant to be C++: the check fails
 
     // A check whose answers are in the object file fills these in, and the program is then only compiled. The object
@@ -186,17 +188,17 @@ std::string prelude();
 // The parts of what the compiler answers. Each is a mistake for the self-test: that part is wrong alone, and all others are right.
 const std::vector<std::string>& answer_parts();
 std::string declaration_prelude();
+// The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
+// `first` comes before them.
+std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first = "");
+// Only these runs, for a program that has its own end: without those that a mistake on purpose loses.
+std::string all_runs(const Request& request, const std::vector<std::string>& runs);
 // What a class has in the source that Record does not say, because its comments ask a front end to leave it out or it is said elsewhere.
 struct Beside {
     std::vector<linkrule::CopyFunction> beaten; // templates that lose to one of more_copy_ctors or more_assigns, which is more constrained
     std::vector<const linkrule::Record*> inside; // classes in its scope that are defined behind it
 };
 Beside& beside(const linkrule::Record& record); // by its name, which no two classes of a program share
-// The end of a program: it runs all of these, each with its own comparisons, and says how much it compared.
-// `first` comes before them.
-std::string run_all(const Request& request, const std::vector<std::string>& runs, const std::string& first = "");
-// Only these runs, for a program that has its own end: without those that a mistake on purpose loses.
-std::string all_runs(const Request& request, const std::vector<std::string>& runs);
 // Enough of std::type_info for a typeid in a program that has no headers.
 std::string declare_type_info(const linkrule::Abi& abi);
 // Whether a class can be made, or if it is abstract, a class below it; only one with virtual functions or bases counts.
@@ -254,6 +256,7 @@ Program check_member_pointers(const Request& request);  // what a program does w
 Program check_special(const Request& request);
 Program check_typeinfo(const Request& request); // what is in type info, read from the assembly
 Program check_casts(const Request& request);    // what dynamic_cast, typeid and catch make of it
+Program check_wrappers(const Request& request); // functions behind generated extern "C" ones
 Program check_lifetime(const Request& request); // constructors, destructors, new and delete, in both directions
 
 } // namespace verify

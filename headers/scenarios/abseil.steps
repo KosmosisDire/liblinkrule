@@ -1,0 +1,183 @@
+# The same as abseil.cpp, for a client that knows no C++.
+room fields absl::AlphaNum 4
+call `absl::AlphaNum::AlphaNum(char const*)` fields.0 "bolt,"
+call `absl::AlphaNum::AlphaNum(int)` fields.1 42
+call `absl::AlphaNum::AlphaNum(char const*)` fields.2 ",,"
+call `absl::AlphaNum::AlphaNum(double)` fields.3 2.5
+call line = `absl::StrCat(absl::AlphaNum const&, absl::AlphaNum const&, absl::AlphaNum const&, absl::AlphaNum const&)` fields.0 fields.1 fields.2 fields.3
+call t = std::string::c_str line
+text t
+call `absl::AlphaNum::AlphaNum(char const*)` fields.0 ","
+call `absl::AlphaNum::AlphaNum(long long)` fields.1 -7
+call `absl::StrAppend(std::string*, absl::AlphaNum const&, absl::AlphaNum const&)` &line fields.0 fields.1
+call t = std::string::c_str line
+room whole absl::strings_internal::ConvertibleToStringView
+call `absl::strings_internal::ConvertibleToStringView::ConvertibleToStringView(char const*)` whole t
+call split = `absl::StrSplit<char>` whole 44
+call at = Pieces::begin split
+repeat 5
+call piece = `Piece::operator*` at
+call t = std::string_view::data piece
+call n = std::string_view::size piece
+print n
+text t n
+call `Piece::operator++()` at
+end
+room view std::string_view
+call `std::string_view::basic_string_view(char const*)` view "a\nb\"c"
+call escaped = absl::CEscape view
+call t = std::string::c_str escaped
+text t
+
+room fine absl::Status
+call `absl::Status::Status()` fine
+call ok = absl::Status::ok fine
+print ok
+call `std::string_view::basic_string_view(char const*)` view "no bolt of that size"
+call wrong = absl::InvalidArgumentError view
+call ok = absl::Status::ok wrong
+print ok
+call code = absl::Status::code wrong
+print code
+call said = absl::Status::message wrong
+call t = std::string_view::data said
+call n = std::string_view::size said
+text t n
+call all = absl::Status::ToString wrong absl::StatusToStringMode::kDefault
+call t = std::string::c_str all
+text t
+call ok = absl::IsNotFound wrong
+print ok
+call `std::string_view::basic_string_view(char const*)` view "too late: the first one stays"
+call late = absl::NotFoundError view
+call `absl::Status::Update(absl::Status&&)` wrong late
+end late
+room same absl::Status
+call `absl::Status::Status(absl::Status const&)` same wrong
+call ok = `absl::operator==(absl::Status const&, absl::Status const&)` same wrong
+print ok
+call ok = absl::IsInvalidArgument same
+print ok
+room perhaps absl::StatusOr<int>
+call `absl::StatusOr<int>::StatusOr<const absl::Status &>` perhaps same
+call ok = absl::StatusOr<int>::ok perhaps
+print ok
+call why = absl::StatusOr<int>::status perhaps
+call said = absl::Status::message why
+call t = std::string_view::data said
+call n = std::string_view::size said
+text t n
+end perhaps
+room eleven int
+set eleven 11
+room surely absl::StatusOr<int>
+call `absl::StatusOr<int>::StatusOr<int, 0>` surely eleven
+call ok = absl::StatusOr<int>::ok surely
+print ok
+call there = `absl::StatusOr<int>::operator*` surely
+print there
+end surely
+end same
+end wrong
+
+room start absl::Time
+call `absl::Time::Time()` start
+room problem std::string
+call `std::string::basic_string()` problem
+room form std::string_view
+call `std::string_view::basic_string_view(char const*)` form &absl::RFC3339_full.0
+call `std::string_view::basic_string_view(char const*)` view "2026-12-31T22:30:00+00:00"
+call ok = `absl::ParseTime(std::string_view, std::string_view, absl::Time*, std::string*)` form view &start &problem
+print ok
+call n = absl::ToUnixSeconds start
+print n
+room shift absl::Duration
+call `absl::Duration::Duration()` shift
+call `std::string_view::basic_string_view(char const*)` view "1h45m0.5s"
+call ok = absl::ParseDuration view &shift
+print ok
+call stop = `absl::operator+(absl::Time, absl::Duration)` start shift
+call utc = absl::UTCTimeZone
+call `std::string_view::basic_string_view(char const*)` view "%Y-%m-%d %H:%M:%E1S"
+call s = `absl::FormatTime(std::string_view, absl::Time, absl::TimeZone)` view stop utc
+call t = std::string::c_str s
+text t
+end s
+call west = absl::FixedTimeZone -28800
+call `std::string_view::basic_string_view(char const*)` view "%H:%M %z"
+call s = `absl::FormatTime(std::string_view, absl::Time, absl::TimeZone)` view stop west
+call t = std::string::c_str s
+text t
+end s
+call between = `absl::operator-(absl::Time, absl::Time)` stop start
+call s = absl::FormatDuration between
+call t = std::string::c_str s
+text t
+end s
+call `std::string_view::basic_string_view(char const*)` view "yesterday"
+call ok = `absl::ParseTime(std::string_view, std::string_view, absl::Time*, std::string*)` form view &start &problem
+print ok
+call t = std::string::c_str problem
+text t
+end problem
+
+room stock Stock
+call `Stock::flat_hash_map()` stock
+room key std::string
+call `std::string::basic_string()` key
+call `std::string::assign(char const*)` key "bolt"
+call many = `StockMap::operator[](std::string const&)` stock key
+set many 42
+call `std::string::assign(char const*)` key "nut"
+call many = `StockMap::operator[](std::string const&)` stock key
+set many 7
+call `std::string::assign(char const*)` key "a name so long that it is on the heap"
+call many = `StockMap::operator[](std::string const&)` stock key
+set many 1
+call many = `StockMap::operator[](std::string const&)` stock key
+let more = many + 1
+set many more
+call n = StockSet::size stock
+print n
+room i int
+call `absl::AlphaNum::AlphaNum(char const*)` fields.0 "n"
+repeat 100
+call `absl::AlphaNum::AlphaNum(int)` fields.1 i
+call s = `absl::StrCat(absl::AlphaNum const&, absl::AlphaNum const&)` fields.0 fields.1
+call many = `StockMap::operator[](std::string const&)` stock s
+set many i
+end s
+let more = i + 1
+set i more
+end
+call n = StockSet::size stock
+print n
+call found = `StockSet::find(std::string const&)` stock key
+call last = `StockSet::end()` stock
+call gone = `absl::container_internal::operator==(StockIterator const&, StockIterator const&)` found last
+print gone
+call entry = `StockIterator::operator*` found
+call t = std::string::c_str entry.first
+text t
+print entry.second
+call n = `StockSet::erase(std::string const&)` stock key
+print n
+call n = `StockSet::erase(std::string const&)` stock key
+print n
+call found = `StockSet::find(std::string const&)` stock key
+call last = `StockSet::end()` stock
+call gone = `absl::container_internal::operator==(StockIterator const&, StockIterator const&)` found last
+print gone
+room sum i64
+call each = `StockSet::begin()` stock
+repeat 102
+call entry = `StockIterator::operator*` each
+let more = sum + entry.second
+set sum more
+call `StockIterator::operator++()` each
+end
+print sum
+end key
+end stock
+end escaped
+end line
