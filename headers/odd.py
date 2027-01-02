@@ -66,6 +66,8 @@ ARM64_VECTORS = ("__Int8x8_t __Int8x16_t __Int16x4_t __Int16x8_t __Int32x2_t __I
 TABLE_ORDER = (pathlib.Path(__file__).parent / "table_order.hpp").read_text(encoding="utf-8")
 ORDER = "virtual void g(); virtual void f(int); virtual void h(); };"
 ODD = [
+    # LLVM's own headers ask so whether a class converts. Clang crashed, as it declares something for it when the file is over.
+    Odd("made late, an object through ...", BOTH, "struct Odd { Odd(const Odd&); ~Odd(); int i; }; template <class T> struct Asks { static char any(...); static T& one(); typedef decltype(any(one())) Answer; Answer a; }; int asks(Asks<Odd>*); int all(Asks<Odd>);"),
     # cl says 199711 without /Zc:__cplusplus (yaml-cpp asks, for what takes a string_view).
     Odd("fields by __cplusplus", BOTH, "struct S { int a;\n#if __cplusplus >= 201103L\nlong long b;\n#endif\n}; S f(S);"),
     # Microsoft puts a virtual function where the class first declares anything of its name.
