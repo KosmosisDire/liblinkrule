@@ -157,6 +157,7 @@ int main() {
     text(info.vendor);
     text(info.architecture);
     text(info.device);
+    std::fprintf(stderr, "uses backend %d, %.*s\n", static_cast<int>(info.backendType), static_cast<int>(info.device.length), info.device.data);
 
     wgpu::Adapter first;
     wgpu::Future future = instance.RequestAdapter(&options, wgpu::CallbackMode::WaitAnyOnly, got_adapter, &first);

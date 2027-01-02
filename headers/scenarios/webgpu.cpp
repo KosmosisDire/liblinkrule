@@ -65,7 +65,12 @@ int main() {
     print(info.adapterType);
     text(info.vendor);
     text(info.device);
+    std::fprintf(stderr, "uses backend %d, %.*s\n", static_cast<int>(info.backendType), static_cast<int>(info.device.length), info.device.data);
     wgpuAdapterInfoFreeMembers(info);
+    if (info.backendType == WGPUBackendType_Null) { // Dawn offers it if there is nothing else. It says yes to everything and computes nothing
+        std::printf("not here: Dawn finds no adapter but its Null backend\n");
+        return 77;
+    }
 
     mark = 2;
     const char* const off = "use_dxc"; // as in dawn.cpp

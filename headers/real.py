@@ -752,6 +752,9 @@ def scenario(compiler, lib, mistake=""):
         last[name] = " / ".join(said.splitlines()[-4:])[-500:]
         (where / f"{name}.txt").write_text(text, encoding="utf-8")
         codes[name], printed[name] = code, text.splitlines()
+        for line in said.splitlines() if name == "by-hand" else ():
+            if line.startswith("uses "):  # what of this computer, as a graphics processor: for the reader of the row, and not compared
+                print(f"       {line}")
     for name in objects:
         if why := compiler.program(objects[name], files, where / f"{name}.exe"):
             return f"{name} does not link: {why}"
