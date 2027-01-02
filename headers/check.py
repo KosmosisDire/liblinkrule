@@ -60,6 +60,7 @@ DECLINED = [
     "the name of something that has none",
     "something in a block inside of a function",
     "a deduced result",
+    "a function for another processor that may take vectors in other registers",
     "something that each source file has for itself, and that the headers never define",
 ]
 

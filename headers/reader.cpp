@@ -1745,9 +1745,17 @@ private:
         return m;
     }
 
+    // Clang gives `typedef const struct {...} X;` and `typedef struct {...} X[2];` no name, and then nothing that has it in its type can be
+    // linked with. cl names it, after X or in a way of its own.
+    bool only_cl_links(const clang::ValueDecl& d) const {
+        const clang::Linkage of_type = d.getType()->getLinkage();
+        return microsoft() && !by_clang() && d.hasExternalFormalLinkage() && !d.isExternallyVisible() && (of_type == clang::Linkage::None || of_type == clang::Linkage::VisibleNone);
+    }
+    static Error linked_by_cl() { return unsupported("something with a class without a name in its type, which cl links with all the same"); }
     static Error never_defined() { return unsupported("something that each source file has for itself, and that the headers never define"); }
 
     Result<Declaration::Model> function_model(const clang::FunctionDecl& d) {
+        if (only_cl_links(d)) return linked_by_cl();
         const Result<const Function*> f = function_of(d);
         if (!f) return f.error();
         if (d.isConsteval()) return unsupported("a consteval function, which only exists while compiling");
@@ -1768,6 +1776,7 @@ private:
     }
 
     Result<Declaration::Model> variable_model(const clang::VarDecl& d) {
+        if (only_cl_links(d)) return linked_by_cl();
         const Result<const Variable*> v = variable_of(d);
         if (!v) return v.error();
         const clang::VarDecl* const written = d.getTemplateInstantiationPattern();
