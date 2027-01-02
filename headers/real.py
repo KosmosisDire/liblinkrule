@@ -849,6 +849,8 @@ def main():
         for compiler in (c for c in some if options.compiler in c.name):
             if refused := [why for part, why in lib.refused.items() if part in compiler.name]:
                 print(f"left out: {lib.name} with {compiler.name}: {refused[0]}")
+            elif lib.place == "prebuilt" and not compiler.packaged(lib) and compiler.triple not in PREBUILT[lib.name].archives:
+                print(f"left out: {lib.name} with {compiler.name}: its makers built none for it")
             else:
                 yield compiler, compiler.row_of(lib)
 
