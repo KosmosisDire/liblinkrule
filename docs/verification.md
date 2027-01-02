@@ -1133,6 +1133,8 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | JUCE 9.0.7, seven modules | cl 19.43 and 19.50 | 24770 | 6173 | 491 | 17079 | 237 | 231 | 559 |
 | | cl 19.43 `/MDd` | 25932 | 6174 | 491 | 18249 | 237 | 230 | 551 |
 | | Clang 20 for Windows | 24770 | 6169 | 491 | 17149 | 237 | 406 | 318 |
+| | GCC 13 on Linux, x64 and arm64 | 25092 | 6149 | 490 | 17442 | 280 | 412 | 319 |
+| | Apple's Clang 21, arm64 | 25107 | 6121 | 491 | 17444 | 279 | 454 | 318 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui, OpenCV, Qt and JUCE with every compiler of their rows. The row with Clang's own headers has no client.
