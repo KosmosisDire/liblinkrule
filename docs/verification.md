@@ -168,19 +168,19 @@ that this library should be able to answer and does not. Versions and the other 
 | Library, with cl 19.43 | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Left | The same client as C++ |
 |---|---|---|---|---|---|---|---|---|
 | LLVM and Clang 18 | 68730 | 9963 | 78 | 54903 | 1221 | 1869 | 696 | no client |
-| LLVM 20.1.8, core and passes | 15762 | 2241 | 38 | 12442 | 380 | 503 | 158 | also Clang; GCC 13 on Linux with LLVM 18 |
+| LLVM 20.1.8, core and passes | 15762 | 2241 | 38 | 12443 | 380 | 503 | 157 | also Clang; GCC 13 on Linux with LLVM 18 |
 | Qt 6.8.3, Core, Gui and Widgets | 53217 | 15912 | 187 | 34257 | 634 | 1230 | 997 | also Clang, MinGW |
 | JUCE 9.0.7, seven modules | 24770 | 6173 | 491 | 17079 | 237 | 231 | 559 | also `/MDd`, Clang; GCC 13 on Linux; Apple's Clang, both Macs |
 | JoltPhysics 5.7.0 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
 | OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 | also Clang, MinGW, GCC 11 on Linux |
 | bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
-| Skia m151, static | 4664 | 1293 | 62 | 2904 | 76 | 34 | 295 | also Clang |
-| Abseil 20250512.1 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 | also Clang, MinGW |
+| Skia m151, static | 4664 | 1293 | 62 | 3004 | 76 | 34 | 195 | also Clang |
+| Abseil 20250512.1 | 4088 | 836 | 7 | 2949 | 175 | 67 | 54 | also Clang, MinGW |
 | Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW, GCC 11 on Linux |
 | nlohmann/json 3.12.0 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 | also Clang, MinGW, GCC 11 on Linux |
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
-| yaml-cpp 0.8.0 | 539 | 96 | 9 | 365 | 55 | 11 | 3 | the same |
+| yaml-cpp 0.8.0 | 539 | 96 | 9 | 366 | 55 | 11 | 2 | the same |
 | RE2 2025-08-12 | 86 | 42 | 0 | 43 | 1 | 0 | 0 | the same |
 
 Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, functions with a lambda or a class from inside a function in their type, and
@@ -191,6 +191,7 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
 
 - The defines of a library's build have to be given to the reader, since layouts depend on them (`debug` in `libraries.py`): a client that was not told so stops before its first line.
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.
+- Jolt's own build gives cl `/fp:fast`, and a program that uses it has no such flag. That does no harm, as `linkrule-bind` links the wrappers behind the library. With the wrappers in front the linker took the inline functions from them, and `linkrule-vm` printed 0.4999991 for 0.5000006.
 - OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`. On Linux it and Skia hide their symbols even in a static library, so `linkrule-bind` links a [table of addresses](c-api.md#a-static-library-whose-symbols-are-hidden) for `linkrule-vm`.
 - Bullet with `/MDd`: the client prints the same, and `linkrule-vm` 0.49999997 for 0.5. Bullet's own files have two versions of `btVector3::normalize()` then, and the linker takes the exact one for the programs and the other for the DLL.
 - JUCE: `LISTS` makes a static library of seven modules, as its own CMakeLists.txt installs none. MinGW is left out, its headers stop it with an `#error`. It is under the AGPLv3: nothing of it belongs into this repository. Left with cl are 159 functions

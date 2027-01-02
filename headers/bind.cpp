@@ -556,12 +556,20 @@ private:
             if (const auto read = uses.add(p.object); !read) return fail(read.error().message);
         bool libraries_are_read = false;
         const std::string file = compiler_.loadable(o_.name), out = work_ + "/" + file; // there, with all that linkers write beside it
+        const std::string archive = compiler_.archive(o_.name + "-static"), wrappers = work_ + "/" + archive;
         for (;;) {
-            std::vector<std::string> objects = first_objects_;
-            for (const Part& p : parts_) objects.push_back(p.object);
             const std::vector<std::string> gives = gives_out();
             if (gives.empty()) return 0;
-            const bind::Said said = compiler_.link(objects, o_.libraries, o_.link, out, gives);
+            // The wrappers stand behind the library: of an inline function that both have, the linker keeps the one that it sees first, and
+            // the library goes on with its own, as its makers compiled it: Jolt, built with /fp:fast, computed otherwise with ours.
+            std::vector<std::string> files = o_.libraries, objects;
+            for (const Part& p : parts_) objects.push_back(p.object);
+            objects.insert(objects.end(), first_objects_.begin(), first_objects_.end());
+            if (!parts_.empty()) {
+                if (const auto written = bind::write_archive(wrappers, objects); !written) return fail(written.error().message);
+                files.push_back(wrappers);
+            }
+            const bind::Said said = compiler_.link(first_objects_, files, o_.link, out, gives);
             if (said.code == 0) break;
             std::set<Part*> touched;
             const auto leave_out = [&](Line& l, const std::string& how, const std::string& why) {
@@ -599,6 +607,15 @@ private:
                 const auto found = by_symbol.find(symbol);
                 if (found != by_symbol.end() && found->second->wrapped) leave_out(*found->second, "does not link", kInHeaders + ("another function has the same symbol: " + symbol));
             }
+            // Clang gives a weak function another default in each object, and Microsoft's linker refuses two: what only names it goes, its symbol stays.
+            const size_t weak = said.text.find("conflicting weak extern definition for '");
+            if (weak != std::string::npos) {
+                const std::string symbol = llvm::StringRef(said.text).drop_front(weak + 40).take_until([](char c) { return c == '\''; }).str();
+                for (const std::string& by : uses.leading_to(symbol)) {
+                    const auto found = by_linked.find(by);
+                    if (found != by_linked.end() && found->second->wrapped) leave_out(*found->second, "does not link", kInHeaders + ("a weak function, which this linker takes from one object only: " + symbol));
+                }
+            }
             if (touched.empty())
                 return fail(missing.empty() ? "the wrappers do not link: " + said.text.substr(0, 1500)
                                             : "the wrappers do not link: " + std::to_string(missing.size()) + " symbols are missing that no wrapper asks for, as " + *missing.begin() + ". Is a library missing behind --link?");
@@ -613,11 +630,8 @@ private:
         made_.push_back(o_.out + "/" + file);
         if (llvm::sys::fs::copy_file(out, made_.back())) return fail("cannot write " + made_.back());
         if (parts_.empty()) return 0;
-        std::vector<std::string> objects;
-        for (const Part& p : parts_) objects.push_back(p.object);
-        objects.insert(objects.end(), first_objects_.begin(), first_objects_.end());
-        made_.push_back(o_.out + "/" + compiler_.archive(o_.name + "-static"));
-        if (const auto written = bind::write_archive(made_.back(), objects); !written) return fail(written.error().message);
+        made_.push_back(o_.out + "/" + archive);
+        if (llvm::sys::fs::rename(wrappers, made_.back())) return fail("cannot write " + made_.back());
         return 0;
     }
 

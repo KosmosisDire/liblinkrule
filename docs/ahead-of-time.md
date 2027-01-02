@@ -15,7 +15,7 @@ Behind `--` stands the compiler as a program that uses the library calls it. `li
 | File | What it is |
 |---|---|
 | `wrappers.model` | the **model**: what the headers declare |
-| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol |
+| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol. The library goes on with its own inline functions, not with the wrappers' |
 | `wrappers-static.lib`, `libwrappers-static.a` | the wrappers alone, for a compiler that links. A linker takes only the functions that the program uses |
 | `list.txt` | every declaration of the library, how it is reached, and if it is not, why |
 | `work/` | what makes the next run quick. Not to be shipped |
