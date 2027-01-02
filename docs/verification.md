@@ -1124,6 +1124,8 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | Qt 6.8.3, Core, Gui and Widgets | cl 19.43 | 53217 | 15912 | 187 | 34170 | 634 | 1317 | 997 |
 | | Clang 20 for Windows | 53217 | 15914 | 187 | 34602 | 634 | 1593 | 287 |
 | | GCC 13 for MinGW | 53528 | 12372 | 187 | 37997 | 638 | 1894 | 440 |
+| Skia m151, static | cl 19.43 | 4664 | 1293 | 62 | 2904 | 76 | 34 | 295 |
+| | Clang 20 for Windows | 4664 | 1293 | 62 | 2912 | 76 | 94 | 227 |
 | Dear ImGui 1.92.5 | cl 19.43 and 19.50 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 |
 | | Clang 20 for Windows, GCC 13 for MinGW, GCC 11 on Linux | 4019 | 1106 | 0 | 2592 | 0 | 321 | 0 |
 | OpenCV 4.12.0, core and imgproc | cl 19.43 and 19.50 | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 |
@@ -1131,7 +1133,7 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | | GCC 13 for MinGW, GCC 11 on Linux | 7518 | 907 | 76 | 5404 | 13 | 815 | 303 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui, OpenCV and Qt with every compiler of their rows. The row with Clang's own headers has no client.
+SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui, OpenCV, Qt and Skia with every compiler of their rows. The row with Clang's own headers has no client.
 
 LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
 its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
@@ -1227,6 +1229,10 @@ On Linux and the Mac `libskia.a` lacks the path operations, so the row links `sk
 `SkPathBuilder` under a matrix and a clip, where two paths overlap, an image of the client's own pixels, and a picture. A class of its own derived from `SkDrawable` is asked for its size (an `SkRect` by value) and draws
 itself, one derived from `SkWStream` gets the PNG file, and the pixels are summed. `sk_sp` goes there by value and comes back, and after each step Skia says whether ours is the only reference; a function of the client's is called when
 the last one is gone. Not tried: text, as on Windows this build finds fonts only in the system, and what draws with a graphics processor.
+
+What is ours with Clang: 105 template constructors of `SkSpan` and `sk_sp` that take their own class, and so would get the wrapper that the plain copy or move constructor beside them already has; 70 functions and 47 constants
+(`SkAlphaTypeIsOpaque`, `SkColors::kTransparent`) that each source file has for itself, so there is nothing to link to; and 5 with a class that the headers only declare, 3 of them by `SkYUVAInfo::YUVALocations`, whose class is defined in Skia's `src`. With cl it is 68 more, members of `sk_sp<T>` and the like for
+a `T` that Skia's headers only declare: cl's message does not say whose fault that is. Clang's does for 60 of them, and it compiles the other 8.
 
 **A class that is passed by value** and has a destructor is ended by the function in Microsoft's calls, and by the caller everywhere else (`callee_destroys` in the call plan); a wrapper only moves from it, so its caller ends it, too.
 The steps did neither until Skia refused an image on Linux: it left the `sk_sp` as it was, and the pixels were never given back. Now what is passed so is gone for the client, as after `f(std::move(x))`, and the steps end it where the function does not. The planted mistake `ended_by_the_other` swaps the two: nobody ends it on Linux, and on Windows both do.
