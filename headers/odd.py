@@ -92,7 +92,7 @@ ODD = [
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
 
     # Qt's qRound on arm64: GCC works the value out, Clang does not.
-    Odd("constexpr by a builtin that only GCC works out", GNU, "constexpr int rounded(double d) { return int(__builtin_round(d)); }\nstruct R { int n; }; R around(double);", called=("around",)),
+    Odd("constexpr by a builtin that only GCC works out", GNU, "constexpr int rounded(double d) { return int(__builtin_round(d)); }\nstruct R { int n; }; R around(double);", called=("around",), needs="gcc"),
 
     Odd("types as long as a function's own name", EVERY, NAMES, called=("holds", "message"), reasons={MICROSOFT: (ITS_NAME,), GNU: (ITS_NAME, "Clang found a mistake in it")}),
 
