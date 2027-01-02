@@ -142,9 +142,11 @@ if(LINKRULE_HEADERS)
   endif()
 
   # From headers, compiler and library to wrappers that link: docs/ahead-of-time.md.
+  # Where Clang's libraries use LLVM as one shared library (Ubuntu), its archives beside it would be a second LLVM in the program.
+  set(linkrule_llvm_object $<IF:$<BOOL:${LLVM_LINK_LLVM_DYLIB}>,LLVM,LLVMObject>)
   add_executable(linkrule-bind headers/bind.cpp headers/bind_compiler.cpp headers/bind_objects.cpp)
   linkrule_with_clang(linkrule-bind)
-  target_link_libraries(linkrule-bind PRIVATE linkrule-headers LLVMObject LLVMSupport)
+  target_link_libraries(linkrule-bind PRIVATE linkrule-headers ${linkrule_llvm_object})
 
   if(LINKRULE_BUILD_VERIFY)
     add_executable(linkrule-headers-check headers/check.cpp headers/check_clang.cpp headers/check_compilers.cpp headers/check_saved.cpp headers/check_types.cpp verify/emit.cpp verify/answers.cpp)
@@ -153,7 +155,7 @@ if(LINKRULE_HEADERS)
     add_dependencies(linkrule-headers-check linkrule-open-model) # its models are for it
     add_executable(linkrule-bind-check headers/check_bind.cpp headers/bind_compiler.cpp headers/bind_objects.cpp)
     linkrule_with_clang(linkrule-bind-check)
-    target_link_libraries(linkrule-bind-check PRIVATE linkrule-headers LLVMObject LLVMSupport)
+    target_link_libraries(linkrule-bind-check PRIVATE linkrule-headers ${linkrule_llvm_object})
     add_executable(linkrule-client headers/client.cpp verify/llvm.cpp)
     linkrule_with_clang(linkrule-client)
     target_link_libraries(linkrule-client PRIVATE linkrule-c linkrule)
