@@ -127,7 +127,7 @@ SOURCES = {
                                               "WITH_OPENCL WITH_OPENEXR WITH_OPENGL WITH_OPENJPEG WITH_OPENVX WITH_PNG WITH_PROTOBUF WITH_QUIRC WITH_TBB WITH_TIFF WITH_V4L WITH_VA WITH_VULKAN "
                                               "WITH_WAYLAND WITH_WEBP WITH_WIN32UI BUILD_opencv_apps BUILD_opencv_js BUILD_opencv_python3 BUILD_JAVA BUILD_PACKAGE BUILD_PERF_TESTS BUILD_TESTS "
                                               "BUILD_EXAMPLES BUILD_DOCS BUILD_WITH_STATIC_CRT PARALLEL_ENABLE_PLUGINS OPENCV_GENERATE_PKGCONFIG OPENCV_GENERATE_SETUPVARS").split()] +
-                     ["-DBUILD_LIST=core,imgproc", "-DBUILD_ZLIB=ON", "-DCPU_BASELINE=", "-DCPU_DISPATCH=", "-DOPENCV_INCLUDE_INSTALL_PATH=include",
+                     ["-DBUILD_LIST=core,imgproc", "-DBUILD_ZLIB=ON", "-DOPENCV_SKIP_VISIBILITY_HIDDEN=ON", "-DCPU_BASELINE=", "-DCPU_DISPATCH=", "-DOPENCV_INCLUDE_INSTALL_PATH=include",
                       "-DOPENCV_LIB_INSTALL_PATH=lib", "-DOPENCV_3P_LIB_INSTALL_PATH=lib"]),
     "juce": Source("9.0.7", "https://github.com/juce-framework/JUCE/archive/refs/tags/9.0.7.tar.gz", "3c05d36036cd218d4102183e202175a73560b97b083ae3b31a39e02ea012d4d9", []),
 }

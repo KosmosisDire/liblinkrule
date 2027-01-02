@@ -44,6 +44,8 @@ and platforms, so a language can link to C++ and be linked from it. Correctness 
   function. `noexcept` functions are refused, and the original exception is not kept: what is thrown is always the user's type.
 - **Finished branches go to main together** with one full run on GitHub, not one each (coordinator, 31 Dec).
 - **Calypso** only runs tests, never agents.
+- One thread, one purpose (the human, 1 Jan): named after it, archived when it is merged. New work gets a new thread; what the next one has to know stands in docs/.
+- Functions that are `static` in a header get wrappers, though they have no symbol (coordinator, 1 Jan): any C++ program can call them, and OpenCV's basic operators are such.
 
 ## Order
 Platforms: Windows x64, Linux x64 and arm64, macOS arm64 and x64, then wasm32, Windows arm64, x86-32, Android, iOS,
