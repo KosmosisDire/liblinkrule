@@ -180,13 +180,13 @@ std::vector<std::string> missing_in(const std::string& text) {
     for (const StringRef line : lines_of(text)) {
         const size_t apple = line.find("\", referenced from:"); // `  "_f", referenced from:`
         if (apple != StringRef::npos) all.push_back(line.take_front(apple).ltrim(" \t\"").str());
-        for (const char* said : {"unresolved external symbol ", "undefined reference to ", "undefined references to ", "undefined symbol: "}) { // link.exe's, GNU's, LLVM's
+        for (const char* said : {"unresolved external symbol ", "undefined reference to ", "undefined references to ", "undefined symbol: ", "annot export "}) { // link.exe's, GNU's, LLVM's, and GNU's about a .def file
             const size_t at = line.find(said);
             if (at == StringRef::npos) continue;
             StringRef name = line.drop_front(at + StringRef(said).size()).ltrim("`'");
             const size_t meaning = name.starts_with("\"") ? name.find("\" (") : StringRef::npos; // what it means, and the name in ()
             if (meaning != StringRef::npos) name = name.drop_front(meaning + 3);
-            all.push_back(name.take_until([](char c) { return c == '\'' || c == ' ' || c == ')'; }).str());
+            all.push_back(name.take_until([](char c) { return c == '\'' || c == ' ' || c == ')'; }).rtrim(':').str());
             break;
         }
     }

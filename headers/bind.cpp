@@ -558,6 +558,10 @@ private:
             }
         for (const Part& p : parts_)
             if (const auto read = uses.add(p.object); !read) return fail(read.error().message);
+        // The global new and delete, and what the type info of a class of the language's own begins with. Elsewhere they are in a library that is loaded anyway; here they can be in a static part of the run time.
+        if (compiler_.request().target.os != OS::Windows) of_run_time_.clear();
+        else if (compiler_.request().target.env == Env::Msvc) of_run_time_.insert("??_7type_info@@6B@");
+        else of_run_time_.insert({"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"});
         bool libraries_are_read = false;
         const std::string file = compiler_.loadable(o_.name), out = work_ + "/" + file; // there, with all that linkers write beside it
         const std::string archive = compiler_.archive(o_.name + "-static"), wrappers = work_ + "/" + archive;
@@ -582,6 +586,9 @@ private:
             };
             const std::vector<std::string> named = bind::missing_in(said.text);
             const std::set<std::string> missing(named.begin(), named.end());
+            size_t loaded = 0; // MinGW's without -static: a program finds them in the run time's own DLL
+            for (const std::string& symbol : missing) loaded += of_run_time_.erase(symbol);
+            if (loaded) continue;
             const auto look = [&] {
                 for (const std::string& symbol : missing) {
                     const std::set<std::string> direct = uses.leading_to(symbol, true);
@@ -650,12 +657,7 @@ private:
             if (library_.in_static.count(t)) all.insert(t);
         const std::string mac = compiler_.request().target.os == OS::MacOS ? "_" : "";
         if (!parts_.empty()) all.insert(mac + o_.unit + "_free");
-        // The global new and delete, and what the type info of a class of the language's own begins with. Elsewhere they are in a library that is loaded anyway; here in a static part of the run time.
-        if (!parts_.empty() && compiler_.request().target.os == OS::Windows) {
-            all.insert(of_run_time_.begin(), of_run_time_.end());
-            if (compiler_.request().target.env == Env::Msvc) all.insert("??_7type_info@@6B@");
-            else all.insert({"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"});
-        }
+        if (!parts_.empty()) all.insert(of_run_time_.begin(), of_run_time_.end());
         return std::vector<std::string>(all.begin(), all.end());
     }
 

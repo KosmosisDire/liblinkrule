@@ -54,6 +54,7 @@ int main(int argc, char** argv) {
                                                  "a.obj : error LNK2001: unresolved external symbol plain\n")),
            "?f@A@@QEAAXH@Z;plain;");
     expect("GNU's linker", names(bind::missing_in("part-0.o:part-0.cc:(.text.lr_f_1+0x5): undefined reference to `_ZN1A1fEi'\n")), "_ZN1A1fEi;");
+    expect("GNU's linker about a .def file", names(bind::missing_in("ld.exe: cannot export _ZTVN10__cxxabiv121__vmi_class_type_infoE: symbol not found\n")), "_ZTVN10__cxxabiv121__vmi_class_type_infoE;");
     expect("LLVM's linker", names(bind::missing_in("ld.lld: error: undefined symbol: _ZN1A1fEi\n>>> referenced by part-0.cc\n")), "_ZN1A1fEi;");
     expect("Apple's linker", names(bind::missing_in("Undefined symbols for architecture arm64:\n  \"__ZN1A1fEi\", referenced from:\n      _lr_f_1 in part-0.o\n")), "__ZN1A1fEi;");
 
