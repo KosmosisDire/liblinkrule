@@ -480,9 +480,10 @@ private:
     void compare_traits(One& one, const Record& r, const clang::CXXRecordDecl& c) {
         const Result<RecordTraits> t = record_traits(abi_, r);
         if (!t) return;
+        const bool others_see = c.isExternallyVisible() && !has_no_name_for_gcc(c, abi_.target);
         for (const FunctionKind kind : {FunctionKind::Constructor, FunctionKind::Destructor}) { // the core makes those that nobody wrote
             const Result<const Function*> made = unwritten_structor(abi_, context_, r, kind);
-            if (made) one.same("who has a constructor or destructor that nobody wrote", int((*made)->symbol), int(c.isExternallyVisible() ? Symbol::InUsers : Symbol::InEachFile));
+            if (made) one.same("who has a constructor or destructor that nobody wrote", int((*made)->symbol), int(others_see ? Symbol::InUsers : Symbol::InEachFile));
         }
         const clang::QualType type = ast_.getRecordType(&c);
         one.same("polymorphic", t->polymorphic, c.isPolymorphic());
