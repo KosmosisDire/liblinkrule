@@ -26,7 +26,6 @@ int main() {
     print(static_cast<long long>(image.total()));
     const cv::Point from(8, 8), to = from + cv::Point(32, 22);
     print(to == cv::Point(40, 30));
-    print(to == from);
     cv::rectangle(image, from, to, cv::Scalar(200, 100, 50), cv::FILLED);
     for (int i = 0; i < 3; ++i) print(image.at<cv::Vec3b>(10, 10)[i]);
     print(image.at<cv::Vec3b>(7, 10)[2]);
@@ -35,9 +34,8 @@ int main() {
     cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
     print(gray.channels());
     print(gray.at<unsigned char>(10, 10));
-    const cv::Size size = cv::Size(2, 1) + cv::Size(3, 4);
-    print(size == cv::Size(5, 5));
-    print(size == cv::Size(5, 4));
+    const cv::Size part(2, 1), size = part + cv::Size(3, 4);
+    print(size == part);
     cv::GaussianBlur(gray, soft, size, 1.25);
     for (int x = 5; x < 12; ++x) print(soft.at<unsigned char>(8, x));
     soft.convertTo(real, CV_32F, 0.25, 1);

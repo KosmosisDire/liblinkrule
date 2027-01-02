@@ -31,6 +31,7 @@ Functions and constants that a header defines as `static`, in an unnamed namespa
 symbol to link with, and `symbol_name()` says so. A wrapper is a part of a C++ file that includes the header, so it calls or reads that file's own one.
 - **Of a variable the wrapper gives the address of the one in the wrappers' file**, which is another than that of the library's files or of another file with wrappers (each `part` of `linkrule-bind` is one). For a constant that makes no
   difference, unless somebody compares addresses. A variable that is `static` and changes has another value in each file, as in C++.
+- One that is made at run time (no `constexpr`) is ready once the library with the wrappers is loaded or, if they are linked in, when the program's C++ globals have been made. Before that it is all zeros.
 - The same goes for a `static` variable inside a `static` function.
 - A type in an unnamed namespace is another type in each file, so nobody else can have an object of it: refused.
 
