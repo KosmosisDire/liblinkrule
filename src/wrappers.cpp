@@ -58,7 +58,8 @@ public:
     Result<Wrapper> write(std::string& source) {
         signature_.result = c_.scalar(TypeKind::Void);
         add("out", c_.pointer(c_.scalar(TypeKind::Void)));
-        if (item_.way == WrapperItem::Defines || item_.way == WrapperItem::DefinesOwn) return implemented(source);
+        if (item_.way == WrapperItem::Defines || item_.way == WrapperItem::DefinesOwn)
+            return item_.function ? implemented(source) : invalid("there is no function to implement");
         std::string call;
         if (item_.function) call = function(*item_.function);
         else if (item_.variable) call = variable(*item_.variable);

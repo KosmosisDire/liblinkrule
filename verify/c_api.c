@@ -208,8 +208,11 @@ static void without_headers(lr_session* s) {
     memset(&item, 0, sizeof item);
     wrap.items = &item;
     wrap.item_count = 1;
-    FINE(lr_write_wrappers(s, &wrap, &wrappers)); /* one that cannot be written stops no other */
-    HOLDS(wrappers->item_count == 1 && wrappers->items[0].status == LR_INVALID_INPUT && *wrappers->items[0].message && !wrappers->items[0].function);
+    for (int way = 0; way < 2; ++way) { /* nothing, to call and to implement */
+        item.way = way ? LR_WAY_DEFINES : LR_WAY_CALLS;
+        FINE(lr_write_wrappers(s, &wrap, &wrappers)); /* one that cannot be written stops no other */
+        HOLDS(wrappers->item_count == 1 && wrappers->items[0].status == LR_INVALID_INPUT && *wrappers->items[0].message && !wrappers->items[0].function);
+    }
 }
 
 /* Traits, memory, type info and pointers to members. */
