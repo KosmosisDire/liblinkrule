@@ -177,7 +177,7 @@ that this library should be able to answer and does not. Versions and the other 
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
 | yaml-cpp 0.8.0 | 539 | 96 | 9 | 365 | 55 | 11 | 3 | the same |
-| Dawn of 23 April 2026, C++ (`dawn`), cl 19.50 | 1639 | 341 | 2 | 1110 | 159 | 2 | 25 | DAWN_ROW |
+| Dawn of 23 April 2026, C++ (`dawn`), cl 19.50 | 1639 | 341 | 2 | 1110 | 159 | 2 | 25 | also Clang |
 | The same, C (`webgpu`), cl 19.50 | 316 | 276 | 0 | 0 | 39 | 1 | 0 | also Clang |
 | RE2 2025-08-12 | 86 | 42 | 0 | 43 | 1 | 0 | 0 | the same |
 
