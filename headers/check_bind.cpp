@@ -1,6 +1,8 @@
 // What linkrule-bind takes out of the words of compilers and linkers and out of object files, each with an example that once went wrong or that no row here shows:
 //     linkrule-bind-check TWO-NAMES.o OTHER-NAMES.o
 // The two are made by headers/real.py --self-test.
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 #include "headers/bind.hpp"
@@ -50,6 +52,47 @@ int main(int argc, char** argv) {
                                    "/lib/array.h:20:9: error: no match for 'operator<'\n/w/part-3.cc:70:1: note: candidate\n/w/part-3.cc:120:5: error: invalid cast\n",
                                    "part-3.cc")),
            "95 theirs error: no match for 'operator<';120 own error: invalid cast;");
+
+    // What says nothing of the code: no wrapper is left out for it.
+    const auto at_fault = [](int code, const char* text) { return std::string(bind::computer_failed({code, text}).empty() ? "the code" : "the computer"); };
+    for (const char* text : {"/w/part-3.cc:95:12: fatal error: error writing to /tmp/x.s: No space left on device\n", "C:\\w\\part-3.cc(95): fatal error C1060: compiler is out of heap space\n",
+                             "C:\\w\\part-3.cc(95): fatal error C1076: compiler limit: internal heap limit reached\n", "cc1plus.exe: out of memory allocating 65536 bytes\n", "c1xx: error C3859: Failed to create virtual memory for PCH\n",
+                             "g++: fatal error: Killed signal terminated program cc1plus\n", "fatal error: error in backend: IO failure on output stream: no space on device\n", "part-3.cc\n", ""})
+        expect(text, at_fault(1, text), "the computer");
+    for (const char* text : {"/w/part-3.cc:95:12: error: no matching function\n", "C:\\w\\part-3.cc(95): error C2338: static_assert failed\n", "C:\\w\\part-3.cc(900): fatal error C1003: error count exceeds 100; stopping compilation\n",
+                             "/lib/a.h:3:5: fatal error: template instantiation depth exceeds maximum of 900\n", "/lib/a.h:3:5: fatal error: recursive template instantiation exceeded maximum depth of 1024\n",
+                             "/w/part-3.cc:95:34: internal compiler error: in tsubst, at cp/pt.cc:16725\n"})
+        expect(text, at_fault(1, text), "the code");
+
+    // The library's own files, however somebody writes their folder; and nothing old beside what is new.
+    namespace fs = std::filesystem;
+    const fs::path here = fs::temp_directory_path() / "linkrule-bind-check";
+    fs::create_directories(here / "include" / "lib"), fs::create_directories(here / "include2");
+    for (const char* file : {"include/lib/a.h", "include2/b.h", "old.dll"}) std::ofstream(here / file) << "\n";
+    const std::string a = (here / "include/lib/a.h").string(), b = (here / "include2/b.h").string(), folder = (here / "include").string();
+    const auto within = [](const std::string& file, const std::string& in) { return std::string(bind::is_within(file, in) ? "within" : "not within"); };
+    for (const std::string& in : {folder, folder + "/", folder + "//", (here / "include2/../include/.").string(), (here / "include/lib/..").string()}) expect(in + " has a.h", within(a, in), "within");
+    for (const std::string& in : {folder, folder + "/", std::string()}) expect(in + " does not have b.h", within(b, in), "not within");
+#ifdef _WIN32
+    std::string other = folder;
+    for (char& c : other) c = c == '\\' ? '/' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    expect(other + " has a.h", within(a, other + "/"), "within");
+#endif
+    const std::string old = (here / "old.dll").string();
+    expect("old files go", bind::take_away({old, (here / "never.lib").string()}) && !fs::exists(old) && fs::exists(a) ? "gone" : "there", "gone");
+
+    // -Wp, hands on what changes the headers.
+    const auto taken = [](const std::vector<std::string>& words, bool like_cl) {
+        HeaderRequest request;
+        std::vector<std::string> other;
+        const Result<bool> fine = bind::read_words(words, like_cl, {}, request, other);
+        return fine ? names(request.flags) + "|" + names(other) : "no: " + fine.error().message.substr(0, 50);
+    };
+    expect("-Wp,", taken({"g++", "-Wp,-DWIDE,-UNARROW", "-Wp,-D,MORE=2", "-Wall"}, false), "-DWIDE;-UNARROW;-DMORE=2;|-Wall;");
+    expect("-Wp, with more", taken({"g++", "-Wp,-include,x.h"}, false), "no: the flag '-Wp,-include,x.h' is not taken: of what ");
+    expect("clang-cl's", taken({"clang-cl", "/clang:-DWIDE", "/clang:-Wp,-UNARROW", "/W4"}, true), "-DWIDE;-UNARROW;|/W4;");
+    expect("clang-cl's with more", taken({"clang-cl", "/clang:-fshort-enums"}, true), "no: the flag '/clang:-fshort-enums' is not taken: what");
+
     expect("cl's linker", names(bind::missing_in("a.obj : error LNK2019: unresolved external symbol \"public: void __cdecl A::f(int)\" (?f@A@@QEAAXH@Z) referenced in function lr_f_1\n"
                                                  "a.obj : error LNK2001: unresolved external symbol plain\n")),
            "?f@A@@QEAAXH@Z;plain;");

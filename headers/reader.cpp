@@ -184,6 +184,7 @@ private:
     // those is only said itself, without its members: see Declaration::members_left_out.
     bool open_ = true;
     std::set<const clang::Decl*> left_closed_; // the definitions
+    std::set<const clang::Decl*> named_;       // complete_named() has looked at them
     // No more than so many: in Eigen 400000 functions of classes that came in by the first step return yet another one. LLVM and Clang, which
     // have most of the others, need 561.
     static constexpr size_t kMostLeftClosed = 1000;
@@ -992,6 +993,28 @@ private:
         fill(c, *r->getDecl());
         return c.unknown.get();
     }
+    // What a function of the library names behind pointers and references, also in the arguments of templates: nobody needs std::vector<int> complete to
+    // call f(std::vector<int>*), but who calls it has to make one. Only for what the library itself declares, and not for what comes in by this, or there
+    // would be no end. If a class cannot be made, that is said about the class: the function can be called all the same.
+    void complete_named(clang::QualType t) {
+        for (;;) {
+            t = ast_.getBaseElementType(t.getNonReferenceType());
+            if (!t->isPointerType()) break;
+            t = t->getPointeeType();
+        }
+        const auto* const r = t->getAs<clang::RecordType>();
+        if (!r || !is_from_template(*r->getDecl()) || !named_.insert(r->getDecl()->getCanonicalDecl()).second) return;
+        if (!r->getDecl()->getDefinition()) {
+            const Result<bool> fine = asked("the class", [&] { sema_.isCompleteType(r->getDecl()->getLocation(), t); });
+            Class& c = class_of(*r->getDecl());
+            if (!fine && !c.filled) c.filled = true, c.unknown.reset(new Error(fine.error()));
+        }
+        if (const auto* const made = clang::dyn_cast<clang::ClassTemplateSpecializationDecl>(r->getDecl()))
+            for (const clang::TemplateArgument& a : made->getTemplateArgs().asArray())
+                for (const clang::TemplateArgument& one : a.getKind() == clang::TemplateArgument::Pack ? a.pack_elements() : llvm::ArrayRef<clang::TemplateArgument>(a))
+                    if (one.getKind() == clang::TemplateArgument::Type) complete_named(one.getAsType());
+    }
+    bool is_of_library(const clang::Decl& d) const { return open_ && is_public(d) && !ast_.getSourceManager().isInSystemHeader(ast_.getSourceManager().getExpansionLoc(d.getLocation())); }
     static Error because(const clang::QualType& t, const Error& why) {
         return Error{why.code, why.message.find("by value: ") != std::string::npos ? why.message : "it has '" + t.getAsString() + "' by value: " + why.message};
     }
@@ -1763,6 +1786,8 @@ private:
             if (const Error* why = by_value(t)) return because(t, *why);
             if (odd_align(t) || aligned_alias(t)) return unsupported("a value passed as '" + t.getAsString() + "', a typedef with an alignment of its own");
         }
+        if (is_of_library(d))
+            for (const clang::QualType t : values) complete_named(t);
         Declaration::Model m;
         m.function = *f;
         return m;
@@ -1774,6 +1799,7 @@ private:
         if (!v) return v.error();
         if (const Error* why = by_value(d.getType())) return because(d.getType(), *why);
         if (odd_align(d.getType()) || aligned_alias(d.getType())) return unsupported("a variable of a typedef with an alignment of its own");
+        if (is_of_library(d)) complete_named(d.getType());
         Declaration::Model m;
         m.variable = *v;
         return m;

@@ -252,7 +252,7 @@ Result<bool> write_archive(const std::string& file, const std::vector<std::strin
         member->MemberName = llvm::sys::path::filename(member->MemberName);
         members.push_back(std::move(*member));
     }
-    const object::Archive::Kind kind = members.empty() ? object::Archive::getDefaultKind() : members.front().detectKindFromObject();
+    const object::Archive::Kind kind = members.empty() ? object::Archive::K_GNU : members.front().detectKindFromObject();
     if (llvm::Error wrong = llvm::writeArchive(file, members, llvm::SymtabWritingMode::NormalSymtab, kind, /*Deterministic=*/true, /*Thin=*/false)) return refused(file, std::move(wrong));
     return true;
 }

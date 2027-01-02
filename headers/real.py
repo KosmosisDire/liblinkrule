@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "verify"))
 import run  # noqa: E402  how compilers are found
 import check  # noqa: E402  beside this file: where Linux and its headers are
 import build  # noqa: E402  beside this file
-from libraries import LIBRARIES, headers_of, prebuilt  # noqa: E402  beside this file
+from libraries import LIBRARIES, Library, headers_of, prebuilt  # noqa: E402  beside this file
 
 OUT = run.OUT / "real"
 VCPKG = pathlib.Path("C:/tools/vcpkg/installed/x64-windows")
@@ -276,6 +276,56 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # Planted in the row of a library: what the command is given besides, and what it has to say. The second one makes no object file, and says that all went well: None stands for the compiler's flag for that.
 WRONG_ROWS = [("re2", "a library that is not there", (), ("--link", "planted.lib"), "do not link"),
               ("re2", "no object file", (None,), ("--harmless", None), "cannot write|does not take its headers")]
+# cl says an error inside a template once in a file, and then names whoever used the class first. Three of these classes lack what some of their constructors
+# want: those are refused, and not the others that stand beside them.
+SHARED = """#include <initializer_list>
+template <typename T, int n> class Row {
+public:
+    enum { channels = n };
+    Row(); Row(T a, T b); Row(T a, T b, T c); explicit Row(const T* all);
+    T at[n];
+};
+template <typename T, int n> class Named : public Row<T, n> {
+public:
+    Named();
+    Named(T a, T b);
+    Named(T a, T b, T c);
+    explicit Named(const T* all);
+    Named(std::initializer_list<T>);
+    Named(const Named<T, n>& o);
+};
+Named<float, 2> sum(const Named<double, 2>& a, const Named<int, 1>& b, const Named<double, 3>& c);
+template <typename T, int n> inline Row<T, n>::Row() { for (int i = 0; i < n; ++i) at[i] = T(0); }
+template <typename T, int n> inline Row<T, n>::Row(T a, T b) { static_assert(channels >= 2, "a row of two"); at[0] = a; at[1] = b; }
+template <typename T, int n> inline Row<T, n>::Row(T a, T b, T c) { static_assert(channels >= 3, "a row of three"); at[0] = a; at[1] = b; at[2] = c; }
+template <typename T, int n> inline Row<T, n>::Row(const T* all) { for (int i = 0; i < n; ++i) at[i] = all[i]; }
+template <typename T, int n> inline Named<T, n>::Named() {}
+template <typename T, int n> inline Named<T, n>::Named(T a, T b) : Row<T, n>(a, b) {}
+template <typename T, int n> inline Named<T, n>::Named(T a, T b, T c) : Row<T, n>(a, b, c) {}
+template <typename T, int n> inline Named<T, n>::Named(const T* all) : Row<T, n>(all) {}
+template <typename T, int n> inline Named<T, n>::Named(std::initializer_list<T> all) : Row<T, n>(all.begin()) {}
+template <typename T, int n> inline Named<T, n>::Named(const Named<T, n>& o) : Row<T, n>(o.at) {}
+"""
+
+
+def only_the_refused(compiler, jobs):
+    """Whether linkrule-bind leaves out of SHARED what does not compile, all of it and nothing else, whatever stands in one file: what is wrong, or nothing."""
+    where, lists = OUT / "shared", []
+    where.mkdir(parents=True, exist_ok=True)
+    (where / "rows.hpp").write_text(SHARED, encoding="utf-8")
+    flag = "/I" if isinstance(compiler, Cl) else "-I"
+    for part in (400, 7):
+        shutil.rmtree(where / "made", ignore_errors=True)
+        done = subprocess.run([str(program("bind")), "--out", str(where / "made"), "--header", "rows.hpp", "--part", str(part), "--jobs", str(jobs), "--", *compiler.command(Library("rows", "microsoft", 17, [])), f"{flag}{where}/"],
+                              env={**os.environ, **compiler.env}, capture_output=True, text=True, errors="replace", timeout=300)
+        if done.returncode:
+            return f"exit code {done.returncode}: {done.stderr[-600:]}"
+        lists.append((where / "made" / "list.txt").read_text(encoding="utf-8"))
+    refused = collections.Counter(d["name"].split("::")[0] for d in csv.DictReader(lists[0].splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE) if d["how"] == "does not compile")
+    wanted = {"Row<float, 2>": 1, "Named<float, 2>": 1, "Row<double, 2>": 1, "Named<double, 2>": 1, "Row<int, 1>": 2, "Named<int, 1>": 2}
+    return "" if refused == wanted and lists[0] == lists[1] else f"refused are {dict(refused)}{'' if lists[0] == lists[1] else ', and files of another size give another list'}"
+
+
 # Planted in the client: each has to make another line in the scenario of this library. A crash is not noticing.
 MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
             ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt"), ("ended_by_the_other", "skia"), ("type_info_of_base", "juce")]
@@ -483,7 +533,13 @@ def main():
                 return "nothing"
             except Failed as why:
                 return str(why)
+        def lost_field(compiler, lib):
+            if not bind(compiler, lib, options.jobs, more=["--answers"]):
+                return "not here"
+            model = place_of(compiler, lib) / "wrappers.model"
+            return "\n".join(check.open_model(program("open-model"), model, str(model) + ".txt", "lost_field")) or "nothing"
         tests = [(name, mistake, "^line ", lambda compiler, lib, mistake=mistake: scenario(compiler, lib, mistake) if bind(compiler, lib, options.jobs) else "not here") for mistake, name in MISTAKES]
+        tests += [("re2", "an answer that is not the one from the headers", "^from the headers: ", lost_field)]
         tests += [(name, mistake, words, lambda *at, given=(flags, more): planted(*at, *given)) for name, mistake, flags, more, words in WRONG_ROWS if run.WINDOWS]
         for name, mistake, wanted, ask in tests:
             for one in every:
@@ -493,6 +549,10 @@ def main():
                     failed += not noticed
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}", flush=True)
+        for compiler in (c for c in microsoft + mixed + gnu if not c.builder and options.compiler in c.name):
+            wrong = only_the_refused(compiler, options.jobs)
+            failed += bool(wrong)
+            print(f"{'NOT SO' if wrong else 'as it should be'} {compiler.name}, good wrappers beside broken ones: {wrong or 'they stay'}", flush=True)
         read = subprocess.run([str(program("bind-check")), *map(str, small_objects())], capture_output=True, text=True)
         failed += read.returncode != 0
         print(f"what compilers, linkers and object files say: {read.stdout.strip()}")
@@ -502,12 +562,12 @@ def main():
             continue
         for compiler, lib in rows(one):
             try:
-                listed = bind(compiler, lib, options.jobs)
+                listed = bind(compiler, lib, options.jobs, more=["--answers"])
                 if listed is None:
                     print(f"not here: {lib.name}")
                     continue
                 table.append({**tell(compiler, lib, listed), "scenario": "-"})
-                wrong = check.open_model(program("open-model"), place_of(compiler, lib) / "wrappers.model")
+                wrong = check.opened_alike(program("open-model"), place_of(compiler, lib) / "wrappers.model")
                 if not wrong:
                     table[-1]["scenario"] = ran = scenario(compiler, lib) or "-"
                     print(f"       scenario: {ran}")

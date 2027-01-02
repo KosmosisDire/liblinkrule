@@ -1,5 +1,6 @@
-// The command line of the programs that read headers: what a HeaderRequest has, and more words of each program's own.
+// The command line of linkrule's programs for checks: what a HeaderRequest has, for those that read headers, the target, and more words of each program's own.
 #pragma once
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -15,7 +16,19 @@ struct Arguments {
     std::map<std::string, std::string> texts;              // the program's own words with one value
     std::map<std::string, std::vector<std::string>> lists; // and with several
 
-    // 0, or the exit code; -1 if it is done and nothing is wrong.
+    // 0, or the exit code; -1 if it is done and nothing is wrong. With its own words alone, for who reads a model: a word that would do nothing is unknown.
+    int take_own(int argc, char** argv, const std::vector<std::string>& own_texts, const std::vector<std::string>& own_lists = {}) {
+        for (int i = 1; i < argc; ++i) {
+            const std::string name = argv[i];
+            const bool text = std::find(own_texts.begin(), own_texts.end(), name) != own_texts.end();
+            if (!text && std::find(own_lists.begin(), own_lists.end(), name) == own_lists.end()) return std::cerr << "unknown argument " << name << "\n", 2;
+            if (++i == argc) return std::cerr << name << " needs a value\n", 2;
+            if (text) texts[name] = argv[i];
+            else lists[name].push_back(argv[i]);
+        }
+        return 0;
+    }
+
     int take(int argc, char** argv, const std::vector<std::string>& own_texts, const std::vector<std::string>& own_lists = {}) {
         std::string compiler = "clang", version, target = "x86_64-linux-gnu";
         int std_version = 17;

@@ -21,6 +21,19 @@ struct Said {
 };
 Said run(const std::vector<std::string>& words, unsigned seconds);
 
+// The line that says that not the code is at fault but the computer: memory, a disk, a file, a compiler that was ended. Empty if it is the code.
+// Such an error says nothing of a wrapper. A compiler that reports an error of its own ("internal compiler error") did come to grief with the code.
+std::string computer_failed(const Said& said);
+
+// Whether the file is in the folder or below it, however the two are written: with / or \, . and .., a / at the end, by a link, or in other case where that is the same.
+bool is_within(const std::string& file, const std::string& folder);
+// Removes these, so that nothing of an earlier run stands beside what is new. The reason if one stays; what is not there is no error.
+Result<bool> take_away(const std::vector<std::string>& files);
+
+// What the words behind the compiler say to the reader: folders, defines, files in front. `other`: the rest, which only the compiler itself can say the meaning of.
+// What nobody here knows is an error: it could change what the headers mean.
+Result<bool> read_words(const std::vector<std::string>& words, bool like_cl, const std::vector<std::string>& harmless, HeaderRequest& request, std::vector<std::string>& other);
+
 // What a compiler or linker refuses.
 struct Refusal {
     std::string error;       // its first line, from "error" on

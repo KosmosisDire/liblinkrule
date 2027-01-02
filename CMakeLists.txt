@@ -142,7 +142,7 @@ if(LINKRULE_HEADERS)
   endif()
 
   # From headers, compiler and library to wrappers that link: docs/ahead-of-time.md.
-  add_executable(linkrule-bind headers/bind.cpp headers/bind_compiler.cpp headers/bind_objects.cpp)
+  add_executable(linkrule-bind headers/bind.cpp headers/bind_compiler.cpp headers/bind_objects.cpp verify/answers.cpp)
   linkrule_with_clang(linkrule-bind)
   target_link_libraries(linkrule-bind PRIVATE linkrule-headers LLVMObject LLVMSupport)
 
