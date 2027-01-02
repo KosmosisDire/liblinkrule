@@ -71,13 +71,13 @@ def archive_of(file, url, sha256):
 
 
 def unpacked(name, triple, out):
-    """The folder with the include, lib and bin that its makers built for this triple, or None if they did not. Another library is a row in PREBUILT
-    (a URL and SHA-256 per triple, compared with what the makers publish) and one in LIBRARIES with the place "prebuilt". The archive is anything that
-    `cmake -E tar` reads (7z, zip, tar.*), and include, lib and bin have to be at its top. The defines of its build go into `defines`."""
+    """The folder with what its makers built for this triple, or None if they did not. Another library is a row in PREBUILT (an Archive per triple, its
+    SHA-256 compared with what the makers publish) and one in LIBRARIES with the place "prebuilt". The archive is anything that `cmake -E tar` reads (7z, zip,
+    tar.*). The defines of its build go into `defines`."""
     library = PREBUILT[name]
     if triple not in library.archives:
         return None
-    url, sha256 = library.archives[triple]
+    url, sha256 = library.archives[triple][:2]
     prefix = out / "built" / f"{name}-{library.version}-{triple}"
     if not (prefix / "done").exists() or (prefix / "done").read_text(encoding="utf-8") != sha256:
         file = archive_of(out / "downloads" / f"{name}-{library.version}-{triple}{pathlib.PurePosixPath(url).suffix}", url, sha256)

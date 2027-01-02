@@ -7,7 +7,7 @@ the library, or the files that use it, which then need [a wrapper](wrappers.md).
 
 With a file name, `read_headers` keeps what it read and takes it from there as long as nothing has changed that it depends on. Four threads may write and load one file at once.
 
-It needs the libraries of Clang 18 or 20. LLVM's own archive for Windows needs `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`; Microsoft's library from 19.50 on refuses Clang 18.
+It needs the libraries of Clang 18 or 20. LLVM's own archive for Windows needs `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` and, outside a Visual Studio prompt, `-DLINKRULE_DIAGUIDS=<Visual Studio>/DIA SDK/lib/amd64/diaguids.lib`; Microsoft's library from 19.50 on refuses Clang 18.
 
 **Libraries like Eigen.** There nearly every function returns another class made from a template, whose functions do the same, without an end. So at most 1000 such classes are filled in
 (`kMostLeftClosed` in `headers/reader.cpp`), and a function that takes or returns yet another one is declined. A class that `code` mentions does not count. LLVM and Clang need 561, all other libraries

@@ -170,6 +170,7 @@ that this library should be able to answer and does not. Versions and the other 
 | JoltPhysics 5.7.0 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
 | OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 | also Clang, MinGW, GCC 11 on Linux |
 | bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
+| Skia m151, static | 4664 | 1293 | 62 | 2904 | 76 | 34 | 295 | also Clang |
 | Abseil 20250512.1 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 | also Clang, MinGW |
 | Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW, GCC 11 on Linux |
 | nlohmann/json 3.12.0 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 | also Clang, MinGW, GCC 11 on Linux |
@@ -184,13 +185,18 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
 
 - The defines of a library's build have to be given to the reader, since layouts depend on them (`debug` in `libraries.py`): a client that was not told so stops before its first line.
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.
-- OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`. On Linux it hides its symbols even in a static library; `OPENCV_SKIP_VISIBILITY_HIDDEN` gives them out.
+- OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`. On Linux it and Skia hide their symbols even in a static library, so `real.py` links a [table of addresses](c-api.md#a-static-library-whose-symbols-are-hidden) for `linkrule-vm`.
 - Bullet with `/MDd`: the client prints the same, and `linkrule-vm` 0.49999997 for 0.5. Bullet's own files have two versions of `btVector3::normalize()` then, and the linker takes the exact one for the programs and the other for the DLL.
 - JUCE: `LISTS` makes a static library of seven modules, as its own CMakeLists.txt installs none. MinGW is left out, its headers stop it with an `#error`. It is under the AGPLv3: nothing of it belongs into this repository. Left with cl are 159 functions
   that are the same as another, 145 constants that only the file which includes the header has (`Colours::red`; `Colour(0xffff0000)` works) and 68 whose result is `auto`.
 - JUCE asks by `dynamic_cast` what the client's own classes are, so `derive` writes their type info (`lr_type_info_of`); the planted mistake `type_info_of_base` gives that of another class. Microsoft's counts addresses from the start of a DLL in 32 bits:
   `linkrule-vm` keeps all of it in one block, which stands for one.
 - Windows reads no manifest beside a DLL. JUCE asks for version 6 of `comctl32` in it, so it is embedded (`/MANIFEST:EMBED`); a runtime that loads a library with windows needs the same, or gets error 182.
+- Skia comes as the archive that the makers of Aseprite link themselves, for Windows x64, Linux x64 and both Macs; to build it takes depot_tools and GN. Its defines are from `out/Release-*/args.gn` in the archive and from `gn/BUILDCONFIG.gn` and
+  `skia_public` in `BUILD.gn` of that commit. `is_trivial_abi = false` matters most: with `true` every `sk_sp` would go in a register, which only Clang can do. On Linux and the Mac the path operations are in `sksg`. Not tried: text, and
+  what draws with a graphics processor. Left with Clang are 105 template constructors that would get the wrapper of the plain one beside them, and 117 functions and constants that each file has for itself.
+- A class with a destructor that is passed by value is ended by the function in Microsoft's calls and by the caller everywhere else (`callee_destroys` in the call plan); a wrapper only moves from it, so its caller ends it, too. For the steps
+  it is gone then, as after `f(std::move(x))`. The planted mistake `ended_by_the_other` swaps the two.
 - LLVM is built without type info and exceptions, which changes none of our answers ([wrappers](wrappers.md)).
 
 ### One more library
@@ -201,8 +207,10 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
 3. `NAME.cpp` and `NAME.steps` print the same: integers in decimal, the bits of floating point with `%016llx`. Something printed has to depend on each step.
 4. `python headers/real.py --only NAME` with cl, MinGW and Clang, then `--version 19.50` (needs a reader with LLVM 20) and `--debug`; `MISTAKES` in `real.py`, the matrix in `.github/workflows/real.yml` and the table above.
 
-A library that its maker built (`PREBUILT`) is unpacked only if its SHA-256 is right. Its defines and language words must be those of its build, and the archive does not say so: look in its CMake or pkg-config files. With cl Qt
-wants `/Zc:__cplusplus /permissive-` (`strict`). One archive serves cl and Clang for Windows, MinGW needs its own, and `--debug` leaves these rows out. On Linux it is the distribution's package (Ubuntu's Qt 6.4.2), so the row runs only on GitHub.
+A library that its maker built (`PREBUILT`) is unpacked only if its SHA-256 is right. Its defines and language words must be those of its build, and the archive does not say so: look in its CMake, GN or pkg-config files. What is so for one
+archive alone stands in its `Archive`: defines, what it needs of the system, and words such as `-fno-rtti` where it was built without type info. `static` is for static libraries, which on Windows also want the static runtime. With cl Qt
+wants `/Zc:__cplusplus /permissive-` (`strict`). One archive serves cl and Clang for Windows, MinGW needs its own, and `--debug` leaves these rows out. On Linux it is an archive, too, or the distribution's package (Ubuntu's Qt 6.4.2); that row
+runs only on GitHub.
 
 Headers that ask for the version of C++ by `__cplusplus` need `strict`, too: cl says 199711 without it, and so does the reader. `refused` leaves out a compiler that the library itself turns away, and the output says so.
 

@@ -7,9 +7,10 @@ import collections
 # folder: what has to be searched for its headers, below the place's own. headers: a name with * stands for all such files, without those
 # in `without`. code: what templates are to be made. own: parts of the paths of its files. libs: what it was built to, below the
 # place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
+# words: more for GCC and Clang, as -fno-rtti for a library without type info: what derives from its classes would ask for theirs.
 # debug: what its debug build defines besides, and its users have to. refused: {a part of a compiler's name: why the library cannot be built with it}.
 # strict: cl gets /Zc:__cplusplus and /permissive-, and the reader the same __cplusplus: its __clang__ stays, so it sees the library ask for the standard there.
-Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug refused strict", defaults=("", "", (), (), (), (), (), (), (), {}, False))
+Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug refused strict words", defaults=("", "", (), (), (), (), (), (), (), {}, False, ()))
 
 # The components of LLVM that core, support and scalaropts need, by `llvm-config --link-static --libnames core scalaropts`.
 LLVM = [f"LLVM{c}" for c in ("Core Support ScalarOpts InstCombine AggressiveInstCombine TransformUtils Analysis ProfileData Symbolize DebugInfoBTF DebugInfoPDB DebugInfoMSF DebugInfoCodeView "
@@ -101,6 +102,12 @@ LIBRARIES = [
                  "template void Owner::reset(juce::AudioProcessor*);",
             own=["/include/juce_"], libs=["juce*"], defines=["NDEBUG", "JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "JUCE_USE_CURL=0", "JUCE_USE_WEBP=0"],  # the last three are those of LISTS
             needs=["-lfreetype", "-lfontconfig"], refused={"MinGW": "juce_TargetPlatform.h has an #error for it"}, strict=True),
+    # What its include/config and the makers' GN files define (see docs/verification.md); without NDEBUG classes have more in them.
+    Library("skia", "prebuilt", 20, ["include/core/*.h", "include/effects/*.h", "include/pathops/*.h", "include/utils/*.h", "include/encode/SkPngEncoder.h"],
+            code="template class sk_sp<SkSurface>; template class sk_sp<SkImage>; template class sk_sp<SkShader>; template class sk_sp<SkData>; template class sk_sp<SkPicture>;"
+                 "typedef std::optional<SkPath> MaybePath; template class std::optional<SkPath>; typedef SkSpan<const SkColor4f> Colors4f; template class sk_sp<SkColorSpace>;",
+            own=["/include/core/", "/include/effects/", "/include/pathops/", "/include/utils/", "/include/encode/"], libs=["skia", "sksg"],  # on Linux and the Mac the path operations are only in the second
+            defines=["NDEBUG", "SK_CODEC_DECODES_BMP", "SK_CODEC_DECODES_WBMP", "SK_ENABLE_PRECOMPILE", "SK_GANESH", "SK_DISABLE_TRACING"]),
 ]
 
 
@@ -134,7 +141,7 @@ SOURCES = {
                                               "WITH_OPENCL WITH_OPENEXR WITH_OPENGL WITH_OPENJPEG WITH_OPENVX WITH_PNG WITH_PROTOBUF WITH_QUIRC WITH_TBB WITH_TIFF WITH_V4L WITH_VA WITH_VULKAN "
                                               "WITH_WAYLAND WITH_WEBP WITH_WIN32UI BUILD_opencv_apps BUILD_opencv_js BUILD_opencv_python3 BUILD_JAVA BUILD_PACKAGE BUILD_PERF_TESTS BUILD_TESTS "
                                               "BUILD_EXAMPLES BUILD_DOCS BUILD_WITH_STATIC_CRT PARALLEL_ENABLE_PLUGINS OPENCV_GENERATE_PKGCONFIG OPENCV_GENERATE_SETUPVARS").split()] +
-                     ["-DBUILD_LIST=core,imgproc", "-DBUILD_ZLIB=ON", "-DOPENCV_SKIP_VISIBILITY_HIDDEN=ON", "-DCPU_BASELINE=", "-DCPU_DISPATCH=", "-DOPENCV_INCLUDE_INSTALL_PATH=include",
+                     ["-DBUILD_LIST=core,imgproc", "-DBUILD_ZLIB=ON", "-DCPU_BASELINE=", "-DCPU_DISPATCH=", "-DOPENCV_INCLUDE_INSTALL_PATH=include",
                       "-DOPENCV_LIB_INSTALL_PATH=lib", "-DOPENCV_3P_LIB_INSTALL_PATH=lib"]),
     "juce": Source("9.0.7", "https://github.com/juce-framework/JUCE/archive/refs/tags/9.0.7.tar.gz", "3c05d36036cd218d4102183e202175a73560b97b083ae3b31a39e02ea012d4d9", []),
 }
@@ -176,18 +183,31 @@ install(TARGETS juce ARCHIVE DESTINATION lib)
 }
 
 
-# What its makers built, for place "prebuilt". archives: for the triple of a compiler, the URL and the SHA-256; zip, 7z or tar, with include, lib and bin.
-# linux: where a distribution's package has the headers, below /usr/include; * is the processor's folder.
-Prebuilt = collections.namedtuple("Prebuilt", "version archives linux")
+# What its makers built, for place "prebuilt". archives: an Archive for each triple of a compiler; zip, 7z or tar. include, lib: the folders in it, * stands for any name.
+# static: static libraries, with cl for its static runtime, and not DLLs beside import libraries. linux: where a distribution's package has the headers, below
+# /usr/include; * is the processor's folder. Without it Linux has an archive, too, or nothing.
+Prebuilt = collections.namedtuple("Prebuilt", "version archives linux include lib static", defaults=("", "include", "lib", False))
+# defines, words: of this build alone, besides those of the library. system: what it needs of the system, as words for the linker.
+Archive = collections.namedtuple("Archive", "url sha256 defines system words", defaults=((), (), ()))
 
 QT = "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_"
+SKIA = "https://github.com/aseprite/skia/releases/download/m151-a90155cff0/Skia-"
+SKIA_ON_MAC = ["SK_ASSUME_GL=1", "SK_USE_PERFETTO", "SK_ENABLE_API_AVAILABLE"], [f"-Wl,-framework,{f}" for f in ("AppKit", "ApplicationServices", "OpenGL")]
 PREBUILT = {
     "qt": Prebuilt("6.8.3", {
-        "x86_64-pc-windows-msvc": (QT + "msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z",
-                                   "41688269fac0565db956c66d9eecae777d16197e0c02cd81b88640c1f5d73d3f"),
-        "x86_64-w64-windows-gnu": (QT + "mingw/6.8.3-0-202503201308qtbase-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
-                                   "a2cd09053e907b161d84696ec5f1c316cfc089482c5b04de9141b949fa19acd1"),
+        "x86_64-pc-windows-msvc": Archive(QT + "msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z",
+                                          "41688269fac0565db956c66d9eecae777d16197e0c02cd81b88640c1f5d73d3f"),
+        "x86_64-w64-windows-gnu": Archive(QT + "mingw/6.8.3-0-202503201308qtbase-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z",
+                                          "a2cd09053e907b161d84696ec5f1c316cfc089482c5b04de9141b949fa19acd1"),
     }, "*/qt6"),
+    # By the makers of Aseprite, who link it themselves: built with Clang, on Windows for cl's library and linker, on Linux with GNU's library.
+    "skia": Prebuilt("m151-a90155cff0", {
+        "x86_64-pc-windows-msvc": Archive(SKIA + "Windows-Release-x64.zip", "2e8514fb498f5528a2e9396eb8f16892c1b81cce504a7e7b1d38dcb2e1f12881", system=["gdi32.lib", "opengl32.lib"]),
+        "x86_64-unknown-linux-gnu": Archive(SKIA + "Linux-Release-x64.zip", "456ba97a057338a8d58631a962f8012dc7ecba580713034bb351d223fed5f9e2",
+                                            ["SK_R32_SHIFT=16", "SK_USE_PERFETTO"], ["-lfontconfig", "-lGL"], ["-fno-rtti"]),
+        "arm64-apple-macos12": Archive(SKIA + "macOS-Release-arm64.zip", "c930944180c14cc7b5de4e3d1fe63efad8b9e1e1edcd7709abafa696e44b4d42", *SKIA_ON_MAC),
+        "x86_64-apple-macos12": Archive(SKIA + "macOS-Release-x64.zip", "c82392a634a86ec9307cb445f00472a482621a94753ad9271251e6cc594ccccf", *SKIA_ON_MAC),
+    }, include="", lib="out/*", static=True),
 }
 
 

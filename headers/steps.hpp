@@ -9,6 +9,7 @@
 //   call NAME = FUNCTION VALUE...
 //                                behind the last parameter of a function with `...` what C makes of it: float is a double there, a number an int if it fits
 //   base [NAME =] FUNCTION VALUE...   in a method: that of the class itself and not the override, as `QObject::event(e)` does
+//                                a class with a destructor that is passed by value is gone then, as with f(std::move(x)): it is a room or a result, without an `end`
 //   fail FUNCTION VALUE...       it has to throw a std::exception, whose text is printed
 //   new NAME TYPE                memory for one from `operator new`, for C++ to delete; its constructor is a call of its own
 //   end PLACE                    its destructor
@@ -830,6 +831,7 @@ private:
                     made_.wrapped.push_back({d.function, nullptr, nullptr, part ? LR_WAY_CALLS_FOR_PART : LR_WAY_CALLS});
                 }
                 for (const std::string& w : words) value(w); // the symbols of variables
+                end_passed(f, words, on_object, nullptr);
                 if (!result.empty()) vars_[result] = {m_.memory(1, 1), f.type.result, 1};
                 return;
             }
@@ -900,9 +902,24 @@ private:
             out = m_.memory(s.size, s.align);
             one.take_result(out, s.size);
         }
+        end_passed(f, words, on_object, wraps ? nullptr : &plan);
         if (result.empty()) return;
         if (look(f.type.result).kind == LR_TYPE_VOID) throw Wrong(name + " returns nothing");
         vars_[result] = {out, f.type.result, 1};
+    }
+
+    // What was passed by value. Microsoft's functions end it themselves, and for all others we do, and for a wrapper (no plan), which only moves from it.
+    void end_passed(const lr_function_view& f, const std::vector<std::string>& words, size_t first, const lr_call_plan* plan) {
+        for (size_t i = 0; i < f.type.param_count; ++i) {
+            const lr_record_id* const r = look(f.type.params[i]).record;
+            if (!r || ask<lr_record_traits>(look(r).name, lr_record_traits_of, r).dtor.trivial) continue;
+            const std::string& word = words[i + first];
+            const auto v = vars_.find(word);
+            if (v == vars_.end() || v->second.count != 1 || look(v->second.type).record != r) throw Wrong(word + " is passed by value and gone then, so it has to be a " + look(r).name + " with a name of its own");
+            const bool ended = plan && plan->args[i].callee_destroys;
+            if (ended == (plan && mistake == "ended_by_the_other")) call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {word}, "", false);
+            vars_.erase(word);
+        }
     }
 
     lr_session* const s_;

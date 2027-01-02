@@ -20,10 +20,16 @@ jobs:
           - {library: llvm, with: GCC, os: ubuntu-24.04, compiler: Linux GCC} # Ubuntu's own build, the one that linkrule has here
           # What JUCE's sources include; it needs no display.
           - {library: juce, packages: libfreetype-dev libfontconfig-dev fonts-dejavu-core libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev libxrender-dev libxi-dev}
+          - {library: juce, with: Clang, minutes: 180} # 25000 functions, and Clang there takes ten times as long as GCC
           - {library: qt, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: qt6-base-dev}
+          # An archive of its makers, who have none for Linux on arm64.
+          - {library: skia, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: libfontconfig-dev libgl-dev}
+          - {library: skia, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libfontconfig-dev libgl-dev}
+          - {library: skia, with: Apple arm64, os: macos-26, compiler: Apple Clang}
+          - {library: skia, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120  # RE2 on an Intel Mac took more than 60
+    timeout-minutes: ${{ matrix.minutes || 120 }} # RE2 on an Intel Mac took more than 60
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
