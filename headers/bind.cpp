@@ -565,6 +565,11 @@ private:
         if (compiler_.request().target.os != OS::Windows) of_run_time_.clear();
         else if (compiler_.request().target.env == Env::Msvc) of_run_time_.insert("??_7type_info@@6B@");
         else of_run_time_.insert({"_ZTVN10__cxxabiv117__class_type_infoE", "_ZTVN10__cxxabiv120__si_class_type_infoE", "_ZTVN10__cxxabiv121__vmi_class_type_infoE"});
+        // LLVM has a malloc of its own. link.exe goes on behind the library that needs something, so the wrappers would get the run time's, and then there are two.
+        std::vector<std::string> words = o_.link;
+        if (compiler_.request().target.env == Env::Msvc)
+            for (const std::string& s : uses.lacking())
+                if (s.find_first_of("?@") == std::string::npos && library_.in_static.count(s)) words.push_back("/INCLUDE:" + s);
         bool libraries_are_read = false;
         const std::string file = compiler_.loadable(o_.name), out = work_ + "/" + file; // there, with all that linkers write beside it
         const std::string archive = compiler_.archive(o_.name + "-static"), wrappers = work_ + "/" + archive;
@@ -580,7 +585,7 @@ private:
                 if (const auto written = bind::write_archive(wrappers, objects); !written) return fail(written.error().message);
                 files.push_back(wrappers);
             }
-            const bind::Said said = compiler_.link(first_objects_, files, o_.link, out, gives);
+            const bind::Said said = compiler_.link(first_objects_, files, words, out, gives);
             if (said.code == 0) break;
             std::set<Part*> touched;
             const auto leave_out = [&](Line& l, const std::string& how, const std::string& why) {

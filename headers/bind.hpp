@@ -85,6 +85,7 @@ public:
     Result<bool> add(const std::string& file); // again for a file that has changed
     // All functions that lead to this symbol, through any number of others. `direct`: only those that name it themselves.
     std::set<std::string> leading_to(const std::string& symbol, bool direct = false) const;
+    std::set<std::string> lacking() const; // what these files need and none of them has
 
 private:
     struct Part { // a function, or data

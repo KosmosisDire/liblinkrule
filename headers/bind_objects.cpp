@@ -219,6 +219,16 @@ std::set<std::string> Uses::leading_to(const std::string& symbol, bool direct) c
     return found;
 }
 
+std::set<std::string> Uses::lacking() const {
+    std::set<std::string> all;
+    for (const auto& file : files_)
+        for (const Part& p : file.second) all.insert(p.uses.begin(), p.uses.end());
+    for (const auto& file : files_)
+        for (const Part& p : file.second)
+            for (const std::string& name : p.names) all.erase(name);
+    return all;
+}
+
 Result<bool> write_archive(const std::string& file, const std::vector<std::string>& objects) {
     std::vector<llvm::NewArchiveMember> members;
     for (const std::string& o : objects) {

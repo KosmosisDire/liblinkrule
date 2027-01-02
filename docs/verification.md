@@ -169,7 +169,7 @@ that this library should be able to answer and does not. Versions and the other 
 |---|---|---|---|---|---|---|---|---|
 | LLVM and Clang 18 | 68730 | 9963 | 78 | 54903 | 1221 | 1869 | 696 | no client |
 | LLVM 20.1.8, core and passes | 15762 | 2241 | 38 | 12443 | 380 | 503 | 157 | also Clang; GCC 13 on Linux with LLVM 18 |
-| Qt 6.8.3, Core, Gui and Widgets | 53217 | 15912 | 187 | 34257 | 634 | 1230 | 997 | also Clang, MinGW |
+| Qt 6.8.3, Core, Gui and Widgets | 53217 | 15912 | 187 | 34266 | 634 | 1227 | 991 | also Clang, MinGW |
 | JUCE 9.0.7, seven modules | 24770 | 6173 | 491 | 17079 | 237 | 231 | 559 | also `/MDd`, Clang; GCC 13 on Linux; Apple's Clang, both Macs |
 | JoltPhysics 5.7.0 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
 | OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5263 | 13 | 957 | 383 | also Clang, MinGW, GCC 11 on Linux |
@@ -181,7 +181,7 @@ that this library should be able to answer and does not. Versions and the other 
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
 | yaml-cpp 0.8.0 | 539 | 96 | 9 | 366 | 55 | 11 | 2 | the same |
-| RE2 2025-08-12 | 86 | 42 | 0 | 43 | 1 | 0 | 0 | the same |
+| RE2 2025-08-12 | 86 | 41 | 0 | 44 | 1 | 0 | 0 | the same |
 
 Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, functions with a lambda or a class from inside a function in their type, and
 functions that are `static` in a header: they have no symbol, and a wrapper for them, which could call them, is not built yet. OpenCV has 380 of those, among them `+` and `==` of `Point` and `Size`. The rows
