@@ -6,12 +6,18 @@
   run time; Eigen's headers read in 12 seconds; wrappers; the C API (`include/linkrule/linkrule.h`); saved models; names with `auto`; the README's example
 - On GitHub: the same libraries on Linux (x64, arm64) and Mac
 - Clang 7: functions with private types are refused, as it does not take the text of their wrappers
-- Dear ImGui and OpenCV as real libraries; Qt 6 (Core, Gui, Widgets), with signals and classes of the language derived from its own
-- The library as others take it into their project (`t/use-it-in-a-project`): `cmake --install`, `find_package`, FetchContent
+- Dear ImGui is done. OpenCV works on Windows; with GCC on Linux one constructor's symbol is missing, which is being repaired
+- JUCE used by a program that knows no C++
+- Qt 6 (Core, Gui, Widgets), with signals and classes of the language derived from its own
+- On GitHub: the library as others take it into their project (`cmake --install`, `find_package`, FetchContent); goes to main as the second step
+- One clean-up of everything that came in: "Known inconsistencies" in docs/abstractions.md, what is there twice, shorter docs
 
 ## Next
+- Functions that are `static` in a header are called through a wrapper, as a C++ program calls them: OpenCV has 380, among them + - == of its points and
+  vectors. Takes a mark on Function that it has no symbol: model, names, C API, saved model, reader. After the clean-up, which touches the same files
+- Real libraries the human asked for (1 Jan), a new thread for each, each used by a program that knows no C++: Skia, then Google's Dawn, its C++ API
+  as well as the C one
 - A check with random functions for the wrappers in the other direction, C++ that calls the language: so far only real libraries use them
-- "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
 
 ## Refused by default, because no compiler was seen
