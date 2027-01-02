@@ -175,7 +175,7 @@ that this library should be able to answer and does not. Versions and the other 
 | OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5263 | 13 | 957 | 383 | also Clang, MinGW, GCC 11 on Linux |
 | bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
 | Skia m151, static | 4664 | 1293 | 62 | 3004 | 76 | 34 | 195 | also Clang |
-| Abseil 20250512.1 | 4088 | 836 | 7 | 2949 | 175 | 67 | 54 | also Clang, MinGW, GCC 11 on Linux |
+| Abseil 20250512.1 | 4088 | 835 | 7 | 2950 | 175 | 67 | 54 | also Clang, MinGW, GCC 11 on Linux |
 | Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW, GCC 11 on Linux |
 | nlohmann/json 3.12.0 | 1086 | 0 | 15 | 803 | 175 | 56 | 37 | also Clang, MinGW, GCC 11 on Linux |
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |

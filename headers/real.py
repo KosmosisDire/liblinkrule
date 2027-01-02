@@ -46,6 +46,7 @@ def own_llvm():
 class Compiler:
     """Has `name`, `env`, `cmake` (words that name it), `prefix` and `suffix` of a static library's file, `triple` for LLVM."""
     prefix = ""
+    no_object = "-fsyntax-only"  # the flag to compile and write nothing
     builder = None  # another Compiler, whose libraries this one's wrappers and clients are to work with
     library_of = ""  # for the folder of what it builds: whose C++ library that uses, if its name does not say so
     packages = False  # whether the system has libraries of its own that a row's needs name, as words for the linker (-lNAME)
@@ -113,6 +114,7 @@ class Compiler:
 
 class Cl(Compiler):
     """cl with the libraries that vcpkg built. Or, with `clang`, its path and version, Clang with cl's command line, library and linker."""
+    no_object = "/Zs"
     suffix, triple = ".lib", "x86_64-pc-windows-msvc"
     SYSTEM = [f"{n}.lib" for n in "user32 gdi32 advapi32 comdlg32 shell32 ole32 oleaut32 uuid ws2_32 version ntdll psapi".split()]
 
@@ -271,9 +273,9 @@ NOT_HERE = 77  # the exit code of a NAME.cpp that lacks something of this comput
 SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 
 
-# Planted in the row of a library: what the command is given besides, and what it has to say. The second one makes no object file, and says that all went well.
+# Planted in the row of a library: what the command is given besides, and what it has to say. The second one makes no object file, and says that all went well: None stands for the compiler's flag for that.
 WRONG_ROWS = [("re2", "a library that is not there", (), ("--link", "planted.lib"), "do not link"),
-              ("re2", "no object file", ("/Zs",), ("--harmless", "/Zs"), "linkrule-bind: exit code")]
+              ("re2", "no object file", (None,), ("--harmless", None), "cannot write|does not take its headers")]
 # Planted in the client: each has to make another line in the scenario of this library. A crash is not noticing.
 MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
             ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt"), ("ended_by_the_other", "skia"), ("type_info_of_base", "juce")]
@@ -476,6 +478,7 @@ def main():
     if options.self_test:
         def planted(compiler, lib, flags, more):
             try:
+                flags, more = ([compiler.no_object if w is None else w for w in words] for words in (flags, more))
                 bind(compiler, lib, options.jobs, OUT / "planted", flags, more)
                 return "nothing"
             except Failed as why:
