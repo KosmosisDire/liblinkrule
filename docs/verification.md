@@ -1185,10 +1185,11 @@ Ours with Clang, the largest first: 66 that only the source file which includes 
 Qt's headers only declare (`QUrlQueryPrivate`): its message does not say whose fault that is, so they count as ours, and with the other compilers they stand under "not for C++ either". It also has
 192 around `asKeyValueRange()`, overloads with the result `auto` that it cannot tell apart by address (Qt's iterators do the same work), and 57 whose types depend on what a function calls itself (108 with GCC).
 Qt's own faults, found by linking: `QPropertyBindingPrivatePtr::reset` is used by inline functions and not exported, and two templates `qHypot` get one symbol from cl, whose linker then refuses the file.
-On Linux the row takes Ubuntu's Qt 6.4.2; it is in `real.yml` and has not run yet.
+On Linux the row takes Ubuntu's Qt 6.4.2 and runs only on GitHub, where all wrappers link, on x64 and arm64 (33986 and 33984). There `connect` takes the function by value and not by reference, so the
+instantiation in `libraries.py` asks `QT_VERSION`. To try another Qt without installing it, unpack its packages below `out/` and give their folders to `linkrule-client`: that shows what the steps cannot name.
 
 A class of the language with signals and slots of its own needs what moc would write, and the client fills it in by hand. Everything it takes is known to the library but the layout of two arrays, which is
-moc's own format (revision 10 in Qt 6.8; Qt reads older ones, too):
+moc's own format (the client writes revision 10, and Qt 6.8 reads it, too):
 - a `QMetaObject`: `superdata` is the base's `staticMetaObject`, then `stringdata`, `data`, `static_metacall` and `metaTypes`;
 - `stringdata`: pairs of offset and length, then the names with a zero behind each; `data`: 14 numbers about the class, 6 for each signal or method, signals first, then the types of results and parameters;
 - `metaTypes`: a `QMetaTypeInterface` for each type, which `QMetaType(id).iface()` gives for Qt's own;

@@ -150,6 +150,9 @@ Result<std::vector<std::string>> arguments(const HeaderRequest& request) {
     const std::string version = std::to_string(t.compiler_major) + "." + std::to_string(t.compiler_minor);
     if (t.compiler == Compiler::Msvc) args.push_back("-fms-compatibility-version=" + version);
     if (t.compiler == Compiler::Gcc) args.push_back("-fgnuc-version=" + version);
+    // A constexpr function that Clang can never work out: GCC can, where it knows a builtin's value that Clang does not (Qt's qRound on arm64), and
+    // the compiler of the library took it. Where Clang needs the value, it still says so.
+    if (t.compiler == Compiler::Gcc || t.compiler == Compiler::Msvc) args.push_back("-Wno-invalid-constexpr");
     // Said for every compiler: Clang's own default depends on its version, and headers ask by __cpp_sized_deallocation (Abseil's TrivialDeleter has a
     // field then). libstdc++'s new_allocator.h is an error if the macro is there and Clang does not do it.
     if (!request.c) {
