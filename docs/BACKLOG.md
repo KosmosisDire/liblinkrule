@@ -54,7 +54,7 @@ what counts (`linkrule-gen evidence`):
 - Compiler-made symbols that have no `SpecialKind` yet: guards of cl with `/Zc:threadSafeInit-` (`??_B`), constructor closures (`??_F`, `??_O`), string literals (`??_C`), what initializes
   and destroys a variable (`??__E`, `??__F`), throw info (`_TI`, `_CT`)
 
-- Virtual tables, declined: with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
+- Virtual tables, declined: 32-bit targets; with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
   of them converts its result (with cl also `struct Second : Named, Circle` with
   `clone()`, a shape that libraries have: cl writes the last slot twice, which could be answered once a rule for more than this shape is known), and with Clang for Windows a function whose thunk Clang gets wrong (docs/compilers.md);
   with cl only the name and the way to `this` of a thunk with a vtordisp, outside the three cases that are known ("What cl leaves out of a thunk"); an assignment operator that

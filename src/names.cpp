@@ -134,8 +134,10 @@ Result<std::string> name_of(Records& all, const Function& f, StructorVariant var
     const Abi& abi = all.abi();
     if (!f.link_name.empty()) return f.link_name;
     if (!f.type) return invalid("the function has no type");
-    if (has_plain_name(abi.facts, f)) {
-        if (f.name.empty()) return invalid("the function has no name");
+    const bool plain = has_plain_name(abi.facts, f);
+    const bool is_named = f.op == Operator::None && f.kind != FunctionKind::Constructor && f.kind != FunctionKind::Destructor && f.kind != FunctionKind::Conversion;
+    if (f.name.empty() && (plain || is_named)) return invalid("the function has no name");
+    if (plain) {
         if (f.type->conv == CallConv::Vectorcall) {
             if (abi.facts.cxx_abi != CxxAbi::Microsoft || !abi.facts.has_vectorcall)
                 return unsupported("__vectorcall for this target");

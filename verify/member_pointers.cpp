@@ -540,8 +540,7 @@ public:
             }
             for (size_t i = 0; i < in->fields.size(); ++i) {
                 const Field& f = in->fields[i];
-                const TypeKind kind = f.type.type->kind;
-                if (f.is_bitfield || f.name.empty() || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || (kind == TypeKind::Array && f.type.type->unsized)) {
+                if (f.is_bitfield || f.name.empty() || is_reference(f.type) || (f.type.type->kind == TypeKind::Array && f.type.type->unsized)) {
                     Asking(program_, "a field of " + in->name).skipped("C++ has no pointer to a bit-field, a reference or a field without a size or name");
                     continue;
                 }

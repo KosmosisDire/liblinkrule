@@ -326,7 +326,7 @@ struct First : Circle, Named { First* clone(); };   // answered for both
 struct Second : Named, Circle { Second* clone(); }; // answered for Clang, declined for cl, which has four slots instead of three
 ```
 
-**Declined as well:** a function of the class that brings the pointer, if a class on only some of the ways left converts its result (one on
+**Declined as well:** all tables of 32-bit targets, which no check ever asked for. A function of the class that brings the pointer, if a class on only some of the ways left converts its result (one on
 all of them, such as the last of a diamond, is answered; Clang refuses some of these classes itself). For cl that is any
 class off the first way, and it counts for the functions of every class between that one and the last. Also a new function in the table of a
 base that `__declspec(empty_bases)` and an empty base have moved: calling it crashes with cl and with Clang. And everywhere an assignment operator nobody wrote that overrides a virtual one.

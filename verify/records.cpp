@@ -3,7 +3,6 @@
 #include <functional>
 #include <set>
 
-#include "src/overriders.hpp"
 #include "src/records.hpp" // record_of
 #include "verify/check.hpp"
 #include "verify/generate.hpp"
@@ -54,8 +53,21 @@ RecordTraits seen_from_outside(const Record& r, RecordTraits t) {
     return t;
 }
 
-// A cast to a base that is there twice is ambiguous.
-bool is_unique(const Record& r, const Record* base) { return Subobjects(r).copies().at(base) == 1; }
+// How many base subobjects of one type a class has: a cast to a type that is there twice is ambiguous. Its own count: this checks what the library's
+// Subobjects lead to.
+unsigned count_bases(const Record& r, const Record* wanted, std::set<const Record*>& virtuals) {
+    unsigned n = 0;
+    for (const Base& b : r.bases) {
+        if (b.is_virtual && !virtuals.insert(b.record).second) continue;
+        n += (b.record == wanted) + count_bases(*b.record, wanted, virtuals);
+    }
+    return n;
+}
+
+bool is_unique(const Record& r, const Record* base) {
+    std::set<const Record*> virtuals;
+    return count_bases(r, base, virtuals) == 1;
+}
 
 // What the class itself says about its virtual bases and pointers. The library's answers only lead to questions for the
 // compiler where there is one, so a missing pointer or base would otherwise go unnoticed.
