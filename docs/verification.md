@@ -1123,7 +1123,7 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | OpenCV 4.12.0, core and imgproc | cl 19.43 and 19.50 | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 |
 | | Clang 20 for Windows | 7599 | 907 | 76 | 5392 | 13 | 813 | 398 |
 | | GCC 13 for MinGW | 7518 | 907 | 76 | 5404 | 13 | 815 | 303 |
-| JUCE 9.0.7, seven modules | cl 19.43 | 24770 | 6173 | 491 | 17077 | 237 | 231 | 561 |
+| JUCE 9.0.7, seven modules | cl 19.43 and 19.50 | 24770 | 6173 | 491 | 17077 | 237 | 231 | 561 |
 | | cl 19.43 `/MDd` | 25932 | 6174 | 491 | 18247 | 237 | 230 | 553 |
 | | Clang 20 for Windows | 24770 | 6169 | 491 | 17149 | 237 | 406 | 318 |
 
