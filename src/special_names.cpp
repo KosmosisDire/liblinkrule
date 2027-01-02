@@ -185,12 +185,14 @@ private:
         for (QualType p : f.params) all = std::max(all, type(p));
         return all;
     }
+    // No other file can say that it means the same class or enumeration. One in a class or function is known by its place there.
+    static bool nameless(const std::string& name, const Scope* s) { return name.empty() && (!s || s->kind == ScopeKind::Namespace); }
     Files scope(const Scope* s) const {
         Files all = Files::Many;
         for (; s; s = s->parent) {
             if (s->kind == ScopeKind::Function) return s->function ? std::max(all, of(*s->function)) : all;
             if (s->kind == ScopeKind::Namespace && s->name.empty()) return Files::One;
-            if (s->kind == ScopeKind::Record && s->record) all = std::max(all, arguments(s->record->template_args));
+            if (s->kind == ScopeKind::Record && s->record) all = std::max(all, nameless(s->record->name, s->parent) ? Files::One : arguments(s->record->template_args));
         }
         return all;
     }
@@ -214,11 +216,11 @@ private:
         Files all = type(t.type->element);
         if (t.type->record) all = std::max(all, record(*t.type->record));
         if (t.type->member_of) all = std::max(all, record(*t.type->member_of));
-        if (t.type->enumeration) all = std::max(all, scope(t.type->enumeration->scope));
+        if (const Enumeration* e = t.type->enumeration) all = std::max(all, nameless(e->name, e->scope) ? Files::One : scope(e->scope));
         if (t.type->function) all = std::max(all, signature(*t.type->function, true));
         return all;
     }
-    Files record(const Record& r) const { return std::max(arguments(r.template_args), scope(r.scope)); }
+    Files record(const Record& r) const { return nameless(r.name, r.scope) ? Files::One : std::max(arguments(r.template_args), scope(r.scope)); }
 };
 
 Result<Pieces> microsoft_guard(const Abi& abi, const Variable& v, unsigned index) {

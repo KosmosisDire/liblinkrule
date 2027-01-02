@@ -202,6 +202,7 @@ private:
     Symbol who_has(const clang::Decl& d) const {
         const char* const how = in_a_library(d);
         if (!clang::cast<clang::NamedDecl>(d).isExternallyVisible()) return Symbol::InEachFile;
+        if (d.isImplicit() && clang::isa<clang::CXXDestructorDecl>(d)) return Symbol::InUsers; // the core makes it, and does not know of dllimport
         if (how && std::string(how) != "a template without a body") {
             const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d);
             const auto* v = clang::dyn_cast<clang::VarDecl>(&d);
