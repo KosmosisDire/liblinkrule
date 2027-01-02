@@ -118,7 +118,7 @@ LIBRARIES = [
                  "template wgpu::Future wgpu::Adapter::RequestDevice<GotDevice, wgpu::Device*>(const wgpu::DeviceDescriptor*, wgpu::CallbackMode, GotDevice, wgpu::Device*) const;"
                  "template wgpu::Future wgpu::Buffer::MapAsync<Mapped, int*>(wgpu::MapMode, size_t, size_t, wgpu::CallbackMode, Mapped, int*) const;"
                  "template void wgpu::DeviceDescriptor::SetUncapturedErrorCallback<Wrong, int*>(Wrong, int*); template void wgpu::DeviceDescriptor::SetDeviceLostCallback<Lost, int*>(wgpu::CallbackMode, Lost, int*);"
-                 "template class std::vector<dawn::native::Adapter>; inline wgpu::BackendType backend() { return LR_BACKEND; }",
+                 "template class std::vector<dawn::native::Adapter>; typedef std::integral_constant<wgpu::BackendType, LR_BACKEND> Backend; template struct std::integral_constant<wgpu::BackendType, LR_BACKEND>;",
             own=["/include/webgpu/", "/include/dawn/"], libs=["webgpu_dawn"], without=["dawn/native/VulkanBackend.h", "dawn/native/MetalBackend.h"]),  # they need Vulkan's headers and Objective-C
     Library("webgpu", "prebuilt", "c", ["webgpu/webgpu.h"], own=["/include/webgpu/", "/include/dawn/"], libs=["webgpu_dawn"], archive="dawn"),
 ]

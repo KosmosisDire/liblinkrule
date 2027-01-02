@@ -12,22 +12,22 @@ end
 callback mapped Mapped status message times
 print status
 print message.length
-let n = times.* + 1
-set times.* n
+let n = times.0 + 1
+set times.0 n
 end
 callback wrong Wrong device type message times
 call has = `wgpu::ObjectBase<wgpu::Device, WGPUDeviceImpl*>::operator bool` device
 print has
 print type
 text message.data message.length
-let n = times.* + 1
-set times.* n
+let n = times.0 + 1
+set times.0 n
 end
 callback lost Lost device reason message times
 print reason
 text message.data message.length
-let n = times.* + 1
-set times.* n
+let n = times.0 + 1
+set times.0 n
 end
 
 room waits wgpu::InstanceFeatureName
@@ -40,20 +40,21 @@ room native dawn::native::Instance
 call `dawn::native::Instance::Instance(wgpu::InstanceDescriptor const*)` native &how
 call handle = dawn::native::Instance::Get native
 call wgpuInstanceAddRef handle
-call instance = wgpu::ObjectBase<wgpu::Instance, WGPUInstanceImpl*>::Acquire handle
+call instance = `wgpu::ObjectBase<wgpu::Instance, WGPUInstanceImpl*>::Acquire` handle
 call has = wgpu::Instance::HasWGSLLanguageFeature instance wgpu::WGSLLanguageFeatureName::Packed4x8IntegerDotProduct
 call n = `wgpu::Bool::operator bool` has
 print n
 
 room options wgpu::RequestAdapterOptions
 call wgpu::RequestAdapterOptions::RequestAdapterOptions options
-call backend = backend
+room which Backend
+call backend = `Backend::operator()` which
 set options.backendType backend
 call every = `dawn::native::Instance::EnumerateAdapters(wgpu::RequestAdapterOptions const*)` native &options
 call last = `Adapters::back()` every
 call handle = dawn::native::Adapter::Get last
 call wgpuAdapterAddRef handle
-call adapter = wgpu::ObjectBase<wgpu::Adapter, WGPUAdapterImpl*>::Acquire handle
+call adapter = `wgpu::ObjectBase<wgpu::Adapter, WGPUAdapterImpl*>::Acquire` handle
 room info wgpu::AdapterInfo
 call `wgpu::AdapterInfo::AdapterInfo()` info
 call ok = wgpu::Adapter::GetInfo adapter &info
@@ -175,7 +176,7 @@ call future = `wgpu::Buffer::MapAsync<void (*)(wgpu::MapAsyncStatus, wgpu::Strin
 call n = `wgpu::Instance::WaitAny(wgpu::Future, uint64_t)` instance future -1
 print n
 call result = wgpu::Buffer::GetConstMappedRange back 0 -1
-room all `unsigned int` 16
+room all int 16
 copy &all result 64
 print all.0
 print all.1
@@ -199,7 +200,7 @@ let usage = wgpu::BufferUsage::MapRead + wgpu::BufferUsage::Storage
 set size.usage usage
 set size.label.data "a wrong one"
 call none = wgpu::Device::CreateBuffer device &size
-call handle = wgpu::ObjectBase<wgpu::Buffer, WGPUBufferImpl*>::Get none
+call handle = `wgpu::ObjectBase<wgpu::Buffer, WGPUBufferImpl*>::Get` none
 call n = dawn::native::CheckIsErrorForTesting handle
 print n
 print times
