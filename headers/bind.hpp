@@ -28,8 +28,9 @@ struct Refusal {
 // The compiler of the library with the words that its user gives it, as they were given. One of two command lines: cl's, which clang-cl has too, or GCC's.
 class Compiler {
 public:
-    // Asks it who it is. `folder`: where to put small files.
-    static Result<std::unique_ptr<Compiler>> ask(const std::vector<std::string>& words, const std::string& folder, bool c);
+    // Asks it who it is. `folder`: where to put small files. `harmless`: flags that are
+    // not known here, and of which the user says that they change nothing in the interface.
+    static Result<std::unique_ptr<Compiler>> ask(const std::vector<std::string>& words, const std::string& folder, bool c, const std::vector<std::string>& harmless);
     virtual ~Compiler() {}
 
     // Target, standard, folders and defines. Headers and code are the caller's.

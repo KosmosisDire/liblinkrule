@@ -68,7 +68,8 @@ const Word kClWords[] = {
     {Word::Changes, "J", false, kChar}, {Word::Changes, "Gv", false, "it changes how functions are called, and Target has no place for that"}, {Word::Changes, "Gr", false, "it changes how functions are called, and Target has no place for that"}, {Word::Changes, "Gz", false, "it changes how functions are called, and Target has no place for that"},
     {Word::Changes, "arch:*", false, kProcessor}, {Word::Changes, "GL", false, kNoCode}, {Word::Changes, "Zc:wchar_t-", false, kChar}, {Word::Changes, "Zc:char8_t*", false, kChar},
     {Word::Changes, "Zc:alignedNew*", false, kNew}, {Word::Changes, "Zc:sizedDealloc*", false, kNew}, {Word::Changes, "Zc:referenceBinding*", false, "it changes which conversions there are, and with them the traits of classes, and Target has no place for that"},
-    {Word::Changes, "fsanitize*", false, "the standard library has other classes then"},
+    {Word::Changes, "fsanitize*", false, "the standard library has other classes then"}, {Word::Changes, "m*", false, kProcessor}, {Word::Changes, "flto*", false, kNoCode},
+    {Word::Changes, "clang:*", false, "what is behind it is for another command line, which is not looked at here"}, {Word::Changes, "Xclang", false, "what is behind it is for another command line, which is not looked at here"},
     {Word::Fine, "nologo", false, ""}, {Word::Fine, "O*", false, ""}, {Word::Fine, "W*", false, ""}, {Word::Fine, "w*", false, ""}, {Word::Fine, "external:W*", false, ""}, {Word::Fine, "external:anglebrackets", false, ""},
     {Word::Fine, "MD", false, ""}, {Word::Fine, "MT", false, ""}, {Word::Fine, "MDd", false, ""}, {Word::Fine, "MTd", false, ""}, {Word::Fine, "EH*", false, ""}, {Word::Fine, "GR*", false, ""},
     {Word::Fine, "Z7", false, ""}, {Word::Fine, "Zi", false, ""}, {Word::Fine, "ZI", false, ""}, {Word::Fine, "FS", false, ""}, {Word::Fine, "MP*", false, ""}, {Word::Fine, "bigobj", false, ""}, {Word::Fine, "utf-8", false, ""},
@@ -76,6 +77,7 @@ const Word kClWords[] = {
     {Word::Fine, "Zc:throwingNew", false, ""}, {Word::Fine, "Zc:rvalueCast", false, ""}, {Word::Fine, "Zc:strictStrings", false, ""}, {Word::Fine, "Zc:forScope", false, ""}, {Word::Fine, "Zc:ternary", false, ""},
     {Word::Fine, "Gy*", false, ""}, {Word::Fine, "Gw*", false, ""}, {Word::Fine, "GS*", false, ""}, {Word::Fine, "GF", false, ""}, {Word::Fine, "Gd", false, ""}, {Word::Fine, "Gm-", false, ""}, {Word::Fine, "sdl*", false, ""},
     {Word::Fine, "RTC*", false, ""}, {Word::Fine, "fp:*", false, ""}, {Word::Fine, "guard:*", false, ""}, {Word::Fine, "Qspectre", false, ""}, {Word::Fine, "diagnostics:*", false, ""}, {Word::Fine, "errorReport:*", false, ""},
+    {Word::Fine, "Zc:wchar_t", false, ""}, {Word::Fine, "Zc:lambda", false, ""}, {Word::Fine, "Zc:externC", false, ""}, {Word::Fine, "Zc:enumTypes", false, ""}, {Word::Fine, "Zc:templateScope", false, ""}, {Word::Fine, "Zc:gotoScope", false, ""}, {Word::Fine, "Zc:checkGwOdr", false, ""}, {Word::Fine, "FC", false, ""}, {Word::Fine, "Zo", false, ""}, {Word::Fine, "Zf", false, ""}, {Word::Fine, "validate-charset*", false, ""},
     {Word::Fine, "JMC*", false, ""}, {Word::Fine, "TP", false, ""}, {Word::Fine, "TC", false, ""}, {Word::Fine, "m64", false, ""}, {Word::Fine, "-target=*", false, ""},
 };
 const Word kGnuWords[] = {
@@ -93,6 +95,9 @@ const Word kGnuWords[] = {
     {Word::Fine, "fno-plt", false, ""}, {Word::Fine, "fstack-*", false, ""}, {Word::Fine, "fno-stack-*", false, ""}, {Word::Fine, "fcf-protection*", false, ""}, {Word::Fine, "fomit-frame-pointer", false, ""},
     {Word::Fine, "fno-omit-frame-pointer", false, ""}, {Word::Fine, "fstrict-aliasing", false, ""}, {Word::Fine, "fno-strict-aliasing", false, ""}, {Word::Fine, "fwrapv", false, ""}, {Word::Fine, "fno-math-errno", false, ""},
     {Word::Fine, "fno-semantic-interposition", false, ""}, {Word::Fine, "fmax-errors*", false, ""}, {Word::Fine, "fdiagnostics*", false, ""}, {Word::Fine, "fcolor-diagnostics", false, ""},
+    {Word::Fine, "fasynchronous-unwind-tables", false, ""}, {Word::Fine, "fno-asynchronous-unwind-tables", false, ""}, {Word::Fine, "funwind-tables", false, ""}, {Word::Fine, "fno-common", false, ""}, {Word::Fine, "ffile-prefix-map=*", false, ""}, {Word::Fine, "fdebug-prefix-map=*", false, ""}, {Word::Fine, "fmacro-prefix-map=*", false, ""}, {Word::Fine, "fmessage-length=*", false, ""},
+    {Word::Fine, "fmacro-backtrace-limit=*", false, ""}, {Word::Fine, "ftemplate-backtrace-limit=*", false, ""}, {Word::Fine, "ftemplate-depth=*", false, ""}, {Word::Fine, "fconstexpr-steps=*", false, ""}, {Word::Fine, "fconstexpr-ops-limit=*", false, ""}, {Word::Fine, "fconstexpr-depth=*", false, ""}, {Word::Fine, "fno-strict-overflow", false, ""}, {Word::Fine, "fno-trapping-math", false, ""}, {Word::Fine, "ffp-contract=*", false, ""}, {Word::Fine, "fno-color-diagnostics", false, ""},
+    {Word::Fine, "fpascal-strings", false, ""}, {Word::Fine, "fasm-blocks", false, ""}, {Word::Fine, "fno-delete-null-pointer-checks", false, ""}, {Word::Fine, "fzero-call-used-regs=*", false, ""}, {Word::Fine, "ftrivial-auto-var-init=*", false, ""}, {Word::Fine, "fno-ident", false, ""}, {Word::Fine, "fmerge-all-constants", false, ""}, {Word::Fine, "mtune=*", false, ""},
     {Word::Fine, "stdlib=*", false, ""}, {Word::Fine, "target", true, ""}, {Word::Fine, "-target=*", false, ""}, {Word::Fine, "arch", true, ""}, {Word::Fine, "isysroot", true, ""}, {Word::Fine, "-sysroot", true, ""},
 };
 
@@ -144,20 +149,20 @@ std::vector<StringRef> lines_of(StringRef text) {
 // Each error with what stands behind it: cl and Clang.
 std::vector<Refusal> with_notes_behind(const std::string& text, const std::string& source) {
     std::vector<Refusal> all;
-    std::vector<StringRef> about, later;
+    std::vector<StringRef> surest, about;
     StringRef error;
     const auto end = [&] {
-        about.insert(about.end(), later.begin(), later.end());
-        if (!error.empty()) all.push_back(refusal(error, about, source));
-        about.clear(), later.clear();
+        surest.insert(surest.end(), about.begin(), about.end());
+        if (!error.empty()) all.push_back(refusal(error, surest, source));
+        surest.clear(), about.clear();
     };
     for (const StringRef line : lines_of(text)) {
         if (error_in(line) != StringRef::npos) {
             end();
             error = line;
         }
-        // For a member of a class template cl names two: who used the class first, and behind that who used this member.
-        (line.contains("see the first reference to") ? later : about).push_back(line);
+        // For a member of a class template cl names two: who used the class first, and behind that who used this member, which is the one.
+        (line.contains("see the first reference to") ? surest : about).push_back(line);
     }
     end();
     return all;
@@ -169,10 +174,10 @@ public:
     Said precompile(const std::string& first) override {
         const std::string source = first + ".cc", object = first + ".obj";
         if (!write(source, "")) return {-1, "cannot write " + source};
-        return start(source, object, {"/FI" + first, "/Yc" + first, "/Fp" + first + ".pch"});
+        return start(source, object, {"/FI" + first, "/Yc" + first, "/Fp" + llvm::sys::path::parent_path(first).str() + "/headers.pch"});
     }
     Said compile(const std::string& source, const std::string& object, const std::string& first) override {
-        return start(source, object, first.empty() ? std::vector<std::string>() : std::vector<std::string>{"/FI" + first, "/Yu" + first, "/Fp" + first + ".pch"});
+        return start(source, object, first.empty() ? std::vector<std::string>() : std::vector<std::string>{"/FI" + first, "/Yu" + first, "/Fp" + llvm::sys::path::parent_path(first).str() + "/headers.pch"});
     }
     std::vector<Refusal> refusals(const std::string& text, const std::string& source) const override { return with_notes_behind(text, source); }
 
@@ -316,7 +321,7 @@ private:
 };
 } // namespace
 
-Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& words, const std::string& folder, bool c) {
+Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& words, const std::string& folder, bool c, const std::vector<std::string>& harmless) {
     const auto path = llvm::sys::findProgramByName(words[0]);
     if (!path) return invalid("the compiler " + words[0] + " was not found");
     const std::string name = llvm::sys::path::stem(words[0]).lower();
@@ -351,7 +356,11 @@ Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& 
             value = rest;
             next = w.has_value && rest.empty();
         }
-        if (!found) return unsupported("the flag '" + words[i] + "' is not known here: whether it changes the interface of the library is not either. The lists are in headers/bind_compiler.cpp");
+        if (std::find(harmless.begin(), harmless.end(), words[i]) != harmless.end()) {
+            asking.push_back(words[i]);
+            continue;
+        }
+        if (!found) return unsupported("the flag '" + words[i] + "' is not known here. If it changes nothing in the interface of the library (sizes, names, calls), say so: --harmless " + words[i]);
         if (found->kind == Word::Changes) return unsupported("the flag '" + words[i] + "' is not taken: " + found->why);
         if (next && ++i == words.size()) return invalid("the flag '" + words[i - 1] + "' needs a word behind it");
         if (next) value = words[i];

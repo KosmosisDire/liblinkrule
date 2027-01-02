@@ -147,12 +147,7 @@ if(LINKRULE_HEADERS)
     add_executable(linkrule-headers-check headers/check.cpp headers/check_clang.cpp headers/check_compilers.cpp headers/check_saved.cpp headers/check_types.cpp verify/emit.cpp verify/answers.cpp)
     linkrule_with_clang(linkrule-headers-check)
     target_link_libraries(linkrule-headers-check PRIVATE linkrule-headers clangFrontend clangSema clangAST clangBasic)
-    add_executable(linkrule-real headers/real.cpp verify/answers.cpp)
-    linkrule_with_clang(linkrule-real)
-    target_link_libraries(linkrule-real PRIVATE linkrule-headers clangBasic)
-    foreach(target linkrule-headers-check linkrule-real) # their models are for it
-      add_dependencies(${target} linkrule-open-model)
-    endforeach()
+    add_dependencies(linkrule-headers-check linkrule-open-model) # its models are for it
     add_executable(linkrule-client headers/client.cpp verify/llvm.cpp)
     linkrule_with_clang(linkrule-client)
     target_link_libraries(linkrule-client PRIVATE linkrule-c linkrule)

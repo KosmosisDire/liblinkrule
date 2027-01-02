@@ -289,35 +289,19 @@ private:
 
 int main(int argc, char** argv) {
     linkrule::Arguments arguments;
-    if (const int wrong = arguments.take(argc, argv, {"--steps", "--out", "--mistake", "--saved"})) return wrong > 0 ? wrong : 0;
+    if (const int wrong = arguments.take(argc, argv, {"--model", "--steps", "--out", "--mistake"})) return wrong > 0 ? wrong : 0;
     steps::Opened opened;
     try {
-        if (const int wrong = opened.read(arguments)) return wrong;
-        opened.prepare(arguments.texts["--steps"], arguments.request.headers);
+        if (const int wrong = opened.open(arguments.texts["--model"])) return wrong;
+        opened.prepare(arguments.texts["--steps"]);
         const std::string out = arguments.texts["--out"];
-        const void* model; // for linkrule-vm, which has nothing else
-        size_t size;
-        if (lr_save_model(opened.session, opened.headers, &model, &size) != LR_OK) throw steps::Wrong(lr_message(opened.session));
-        std::ofstream(out + ".model", std::ios::binary).write(static_cast<const char*>(model), static_cast<std::streamsize>(size));
-        if (opened.wrappers.source) std::ofstream(out + ".cpp", std::ios::binary).write(opened.wrappers.source, static_cast<std::streamsize>(opened.wrappers.source_length));
         Ir ir(opened.session);
         steps::Steps<Ir> client(opened.session, *opened.headers, opened.made, ir);
         client.mistake = arguments.texts["--mistake"];
         client.wrappers = &opened.wrappers;
         client.read(opened.text);
         std::ofstream(out + ".ll", std::ios::binary) << ir.ir();
-        // `symbols`: what a library has to export for a program that only looks for them when it runs.
-        std::cout << "{\"lines\": " << (client.in_methods ? "null" : std::to_string(client.printed)) << ", \"wrappers\": " << opened.made.wrapped.size() << ", \"symbols\": [";
-        const char* comma = "";
-        std::set<std::string> symbols = opened.first.symbols;
-        for (size_t i = 0; i < opened.wrappers.item_count; ++i) {
-            const char* name;
-            if (opened.wrappers.items[i].status == LR_OK && lr_function_symbol(opened.session, opened.wrappers.items[i].function, LR_COMPLETE, &name) == LR_OK) symbols.insert(name);
-        }
-        for (const std::string& s : symbols) std::cout << comma << "\"" << s << "\"", comma = ", ";
-        std::cout << "], \"perhaps\": [", comma = "";
-        for (const std::string& s : opened.first.perhaps) std::cout << comma << "\"" << s << "\"", comma = ", ";
-        std::cout << "]}\n";
+        std::cout << "{\"lines\": " << (client.in_methods ? "null" : std::to_string(client.printed)) << "}\n";
     } catch (const std::exception& e) {
         return std::cerr << e.what() << "\n", 1;
     }

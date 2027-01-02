@@ -584,7 +584,7 @@ template <class T> struct Ended { T* at; ~Ended() { at->~T(); } };
         s += "#ifndef LINKRULE_VECTORS\n#define LINKRULE_VECTORS\n" + vector_helpers(place(session.abi())) + "#endif\n";
     if (!hidden.empty()) s += "#ifndef LINKRULE_HIDDEN\n#define LINKRULE_HIDDEN\n" + hidden_helpers(place(session.abi())) + "#endif\n";
     for (const auto& one : hidden) s += introduce(place(session.abi()), one.first, one.second);
-    s += "extern \"C\" LINKRULE_EXPORT void " + unit + "_free(void* text) noexcept { ::std::free(text); }\n";
+    s += "#ifndef LINKRULE_FREE_ELSEWHERE\nextern \"C\" LINKRULE_EXPORT void " + unit + "_free(void* text) noexcept { ::std::free(text); }\n#endif\n";
     s += "#if defined __cpp_exceptions || defined __EXCEPTIONS || defined _CPPUNWIND\n";
     s += "static inline void " + unit + R"(_failed(char* text_at, char* length_at, const char* what) noexcept {
     ::std::size_t length = what ? ::std::strlen(what) : 0;
@@ -608,11 +608,13 @@ template <class T> struct Ended { T* at; ~Ended() { at->~T(); } };
 #error "without exceptions an error of the language has nowhere to go: implement these functions directly"
 #endif
 static_assert(::std::is_constructible<)" + error + R"(, const char*>::value, "what is thrown is made from a text");
+#ifndef LINKRULE_FREE_ELSEWHERE
 extern "C" LINKRULE_EXPORT char* )" + unit + R"(_alloc(::std::size_t length) noexcept {
     char* const text = length + 1 ? static_cast<char*>(::std::malloc(length + 1)) : nullptr;
     if (text) text[length] = 0;
     return text;
 }
+#endif
 [[noreturn]] static void )" + unit + R"(_throw(const char* text_at, bool with_text) {
     struct Text { char* text; ~Text() { ::std::free(text); } } error = {nullptr};
     if (text_at) ::std::memcpy(&error.text, text_at, sizeof error.text);

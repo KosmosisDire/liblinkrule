@@ -41,13 +41,14 @@ const char kUsage[] = R"(linkrule-bind --out DIR --header NAME... [--library FIL
   --unit NAME      what the symbols of all wrappers begin with; "lr" without it
   --c              the headers are C
   --jobs N         compilers at one time; 4 without it
+  --harmless FLAG  a flag behind -- that this program does not know, and that changes nothing in the interface of the library
   --accept-unverified  go on with a compiler that nobody has compared with the answers
 Behind -- the compiler of the library, with the flags that programs use with it: cl /MD /EHsc /std:c++17 /I include
 )";
 
 struct Options {
     std::string out, name = "wrappers", unit = "lr", code;
-    std::vector<std::string> headers, libraries, link, own, compiler;
+    std::vector<std::string> headers, libraries, link, own, harmless, compiler;
     bool c = false, accept_unverified = false;
     unsigned jobs = 4;
 };
@@ -60,7 +61,7 @@ int fail(const std::string& why) {
 // 0, or the exit code; -1: done.
 int take(int argc, char** argv, Options& o) {
     std::map<std::string, std::string*> one = {{"--out", &o.out}, {"--name", &o.name}, {"--unit", &o.unit}, {"--code", &o.code}};
-    std::map<std::string, std::vector<std::string>*> many = {{"--header", &o.headers}, {"--library", &o.libraries}, {"--link", &o.link}, {"--own", &o.own}};
+    std::map<std::string, std::vector<std::string>*> many = {{"--header", &o.headers}, {"--library", &o.libraries}, {"--link", &o.link}, {"--own", &o.own}, {"--harmless", &o.harmless}};
     for (int i = 1; i < argc; ++i) {
         const std::string word = argv[i];
         if (word == "--help") return std::cout << kUsage, -1;
@@ -133,12 +134,18 @@ struct Line {
     std::string how, why;
     std::string symbol;
     WrapperItem item{static_cast<const Function*>(nullptr)};
-    std::string unit, wrapper, linked; // the wrapper as its source says it, and its symbol: a Mac's has one more '_'
-    bool is_left() const { return how == "wrapper"; }
+    bool wrapped = false;        // also what has a symbol, if it can throw: a language that no exception may pass calls the wrapper
+    size_t part = 0;
+    std::string wrapper, linked; // the wrapper as its source says it, and its symbol: a Mac's has one more '_'
+    void leave_out(const std::string& now, const std::string& reason) {
+        wrapped = false;
+        if (how == "wrapper") how = now, why = reason;
+        else why = "its wrapper: " + now + ": " + reason;
+    }
 };
 
 struct Part {
-    std::string unit, file;
+    std::string file;
     std::vector<Line*> lines;
     std::string object, failed;
 };
@@ -235,17 +242,16 @@ private:
     void decide(const Headers& read) {
         std::vector<Line*> wrapped;
         const auto wrap = [&](Line& l, const WrapperItem& item) {
-            l.how = "wrapper", l.item = item;
+            l.item = item, l.wrapped = true;
+            if (l.how.empty()) l.how = "wrapper";
             wrapped.push_back(&l);
         };
         for (const Declaration& d : read.declarations)
             if (const Function* const f = d.model ? d.model->function : nullptr)
                 if (f->kind == FunctionKind::Constructor || f->kind == FunctionKind::Destructor) structors_[f->scope->record].push_back(f);
-        for (size_t i = 0; i < read.declarations.size(); ++i) {
+        const auto one = [&](size_t i, const std::string& kind) {
             const Declaration& d = read.declarations[i];
-            if (!is_own(d.file)) continue;
-            static const char* const kinds[] = {"class", "enumeration", "typedef", "function", "variable", "template", "other"};
-            Line& l = line(i, kinds[d.kind], d);
+            Line& l = line(i, kind, d);
             if (!d.is_public) l.how = "private";
             else if (d.kind == Declaration::Template) l.how = "template";
             else if (d.kind == Declaration::Variable && d.symbol == Declaration::InUsers && d.value.kind != Value::Unknown) l.how = "value"; // needs no address
@@ -269,23 +275,67 @@ private:
                 else if (f && f->is_pure && f->kind != FunctionKind::Destructor) {
                     l.how = plan ? "table" : "declined";
                     if (!plan) l.why = "call: " + plan.error().message;
-                } else if (!is_in_users && symbol && plan && there) l.how = "symbol";
-                else if (o_.c) l.how = "not in the library", l.why = is_in_users ? "each C file that includes the header makes it for itself" : symbol ? "the library does not have the symbol" : symbol.error().message;
+                } else if (!is_in_users && symbol && plan && there) {
+                    l.how = "symbol";
+                    if (f && !o_.c && !f->type->is_noexcept && !f->type->variadic) wrap(l, f);
+                } else if (o_.c) l.how = "not in the library", l.why = is_in_users ? "each C file that includes the header makes it for itself" : symbol ? "the library does not have the symbol" : symbol.error().message;
                 else wrap(l, f ? WrapperItem(f) : WrapperItem(v)); // C++ calls it, whatever its name is
                 if (f && l.how == "symbol" && (f->kind == FunctionKind::Constructor || f->kind == FunctionKind::Destructor)) // for classes of the language's own
                     for (const StructorVariant variant : {StructorVariant::Base, StructorVariant::Deleting})
                         if (const auto more = symbol_name(*session_, *f, variant)) tables_.push_back(*more);
             } else l.how = "answered";
+        };
+        static const char* const kinds[] = {"class", "enumeration", "typedef", "function", "variable", "template", "other"};
+        std::set<const Record*> needed;
+        for (size_t i = 0; i < read.declarations.size(); ++i) {
+            const Declaration& d = read.declarations[i];
+            const bool own = is_own(d.file);
+            if (own) one(i, kinds[d.kind]);
+            if (!d.is_public || !d.model || !(own || d.file == "code")) continue;
+            mention(d.model->type, needed);
+            if (d.model->variable) mention(d.model->variable->type, needed);
+            if (const Function* const f = d.model->function) {
+                mention(f->type->result, needed);
+                for (const QualType& p : f->type->params) mention(p, needed);
+            }
+        }
+        // Who calls the library needs these as well: std::string has to be made before it can be passed.
+        for (size_t i = 0; !o_.c && i < read.declarations.size(); ++i) {
+            const Declaration& d = read.declarations[i];
+            if (!d.model || is_own(d.file)) continue;
+            const Function* const f = d.model->function;
+            const Record* const r = f ? f->scope && f->scope->kind == ScopeKind::Record ? f->scope->record : nullptr : d.kind == Declaration::Class ? d.model->record : nullptr;
+            if (needed.count(r)) one(i, std::string(kinds[d.kind]) + " from elsewhere");
         }
         for (size_t at = 0; at < wrapped.size(); at += kPart) {
             Part p;
-            p.unit = o_.unit + std::to_string(parts_.size());
             p.file = work_ + "/part-" + std::to_string(parts_.size()) + ".cc";
             p.object = work_ + "/part-" + std::to_string(parts_.size()) + (compiler_.request().target.env == Env::Msvc ? ".obj" : ".o");
             p.lines.assign(wrapped.begin() + static_cast<std::ptrdiff_t>(at), wrapped.begin() + static_cast<std::ptrdiff_t>(std::min(at + kPart, wrapped.size())));
-            for (Line* l : p.lines) l->unit = p.unit;
+            for (Line* l : p.lines) l->part = parts_.size();
             parts_.push_back(std::move(p));
+            text_of(parts_.back(), parts_.back().lines);
         }
+        std::set<std::string> names; // one unit for all files, so that a program can tell the name of a wrapper without a list
+        for (Line* l : wrapped)
+            if (l->wrapped && !names.insert(l->wrapper).second) l->leave_out("declined", "wrapper: the same is wrapped twice");
+    }
+
+    // The classes in a type, with what they are made of and derived from.
+    static void mention(QualType type, std::set<const Record*>& to) {
+        if (!type.type) return;
+        const Type& t = *type.type;
+        mention(t.element, to);
+        if (t.function) {
+            mention(t.function->result, to);
+            for (const QualType& p : t.function->params) mention(p, to);
+        }
+        if (t.record) mention(*t.record, to);
+    }
+    static void mention(const Record& r, std::set<const Record*>& to) {
+        if (!to.insert(&r).second) return;
+        for (const TemplateArg& a : r.template_args) mention(a.type, to);
+        for (const Base& b : r.bases) mention(*b.record, to);
     }
 
     // What no declaration says: constructors and destructors that nobody wrote, and, for classes of the language's own, those that make or end only this part
@@ -324,12 +374,12 @@ private:
         std::lock_guard<std::mutex> hold(asking_);
         std::vector<WrapperItem> items;
         for (const Line* l : some) items.push_back(l->item);
-        const Result<Wrappers> text = write_wrappers(*session_, context_, part.unit, {"headers.hpp"}, items);
+        const Result<Wrappers> text = write_wrappers(*session_, context_, o_.unit, {"headers.hpp"}, items);
         for (size_t i = 0; i < some.size(); ++i) {
             Line& l = *some[i];
             const Error* const why = !text ? &text.error() : !text->items[i] ? &text->items[i].error() : nullptr;
             if (why) {
-                l.how = "declined", l.why = "wrapper: " + why->message;
+                l.leave_out("declined", "wrapper: " + why->message);
                 continue;
             }
             const Function& f = *text->items[i]->function;
@@ -337,12 +387,12 @@ private:
             if (l.linked.empty())
                 if (const auto symbol = symbol_name(*session_, f, StructorVariant::Complete)) l.linked = *symbol;
         }
-        return text ? text->source : std::string();
+        return text ? (&part == &parts_.front() ? "" : "#define LINKRULE_FREE_ELSEWHERE\n") + text->source : std::string();
     }
     static std::vector<Line*> left_of(const Part& part) {
         std::vector<Line*> left;
         for (Line* l : part.lines)
-            if (l->is_left()) left.push_back(l);
+            if (l->wrapped) left.push_back(l);
         return left;
     }
 
@@ -366,8 +416,7 @@ private:
         std::map<std::string, Line*> by_name;
         for (Line* l : part.lines) by_name[l->wrapper] = l;
         const auto refuse = [&](const std::string& name, const std::string& why) {
-            Line& l = *by_name.at(name);
-            l.how = "does not compile", l.why = why;
+            by_name.at(name)->leave_out("does not compile", why);
         };
         const std::string before = content(kept);
         if (llvm::StringRef(before).starts_with(asked + "\n") && llvm::sys::fs::exists(part.object)) {
@@ -380,6 +429,7 @@ private:
             if (!write(part.file, text)) return void(part.failed = "cannot write " + part.file);
             const bind::Said said = compiler_.compile(part.file, part.object, first_);
             if (said.code == 0) break;
+            if (refused.empty()) write(part.file + ".said.txt", said.text); // to look at: later ones only repeat some of it
             const auto starts = starts_in(text);
             std::map<std::string, std::string> bad;
             for (const bind::Refusal& r : compiler_.refusals(said.text, llvm::sys::path::filename(part.file).str())) {
@@ -491,9 +541,8 @@ private:
             if (said.code == 0) break;
             std::set<Part*> touched;
             const auto leave_out = [&](Line& l, const std::string& how, const std::string& why) {
-                l.how = how, l.why = why;
-                for (Part& p : parts_)
-                    if (p.unit == l.unit) touched.insert(&p);
+                l.leave_out(how, why);
+                touched.insert(&parts_[l.part]);
             };
             const std::vector<std::string> named = compiler_.missing(said.text);
             const std::set<std::string> missing(named.begin(), named.end());
@@ -502,7 +551,7 @@ private:
                     const std::set<std::string> direct = uses.leading_to(symbol, true);
                     for (const std::string& by : uses.leading_to(symbol)) {
                         const auto found = by_linked.find(by);
-                        if (found == by_linked.end() || !found->second->is_left()) continue;
+                        if (found == by_linked.end() || !found->second->wrapped) continue;
                         Line& l = *found->second;
                         const std::string bare = llvm::StringRef(symbol).starts_with("__imp_") ? symbol.substr(6) : symbol;
                         // Without a symbol of our own for it: then it is what its wrapper calls, and is called like it.
@@ -524,7 +573,7 @@ private:
             if (twice != std::string::npos) {
                 const std::string symbol = llvm::StringRef(said.text).drop_front(twice + 18).take_until([](char c) { return c == '\''; }).str();
                 const auto found = by_symbol.find(symbol);
-                if (found != by_symbol.end() && found->second->is_left()) leave_out(*found->second, "does not link", kInHeaders + ("another function has the same symbol: " + symbol));
+                if (found != by_symbol.end() && found->second->wrapped) leave_out(*found->second, "does not link", kInHeaders + ("another function has the same symbol: " + symbol));
             }
             if (touched.empty())
                 return fail(missing.empty() ? "the wrappers do not link: " + said.text.substr(0, 1500)
@@ -552,19 +601,19 @@ private:
     std::vector<std::string> gives_out() const {
         std::set<std::string> all;
         for (const auto& l : lines_) {
-            if (l->how == "wrapper") all.insert(l->linked);
-            else if (l->how == "symbol" && library_.in_static.count(l->symbol)) all.insert(l->symbol);
+            if (l->wrapped) all.insert(l->linked);
+            if (l->how == "symbol" && library_.in_static.count(l->symbol)) all.insert(l->symbol);
         }
         for (const std::string& t : tables_)
             if (library_.in_static.count(t)) all.insert(t);
         const std::string mac = compiler_.request().target.os == OS::MacOS ? "_" : "";
-        for (const Part& p : parts_) all.insert(mac + p.unit + "_free");
+        if (!parts_.empty()) all.insert(mac + o_.unit + "_free");
         return std::vector<std::string>(all.begin(), all.end());
     }
 
     // The list, and the numbers.
     int tell() {
-        std::string list = "declaration\tkind\thow\tsymbol\twrapper\tunit\tname\tat\twhy\n";
+        std::string list = "declaration\tkind\thow\tsymbol\twrapper\tname\tat\twhy\n";
         std::map<std::string, std::map<std::string, size_t>> counts;
         const auto plain = [](std::string s) {
             for (char& c : s)
@@ -572,9 +621,8 @@ private:
             return s;
         };
         for (const auto& l : lines_) {
-            const bool is = l->is_left();
-            ++counts[l->kind][l->how];
-            list += std::to_string(l->index) + "\t" + l->kind + "\t" + l->how + "\t" + l->symbol + "\t" + (is ? l->linked : "") + "\t" + (is ? l->unit : "") + "\t" + plain(l->name) + "\t" + plain(l->at) + "\t" + plain(l->why) + "\n";
+            ++counts[l->kind][l->how == "symbol" && l->wrapped ? "symbol and wrapper" : l->how];
+            list += std::to_string(l->index) + "\t" + l->kind + "\t" + l->how + "\t" + l->symbol + "\t" + (l->wrapped ? l->linked : "") + "\t" + plain(l->name) + "\t" + plain(l->at) + "\t" + plain(l->why) + "\n";
         }
         made_.push_back(o_.out + "/list.txt");
         if (!write(made_.back(), list)) return fail("cannot write " + made_.back());
@@ -602,7 +650,7 @@ int main(int argc, char** argv) {
     if (const std::error_code wrong = llvm::sys::fs::create_directories(options.out + "/work")) return fail(options.out + ": " + wrong.message());
     for (std::string& f : options.libraries)
         if (!llvm::sys::fs::exists(f)) return fail("there is no file " + f);
-    const auto compiler = bind::Compiler::ask(options.compiler, options.out + "/work", options.c);
+    const auto compiler = bind::Compiler::ask(options.compiler, options.out + "/work", options.c, options.harmless);
     if (!compiler) return fail(compiler.error().message);
     return Binding(options, **compiler).make();
 }

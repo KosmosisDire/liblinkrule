@@ -936,7 +936,7 @@ private:
     size_t line_ = 0;
 };
 
-// What does the steps, by example of one that does nothing: the first reading only finds out which wrappers and symbols they need.
+// What does the steps, by example of one that does nothing: the first reading only finds out which wrappers they need.
 struct Nothing {
     struct Value {}; // an address, or 64 bits
     struct Call {    // place(): where the value of an argument goes, or its address if the plan passes that
@@ -953,9 +953,6 @@ struct Nothing {
         Value parameter(size_t, uint64_t) { return {}; }
         Value result() { return {}; }
     };
-    std::set<std::string> symbols; // that are not imported
-    std::set<std::string> perhaps; // what a library can have, too, and then its own is the one to take
-
     Value null() { return {}; }
     Value number(int64_t) { return {}; }
     Value real(double) { return {}; }
@@ -981,20 +978,14 @@ struct Nothing {
     void print_number(Value) {}
     void print_bits(Value) {}
     void print_text(Value, bool, Value) {}
-    Value symbol(const std::string& name, bool imported) {
-        if (!imported) symbols.insert(name);
-        return {};
-    }
+    Value symbol(const std::string&, bool) { return {}; }
     Call begin(const lr_function_view&, const lr_call_plan& plan) { return {plan}; }
     void expect(Value, const lr_result_layout&, bool, size_t) {} // what a wrapper says: a value, or if it `fails` an exception, whose text is printed
     Value offset_entry(int64_t) { return {}; }
     Value inherited(const std::string&, Value, uint64_t, int64_t) { return {}; } // what the base has at this place of its table
     void set_table(const std::vector<Value>&, uint64_t, Value, uint64_t) {}
     // `in_image`: its addresses count from the start of a program or DLL.
-    Value info_room(const std::string& name, uint64_t, bool in_image, bool&) {
-        if (!in_image) perhaps.insert(name);
-        return {};
-    }
+    Value info_room(const std::string&, uint64_t, bool, bool&) { return {}; }
     void write_info(Value, const std::string&, bool, const std::vector<InfoField<Value>>&, const std::string&) {}
     Value handler(const lr_function_view&, const lr_call_plan&, const std::function<void(Taken&)>& body) {
         Taken taken;
@@ -1002,12 +993,6 @@ struct Nothing {
         return {};
     }
 };
-
-inline std::vector<const char*> texts(const std::vector<std::string>& all) {
-    std::vector<const char*> to;
-    for (const std::string& s : all) to.push_back(s.c_str());
-    return to;
-}
 
 // The headers, and the wrappers that the steps need.
 struct Opened {
@@ -1019,36 +1004,7 @@ struct Opened {
     Nothing first;
     ~Opened() { if (session) lr_close(session); }
 
-    // The headers, read with Clang. 0, or the exit code.
-    int read(const linkrule::Arguments& arguments) {
-        const linkrule::HeaderRequest& asked = arguments.request;
-        lr_target target = LR_TARGET_INIT;
-        target.arch = static_cast<lr_arch>(asked.target.arch);
-        target.os = static_cast<lr_os>(asked.target.os);
-        target.env = static_cast<lr_env>(asked.target.env);
-        target.compiler = static_cast<lr_compiler>(asked.target.compiler);
-        target.compiler_major = asked.target.compiler_major;
-        target.compiler_minor = asked.target.compiler_minor;
-        target.cxx_std = asked.target.cxx_std;
-        if (lr_open(&target, &session) != LR_OK) return std::cerr << lr_message(nullptr) << "\n", 2;
-
-        const std::vector<const char*> names = texts(asked.headers), includes = texts(asked.include_paths), library = texts(asked.cxx_library_paths),
-                                       system = texts(asked.system_include_paths), defines = texts(asked.defines), flags = texts(asked.flags);
-        lr_header_request request = LR_HEADER_REQUEST_INIT;
-        request.headers = names.data(), request.header_count = names.size();
-        request.include_paths = includes.data(), request.include_path_count = includes.size();
-        request.cxx_library_paths = library.data(), request.cxx_library_path_count = library.size();
-        request.system_include_paths = system.data(), request.system_include_path_count = system.size();
-        request.defines = defines.data(), request.define_count = defines.size();
-        request.flags = flags.data(), request.flag_count = flags.size();
-        request.code = asked.code.c_str();
-        request.c = asked.c;
-        request.c_std = asked.c_std;
-        request.macros = true;
-        if (lr_read_headers(session, &request, arguments.texts.at("--saved").c_str(), &headers) != LR_OK) return std::cerr << lr_message(session) << "\n", 1;
-        return 0;
-    }
-    // The same from a model, and nothing else. 0, or the exit code.
+    // A model, and nothing else. 0, or the exit code.
     int open(const std::string& model) {
         const std::string bytes = content(model);
         lr_target target;
@@ -1056,13 +1012,12 @@ struct Opened {
         if (lr_open_model(session, bytes.data(), bytes.size(), &headers) != LR_OK) return std::cerr << model << ": " << lr_message(session) << "\n", 1;
         return 0;
     }
-    // What the steps in this file need of them. `includes` are only for the text of the wrappers.
-    void prepare(const std::string& steps, const std::vector<std::string>& includes = {}) {
+    // What the steps in this file need of them. Nobody compiles the text: linkrule-bind has done that, with the same unit, so the names are the same.
+    void prepare(const std::string& steps) {
         text = content(steps);
         Steps<Nothing>(session, *headers, made, first).read(text);
         if (made.wrapped.empty()) return;
-        const std::vector<const char*> names = texts(includes);
-        const lr_wrapper_request wanted = {"lr", names.data(), names.size(), made.wrapped.data(), made.wrapped.size(), nullptr};
+        const lr_wrapper_request wanted = {"lr", nullptr, 0, made.wrapped.data(), made.wrapped.size(), nullptr};
         const lr_wrappers* written;
         if (lr_write_wrappers(session, &wanted, &written) != LR_OK) throw Wrong(std::string("wrappers: ") + lr_message(session));
         wrappers = *written;

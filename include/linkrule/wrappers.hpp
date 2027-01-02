@@ -72,7 +72,8 @@ struct Wrappers {
 };
 
 // `includes` are the headers that declare all of it: `<string>`, or `"shop.hpp"` with or without quotes. `unit` begins every symbol, so two
-// texts in one program need two units. The source also defines `void <unit>_free(void*)`. LINKRULE_EXPORT stands in front of every
+// texts in one program need two units, or all but one are compiled with LINKRULE_FREE_ELSEWHERE defined, and nothing is wrapped in two of them: a wrapper has
+// the same name in whichever it is. The source also defines `void <unit>_free(void*)`. LINKRULE_EXPORT stands in front of every
 // function; define it when the text goes into a DLL. What the answers point to is made in `context`.
 //
 // The text does not compile if the library or compiler is another one than was asked about: it takes every function and variable by its
