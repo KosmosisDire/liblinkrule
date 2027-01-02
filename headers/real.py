@@ -607,7 +607,7 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
 MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
-            ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("slots_swapped", "qt")]
+            ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt")]
 
 
 def scenario(compiler, lib, mistake=""):
