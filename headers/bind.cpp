@@ -134,6 +134,7 @@ struct Line {
     std::string how, why;
     std::string symbol;
     WrapperItem item{static_cast<const Function*>(nullptr)};
+    bool suspect = false;        // a compiler refused a file with this wrapper, and named it. Only its own compile says whether it is the one
     bool wrapped = false;        // also what has a symbol, if it can throw: a language that no exception may pass calls the wrapper
     size_t part = 0;
     std::string wrapper, linked; // the wrapper as its source says it, and its symbol: a Mac's has one more '_'
@@ -220,6 +221,7 @@ private:
     std::map<const Record*, std::vector<const Function*>> structors_; // that somebody wrote
     std::vector<std::string> first_objects_, tables_;
     std::set<std::string> of_run_time_;
+    std::map<std::string, std::string> refused_; // wrappers that the compiler does not take, by themselves, and why
     std::string first_; // the file with all headers
 
     bool made_is_there(const std::string& done) const {
@@ -422,7 +424,7 @@ private:
     static std::vector<Line*> left_of(const Part& part) {
         std::vector<Line*> left;
         for (Line* l : part.lines)
-            if (l->wrapped) left.push_back(l);
+            if (l->wrapped && !l->suspect) left.push_back(l);
         return left;
     }
 
@@ -439,75 +441,105 @@ private:
         return starts;
     }
 
-    // Leaves out what the compiler refuses, until it takes the rest. Not again for a text that went through before.
+    // Sets suspects aside until the compiler takes the rest. Not again for a text that went through before.
     void compile(Part& part) {
         std::string text = text_of(part, left_of(part));
-        const std::string asked = short_hash(headers_key_ + text), kept = part.file + ".kept";
+        const std::string kept = part.file + ".kept";
+        if (content(kept) == short_hash(headers_key_ + text) && llvm::sys::fs::exists(part.object)) return;
+        llvm::sys::fs::remove(kept);
         std::map<std::string, Line*> by_name;
         for (Line* l : part.lines)
             if (!l->same) by_name[l->wrapper] = l;
-        const auto refuse = [&](const std::string& name, const std::string& why) {
-            by_name.at(name)->leave_out("does not compile", why);
-        };
-        const std::string before = content(kept);
-        if (llvm::StringRef(before).starts_with(asked + "\n") && llvm::sys::fs::exists(part.object)) {
-            for (auto both = llvm::StringRef(before).split('\n').second.split('\n'); !both.first.empty(); both = both.second.split('\n')) refuse(both.first.split('\t').first.str(), both.first.split('\t').second.str());
-            return;
-        }
-        llvm::sys::fs::remove(kept);
-        std::string refused;
-        for (;;) {
+        for (bool first = true;; first = false) {
             if (!write(part.file, text)) return void(part.failed = "cannot write " + part.file);
             const bind::Said said = compiler_.compile(part.file, part.object, first_);
             if (said.code == 0) break;
-            if (refused.empty()) write(part.file + ".said.txt", said.text); // to look at: later ones only repeat some of it
+            if (first) write(part.file + ".said.txt", said.text); // to look at: later ones only repeat some of it
             const auto starts = starts_in(text);
-            std::map<std::string, std::string> bad;
+            std::set<Line*> bad;
             for (const bind::Refusal& r : compiler_.refusals(said.text, llvm::sys::path::filename(part.file).str())) {
                 const auto behind = std::upper_bound(starts.begin(), starts.end(), r.line, [](unsigned line, const auto& s) { return line < s.first; });
-                if (r.line && behind != starts.begin()) bad.emplace(std::prev(behind)->second, (r.in_source ? "" : kInHeaders) + r.error);
+                if (r.line && behind != starts.begin()) bad.insert(by_name.at(std::prev(behind)->second));
             }
-            if (bad.empty()) bad = alone(part); // the compiler does not say for which one it was: look for those that fail alone
+            if (bad.empty()) bad = by_halves(part); // the compiler does not say for which one it was: look for those that fail alone
             if (bad.empty()) return void(part.failed = part.file + " does not compile, and it is none of its wrappers: " + said.text.substr(0, 900));
-            for (const auto& b : bad) {
-                refuse(b.first, b.second);
-                refused += b.first + "\t" + b.second + "\n";
-            }
+            for (Line* l : bad) l->suspect = true;
             text = text_of(part, left_of(part));
         }
-        write(kept, asked + "\n" + refused);
+        write(kept, short_hash(headers_key_ + text));
     }
 
-    // By halves, the wrappers that the compiler refuses without the others, each with its first error then.
-    std::map<std::string, std::string> alone(const Part& part) {
-        unsigned number = 0;
-        const auto refused = [&](const std::vector<Line*>& some) {
-            const std::string file = part.file + ".half" + std::to_string(number++) + ".cc";
-            write(file, text_of(part, some));
-            const bind::Said said = compiler_.compile(file, file + ".o", first_);
-            std::string why;
-            if (said.code) {
-                const auto all = compiler_.refusals(said.text, llvm::sys::path::filename(file).str());
-                why = all.empty() ? "error: " + said.text.substr(0, 200) : (all[0].in_source ? "" : kInHeaders) + all[0].error;
-            }
-            llvm::sys::fs::remove(file), llvm::sys::fs::remove(file + ".o");
-            return why;
-        };
-        std::map<std::string, std::string> bad;
-        if (!refused({}).empty()) return bad; // it is none of them
+    // The first error of a file with these wrappers alone, or nothing.
+    std::string refused(const Part& part, const std::vector<Line*>& some, const std::string& file) {
+        if (!write(file, text_of(part, some))) return "error: cannot write " + file;
+        const bind::Said said = compiler_.compile(file, file + ".o", first_);
+        std::string why;
+        if (said.code) {
+            const auto all = compiler_.refusals(said.text, llvm::sys::path::filename(file).str());
+            why = all.empty() ? "error: " + llvm::StringRef(said.text).trim().take_until([](char c) { return c == '\n'; }).str() : (all[0].in_source ? "" : kInHeaders) + all[0].error;
+        }
+        llvm::sys::fs::remove(file), llvm::sys::fs::remove(file + ".o");
+        return why;
+    }
+
+    std::set<Line*> by_halves(const Part& part) {
+        const std::string file = part.file + ".half.cc";
+        std::set<Line*> bad;
+        if (!refused(part, {}, file).empty()) return bad; // it is none of them
         std::vector<std::vector<Line*>> groups{left_of(part)};
         while (!groups.empty()) {
             const std::vector<Line*> g = groups.back();
             groups.pop_back();
-            const std::string why = g.empty() ? "" : refused(g);
-            if (why.empty()) continue;
-            if (g.size() == 1) bad[g[0]->wrapper] = why;
+            if (g.empty() || refused(part, g, file).empty()) continue;
+            if (g.size() == 1) bad.insert(g[0]);
             else {
                 const auto half = g.begin() + static_cast<std::ptrdiff_t>(g.size() / 2);
                 groups.emplace_back(g.begin(), half), groups.emplace_back(half, g.end());
             }
         }
         return bad;
+    }
+
+    // Compiles these parts, and then each suspect by itself: an error inside a template is given once for a file, for whichever wrapper comes to it
+    // first, or for one that only names the class. Who is refused, and why, is then the same whatever else stands in the file.
+    int compile(const std::vector<Part*>& parts) {
+        const auto all = [&](size_t count, const std::string& what, const std::function<void(size_t)>& work) {
+            size_t done = 0;
+            std::mutex telling;
+            each(count, o_.jobs, [&](size_t i) {
+                work(i);
+                std::lock_guard<std::mutex> hold(telling);
+                std::cout << "[" << ++done << "/" << count << "] " << what << std::endl;
+            });
+        };
+        all(parts.size(), "files compiled", [&](size_t i) { compile(*parts[i]); });
+        std::vector<std::pair<Part*, Line*>> suspects;
+        for (Part* p : parts)
+            for (Line* l : p->lines)
+                if (l->suspect) suspects.push_back({p, l});
+        std::vector<std::string> why(suspects.size());
+        all(suspects.size(), "suspects compiled alone", [&](size_t i) { why[i] = refused(*suspects[i].first, {suspects[i].second}, work_ + "/alone-" + std::to_string(i) + ".cc"); });
+        std::set<Part*> again;
+        for (size_t i = 0; i < suspects.size(); ++i) {
+            suspects[i].second->suspect = false;
+            if (why[i].empty()) again.insert(suspects[i].first);
+            else refuse(*suspects[i].second, why[i]);
+        }
+        const std::vector<Part*> with_more(again.begin(), again.end());
+        all(with_more.size(), "files compiled with those that are good", [&](size_t i) { compile(*with_more[i]); });
+        for (Part* p : with_more)
+            for (Line* l : p->lines)
+                if (l->suspect) l->suspect = false, refuse(*l, "compiles alone, and not beside the others of " + p->file);
+        std::string known = headers_key_ + "\n";
+        for (const auto& k : refused_) known += k.first + "\t" + k.second + "\n";
+        write(work_ + "/refused.txt", known);
+        for (const Part* p : parts)
+            if (!p->failed.empty()) return fail(p->failed);
+        return 0;
+    }
+    void refuse(Line& l, const std::string& why) {
+        l.leave_out("does not compile", why);
+        refused_[l.wrapper] = why;
     }
 
     int compile() {
@@ -525,16 +557,20 @@ private:
             if (said.code) return fail("the library's compiler does not take its headers: " + said.text.substr(0, 1500));
             write(kept, headers_key_);
         }
-        size_t done = 0;
-        std::mutex telling;
-        each(parts_.size(), o_.jobs, [&](size_t i) {
-            compile(parts_[i]);
-            std::lock_guard<std::mutex> hold(telling);
-            std::cout << "[" << ++done << "/" << parts_.size() << "] compiled " << llvm::sys::path::filename(parts_[i].file).str() << std::endl;
-        });
-        for (const Part& p : parts_)
-            if (!p.failed.empty()) return fail(p.failed);
-        return 0;
+        // What was refused before, by itself, is refused again: the key changes with the compiler, its words and every header.
+        const std::string before = content(work_ + "/refused.txt");
+        std::map<std::string, std::string> known;
+        if (llvm::StringRef(before).starts_with(headers_key_ + "\n"))
+            for (auto both = llvm::StringRef(before).split('\n').second.split('\n'); !both.first.empty(); both = both.second.split('\n')) known.insert({both.first.split('\t').first.str(), both.first.split('\t').second.str()});
+        std::vector<Part*> parts;
+        for (Part& p : parts_) {
+            parts.push_back(&p);
+            if (known.empty()) continue;
+            text_of(p, left_of(p)); // gives them their names
+            for (Line* l : p.lines)
+                if (const auto k = known.find(l->wrapper); l->wrapped && !l->same && k != known.end()) refuse(*l, k->second);
+        }
+        return compile(parts);
     }
 
     // `f` of `A<B<int>>::f<C::D>`
@@ -639,11 +675,9 @@ private:
                 return fail(missing.empty() ? "the wrappers do not link: " + said.text.substr(0, 1500)
                                             : "the wrappers do not link: " + std::to_string(missing.size()) + " symbols are missing that no wrapper asks for, as " + *missing.begin() + ". Is a library missing behind --link?");
             std::vector<Part*> again(touched.begin(), touched.end());
-            each(again.size(), o_.jobs, [&](size_t i) { compile(*again[i]); }); // one can have compiled only thanks to another that is gone
-            for (Part* p : again) {
-                if (!p->failed.empty()) return fail(p->failed);
+            if (const int wrong = compile(again)) return wrong; // one can have compiled only thanks to another that is gone
+            for (const Part* p : again)
                 if (const auto read = uses.add(p->object); !read) return fail(read.error().message);
-            }
             std::cout << "linked again without " << missing.size() << " symbols that are nowhere" << std::endl;
         }
         made_.push_back(o_.out + "/" + file);
