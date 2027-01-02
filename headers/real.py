@@ -192,10 +192,12 @@ class Cl(Compiler):
         return "" if code == 0 else f"{lost[:3]} {text[-600:]}"
 
     def errors(self, text):
-        """Each with what the compiler says about it: the line of the error, and all lines where it can name the wrapper."""
+        """Each with what the compiler says about it: the line of the error, and all lines where it can name the wrapper. For a member of a class template
+        cl names two: who used the class first, and behind that who used this member."""
         for block in re.split(r"\n(?=\S.*(?:error|fatal error)(?: C\d+)?:)", text):
             if ERROR.search(block):
-                yield next(line for line in block.splitlines() if ERROR.search(line)), block
+                lines = block.splitlines()
+                yield next(line for line in lines if ERROR.search(line)), "\n".join(sorted(lines, key=lambda line: "see the first reference to" not in line))
 
 
 class Gnu(Compiler):
@@ -700,7 +702,8 @@ def main():
     elif place := check.apple_place():
         gnu.append(Apple(*place))
     clang = pathlib.Path(shutil.which("clang-cl") or "clang-cl")
-    if not options.debug and (number := run.gnu_version(["clang++"], run.Here(), "x86_64")) and clang.exists():  # with cl's library, and each with what the other built
+    number = run.gnu_version(["clang++"], run.Here(), "x86_64")
+    if not options.debug and number and clang.exists():  # with cl's library, and each with what the other built
         for c in list(microsoft):
             ours = Cl(options.version, c.cl, c.env, clang=(str(clang), number))
             mixed += [ours, Cl(options.version, c.cl, c.env, clang=(str(clang), number), builder=c), Cl(options.version, c.cl, c.env, builder=ours)]

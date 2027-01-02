@@ -83,6 +83,10 @@ LIBRARIES = [
                  "template Numbers::ImVector(); template Numbers::~ImVector(); template void Numbers::push_back(const int&); template int* Numbers::insert(const int*, const int&);"
                  "template int Numbers::find_index(const int&) const; template int& Numbers::back();",  # not all of them: clear_delete() is for pointers only
             own=["/include/imgui", "/include/imconfig", "/include/imstb"], libs=["imgui*"]),
+    Library("opencv", "source", 17, ["opencv2/core.hpp", "opencv2/imgproc.hpp"],
+            code="typedef int* Int; typedef cv::_InputArray In; typedef cv::_OutputArray Out; typedef cv::_InputOutputArray InOut;"  # in another namespace with /MDd
+                 "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);",
+            own=["/opencv2/"], libs=["opencv_*", "zlib*"]),
 ]
 
 
@@ -115,7 +119,7 @@ SOURCES = {
                                               "WITH_GDAL WITH_GSTREAMER WITH_GTK WITH_HALIDE WITH_IPP WITH_ITT WITH_JASPER WITH_JPEG WITH_KLEIDICV WITH_LAPACK WITH_MSMF WITH_NDSRVP WITH_OBSENSOR "
                                               "WITH_OPENCL WITH_OPENEXR WITH_OPENGL WITH_OPENJPEG WITH_OPENVX WITH_PNG WITH_PROTOBUF WITH_QUIRC WITH_TBB WITH_TIFF WITH_V4L WITH_VA WITH_VULKAN "
                                               "WITH_WAYLAND WITH_WEBP WITH_WIN32UI BUILD_opencv_apps BUILD_opencv_js BUILD_opencv_python3 BUILD_JAVA BUILD_PACKAGE BUILD_PERF_TESTS BUILD_TESTS "
-                                              "BUILD_EXAMPLES BUILD_DOCS BUILD_WITH_STATIC_CRT OPENCV_GENERATE_PKGCONFIG OPENCV_GENERATE_SETUPVARS").split()] +
+                                              "BUILD_EXAMPLES BUILD_DOCS BUILD_WITH_STATIC_CRT PARALLEL_ENABLE_PLUGINS OPENCV_GENERATE_PKGCONFIG OPENCV_GENERATE_SETUPVARS").split()] +
                      ["-DBUILD_LIST=core,imgproc", "-DBUILD_ZLIB=ON", "-DCPU_BASELINE=", "-DCPU_DISPATCH=", "-DOPENCV_INCLUDE_INSTALL_PATH=include",
                       "-DOPENCV_LIB_INSTALL_PATH=lib", "-DOPENCV_3P_LIB_INSTALL_PATH=lib"]),
 }
