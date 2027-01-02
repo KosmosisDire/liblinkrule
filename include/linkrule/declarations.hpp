@@ -127,13 +127,14 @@ struct Headers {
 // The model as bytes, for the target that the headers were read for. They are the same on every computer, and say nothing of it but the names
 // of files in Declaration::file and the like. Target::accept_unverified is not in them: that is for whoever asks to decide.
 // Unsupported if types are nested deeper than open_model() takes: names 100, classes in or below each other 200. Real headers have about 50.
+// Also if long texts are in it so often that they come to 50 times the bytes. InvalidInput if something is missing, like the type of a field.
 Result<std::string> save_model(const Headers& headers, const Target& target);
 
 // Who built the library, to make the Abi for its model. accept_unverified is false.
 Result<Target> model_target(const std::string& bytes);
 
 // What save_model() was given, with every answer about it the same; `context` owns it as with read_headers(). Refused, with the reason:
-// - Unsupported: another version of the format than this library's, so read the headers again; or nested deeper than save_model() writes it.
+// - Unsupported: another version of the format than this library's, so read the headers again; or nested deeper, or with more repeated text, than save_model() writes it.
 // - InvalidInput: a model for another target than `target`; bytes that are cut, damaged or no model at all. Any bytes may be given.
 // It is as good as the headers were: nothing tells whether the library has changed since, as it does for the file of read_headers().
 Result<Headers> open_model(Context& context, const Target& target, const std::string& bytes);

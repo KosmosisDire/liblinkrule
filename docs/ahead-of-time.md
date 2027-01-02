@@ -82,6 +82,8 @@ when that is first needed: no wrapper depends on the others.
 - A model for another target than the session's. All of `Target` counts but `accept_unverified`, which stays a decision of the program that asks.
 - Types that are nested very deep, by `save_model()` already: names of types more than 100, classes in or below each other more than 200. Of Qt, JUCE, Skia, LLVM, SFML and the other libraries here
   the deepest has 33 and 55. Everything that passes can be asked about on a stack of 512 KB, also in a build without optimization.
+- Long texts that are in a model again and again, by `save_model()` already: all texts together may be 50 times as long as the model, as each is in the file once and in memory every time. Real models have up to 4 times.
+- A model made by hand in which something is missing, by `save_model()`: a field or a function without a type, for example.
 - Bytes that are cut or damaged: the head has the length and a checksum. Whatever the bytes are, opening them does not crash, read outside of them or go on without end.
 
 The checksum is against accidents. Somebody who means it can write a model that opens and says what is not so, or one whose answers take very long, just as they can write a library that does harm: take both from where you would take a program.
