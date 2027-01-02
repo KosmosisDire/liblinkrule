@@ -1086,9 +1086,9 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 
 | Library | Compiler | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Ours |
 |---|---|---|---|---|---|---|---|---|
-| LLVM and Clang | cl 19.43 | 68902 | 9963 | 78 | 54139 | 1221 | 2665 | 836 |
-| LLVM 18.1.6, core and passes | cl 19.43 | 17546 | 2190 | 47 | 13946 | 378 | 893 | 92 |
-| LLVM 20.1.8, the same, static runtime | cl 19.43 | 15762 | 2241 | 38 | 12362 | 380 | 579 | 162 |
+| LLVM and Clang | cl 19.43 | 68730 | 9963 | 78 | 54903 | 1221 | 1869 | 696 |
+| LLVM 18.1.6, core and passes | cl 19.43 | 17546 | 2190 | 47 | 14078 | 378 | 765 | 88 |
+| LLVM 20.1.8, the same, static runtime | cl 19.43 | 15762 | 2241 | 38 | 12442 | 380 | 503 | 158 |
 | | Clang 20 for Windows | 15762 | 2241 | 38 | 12447 | 380 | 503 | 153 |
 | LLVM 18 of Ubuntu 24.04 | GCC 13 on Linux, x64 and arm64 | 17612 | 2219 | 47 | 14129 | 388 | 730 | 99 |
 | SFML | cl 19.43 | 1078 | 841 | 16 | 186 | 9 | 26 | 0 |
@@ -1096,7 +1096,7 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | | Clang 20 for Windows | 4628 | 672 | 152 | 3717 | 4 | 82 | 1 |
 | | GCC 13 for MinGW | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
 | | GCC 11 on Linux | 4715 | 672 | 152 | 3793 | 4 | 93 | 1 |
-| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 463 | 17 | 29 | 4 |
+| spdlog 1.15.3 | cl, the same three | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
 | | Clang 20 for Windows | 669 | 150 | 6 | 464 | 17 | 28 | 4 |
 | | GCC 13 for MinGW | 726 | 149 | 6 | 512 | 17 | 25 | 17 |
 | | GCC 11 on Linux | 726 | 148 | 6 | 513 | 17 | 25 | 17 |
@@ -1107,8 +1107,8 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | RE2 2025-08-12 | cl, the same three, and Clang 20 for Windows | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 13 for MinGW | 85 | 41 | 0 | 43 | 1 | 0 | 0 |
 | | GCC 11 on Linux | 86 | 42 | 0 | 43 | 1 | 0 | 0 |
-| JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 16664 | 306 | 766 | 19 |
-| | cl 19.43 `/MDd`, with `JPH_DEBUG` | 20319 | 2360 | 170 | 16664 | 308 | 798 | 19 |
+| JoltPhysics 5.7.0 | cl 19.43 and 19.50 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 |
+| | cl 19.43 `/MDd`, with `JPH_DEBUG` | 20319 | 2360 | 170 | 17004 | 308 | 458 | 19 |
 | | Clang 20 for Windows | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 |
 | | GCC 13 for MinGW, GCC 11 on Linux | 20289 | 2358 | 170 | 16975 | 306 | 458 | 22 |
 | nlohmann/json 3.12.0 | cl, the same three as for bullet | 1086 | 0 | 15 | 800 | 175 | 56 | 40 |
@@ -1118,17 +1118,24 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | Abseil 20250512.1 | cl 19.43 and 19.50 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 |
 | | Clang 20 for Windows | 4116 | 835 | 7 | 2944 | 175 | 68 | 87 |
 | | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
+| Dear ImGui 1.92.5 | cl 19.43 and 19.50 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 |
+| | Clang 20 for Windows, GCC 13 for MinGW | 4019 | 1106 | 0 | 2592 | 0 | 321 | 0 |
+| OpenCV 4.12.0, core and imgproc | cl 19.43 and 19.50 | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 |
+| | Clang 20 for Windows | 7599 | 907 | 76 | 5392 | 13 | 813 | 398 |
+| | GCC 13 for MinGW | 7518 | 907 | 76 | 5404 | 13 | 815 | 303 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json and Abseil with every compiler of their rows. The row with Clang's own headers has no client.
+SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui and OpenCV with every compiler of their rows. The row with Clang's own headers has no client.
 
 LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
 its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
 none of our answers ([wrappers](wrappers.md)). Reading its headers takes about 7 seconds for 18 and 5 for 20, and from the saved model (19 and 17 MB) about
 one; the computer was busy with other work. The place `ours` in `libraries.py` is the LLVM that linkrule itself was built with: on Linux that is the
-distribution's, and that row runs only on GitHub, where client and vm are equal on x64 and arm64. All LLVM rows are read with `NDEBUG` now, as the libraries were built. The largest groups of ours with
-cl are overloads of `isa` that the text of a wrapper cannot tell apart (25), constructors that take a lambda from inside a function (16 and 18), and with
-LLVM 20 iterators over a lambda (76).
+distribution's, and that row runs only on GitHub, where client and vm are equal on x64 and arm64. All LLVM rows are read with `NDEBUG`, as the libraries were built. Ours with cl, the largest first: 25 overloads of `isa` and its like that the text of a wrapper cannot
+tell apart, 16 that are in a block inside of a function, 10 whose `auto` result Clang finds a mistake in, and with LLVM 20 iterators over a lambda (76).
+
+Bullet with `/MDd`: the client prints the same, and `linkrule-vm` 0.49999997 for 0.5. Bullet defines `BT_USE_SSE_IN_API` in six of its own files only, so a debug build, which has nothing inlined,
+holds two versions of `btVector3::normalize()`, and the linker takes one for the whole program: the exact one for both programs, the one that estimates for the DLL. `/MAP` of the linker says from which file it is.
 
 The reader cannot be told processor flags such as `/arch:AVX2` or `-mavx2`, so Jolt is built without, for any x86-64 processor; the defines of a library's build have to be given to it, since layouts depend on them. A debug build can have
 more of them (`debug` in `libraries.py`): with `/MDd` Jolt has `JPH_DEBUG`, which gives some classes more members, and a client that was not told so stops before its first line. Jolt's client makes a class of its own for each interface that Jolt
@@ -1146,6 +1153,21 @@ have it. Ours with cl, the largest first: 18 that are the same function as anoth
 a class from inside a function, 6 templates (`apply`, `try_emplace`) whose overload the text of a wrapper cannot name, 4 that take a `timeval`, which the headers only declare. With Clang also 26 with
 `enable_if`, which is in their names. With GCC 18 are ambiguous and 14 the same as another. 11 classes are declined: a template argument of theirs is a template, but not of classes.
 Its `TrivialDeleter` has a field only where `__cpp_sized_deallocation` is set: a reader with LLVM 18 once gave cl's the wrong size, and the assertion in its wrapper said so.
+
+Dear ImGui has no CMakeLists.txt, so `LISTS` in `libraries.py` has one. Its client makes four frames without a window, in which the mouse presses a button. Its own functions are called back for the
+size of the window and the heights of a plotted line, and what is to be drawn is counted. The texts go through `...`, where the client gives what C makes of each value: a `float` is a `double`
+there (the planted mistake `not_promoted` leaves it out). A function with `...` that only a wrapper reaches cannot be called; these headers have none that the client needs. Ours with cl: 10 members of
+`ImVector<stbrp_node>`, a class that the headers only declare; the other compilers' messages count them as what C++ cannot use. Those are `contains` and `find` of elements without `==`, and `clear_delete` of elements that are no pointers.
+
+OpenCV's client makes a picture, draws on it, converts, blurs and averages it, reads it through `at<>`, adds two pictures as a matrix expression, and gets two errors, each as a call of its own error callback and as the
+text of an exception. Built are two modules and OpenCV's own zlib, without all that it would load or look for. What C++ cannot use either are mostly `static_assert`s of `Vec` and `Matx`: constructors with more values than elements, and `cross` of other than three.
+Ours: 380 functions that are `static` in the headers (GCC 285), 16 constructors of `Ptr` that are the same function as another, and 2 with `GpuMat`, which these headers only declare.
+With `/MDd` OpenCV has its classes in a namespace `debug_build_guard` of their own, so the row names three of them by typedefs, and it writes a log with times to stdout: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`.
+
+**Functions that are `static` in a header** have no symbol, and a wrapper for them is not built yet, though it could call them as every C++ program does: its file includes the header. It needs a mark in `Function`, so that `symbol_name()` refuses.
+OpenCV has most of them, and its users need them: `+`, `-` and `==` of `Point`, `Size`, `Vec` and `Scalar`, `saturate_cast`, `cvRound`. LLVM with Clang has 26 in its headers, Jolt 8, nlohmann/json, Abseil and LLVM alone 2 each, bullet 1, and spdlog 1 with GCC.
+
+For an error in a member of a class template cl names two places: first who used the class first, and behind that who used the member. Until OpenCV, `real.py` blamed the first, and counted functions that C++ can call as some that it cannot: 869 of OpenCV's.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
@@ -1194,6 +1216,22 @@ to say what `linkrule-real` says of each declaration, on one computer:
 But for Eigen, what is said is the same byte for byte in all 39 readings. Eigen's 12 seconds are the reading alone; with all
 that is said of its 612336 declarations it is 22, and 10 from the saved model, which has 104 MB. The row `classes that only classes of calls need` has 1002 of them, and the row `eigen` fails if the
 reader has not ended after two minutes.
+
+### One more library
+
+1. `SOURCES` in `headers/libraries.py` pins the archive, with options that leave out everything it would load or find on the computer; without a CMakeLists.txt of its own it gets one in `LISTS`.
+   The repr of its `Source` decides what is built again: a new field there builds every library again. `LIBRARIES` gets the row. `own` are parts of paths and have to fit the library's headers alone:
+   `/include/im` for Dear ImGui also took `immintrin.h`, and with it functions of the compiler. `defines` have to be those of the library's build.
+2. `code` instantiates what the steps call from templates, member by member: `template struct ImVector<int>;` also makes members that C++ cannot compile for `int`, and the reader says so.
+   Typedefs in it name what is long. Steps use the reader's spelling (`cv::Mat::at<cv::Vec<unsigned char, 3>>(int, int)`, not `Vec3b`; a conversion function as in the header, `cv::MatExpr::operator Mat`);
+   a wrong name is answered with what there is.
+3. `NAME.cpp` and `NAME.steps` print the same: integers in decimal, the bits of floating point with `%016llx`. Something printed has to depend on each step: what the callback of a plot returned was
+   at first in no line, and only the planted mistake `answer_dropped` showed it. It needs a `give` of a place, not of a number.
+4. `python headers/real.py --only NAME` with cl, MinGW and Clang, then `--version 19.50` (its library needs a reader with LLVM 20) and `--debug`; `MISTAKES` in `real.py`, the matrix in `.github/workflows/real.yml`
+   and the table above. Linux and Apple run there.
+
+JUCE 9 (not done): `juce_TargetPlatform.h` stops MinGW with an `#error`, so its row needs a way to leave a compiler out. Its modules are `.cpp` files (`.mm` on Apple) and want `JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1`
+for library, program and reader; `juce_audio_processors_headless` has `AudioProcessor` and needs only `juce_audio_basics` and `juce_events`, while `juce_audio_processors` needs `juce_gui_extra`. It is under the AGPLv3: nothing of it belongs into this repository.
 
 ## The examples in the README
 `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With

@@ -1,0 +1,125 @@
+# The same as opencv.cpp, for a client that knows no C++.
+callback quiet cv::ErrorCallback status function what file line data
+print status
+text what
+room given Int
+set given data
+print given.0
+give 0
+end
+
+room color cv::Scalar
+call `cv::Scalar_<double>::Scalar_(double, double, double, double)` color 10.0 20.0 30.0 0.0
+room image cv::Mat
+call `cv::Mat::Mat(int, int, int, cv::Scalar const&)` image 48 64 CV_8UC3 color
+print image.rows
+print image.cols
+call n = cv::Mat::channels image
+print n
+call n = cv::Mat::type image
+print n
+call n = `cv::Mat::total()` image
+print n
+room onto InOut
+call `InOut::_InputOutputArray(cv::Mat&)` onto image
+room from cv::Point
+call `cv::Point_<int>::Point_(int, int)` from 8 8
+room to cv::Point
+call `cv::Point_<int>::Point_(int, int)` to 40 30
+call `cv::Scalar_<double>::Scalar_(double, double, double, double)` color 200.0 100.0 50.0 0.0
+call `cv::rectangle(InOut const&, cv::Point, cv::Point, cv::Scalar const&, int, int, int)` onto from to color cv::FILLED cv::LINE_8 0
+call pixel = `cv::Mat::at<cv::Vec<unsigned char, 3>>(int, int)` image 10 10
+print pixel.val.0
+print pixel.val.1
+print pixel.val.2
+call pixel = `cv::Mat::at<cv::Vec<unsigned char, 3>>(int, int)` image 7 10
+print pixel.val.2
+
+room gray cv::Mat
+call `cv::Mat::Mat()` gray
+room soft cv::Mat
+call `cv::Mat::Mat()` soft
+room real cv::Mat
+call `cv::Mat::Mat()` real
+room in In
+call `In::_InputArray(cv::Mat const&)` in image
+room out Out
+call `Out::_OutputArray(cv::Mat&)` out gray
+call cv::cvtColor in out cv::COLOR_BGR2GRAY 0 cv::ALGO_HINT_DEFAULT
+call n = cv::Mat::channels gray
+print n
+call level = `cv::Mat::at<unsigned char>(int, int)` gray 10 10
+print level
+room grays In
+call `In::_InputArray(cv::Mat const&)` grays gray
+room softs Out
+call `Out::_OutputArray(cv::Mat&)` softs soft
+room size cv::Size
+call `cv::Size_<int>::Size_(int, int)` size 5 5
+call cv::GaussianBlur grays softs size 1.25 0.0 cv::BORDER_DEFAULT cv::ALGO_HINT_DEFAULT
+room x int
+set x 5
+repeat 7
+call level = `cv::Mat::at<unsigned char>(int, int)` soft 8 x
+print level
+let next = x + 1
+set x next
+end
+room reals Out
+call `Out::_OutputArray(cv::Mat&)` reals real
+call `cv::Mat::convertTo` soft reals CV_32F 0.25 1.0
+call deep = `cv::Mat::at<float>(int, int)` real 8 8
+print deep
+room realin In
+call `In::_InputArray(cv::Mat const&)` realin real
+call none = cv::noArray
+call middle = cv::mean realin none
+print middle.val.0
+
+room same cv::Mat
+call `cv::Mat::Mat(cv::Mat const&)` same gray
+let apart = same.data - gray.data
+call level = `cv::Mat::at<unsigned char>(int, int)` same 0 0
+let apart = apart + 1
+print apart
+set level 77
+call level = `cv::Mat::at<unsigned char>(int, int)` gray 0 0
+print level
+call sum = `cv::operator+(cv::Mat const&, cv::Mat const&)` gray soft
+call more = `cv::MatExpr::operator Mat` sum
+end sum
+call level = `cv::Mat::at<unsigned char>(int, int)` more 10 10
+print level
+call sum = `cv::Mat::zeros(int, int, int)` 3 4 CV_8UC1
+call `cv::Mat::operator=(cv::MatExpr const&)` more sum
+end sum
+print more.rows
+room morein In
+call `In::_InputArray(cv::Mat const&)` morein more
+call n = cv::countNonZero morein
+print n
+
+room given int
+set given 7
+call before = cv::redirectError quiet &given null
+fail cv::cvtColor grays softs cv::COLOR_BGR2GRAY 0 cv::ALGO_HINT_DEFAULT
+room thin cv::Size
+call `cv::Size_<int>::Size_(int, int)` thin 0 3
+room anchor cv::Point
+call `cv::Point_<int>::Point_(int, int)` anchor -1 -1
+fail cv::blur grays softs thin anchor cv::BORDER_DEFAULT
+print soft.rows
+end morein
+end realin
+end reals
+end softs
+end grays
+end out
+end in
+end onto
+end more
+end same
+end real
+end soft
+end gray
+end image

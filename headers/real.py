@@ -192,10 +192,12 @@ class Cl(Compiler):
         return "" if code == 0 else f"{lost[:3]} {text[-600:]}"
 
     def errors(self, text):
-        """Each with what the compiler says about it: the line of the error, and all lines where it can name the wrapper."""
+        """Each with what the compiler says about it: the line of the error, and all lines where it can name the wrapper. For a member of a class template
+        cl names two: who used the class first, and behind that who used this member."""
         for block in re.split(r"\n(?=\S.*(?:error|fatal error)(?: C\d+)?:)", text):
             if ERROR.search(block):
-                yield next(line for line in block.splitlines() if ERROR.search(line)), block
+                lines = block.splitlines()
+                yield next(line for line in lines if ERROR.search(line)), "\n".join(sorted(lines, key=lambda line: "see the first reference to" not in line))
 
 
 class Gnu(Compiler):
@@ -581,7 +583,8 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 # Planted in the row of a library: what a method of the compiler does then, and what the row has to say.
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
-MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil")]
+MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
+            ("not_promoted", "imgui"), ("answer_dropped", "imgui")]
 
 
 def scenario(compiler, lib, mistake=""):
@@ -699,7 +702,8 @@ def main():
     elif place := check.apple_place():
         gnu.append(Apple(*place))
     clang = pathlib.Path(shutil.which("clang-cl") or "clang-cl")
-    if not options.debug and (number := run.gnu_version(["clang++"], run.Here(), "x86_64")) and clang.exists():  # with cl's library, and each with what the other built
+    number = run.gnu_version(["clang++"], run.Here(), "x86_64")
+    if not options.debug and number and clang.exists():  # with cl's library, and each with what the other built
         for c in list(microsoft):
             ours = Cl(options.version, c.cl, c.env, clang=(str(clang), number))
             mixed += [ours, Cl(options.version, c.cl, c.env, clang=(str(clang), number), builder=c), Cl(options.version, c.cl, c.env, builder=ours)]

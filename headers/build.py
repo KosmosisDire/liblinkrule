@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 import urllib.request
 
-from libraries import SOURCES
+from libraries import LISTS, SOURCES
 
 
 class InWsl:
@@ -78,7 +78,7 @@ def built(name, compiler, cmake, env, out, place=None):
     source = SOURCES[name]
     others = [built(other, compiler, cmake, env, out, place) for other in source.after]
     prefix = out / "built" / f"{name}-{source.version}-{compiler}"
-    how = repr((source, cmake, [(o / "done").read_text(encoding="utf-8") for o in others]))  # another way to build it is another library
+    how = repr((source, cmake, [(o / "done").read_text(encoding="utf-8") for o in others])) + LISTS.get(name, "")  # another way to build it is another library
     if (prefix / "done").exists() and (prefix / "done").read_text(encoding="utf-8") == how:
         return prefix
     archive = archive_of(name, out)
@@ -92,6 +92,8 @@ def built(name, compiler, cmake, env, out, place=None):
                 raise RuntimeError(f"{archive}: {member.name} leads outside")
         tar.extractall(work, members=[m for m in tar.getmembers() if m.isfile() or m.isdir()])
     folder = next(p for p in work.iterdir() if p.is_dir())
+    if name in LISTS:
+        (folder / "CMakeLists.txt").write_text(LISTS[name], encoding="utf-8", newline="\n")
     if place:
         place.push([folder])
         for o in others:
