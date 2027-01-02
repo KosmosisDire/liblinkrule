@@ -1122,7 +1122,7 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
 | Qt 6.8.3, Core, Gui and Widgets | cl 19.43 | 53217 | 15912 | 187 | 33742 | 634 | 1538 | 1204 |
 | | Clang 20 for Windows | 53217 | 15914 | 187 | 34602 | 634 | 1593 | 287 |
-| | GCC 13 for MinGW | MINGWROW |
+| | GCC 13 for MinGW | 53528 | 12372 | 187 | 37997 | 638 | 1894 | 440 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, LLVM as in its three rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil and Qt with every compiler of their rows. The row with Clang's own headers has no client.
@@ -1161,7 +1161,7 @@ a language has to name the instantiation that it wants (`code` in `libraries.py`
 Ours with Clang, the largest first: 66 that only the source file which includes the header has, 59 friends, 53 with `...`, and 29 templates that are friends. The friends are mostly from
 `Q_FLAG` and take `QFlags<E>` with an E inside the class. C++ would find them; the one that `Q_ENUM` declares for E itself has a wrapper and gives the same `QMetaObject`. cl has 652 more that touch a class which
 Qt's headers only declare (`QUrlQueryPrivate`): its message does not say whose fault that is, so they count as ours, and with the other compilers they stand under "not for C++ either". It also has
-192 around `asKeyValueRange()`, overloads with the result `auto` that it cannot tell apart by address (Qt's iterators do the same work), and 57 whose types depend on what a function calls itself.
+192 around `asKeyValueRange()`, overloads with the result `auto` that it cannot tell apart by address (Qt's iterators do the same work), and 57 whose types depend on what a function calls itself (108 with GCC).
 Qt's own faults, found by linking: `QPropertyBindingPrivatePtr::reset` is used by inline functions and not exported, and two templates `qHypot` get one symbol from cl, whose linker then refuses the file.
 On Linux the row takes Ubuntu's Qt 6.4.2; it is in `real.yml` and has not run yet.
 
