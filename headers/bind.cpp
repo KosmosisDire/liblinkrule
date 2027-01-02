@@ -1,0 +1,608 @@
+// linkrule-bind: from the headers of a library, its compiler and what was built to all that a program without C++ needs. docs/ahead-of-time.md says what
+// it takes and makes.
+#include "headers/bind.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <mutex>
+#include <thread>
+
+#include <llvm/ADT/StringExtras.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Path.h>
+#include <llvm/Support/raw_ostream.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+#include "headers/saved.hpp"
+#include "linkrule/abi.hpp"
+#include "linkrule/wrappers.hpp"
+#include "src/records.hpp"
+
+using namespace linkrule;
+
+namespace {
+
+const char kUsage[] = R"(linkrule-bind --out DIR --header NAME... [--library FILE...] [more] -- COMPILER FLAG...
+
+  --header NAME    as behind #include. Several, in this order
+  --library FILE   what was built: .lib, .a, .so or .dylib; of a DLL its import library. None for a library of headers alone
+  --link WORD      what it needs besides, as the linker takes it: another library, -lz, user32.lib
+  --code TEXT      C++ behind the headers: which templates to make, where no signature in them says so
+  --own PART       only what is declared in files with this in their path. Without it: what is below the folders of -I
+  --name NAME      of the files that are made; "wrappers" without it
+  --unit NAME      what the symbols of all wrappers begin with; "lr" without it
+  --c              the headers are C
+  --jobs N         compilers at one time; 4 without it
+  --accept-unverified  go on with a compiler that nobody has compared with the answers
+Behind -- the compiler of the library, with the flags that programs use with it: cl /MD /EHsc /std:c++17 /I include
+)";
+
+struct Options {
+    std::string out, name = "wrappers", unit = "lr", code;
+    std::vector<std::string> headers, libraries, link, own, compiler;
+    bool c = false, accept_unverified = false;
+    unsigned jobs = 4;
+};
+
+int fail(const std::string& why) {
+    std::cerr << "linkrule-bind: " << why << "\n";
+    return 1;
+}
+
+// 0, or the exit code; -1: done.
+int take(int argc, char** argv, Options& o) {
+    std::map<std::string, std::string*> one = {{"--out", &o.out}, {"--name", &o.name}, {"--unit", &o.unit}, {"--code", &o.code}};
+    std::map<std::string, std::vector<std::string>*> many = {{"--header", &o.headers}, {"--library", &o.libraries}, {"--link", &o.link}, {"--own", &o.own}};
+    for (int i = 1; i < argc; ++i) {
+        const std::string word = argv[i];
+        if (word == "--help") return std::cout << kUsage, -1;
+        if (word == "--") {
+            o.compiler.assign(argv + i + 1, argv + argc);
+            break;
+        }
+        if (word == "--c" || word == "--accept-unverified") {
+            (word == "--c" ? o.c : o.accept_unverified) = true;
+            continue;
+        }
+        if (!one.count(word) && !many.count(word) && word != "--jobs") return fail("unknown argument " + word + "\n" + kUsage), 2;
+        if (++i == argc) return fail(word + " needs a value"), 2;
+        if (one.count(word)) *one[word] = argv[i];
+        else if (many.count(word)) many[word]->push_back(argv[i]);
+        else o.jobs = static_cast<unsigned>(std::max(1, std::atoi(argv[i])));
+    }
+    if (o.out.empty() || o.headers.empty() || o.compiler.empty()) return fail(std::string("--out, --header and the compiler behind -- are needed\n") + kUsage), 2;
+    return 0;
+}
+
+std::string content(const std::string& file) {
+    const auto read = llvm::MemoryBuffer::getFile(file, /*IsText=*/false, /*RequiresNullTerminator=*/false);
+    return read ? (*read)->getBuffer().str() : std::string();
+}
+bool write(const std::string& file, const std::string& text) {
+    std::error_code wrong;
+    llvm::raw_fd_ostream out(file, wrong);
+    if (wrong) return false;
+    out << text;
+    out.close();
+    return !out.has_error();
+}
+std::string short_hash(const std::string& text) { return llvm::toHex(hash_of(text.data(), text.size()), /*LowerCase=*/true).substr(0, 32); }
+std::string state_of(const std::string& file) { // changes when the file does
+    llvm::sys::fs::file_status s;
+    if (llvm::sys::fs::status(file, s)) return file + " -\n";
+    return file + " " + std::to_string(s.getSize()) + " " + std::to_string(s.getLastModificationTime().time_since_epoch().count()) + "\n";
+}
+
+// Does `work` for 0 to count - 1, several at one time.
+void each(size_t count, unsigned jobs, const std::function<void(size_t)>& work) {
+    std::mutex lock;
+    size_t next = 0;
+    const auto some = [&] {
+        for (;;) {
+            size_t mine;
+            {
+                std::lock_guard<std::mutex> hold(lock);
+                if (next == count) return;
+                mine = next++;
+            }
+            work(mine);
+        }
+    };
+    std::vector<std::thread> threads;
+    for (unsigned i = 1; i < jobs && i < count; ++i) threads.emplace_back(some);
+    some();
+    for (std::thread& t : threads) t.join();
+}
+
+const char kInHeaders[] = "in the library's headers: "; // the body of what was asked for, as C++ would make it, too
+const size_t kPart = 400;                               // wrappers in one file
+
+// One line of the list. What a line says is in docs/ahead-of-time.md.
+struct Line {
+    size_t index;     // of the declaration in the model
+    std::string kind; // that of the declaration, or for what no header declares which function of the class it is
+    std::string name, at;
+    std::string how, why;
+    std::string symbol;
+    WrapperItem item{static_cast<const Function*>(nullptr)};
+    std::string unit, wrapper, linked; // the wrapper as its source says it, and its symbol: a Mac's has one more '_'
+    bool is_left() const { return how == "wrapper"; }
+};
+
+struct Part {
+    std::string unit, file;
+    std::vector<Line*> lines;
+    std::string object, failed;
+};
+
+class Binding {
+public:
+    Binding(const Options& options, bind::Compiler& compiler) : o_(options), compiler_(compiler), work_(options.out + "/work") {}
+
+    int make() {
+        HeaderRequest request = compiler_.request();
+        request.headers = o_.headers;
+        request.code = o_.code;
+        request.macros = true;
+        request.target.accept_unverified = o_.accept_unverified;
+        const std::string saved = work_ + "/headers.saved";
+        const Result<Headers> read = read_headers(context_, request, saved);
+        if (!read) return fail(read.error().message);
+        for (const Message& m : read->messages) std::cerr << (m.is_error ? "error: " : "warning: ") << m.text << "\n";
+        if (read->has_errors()) return fail("the headers have errors, so nothing is made from them");
+        const Result<Abi> abi = make_abi(request.target);
+        if (!abi) return fail(abi.error().message);
+        std::string tool = kReader;
+        tool += state_of(llvm::sys::fs::getMainExecutable(nullptr, nullptr));
+        headers_key_ = short_hash(tool + compiler_.identity() + content(saved)); // which has the hash of every header
+
+        std::string asked = headers_key_ + o_.unit + "\n" + o_.name + "\n" + (o_.accept_unverified ? "1" : "0");
+        for (const auto* list : {&o_.own, &o_.libraries, &o_.link}) {
+            asked += "\n";
+            for (const std::string& f : *list) asked += state_of(f);
+        }
+        const std::string done = content(work_ + "/done");
+        if (llvm::StringRef(done).starts_with(short_hash(asked) + "\n") && made_is_there(done)) return std::cout << done.substr(done.find("\n\n") + 2) << "nothing has changed\n", 0;
+        llvm::sys::fs::remove(work_ + "/done");
+
+        for (const std::string& f : o_.libraries)
+            if (const Result<bool> found = bind::add_symbols(f, library_); !found) return fail(found.error().message);
+        const Session session(*abi);
+        session_ = &session;
+        decide(*read);
+        if (!write(o_.out + "/" + o_.name + ".model", save_model(*read, request.target))) return fail("cannot write into " + o_.out);
+        made_.push_back(o_.out + "/" + o_.name + ".model");
+        if (const int wrong = o_.c ? 0 : compile()) return wrong;
+        if (const int wrong = link()) return wrong;
+        if (const int wrong = tell()) return wrong;
+        std::string files;
+        for (const std::string& f : made_) files += state_of(f);
+        write(work_ + "/done", short_hash(asked) + "\n" + files + "\n" + told_);
+        std::cout << told_;
+        return 0;
+    }
+
+private:
+    const Options& o_;
+    bind::Compiler& compiler_;
+    const std::string work_;
+    Context context_;
+    const Session* session_ = nullptr;
+    std::mutex asking_; // a session is for one thread at a time
+    bind::Symbols library_;
+    std::string headers_key_, told_;
+    std::vector<std::string> made_;
+    std::vector<std::unique_ptr<Line>> lines_;
+    std::vector<Part> parts_;
+    std::map<const Record*, std::vector<const Function*>> structors_; // that somebody wrote
+    std::vector<std::string> first_objects_, tables_;
+    std::string first_; // the file with all headers
+
+    bool made_is_there(const std::string& done) const {
+        llvm::StringRef files = llvm::StringRef(done).split('\n').second.split("\n\n").first;
+        for (auto both = files.split('\n'); !both.first.empty(); both = both.second.split('\n'))
+            if (state_of(both.first.rsplit(' ').first.rsplit(' ').first.str()) != both.first.str() + "\n") return false;
+        return true;
+    }
+
+    bool is_own(const std::string& file) const {
+        std::string from = llvm::sys::path::convert_to_slash(file);
+        for (const std::string& part : o_.own)
+            if (from.find(part) != std::string::npos) return true;
+        if (!o_.own.empty()) return false;
+        for (const std::string& folder : compiler_.request().include_paths)
+            if (llvm::StringRef(from).starts_with(llvm::sys::path::convert_to_slash(folder) + "/")) return true;
+        return false;
+    }
+
+    Line& line(size_t index, const std::string& kind, const Declaration& d) {
+        lines_.emplace_back(new Line);
+        Line& l = *lines_.back();
+        l.index = index, l.kind = kind, l.name = d.name;
+        l.at = llvm::sys::path::convert_to_slash(d.file) + ":" + std::to_string(d.line);
+        return l;
+    }
+
+    // How each declaration is reached.
+    void decide(const Headers& read) {
+        std::vector<Line*> wrapped;
+        const auto wrap = [&](Line& l, const WrapperItem& item) {
+            l.how = "wrapper", l.item = item;
+            wrapped.push_back(&l);
+        };
+        for (const Declaration& d : read.declarations)
+            if (const Function* const f = d.model ? d.model->function : nullptr)
+                if (f->kind == FunctionKind::Constructor || f->kind == FunctionKind::Destructor) structors_[f->scope->record].push_back(f);
+        for (size_t i = 0; i < read.declarations.size(); ++i) {
+            const Declaration& d = read.declarations[i];
+            if (!is_own(d.file)) continue;
+            static const char* const kinds[] = {"class", "enumeration", "typedef", "function", "variable", "template", "other"};
+            Line& l = line(i, kinds[d.kind], d);
+            if (!d.is_public) l.how = "private";
+            else if (d.kind == Declaration::Template) l.how = "template";
+            else if (d.kind == Declaration::Variable && d.symbol == Declaration::InUsers && d.value.kind != Value::Unknown) l.how = "value"; // needs no address
+            else if (!d.model) l.how = "declined", l.why = d.model.error().message;
+            else if (d.kind == Declaration::Class) {
+                const Record& r = *d.model->record;
+                if (!r.complete) l.how = "incomplete";
+                else if (const auto layout = record_layout(*session_, r)) {
+                    l.how = "answered";
+                    of_class(i, d, r, wrap);
+                } else l.how = "declined", l.why = layout.error().message;
+            } else if (d.kind == Declaration::Function || d.kind == Declaration::Variable) {
+                const Function* const f = d.model->function;
+                const Variable* const v = d.model->variable;
+                const Result<std::string> symbol = f ? symbol_name(*session_, *f, StructorVariant::Complete) : symbol_name(*session_, *v);
+                const bool is_in_users = d.symbol == Declaration::InUsers || d.symbol == Declaration::InEverybody;
+                const Result<CallPlan> plan = f ? call_plan(*session_, *f, StructorVariant::Complete, {}) : Result<CallPlan>(CallPlan());
+                const bool there = symbol && (library_.has(*symbol) || library_.has("__imp_" + *symbol));
+                if (symbol) l.symbol = *symbol;
+                if (f && f->is_deleted) l.how = "private";
+                else if (f && f->is_pure && f->kind != FunctionKind::Destructor) {
+                    l.how = plan ? "table" : "declined";
+                    if (!plan) l.why = "call: " + plan.error().message;
+                } else if (!is_in_users && symbol && plan && there) l.how = "symbol";
+                else if (o_.c) l.how = "not in the library", l.why = is_in_users ? "each C file that includes the header makes it for itself" : symbol ? "the library does not have the symbol" : symbol.error().message;
+                else wrap(l, f ? WrapperItem(f) : WrapperItem(v)); // C++ calls it, whatever its name is
+                if (f && l.how == "symbol" && (f->kind == FunctionKind::Constructor || f->kind == FunctionKind::Destructor)) // for classes of the language's own
+                    for (const StructorVariant variant : {StructorVariant::Base, StructorVariant::Deleting})
+                        if (const auto more = symbol_name(*session_, *f, variant)) tables_.push_back(*more);
+            } else l.how = "answered";
+        }
+        for (size_t at = 0; at < wrapped.size(); at += kPart) {
+            Part p;
+            p.unit = o_.unit + std::to_string(parts_.size());
+            p.file = work_ + "/part-" + std::to_string(parts_.size()) + ".cc";
+            p.object = work_ + "/part-" + std::to_string(parts_.size()) + (compiler_.request().target.env == Env::Msvc ? ".obj" : ".o");
+            p.lines.assign(wrapped.begin() + static_cast<std::ptrdiff_t>(at), wrapped.begin() + static_cast<std::ptrdiff_t>(std::min(at + kPart, wrapped.size())));
+            for (Line* l : p.lines) l->unit = p.unit;
+            parts_.push_back(std::move(p));
+        }
+    }
+
+    // What no declaration says: constructors and destructors that nobody wrote, and, for classes of the language's own, those that make or end only this part
+    // of an object. And which tables a static library has, as a loaded one gives out only what it is asked for.
+    void of_class(size_t index, const Declaration& d, const Record& r, const std::function<void(Line&, const WrapperItem&)>& wrap) {
+        if (o_.c) return;
+        const Result<RecordTraits> traits = record_traits(*session_, r);
+        std::vector<const Function*> structors = structors_[&r];
+        for (const FunctionKind kind : {FunctionKind::Constructor, FunctionKind::Destructor}) {
+            const Result<const Function*> f = unwritten_structor(*session_, context_, r, kind);
+            if (!f) continue;
+            structors.push_back(*f);
+            const bool trivial = traits && (kind == FunctionKind::Constructor ? traits->default_ctor : traits->dtor).trivial; // need not be called
+            if (!trivial && !(traits && traits->abstract && kind == FunctionKind::Constructor)) wrap(line(index, kind == FunctionKind::Constructor ? "unwritten constructor" : "unwritten destructor", d), *f);
+        }
+        const auto tables = virtual_tables(*session_, r);
+        if (!tables || tables->vtables.empty()) return;
+        for (const Function* f : structors)
+            if (f->access != Access::Private && !f->is_deleted && !f->is_template && !has_virtual_bases(r))
+                wrap(line(index, f->kind == FunctionKind::Constructor ? "constructor for a part" : "destructor for a part", d), WrapperItem(f, nullptr, WrapperItem::CallsForPart));
+        const auto add = [&](const SpecialSymbol& s) {
+            if (const auto name = symbol_name(*session_, s)) tables_.push_back(*name);
+        };
+        for (const Vtable& t : tables->vtables) {
+            add(t.symbol);
+            for (const VtableEntry& e : t.entries)
+                if (e.kind == VtableEntry::TypeInfo || e.kind == VtableEntry::Function)
+                    if (const auto name = symbol_name(*session_, e)) tables_.push_back(*name);
+        }
+        for (const VbTable& t : tables->vbtables) add(t.symbol);
+        for (const ConstructionVtables& t : tables->constructions) add(t.symbol);
+    }
+
+    // The text of a part with these lines, whose wrappers then have their names. What cannot be written is declined.
+    std::string text_of(const Part& part, const std::vector<Line*>& some) {
+        std::lock_guard<std::mutex> hold(asking_);
+        std::vector<WrapperItem> items;
+        for (const Line* l : some) items.push_back(l->item);
+        const Result<Wrappers> text = write_wrappers(*session_, context_, part.unit, {"headers.hpp"}, items);
+        for (size_t i = 0; i < some.size(); ++i) {
+            Line& l = *some[i];
+            const Error* const why = !text ? &text.error() : !text->items[i] ? &text->items[i].error() : nullptr;
+            if (why) {
+                l.how = "declined", l.why = "wrapper: " + why->message;
+                continue;
+            }
+            const Function& f = *text->items[i]->function;
+            l.wrapper = f.name;
+            if (l.linked.empty())
+                if (const auto symbol = symbol_name(*session_, f, StructorVariant::Complete)) l.linked = *symbol;
+        }
+        return text ? text->source : std::string();
+    }
+    static std::vector<Line*> left_of(const Part& part) {
+        std::vector<Line*> left;
+        for (Line* l : part.lines)
+            if (l->is_left()) left.push_back(l);
+        return left;
+    }
+
+    // Which wrapper stands at each line of a text: where it begins, and its name.
+    static std::vector<std::pair<unsigned, std::string>> starts_in(llvm::StringRef text) {
+        std::vector<std::pair<unsigned, std::string>> starts;
+        unsigned number = 0;
+        for (auto both = text.split('\n'); !both.first.empty() || !both.second.empty(); both = both.second.split('\n')) {
+            ++number;
+            if (!both.first.starts_with("extern \"C\" LINKRULE_EXPORT ")) continue;
+            const std::string name = both.first.take_until([](char c) { return c == '('; }).rsplit(' ').second.str();
+            if (!llvm::StringRef(name).ends_with("_free")) starts.push_back({number, name});
+        }
+        return starts;
+    }
+
+    // Leaves out what the compiler refuses, until it takes the rest. Not again for a text that went through before.
+    void compile(Part& part) {
+        std::string text = text_of(part, left_of(part));
+        const std::string asked = short_hash(headers_key_ + text), kept = part.file + ".kept";
+        std::map<std::string, Line*> by_name;
+        for (Line* l : part.lines) by_name[l->wrapper] = l;
+        const auto refuse = [&](const std::string& name, const std::string& why) {
+            Line& l = *by_name.at(name);
+            l.how = "does not compile", l.why = why;
+        };
+        const std::string before = content(kept);
+        if (llvm::StringRef(before).starts_with(asked + "\n") && llvm::sys::fs::exists(part.object)) {
+            for (auto both = llvm::StringRef(before).split('\n').second.split('\n'); !both.first.empty(); both = both.second.split('\n')) refuse(both.first.split('\t').first.str(), both.first.split('\t').second.str());
+            return;
+        }
+        llvm::sys::fs::remove(kept);
+        std::string refused;
+        for (;;) {
+            if (!write(part.file, text)) return void(part.failed = "cannot write " + part.file);
+            const bind::Said said = compiler_.compile(part.file, part.object, first_);
+            if (said.code == 0) break;
+            const auto starts = starts_in(text);
+            std::map<std::string, std::string> bad;
+            for (const bind::Refusal& r : compiler_.refusals(said.text, llvm::sys::path::filename(part.file).str())) {
+                const auto behind = std::upper_bound(starts.begin(), starts.end(), r.line, [](unsigned line, const auto& s) { return line < s.first; });
+                if (r.line && behind != starts.begin()) bad.emplace(std::prev(behind)->second, (r.in_source ? "" : kInHeaders) + r.error);
+            }
+            if (bad.empty()) bad = alone(part); // the compiler does not say for which one it was: look for those that fail alone
+            if (bad.empty()) return void(part.failed = part.file + " does not compile, and it is none of its wrappers: " + said.text.substr(0, 900));
+            for (const auto& b : bad) {
+                refuse(b.first, b.second);
+                refused += b.first + "\t" + b.second + "\n";
+            }
+            text = text_of(part, left_of(part));
+        }
+        write(kept, asked + "\n" + refused);
+    }
+
+    // By halves, the wrappers that the compiler refuses without the others, each with its first error then.
+    std::map<std::string, std::string> alone(const Part& part) {
+        unsigned number = 0;
+        const auto refused = [&](const std::vector<Line*>& some) {
+            const std::string file = part.file + ".half" + std::to_string(number++) + ".cc";
+            write(file, text_of(part, some));
+            const bind::Said said = compiler_.compile(file, file + ".o", first_);
+            std::string why;
+            if (said.code) {
+                const auto all = compiler_.refusals(said.text, llvm::sys::path::filename(file).str());
+                why = all.empty() ? "error: " + said.text.substr(0, 200) : (all[0].in_source ? "" : kInHeaders) + all[0].error;
+            }
+            llvm::sys::fs::remove(file), llvm::sys::fs::remove(file + ".o");
+            return why;
+        };
+        std::map<std::string, std::string> bad;
+        if (!refused({}).empty()) return bad; // it is none of them
+        std::vector<std::vector<Line*>> groups{left_of(part)};
+        while (!groups.empty()) {
+            const std::vector<Line*> g = groups.back();
+            groups.pop_back();
+            const std::string why = g.empty() ? "" : refused(g);
+            if (why.empty()) continue;
+            if (g.size() == 1) bad[g[0]->wrapper] = why;
+            else {
+                const auto half = g.begin() + static_cast<std::ptrdiff_t>(g.size() / 2);
+                groups.emplace_back(g.begin(), half), groups.emplace_back(half, g.end());
+            }
+        }
+        return bad;
+    }
+
+    int compile() {
+        if (parts_.empty()) return 0;
+        first_ = work_ + "/headers.hpp";
+        std::string text = "#ifndef LR_HEADERS\n#define LR_HEADERS\n"; // once, also where a compiler takes the file twice
+        for (const std::string& h : o_.headers) text += "#include " + (h[0] == '<' || h[0] == '"' ? h : "<" + h + ">") + "\n";
+        text += "#endif\n";
+        const std::string kept = first_ + ".kept";
+        first_objects_ = compiler_.first_objects(first_);
+        if (content(kept) != headers_key_) {
+            llvm::sys::fs::remove(kept);
+            write(first_, text);
+            const bind::Said said = compiler_.precompile(first_);
+            if (said.code) return fail("the library's compiler does not take its headers: " + said.text.substr(0, 1500));
+            write(kept, headers_key_);
+        }
+        size_t done = 0;
+        std::mutex telling;
+        each(parts_.size(), o_.jobs, [&](size_t i) {
+            compile(parts_[i]);
+            std::lock_guard<std::mutex> hold(telling);
+            std::cout << "[" << ++done << "/" << parts_.size() << "] compiled " << llvm::sys::path::filename(parts_[i].file).str() << std::endl;
+        });
+        for (const Part& p : parts_)
+            if (!p.failed.empty()) return fail(p.failed);
+        return 0;
+    }
+
+    // `f` of `A<B<int>>::f<C::D>`
+    static std::string last_name(const std::string& name) {
+        std::string plain;
+        int depth = 0;
+        for (const char c : name) {
+            if (c == '<') ++depth;
+            if (!depth) plain += c;
+            if (c == '>' && depth) --depth;
+        }
+        const size_t at = plain.rfind("::");
+        return at == std::string::npos ? plain : plain.substr(at + 2);
+    }
+
+    // Until it links: what lacks something is left out, and the rest has to come through.
+    int link() {
+        bind::Uses uses;
+        std::map<std::string, Line*> by_linked, by_symbol;
+        for (const Part& p : parts_)
+            for (Line* l : p.lines) {
+                if (!l->linked.empty()) by_linked[l->linked] = l;
+                if (!l->symbol.empty()) by_symbol[l->symbol] = l;
+            }
+        for (const Part& p : parts_)
+            if (const auto read = uses.add(p.object); !read) return fail(read.error().message);
+        bool libraries_are_read = false;
+        const std::string file = compiler_.loadable(o_.name), out = work_ + "/" + file; // there, with all that linkers write beside it
+        for (;;) {
+            std::vector<std::string> objects = first_objects_;
+            for (const Part& p : parts_) objects.push_back(p.object);
+            const std::vector<std::string> gives = gives_out();
+            if (gives.empty()) return 0;
+            const bind::Said said = compiler_.link(objects, o_.libraries, o_.link, out, gives);
+            if (said.code == 0) break;
+            std::set<Part*> touched;
+            const auto leave_out = [&](Line& l, const std::string& how, const std::string& why) {
+                l.how = how, l.why = why;
+                for (Part& p : parts_)
+                    if (p.unit == l.unit) touched.insert(&p);
+            };
+            const std::vector<std::string> named = compiler_.missing(said.text);
+            const std::set<std::string> missing(named.begin(), named.end());
+            const auto look = [&] {
+                for (const std::string& symbol : missing) {
+                    const std::set<std::string> direct = uses.leading_to(symbol, true);
+                    for (const std::string& by : uses.leading_to(symbol)) {
+                        const auto found = by_linked.find(by);
+                        if (found == by_linked.end() || !found->second->is_left()) continue;
+                        Line& l = *found->second;
+                        const std::string bare = llvm::StringRef(symbol).starts_with("__imp_") ? symbol.substr(6) : symbol;
+                        // Without a symbol of our own for it: then it is what its wrapper calls, and is called like it.
+                        const bool itself = l.symbol.empty() ? direct.count(by) && symbol.find(last_name(l.name)) != std::string::npos : bare == l.symbol;
+                        if (itself) leave_out(l, "not in the library", "the library does not have the symbol");
+                        else leave_out(l, "does not link", (direct.count(by) ? "" : kInHeaders) + ("needs " + symbol));
+                    }
+                }
+            };
+            look();
+            if (touched.empty() && !missing.empty() && !libraries_are_read) { // it is a function of the library itself that lacks something
+                libraries_are_read = true;
+                for (const std::string& f : o_.libraries)
+                    if (const auto read = uses.add(f); !read) return fail(read.error().message);
+                look();
+            }
+            // cl gives two templates that differ only in a result that is `auto` one symbol, and its linker refuses a file with both.
+            const size_t twice = said.text.find("duplicate COMDAT '");
+            if (twice != std::string::npos) {
+                const std::string symbol = llvm::StringRef(said.text).drop_front(twice + 18).take_until([](char c) { return c == '\''; }).str();
+                const auto found = by_symbol.find(symbol);
+                if (found != by_symbol.end() && found->second->is_left()) leave_out(*found->second, "does not link", kInHeaders + ("another function has the same symbol: " + symbol));
+            }
+            if (touched.empty())
+                return fail(missing.empty() ? "the wrappers do not link: " + said.text.substr(0, 1500)
+                                            : "the wrappers do not link: " + std::to_string(missing.size()) + " symbols are missing that no wrapper asks for, as " + *missing.begin() + ". Is a library missing behind --link?");
+            std::vector<Part*> again(touched.begin(), touched.end());
+            each(again.size(), o_.jobs, [&](size_t i) { compile(*again[i]); }); // one can have compiled only thanks to another that is gone
+            for (Part* p : again) {
+                if (!p->failed.empty()) return fail(p->failed);
+                if (const auto read = uses.add(p->object); !read) return fail(read.error().message);
+            }
+            std::cout << "linked again without " << missing.size() << " symbols that are nowhere" << std::endl;
+        }
+        made_.push_back(o_.out + "/" + file);
+        if (llvm::sys::fs::copy_file(out, made_.back())) return fail("cannot write " + made_.back());
+        if (parts_.empty()) return 0;
+        std::vector<std::string> objects;
+        for (const Part& p : parts_) objects.push_back(p.object);
+        objects.insert(objects.end(), first_objects_.begin(), first_objects_.end());
+        made_.push_back(o_.out + "/" + compiler_.archive(o_.name + "-static"));
+        if (const auto written = bind::write_archive(made_.back(), objects); !written) return fail(written.error().message);
+        return 0;
+    }
+
+    // What a program finds in the library that it loads: the wrappers, and what it asks a static library for.
+    std::vector<std::string> gives_out() const {
+        std::set<std::string> all;
+        for (const auto& l : lines_) {
+            if (l->how == "wrapper") all.insert(l->linked);
+            else if (l->how == "symbol" && library_.in_static.count(l->symbol)) all.insert(l->symbol);
+        }
+        for (const std::string& t : tables_)
+            if (library_.in_static.count(t)) all.insert(t);
+        const std::string mac = compiler_.request().target.os == OS::MacOS ? "_" : "";
+        for (const Part& p : parts_) all.insert(mac + p.unit + "_free");
+        return std::vector<std::string>(all.begin(), all.end());
+    }
+
+    // The list, and the numbers.
+    int tell() {
+        std::string list = "declaration\tkind\thow\tsymbol\twrapper\tunit\tname\tat\twhy\n";
+        std::map<std::string, std::map<std::string, size_t>> counts;
+        const auto plain = [](std::string s) {
+            for (char& c : s)
+                if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+            return s;
+        };
+        for (const auto& l : lines_) {
+            const bool is = l->is_left();
+            ++counts[l->kind][l->how];
+            list += std::to_string(l->index) + "\t" + l->kind + "\t" + l->how + "\t" + l->symbol + "\t" + (is ? l->linked : "") + "\t" + (is ? l->unit : "") + "\t" + plain(l->name) + "\t" + plain(l->at) + "\t" + plain(l->why) + "\n";
+        }
+        made_.push_back(o_.out + "/list.txt");
+        if (!write(made_.back(), list)) return fail("cannot write " + made_.back());
+        for (const auto& kind : counts) {
+            told_ += kind.first + ":";
+            for (const auto& how : kind.second) told_ += " " + std::to_string(how.second) + " " + how.first + (how.first == kind.second.rbegin()->first ? "\n" : ",");
+        }
+        return 0;
+    }
+};
+} // namespace
+
+int main(int argc, char** argv) {
+    Options options;
+    if (const int wrong = take(argc, argv, options)) return wrong > 0 ? wrong : 0;
+#ifdef _WIN32
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX); // a compiler that crashes opens no window. What is started inherits it
+    _putenv_s("VSLANG", "1033"); // what cl and its linker say is read here
+#else
+    setenv("LC_ALL", "C", 1);
+#endif
+    llvm::SmallString<256> out(options.out);
+    llvm::sys::fs::make_absolute(out);
+    options.out = llvm::sys::path::convert_to_slash(out);
+    if (const std::error_code wrong = llvm::sys::fs::create_directories(options.out + "/work")) return fail(options.out + ": " + wrong.message());
+    for (std::string& f : options.libraries)
+        if (!llvm::sys::fs::exists(f)) return fail("there is no file " + f);
+    const auto compiler = bind::Compiler::ask(options.compiler, options.out + "/work", options.c);
+    if (!compiler) return fail(compiler.error().message);
+    return Binding(options, **compiler).make();
+}

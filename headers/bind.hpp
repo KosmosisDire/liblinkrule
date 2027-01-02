@@ -1,0 +1,86 @@
+// Internal: the parts of linkrule-bind. bind_compiler.cpp knows command lines and what compilers and linkers print, bind_objects.cpp what is in
+// object files and libraries, bind.cpp the steps from headers to wrappers that link.
+#pragma once
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "linkrule/headers.hpp"
+
+namespace linkrule {
+namespace bind {
+
+struct Said {
+    int code;
+    std::string text; // stdout and stderr
+};
+Said run(const std::vector<std::string>& words, unsigned seconds);
+
+// What a compiler or linker refuses.
+struct Refusal {
+    std::string error;       // its first line, from "error" on
+    bool in_source = false;  // the error stands in the source file itself, not in the headers
+    unsigned line = 0;       // of the source file that it is about, or 0: nobody says
+};
+
+// The compiler of the library with the words that its user gives it, as they were given. One of two command lines: cl's, which clang-cl has too, or GCC's.
+class Compiler {
+public:
+    // Asks it who it is. `folder`: where to put small files.
+    static Result<std::unique_ptr<Compiler>> ask(const std::vector<std::string>& words, const std::string& folder, bool c);
+    virtual ~Compiler() {}
+
+    // Target, standard, folders and defines. Headers and code are the caller's.
+    const HeaderRequest& request() const { return request_; }
+    const std::string& identity() const { return identity_; } // changes with the words and with the compiler itself
+
+    // `first`: a header that is read once for all files of its folder. first_objects(): what this makes for the linker.
+    virtual Said precompile(const std::string& first) = 0;
+    virtual std::vector<std::string> first_objects(const std::string& first) const = 0;
+    // `first` may be empty.
+    virtual Said compile(const std::string& source, const std::string& object, const std::string& first) = 0;
+    virtual std::vector<Refusal> refusals(const std::string& text, const std::string& source) const = 0;
+    // A library to load, which gives out `symbols`. `libraries` are searched for what is missing, `more` are words for the linker.
+    virtual Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out,
+                      const std::vector<std::string>& symbols) = 0;
+    virtual std::vector<std::string> missing(const std::string& text) const = 0; // the symbols that the linker did not find
+    virtual std::string loadable(const std::string& name) const = 0;             // the files' names
+    virtual std::string archive(const std::string& name) const = 0;
+
+protected:
+    std::vector<std::string> words_; // the compiler, and all behind it
+    HeaderRequest request_;
+    std::string identity_;
+    bool c_ = false;
+};
+
+// What the linker can get from libraries.
+struct Symbols {
+    std::set<std::string> in_static, in_shared; // in a static library; given out by a shared one, or by its import library
+    bool has(const std::string& symbol) const { return in_static.count(symbol) || in_shared.count(symbol); }
+};
+// The reason if it cannot be read.
+Result<bool> add_symbols(const std::string& file, Symbols& to);
+
+// Who uses which symbol, in object files and, if they are asked for, in static libraries.
+class Uses {
+public:
+    Result<bool> add(const std::string& file); // again for a file that has changed
+    // All functions that lead to this symbol, through any number of others. `direct`: only those that name it themselves.
+    std::set<std::string> leading_to(const std::string& symbol, bool direct = false) const;
+
+private:
+    struct Part { // a function, or data
+        std::vector<std::string> names;
+        std::set<std::string> uses;
+    };
+    std::map<std::string, std::vector<Part>> files_;
+    friend struct PartReader;
+};
+
+Result<bool> write_archive(const std::string& file, const std::vector<std::string>& objects);
+
+} // namespace bind
+} // namespace linkrule

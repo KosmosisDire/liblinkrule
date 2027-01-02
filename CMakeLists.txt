@@ -138,6 +138,11 @@ if(LINKRULE_HEADERS)
     set_target_properties(linkrule-headers PROPERTIES POSITION_INDEPENDENT_CODE ON)
   endif()
 
+  # From headers, compiler and library to wrappers that link: docs/ahead-of-time.md.
+  add_executable(linkrule-bind headers/bind.cpp headers/bind_compiler.cpp headers/bind_objects.cpp)
+  linkrule_with_clang(linkrule-bind)
+  target_link_libraries(linkrule-bind PRIVATE linkrule-headers LLVMObject LLVMSupport)
+
   if(LINKRULE_BUILD_VERIFY)
     add_executable(linkrule-headers-check headers/check.cpp headers/check_clang.cpp headers/check_compilers.cpp headers/check_saved.cpp headers/check_types.cpp verify/emit.cpp verify/answers.cpp)
     linkrule_with_clang(linkrule-headers-check)
