@@ -307,6 +307,7 @@ template <typename T, int n> inline Named<T, n>::Named(std::initializer_list<T> 
 template <typename T, int n> inline Named<T, n>::Named(const Named<T, n>& o) : Row<T, n>(o.at) {}
 """
 # make() throws what a compiler without memory would name, and does not compile for NoDefault. Each go() compiles, but not both in one file. Only who is called back gets a Sent<short>.
+# GCC has no name for quiet(), and says "sorry, unimplemented" in place of "error" for go() of its user alone.
 ODD = """#include <new>
 struct NoDefault { explicit NoDefault(int a) : at(a) {} int at; };
 template <typename T> struct Pool { T* make() { T* p = new (std::nothrow) T(); if (!p) throw std::bad_alloc(); return p; } };
@@ -315,7 +316,81 @@ template <typename T> struct User { int go() { return sizeof(Once<T>); } };
 template <typename T> struct Sent { T at; T get() const { return at; } };
 inline int use(Pool<NoDefault>* a, User<char>* b, User<int>* c) { return a && b && c; }
 inline void listen(void (*back)(const Sent<short>& sent)) { (void)back; }
+template <typename T, bool fine> struct Pick { typedef int type; };
+template <typename T> typename Pick<T, noexcept(T())>::type quiet(T) { return 1; }
+struct Plain { int at; };
+template <typename T> struct Holder { int go() { return quiet(T()); } int good() { return 2; } };
+inline int hold(Holder<Plain>* a) { return a != 0; }
 """
+# Stands in front of the compiler, under its name: for each file of wrappers it says LR_SAYS once, and then hands on to LR_COMPILER.
+STAND_IN = r"""#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        const size_t size = strlen(argv[i]);
+        if (argv[i][0] == '/' && argv[i][1] == 'F') continue;
+        if (!strstr(argv[i], "part-") || size < 3 || strcmp(argv[i] + size - 3, ".cc") || size > 900) continue;
+        char mark[1000];
+        sprintf(mark, "%s.broke", argv[i]);
+        if (FILE* there = fopen(mark, "r")) { fclose(there); continue; }
+        fclose(fopen(mark, "w"));
+        puts(getenv("LR_SAYS"));
+        return 1;
+    }
+#ifdef _WIN32
+    STARTUPINFOA start = {sizeof(start)};
+    PROCESS_INFORMATION made;
+    const char* rest = GetCommandLineA(); // behind the name: GCC looks for its other programs beside that
+    for (bool quoted = false; *rest && (quoted || *rest != ' '); ++rest) quoted ^= *rest == '"';
+    char* const words = (char*)malloc(strlen(rest) + 1000);
+    sprintf(words, "\"%s\"%s", getenv("LR_COMPILER"), rest);
+    if (!CreateProcessA(getenv("LR_COMPILER"), words, 0, 0, TRUE, 0, 0, 0, &start, &made)) return 99;
+    WaitForSingleObject(made.hProcess, INFINITE);
+    DWORD code = 98;
+    GetExitCodeProcess(made.hProcess, &code);
+    return (int)code;
+#else
+    argv[0] = getenv("LR_COMPILER");
+    execv(argv[0], argv);
+    return 99;
+#endif
+}
+"""
+GOOD = "inline int one(int a) { return a + 1; }\ninline int two(int a) { return a + 2; }\ninline int three(int a) { return a + 3; }\n"
+
+
+def breaks_once(compiler, jobs):
+    """Whether all wrappers stay if the compiler has an error of its own once for each file, and none is left out, nor a list written, if it is ended once: what is wrong, or nothing."""
+    where, lib = OUT / "stand-in", Library("rows", "microsoft", 17, [])
+    shutil.rmtree(where, ignore_errors=True)
+    where.mkdir(parents=True)
+    (where / "good.hpp").write_text(GOOD, encoding="utf-8")
+    (where / "front.cpp").write_text(STAND_IN, encoding="utf-8")
+    command = compiler.command(lib)
+    real = shutil.which(command[0], path=compiler.env.get("PATH", compiler.env.get("Path")))
+    front = where / pathlib.Path(real).name
+    code, text = compiler.compile(lib, where / "front.cpp", where / "front.obj")
+    if why := text[-600:] if code else compiler.program(lib, [where / "front.obj"], [], front):
+        return f"the program in front of the compiler: {why}"
+    like_cl = isinstance(compiler, Cl)
+    for says, good in ((r"C:\lib\good.hpp(1): fatal error C1001: Internal compiler error." if like_cl else "g++: internal compiler error: Segmentation fault signal terminated program cc1plus", True),
+                       ("clang-20: error: unable to execute command: Killed", False)):
+        made = where / f"made-{good}"
+        done = subprocess.run([str(program("bind")), "--out", str(made), "--header", "good.hpp", "--jobs", str(jobs), "--", str(front), *command[1:], f"{'/I' if like_cl else '-I'}{where}/"],
+                              env={**os.environ, **compiler.env, "LR_SAYS": says, "LR_COMPILER": real}, capture_output=True, text=True, errors="replace", timeout=300)
+        if not list((made / "work").glob("*.broke")):
+            return f"nothing was said in front of the compiler: {done.stderr[-600:]}"
+        if good and (done.returncode or (made / "list.txt").read_text(encoding="utf-8").count("\twrapper\t") != 3 + 1):  # and the line with the names of the columns
+            return f"an error of the compiler's own, once: exit code {done.returncode}: {done.stderr[-600:]}"
+        if not good and (not done.returncode or (made / "list.txt").exists() or "Killed" not in done.stderr):
+            return f"a compiler that was ended: exit code {done.returncode}: {done.stderr[-600:]}"
+    return ""
 
 
 def only_the_refused(compiler, jobs):
@@ -349,8 +424,8 @@ def only_the_refused(compiler, jobs):
     for part, to, new, both in ((400, "odd", True, False), (1, "odd", False, True), (1, "odd-new", True, True)):
         listed = lines(made(part, "--header", "odd.hpp", to=to, new=new))
         how = collections.Counter((d["name"], d["how"]) for d in listed)
-        if not how["Pool<NoDefault>::make", "does not compile"] or not how["Sent<short>::get", "wrapper"] or how["User<char>::go", "wrapper"] + how["User<int>::go", "wrapper"] != 1 + both:
-            return f"odd.hpp with --part {part} in {to}: {[k for k in how if k[0].startswith(('Pool', 'Sent', 'User'))]}"
+        if not how["Pool<NoDefault>::make", "does not compile"] or not how["Sent<short>::get", "wrapper"] or not how["Holder<Plain>::good", "wrapper"] or how["User<char>::go", "wrapper"] + how["User<int>::go", "wrapper"] != 1 + both:
+            return f"odd.hpp with --part {part} in {to}: {[k for k in how if k[0].startswith(('Pool', 'Sent', 'User', 'Holder'))]}"
     lists = [made(400, "--header", "rows.hpp"), made(7, "--header", "rows.hpp", "--own", "rows.hpp", "--own", "settings.hpp")]
     refused = collections.Counter(d["name"].split("::")[0] for d in lines(lists[0]) if d["how"] == "does not compile")
     wanted = {"Row<float, 2>": 1, "Named<float, 2>": 1, "Row<double, 2>": 1, "Named<double, 2>": 1, "Row<int, 1>": 2, "Named<int, 1>": 2}
@@ -585,7 +660,7 @@ def main():
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}", flush=True)
         for compiler in (c for c in microsoft + mixed + gnu if not c.builder and options.compiler in c.name):
             try:
-                wrong = only_the_refused(compiler, options.jobs)
+                wrong = only_the_refused(compiler, options.jobs) or breaks_once(compiler, options.jobs)
             except Failed as why:
                 wrong = str(why)
             failed += bool(wrong)

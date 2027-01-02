@@ -516,7 +516,6 @@ private:
         if (stopped()) return "";
         bind::Said said{-1, "cannot write"};
         if (write(file, text_of(part, some))) said = compiler_.compile(file, file + ".o", first_);
-        if (bind::compiler_broke(said)) said = compiler_.compile(file, file + ".o", first_); // it may do better the second time
         std::string why;
         if (const std::string failed = bind::computer_failed(said); !failed.empty()) {
             std::lock_guard<std::mutex> hold(failing_);

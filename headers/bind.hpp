@@ -24,7 +24,7 @@ Said run(const std::vector<std::string>& words, unsigned seconds);
 // The line that says that not the code is at fault but the computer: memory, a disk, a file, a compiler that was ended. Empty if it is the code.
 // Such an error says nothing of a wrapper. An error at a place in the code is the code's, whatever words it quotes, unless it is a fatal one.
 std::string computer_failed(const Said& said);
-// Whether the compiler reports an error of its own ("internal compiler error"). It did come to grief with the code, but may do better the next time.
+// Whether the compiler reports an error of its own ("internal compiler error"). It did come to grief with the code, but may do better the next time: each file gets a second try.
 bool compiler_broke(const Said& said);
 
 // Whether the file is in the folder or below it, however the two are written: with / or \, . and .., a / at the end, by a link, or in other case where that is the same.

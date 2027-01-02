@@ -36,6 +36,8 @@ Said run(const std::vector<std::string>& words, unsigned seconds) {
 }
 
 namespace {
+const char kSorry[] = "sorry, unimplemented"; // GCC's other word for an error: its makers have not written that yet
+
 // "/lib/a.h:3:5: error: ..." or "C:\\lib\\a.h(3): error C2065: ...": where it goes on behind the place in the code, or npos.
 size_t behind_place(StringRef line) {
     const auto digits = [&](size_t at) { return line.find_first_not_of("0123456789", at); };
@@ -70,7 +72,7 @@ std::vector<Complaint> complaints_in(StringRef text) {
         const size_t place = behind_place(line);
         if (place != StringRef::npos) {
             const StringRef said = line.drop_front(place);
-            for (const char* one : {"error", "fatal error", "internal compiler error"})
+            for (const char* one : {"error", "fatal error", "internal compiler error", kSorry})
                 if (said.starts_with_insensitive(one)) all.push_back({said, true});
         } else if (!line.contains(": In ") && !line.starts_with("In file included")) {
             all.push_back({line, false});
@@ -85,11 +87,15 @@ std::string computer_failed(const Said& said) {
     // Fatal errors that are about the code all the same: limits of the language's nesting, too many errors, #error. Any other fatal one is not.
     static const char* const of_code[] = {"C1003", "C1004", "C1009", "C1010", "C1012", "C1016", "C1017", "C1019", "C1020", "C1021", "C1026", "C1054", "C1055", "C1057", "C1061", "C1063", "C1064", "C1067", "C1070", "C1071", "C1073", "C1075",
                                           "C1091", "C1126", "C1128", "C1189", "C1201", "C1202", "C1903", "C1001", "template instantiation", "maximum depth", "too many errors", "recursion"};
-    static const char* const of_computer[] = {"No space left on device", "not enough space on the disk", "out of memory", "virtual memory exhausted", "annot allocate memory", "bad_alloc", "Killed signal", "Killed (program", "unable to open output file", "ould not write", "error writing to",
+    static const char* const of_computer[] = {"No space left on device", "not enough space on the disk", "out of memory", "virtual memory exhausted", "annot allocate memory", "bad_alloc", "Killed signal", "Killed (program", "Terminated signal", "Terminated (program", "unable to open output file", "ould not write", "error writing to",
                                               "error: unable to rename temporary", "Permission denied", "Input/output error", "error creating or communicating with child process", "Disk quota exceeded"};
+    static const char* const of_crash[] = {"Segmentation fault", "Abort", "Illegal instruction", "Bus error", "Floating point exception", "Trace"};
     bool any_error = false;
     for (const Complaint& c : complaints_in(said.text)) {
-        any_error |= c.text.contains_insensitive("error");
+        any_error |= c.in_code || c.text.contains_insensitive("error");
+        // Clang about a program that it started: one that crashed has the code to thank for it, and what else ends it or keeps it from starting is not the code.
+        const StringRef ended = c.in_code ? StringRef() : c.text.split("unable to execute command: ").second;
+        if (!ended.empty() && std::none_of(std::begin(of_crash), std::end(of_crash), [&](const char* one) { return ended.starts_with(one); })) return c.text.trim().str();
         for (const char* one : {"error C2471:", "error C3859:"}) // of its own files, also at a place in the code
             if (c.text.contains(one)) return c.text.trim().str();
         for (const char* one : of_computer)
@@ -222,6 +228,7 @@ int as_number(const std::map<std::string, std::string>& macros, const char* name
 
 // "x: error C2065: 'y'" or "fatal error:": where that begins, or npos.
 size_t error_in(StringRef line) {
+    if (const size_t place = behind_place(line); place != StringRef::npos && line.drop_front(place).starts_with(kSorry)) return place;
     for (size_t at = line.find("error"); at != StringRef::npos; at = line.find("error", at + 1)) {
         StringRef behind = line.drop_front(at + 5);
         if (behind.consume_front(" C") || behind.consume_front(" LNK")) behind = behind.ltrim("0123456789");
@@ -301,6 +308,12 @@ std::vector<std::string> missing_in(const std::string& text) {
 }
 
 namespace {
+// Every call of the compiler for an object file: with a second try if it broke, as it may do better then.
+Said compiled(const std::vector<std::string>& words) {
+    const Said said = run(words, 3600);
+    return compiler_broke(said) ? run(words, 3600) : said;
+}
+
 // The source of a table `lr_addresses` with these names and their addresses, for what a DLL or .so cannot give out by name.
 std::string table_of(const std::vector<std::string>& symbols, const std::string& visible, bool any_name) {
     std::string text, rows;
@@ -341,7 +354,7 @@ public:
             if (!write(table, table_of(in_table, "__declspec(dllexport)", false))) return {-1, "cannot write beside " + out};
             std::vector<std::string> words = words_;
             words.insert(words.end(), {"/nologo", "/c", "/w", "/TP", "/Fo" + object, table});
-            const Said made = run(words, 3600);
+            const Said made = compiled(words);
             if (made.code) return made;
             files += "\"" + object + "\" ";
         }
@@ -370,7 +383,7 @@ private:
         if (!has_word({"O", "RTC"})) words.push_back("/O1");
         if (request_.target.compiler == linkrule::Compiler::Clang) words.insert(words.begin() + 1, {"/clang:-ferror-limit=0", "/clang:-ftemplate-backtrace-limit=0", "/clang:-fno-caret-diagnostics"});
         words.push_back("/diagnostics:classic"); // no lines of the source
-        return run(words, 3600);
+        return compiled(words);
     }
 };
 
@@ -406,7 +419,7 @@ public:
             if (!write(table, table_of(symbols, "__attribute__((visibility(\"default\")))", true)) || !write(map, "{ global: lr_addresses; local: *; };\n")) return {-1, "cannot write beside " + out};
             std::vector<std::string> words = words_;
             words.insert(words.end(), {"-w", "-fPIC", "-xc++", "-c", table, "-o", object});
-            const Said made = run(words, 3600);
+            const Said made = compiled(words);
             if (made.code) return made;
             files += quoted(object);
             // And it uses its own: a program can have another copy of the same library inside, and what a program has comes first.
@@ -451,7 +464,7 @@ private:
         words.insert(words.end(), {"-w", "-fmax-errors=0", "-ffunction-sections", "-fdata-sections", language});
         if (!first.empty()) words.insert(words.end(), {"-include", first});
         words.insert(words.end(), {"-c", source, "-o", object});
-        return run(words, 3600);
+        return compiled(words);
     }
 };
 } // namespace
