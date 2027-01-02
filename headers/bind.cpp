@@ -292,7 +292,7 @@ private:
                 const Result<CallPlan> plan = f ? call_plan(*session_, *f, StructorVariant::Complete, {}) : Result<CallPlan>(CallPlan());
                 const bool there = symbol && (library_.has(*symbol) || library_.has("__imp_" + *symbol));
                 if (symbol) l.symbol = *symbol;
-                if (f && f->is_deleted) l.how = "private";
+                if (f && f->is_deleted) l.how = "private", l.why = "the function is deleted";
                 else if (f && f->is_pure && f->kind != FunctionKind::Destructor) {
                     l.how = plan ? "table" : "declined";
                     if (!plan) l.why = "call: " + plan.error().message;

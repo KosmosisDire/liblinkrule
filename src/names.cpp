@@ -134,7 +134,7 @@ std::string microsoft_hash(const std::string& name) { return "??@" + md5(name) +
 
 Result<std::string> name_of(Records& all, const Function& f, StructorVariant variant) {
     const Abi& abi = all.abi();
-    if (f.symbol == Symbol::InEachFile) return only_in_its_file();
+    if (f.symbol == Symbol::InEachFile) return f.is_deleted ? unsupported("each source file has this for itself, and it is deleted") : only_in_its_file();
     if (!f.link_name.empty()) return f.link_name;
     if (!f.type) return invalid("the function has no type");
     const bool plain = has_plain_name(abi.facts, f);
