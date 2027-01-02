@@ -17,5 +17,5 @@ cat "$llvm"/lib/cmake/llvm/LLVMExports*.cmake "$llvm"/lib/cmake/clang/ClangTarge
 done
 cmake -S "$here" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$llvm" -DLINKRULE_CLANG_HEADERS="$llvm/lib/clang/20" -DLINKRULE_CLANG="$build/bin/clang" \
     -DCMAKE_C_COMPILER="$build/bin/clang" -DCMAKE_CXX_COMPILER="$build/bin/clang++" -DCMAKE_AR="$build/bin/llvm-ar" -DCMAKE_RANLIB="$build/bin/llvm-ranlib" \
-    -DCMAKE_CXX_FLAGS="-stdlib=libc++ --no-default-config" -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -static-libstdc++ --ld-path=$build/bin/ld.lld -Wl,--thinlto-jobs=2"
+    -DCMAKE_CXX_FLAGS="-stdlib=libc++ --no-default-config" -DCMAKE_CXX_STANDARD_LIBRARIES="$llvm/lib/x86_64-unknown-linux-gnu/libc++abi.a" -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -static-libstdc++ --ld-path=$build/bin/ld.lld -Wl,--thinlto-jobs=2"
 cmake --build "$build" -j 2 --target linkrule-bind linkrule-client linkrule-vm linkrule-open-model

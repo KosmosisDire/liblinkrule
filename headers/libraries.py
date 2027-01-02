@@ -97,9 +97,8 @@ LIBRARIES = [
                  "template QMetaObject::Connection QObject::connect<void (QAbstractButton::*)(bool), Clicked>(const QAbstractButton*, void (QAbstractButton::*)(bool), const QObject*, Given<Clicked>, Qt::ConnectionType);",
             own=["/QtCore/", "/QtGui/", "/QtWidgets/"], libs=["Qt6Core", "Qt6Gui", "Qt6Widgets"], strict=True),
     Library("juce", "source", 17, [f"juce_{m}/juce_{m}.h" for m in ("core", "events", "data_structures", "graphics", "gui_basics", "audio_basics", "audio_processors_headless")],
-            code="typedef float* Float; typedef unsigned int* Pixels; typedef std::unique_ptr<juce::AudioProcessor> Owner; typedef std::optional<juce::AudioProcessorGraph::NodeID> Number;"
-                 "template class juce::AudioBuffer<float>; template class juce::NormalisableRange<float>; template juce::ParameterID::ParameterID(juce::String&, int);"
-                 "template void Owner::reset(juce::AudioProcessor*);",
+            code="typedef float* Float; typedef unsigned int* Pixels; typedef std::unique_ptr<juce::AudioProcessor> Owner; typedef std::optional<juce::AudioProcessorGraph::NodeID> Number; "
+                 "template juce::ParameterID::ParameterID(juce::String&, int);",
             own=["/include/juce_"], libs=["juce*"], defines=["NDEBUG", "JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "JUCE_USE_CURL=0", "JUCE_USE_WEBP=0"],  # the last three are those of LISTS
             needs=["-lfreetype", "-lfontconfig"], refused={"MinGW": "juce_TargetPlatform.h has an #error for it"}, strict=True),
     # What its include/config and the makers' GN files define (see docs/verification.md); without NDEBUG classes have more in them.
