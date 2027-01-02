@@ -194,7 +194,23 @@ std::vector<std::string> missing_in(const std::string& text) {
 }
 
 namespace {
+// The source of a table `lr_addresses` with these names and their addresses, for what a DLL or .so cannot give out by name.
+std::string table_of(const std::vector<std::string>& symbols, const std::string& visible, bool any_name) {
+    std::string text, rows;
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        const std::string own = any_name ? "s" + std::to_string(i) : symbols[i];
+        text += "extern \"C\" char " + own + "[]" + (any_name ? " __asm__(\"" + symbols[i] + "\")" : "") + ";\n";
+        rows += "    {\"" + symbols[i] + "\", " + own + "},\n";
+    }
+    return text + "extern \"C\" " + visible + " const struct { const char* name; void* address; } lr_addresses[] = {\n" + rows + "    {0, 0}};\n";
+}
+constexpr size_t kMostExports = 65535; // of a DLL: they have numbers of 16 bits
+
 class Cl : public Compiler {
+    static bool is_wrapper(const std::string& symbol) { // NAME_ and 16 digits: C++ can write it
+        return symbol.size() > 17 && symbol[symbol.size() - 17] == '_' && symbol.find_first_of("?@") == std::string::npos && symbol.find_first_not_of("0123456789abcdef", symbol.size() - 16) == std::string::npos;
+    }
+
 public:
     std::vector<std::string> first_objects(const std::string& first) const override { return {first + ".obj"}; }
     Said precompile(const std::string& first) override {
@@ -209,7 +225,19 @@ public:
 
     Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols) override {
         std::string def = "EXPORTS\n", files;
-        for (const std::string& s : symbols) def += "  " + s + "\n";
+        std::vector<std::string> in_table;
+        for (const std::string& s : symbols)
+            if (symbols.size() > kMostExports && is_wrapper(s)) in_table.push_back(s);
+            else def += "  " + s + "\n";
+        if (!in_table.empty()) {
+            const std::string table = out + ".table.cc", object = out + ".table.obj";
+            if (!write(table, table_of(in_table, "__declspec(dllexport)", false))) return {-1, "cannot write beside " + out};
+            std::vector<std::string> words = words_;
+            words.insert(words.end(), {"/nologo", "/c", "/w", "/TP", "/Fo" + object, table});
+            const Said made = run(words, 3600);
+            if (made.code) return made;
+            files += "\"" + object + "\" ";
+        }
         for (const auto* list : {&objects, &libraries})
             for (const std::string& f : *list) files += "\"" + f + "\" ";
         // UTF-16: cl reads any other as of the computer's own code page. Without line ends, which LLVM's function would write as single bytes.
@@ -267,13 +295,7 @@ public:
         } else {
             // What its makers hid (-fvisibility=hidden) no word for the linker gives out, but what is linked with it can name it: a table of all names and addresses.
             const std::string table = out + ".table.cc", object = out + ".table.o", map = out + ".map";
-            std::string text, rows;
-            for (size_t i = 0; i < symbols.size(); ++i) {
-                text += "extern \"C\" char s" + std::to_string(i) + "[] __asm__(\"" + symbols[i] + "\");\n";
-                rows += "    {\"" + symbols[i] + "\", s" + std::to_string(i) + "},\n";
-            }
-            text += "extern \"C\" __attribute__((visibility(\"default\"))) const struct { const char* name; void* address; } lr_addresses[] = {\n" + rows + "    {0, 0}};\n";
-            if (!write(table, text) || !write(map, "{ global: lr_addresses; local: *; };\n")) return {-1, "cannot write beside " + out};
+            if (!write(table, table_of(symbols, "__attribute__((visibility(\"default\")))", true)) || !write(map, "{ global: lr_addresses; local: *; };\n")) return {-1, "cannot write beside " + out};
             std::vector<std::string> words = words_;
             words.insert(words.end(), {"-w", "-fPIC", "-xc++", "-c", table, "-o", object});
             const Said made = run(words, 3600);

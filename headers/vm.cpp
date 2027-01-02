@@ -93,23 +93,26 @@ public:
         throw steps::Wrong("no library has the symbol " + name);
     }
     Value found(const std::string& name) const {
-        for (void* library : libraries_) {
+        const auto by_name = [](void* library, const char* n) {
 #ifdef _WIN32
-            if (const auto at = GetProcAddress(static_cast<HMODULE>(library), name.c_str())) return address(reinterpret_cast<void*>(at));
+            return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), n));
 #else
-            struct Entry {
-                const char* name;
-                void* address;
-            };
-            // What a static library hides, dlsym() does not find. linkrule-bind links a table with it.
-            if (auto entry = static_cast<const Entry*>(dlsym(library, "lr_addresses")))
+            return dlsym(library, n);
+#endif
+        };
+        struct Entry {
+            const char* name;
+            void* address;
+        };
+        for (void* library : libraries_) {
+            // What a static library hides, dlsym() does not find, and a DLL gives out 65535 names and no more. linkrule-bind links a table with the others.
+            if (auto entry = static_cast<const Entry*>(by_name(library, "lr_addresses")))
                 for (; entry->name; ++entry)
                     if (name == entry->name) return address(entry->address);
 #ifdef __APPLE__
-            if (void* const at = dlsym(library, name.c_str() + 1)) return address(at); // it adds the '_' itself
+            if (void* const at = by_name(library, name.c_str() + 1)) return address(at); // it adds the '_' itself
 #else
-            if (void* const at = dlsym(library, name.c_str())) return address(at);
-#endif
+            if (void* const at = by_name(library, name.c_str())) return address(at);
 #endif
         }
         return 0;
