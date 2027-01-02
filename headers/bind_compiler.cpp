@@ -360,7 +360,8 @@ public:
         if (groups) files += "-Wl,--start-group\n";
         for (const std::string& l : libraries) files += quoted(l);
         for (const std::string& m : more) files += "\"" + escaped(m) + "\"\n";
-        if (groups) files += "-Wl,--end-group\n", own.push_back("-Wl,--no-demangle");
+        if (groups) files += "-Wl,--end-group\n";
+        own.push_back("-Wl,--no-demangle"); // for Apple's linker, which has no such word, Clang takes it itself
         if (!write(out + ".rsp", files)) return {-1, "cannot write beside " + out};
         std::vector<std::string> words = words_;
         words.insert(words.end(), {"-shared", "-o", out, "@" + out + ".rsp"});
