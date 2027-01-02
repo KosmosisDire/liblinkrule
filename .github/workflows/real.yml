@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [spdlog, bullet, yaml-cpp, re2, jolt, json, abseil, imgui]
+        library: [spdlog, bullet, yaml-cpp, re2, jolt, json, abseil, imgui, opencv]
         with: [GCC, GCC arm64, Clang, Apple arm64, Apple x64]
         include:
           - {with: GCC, os: ubuntu-24.04, compiler: Linux GCC}
@@ -29,11 +29,19 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build \
             llvm-18-dev libclang-18-dev clang-18 libc++-18-dev libc++abi-18-dev libzstd-dev zlib1g-dev ${{ matrix.packages }}
           echo "LLVM=/usr/lib/llvm-18" >> "$GITHUB_ENV"
-      - if: runner.os == 'macOS'
+      - if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |
           brew install llvm@20 ninja
           echo "LLVM=$(brew --prefix llvm@20)" >> "$GITHUB_ENV"
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$LLVM"
+      # Homebrew has nothing ready for Intel any more and would build LLVM for hours. This is LLVM's own build.
+      - if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: |
+          curl -sSfLo "$RUNNER_TEMP/llvm.tar.xz" https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.7/LLVM-20.1.7-macOS-X64.tar.xz
+          echo "ccf82ffe7e136ee49659cb57157856a7963d0950fac3d05aabba0db75bfba26f  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/llvm" && tar -xf "$RUNNER_TEMP/llvm.tar.xz" -C "$RUNNER_TEMP/llvm" --strip-components 1
+          echo "LLVM=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
+          echo "LINKER=-DCMAKE_EXE_LINKER_FLAGS=--ld-path=$RUNNER_TEMP/llvm/bin/ld64.lld" >> "$GITHUB_ENV" # its archives hold bitcode, too new for Apple's linker
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$LLVM" $LINKER
       - run: cmake --build build --target linkrule-real linkrule-client linkrule-vm
       # LLVM's clang++ and llvm-nm in front: for the client's IR, and for the Linux rows with Clang.
       - run: PATH="$LLVM/bin:$PATH" python3 headers/real.py --only ${{ matrix.library }} --compiler "${{ matrix.compiler }}" --jobs 3

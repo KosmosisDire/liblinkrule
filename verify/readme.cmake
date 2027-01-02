@@ -54,7 +54,7 @@ if(LINKRULE_HEADERS)
                     -DEXPECTED=${readme}/ask_shop.txt ${compare} VERBATIM)
   add_dependencies(linkrule-readme linkrule-readme-ask-shop)
 
-  # A project of its own, as for somebody who copies it, with the compiler of this build.
+  # A project of its own, as for somebody who copies it, with the compiler of this build and the library that it installs.
   foreach(name shop.hpp shop.cpp call_shop.cpp)
     linkrule_from_readme("// ${name}\n" ON ${readme}/shop/${name})
   endforeach()
@@ -84,19 +84,20 @@ if(LINKRULE_HEADERS)
     set(path "${clang_folder}:$ENV{PATH}")
   endif()
   # A cache file, since lists do not survive a command line.
-  file(WRITE ${readme}/shop.cmake "set(LINKRULE [[${CMAKE_CURRENT_SOURCE_DIR}]] CACHE PATH \"\")
-set(BUILT_BY [[${processor}-${system};${compiler};${CMAKE_CXX_COMPILER_VERSION}]] CACHE STRING \"\")
-set(CMAKE_PREFIX_PATH [[${CMAKE_PREFIX_PATH};${LLVM_INSTALL_PREFIX}]] CACHE STRING \"\")
-set(LINKRULE_CLANG_HEADERS [[${LINKRULE_CLANG_HEADERS}]] CACHE PATH \"\")
+  # Nothing says where LLVM is: the installed package has to find what linkrule::headers needs of it.
+  file(WRITE ${readme}/shop.cmake "set(BUILT_BY [[${processor}-${system};${compiler};${CMAKE_CXX_COMPILER_VERSION}]] CACHE STRING \"\")
+set(CMAKE_PREFIX_PATH [[${readme}/installed]] CACHE STRING \"\")
 set(CMAKE_CXX_COMPILER [[${CMAKE_CXX_COMPILER}]] CACHE FILEPATH \"\")
-set(CMAKE_BUILD_TYPE Release CACHE STRING \"\")\n")
+set(CMAKE_BUILD_TYPE [[${CMAKE_BUILD_TYPE}]] CACHE STRING \"\")\n")
   if(CMAKE_MSVC_RUNTIME_LIBRARY)
     file(APPEND ${readme}/shop.cmake "set(CMAKE_MSVC_RUNTIME_LIBRARY [[${CMAKE_MSVC_RUNTIME_LIBRARY}]] CACHE STRING \"\")\n")
   endif()
   add_custom_target(linkrule-readme-shop
+                    COMMAND ${CMAKE_COMMAND} --install ${CMAKE_CURRENT_BINARY_DIR} --config $<CONFIG> --prefix ${readme}/installed
                     COMMAND ${CMAKE_COMMAND} -G ${CMAKE_GENERATOR} -C ${readme}/shop.cmake -S ${readme}/shop -B ${readme}/shop/build
                     COMMAND ${CMAKE_COMMAND} -E env "PATH=${path}" ${CMAKE_COMMAND} --build ${readme}/shop/build
                     COMMAND ${CMAKE_COMMAND} -DPROGRAM=${readme}/shop/build/shop${CMAKE_EXECUTABLE_SUFFIX} -DEXPECTED=${readme}/shop.txt ${compare}
                     USES_TERMINAL VERBATIM)
+  add_dependencies(linkrule-readme-shop linkrule linkrule-c linkrule-headers) # what is installed
   add_dependencies(linkrule-readme linkrule-readme-shop)
 endif()

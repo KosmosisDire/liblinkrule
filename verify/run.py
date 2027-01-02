@@ -508,8 +508,9 @@ SILENT = {
     "cookies_ignore_aligned_delete": (r" gcc .* C\+\+1[14]$", "a delete that takes the alignment came with C++17"),
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
-# The self-test runs in C++17 (self_test_standard()). What only later standards have shows there.
-SELF_TEST_STANDARD = {"beaten_template_said": 20, "implicit_equality_is_first": 20}
+# The self-test runs in C++17 (self_test_standard()). What only later standards have shows there, and so does what only classes show that
+# cl before 19.40 refuses before C++20 (docs/verification.md, C2580).
+SELF_TEST_STANDARD = {"beaten_template_said": 20, "last_copy_decides_calls": 20, "implicit_equality_is_first": 20}
 UNOPTIMIZED = {"vtt_not_compared": "", "lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
 # work out, or which leaves no answer, is never taken for one that holds. --self-test puts one of each into the program.
