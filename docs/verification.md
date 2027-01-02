@@ -1125,6 +1125,7 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | | GCC 13 for MinGW | 7518 | 907 | 76 | 5404 | 13 | 815 | 303 |
 | JUCE 9.0.7, seven modules | cl 19.43 | 24770 | 6173 | 491 | 17077 | 237 | 231 | 561 |
 | | cl 19.43 `/MDd` | 25932 | 6174 | 491 | 18247 | 237 | 230 | 553 |
+| | Clang 20 for Windows | 24770 | 6169 | 491 | 17149 | 237 | 406 | 318 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui, OpenCV and JUCE with every compiler of their rows. The row with Clang's own headers has no client.
@@ -1176,6 +1177,10 @@ Its client
 **Type info of the client's own classes.** JUCE finds out by `dynamic_cast` what a processor in its graph is, and whether a component beside a button is a button of the same group. So `derive` in `headers/steps.hpp` writes the type info that
 `lr_type_info_of` describes, for the class and for those of its bases that the library does not have; until JUCE the place in the table was null, and the first `dynamic_cast` ended the program. The planted mistake `type_info_of_base` gives
 the button the type info of a class further up: then both buttons of the group stay on. Microsoft's type info counts addresses from the start of a program or DLL in 32 bits, so `linkrule-vm` keeps all of it in one block, which stands for one.
+
+Ours with cl, the largest first: 159 that are the same function as another, 145 constants that only the source file which includes the header has (`Colours::red`, `nullopt`; `Colour(0xffff0000)` works), 70 whose result is `auto`, which
+cl cannot tell apart by address (`Optional::operator->`; not with Clang), 19 constructors of classes that are only a base, and 3 from inside a function. Most of what C++ cannot use either are members of JUCE's arrays and pointers
+for classes that its headers only declare, or whose elements cannot be compared. 30 functions are declared and not in the library (34 when Clang built it): old overloads of `Slider::setValue`, and `logAssertion`, which only a debug build has.
 
 JUCE asks for version 6 of `comctl32` in its manifest. Windows reads no manifest beside a DLL, so the one of the DLL for `linkrule-vm` is embedded (`/MANIFEST:EMBED`): without it the debug build did not load, with error 182.
 A runtime that loads a library with windows needs the same.
