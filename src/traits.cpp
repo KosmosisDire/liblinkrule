@@ -93,9 +93,7 @@ bool is_better(const CopyFunctions::Candidate& a, const CopyFunctions::Candidate
 
 // Of a field: const and volatile, which an array has from its elements.
 unsigned quals_of(QualType type) {
-    unsigned quals = type.quals;
-    for (; type.type->kind == TypeKind::Array; quals |= type.quals) type = type.type->element;
-    return quals & (QualConst | QualVolatile);
+    return element_of(type).quals & (QualConst | QualVolatile);
 }
 bool is_const(QualType type) { return (quals_of(type) & QualConst) != 0; }
 
@@ -121,29 +119,17 @@ bool find_final_overriders(const Record& r, bool compare_classes, bool& abstract
     return true;
 }
 
-void find_virtual_bases(const Record& r, bool reachable, std::set<const Record*>& all, std::set<const Record*>& reached) {
+// All virtual bases, direct and inherited, and those of them that the class around may use. Every class builds and destroys its virtual
+// bases itself, which it may not do with one that is only inherited privately by another base.
+void find_virtual_bases(const Record& r, bool direct, bool reachable, std::set<const Record*>& all, std::set<const Record*>& reached) {
     for (const Base& b : r.bases) {
-        const bool reaches = reachable && b.access != Access::Private;
+        const bool reaches = direct || (reachable && b.access != Access::Private);
         if (b.is_virtual) {
             all.insert(b.record);
             if (reaches) reached.insert(b.record);
         }
-        find_virtual_bases(*b.record, reaches, all, reached);
+        find_virtual_bases(*b.record, false, reaches, all, reached);
     }
-}
-
-// All virtual bases, direct and inherited. False when one is only inherited privately by another base: every class builds
-// and destroys its virtual bases itself, which it may not do with that one.
-bool find_virtual_bases(const Record& r, std::set<const Record*>& all) {
-    std::set<const Record*> reached;
-    for (const Base& b : r.bases) {
-        if (b.is_virtual) {
-            all.insert(b.record);
-            reached.insert(b.record);
-        }
-        find_virtual_bases(*b.record, true, all, reached);
-    }
-    return all == reached;
 }
 
 // Compilers do not agree what makes a base a class with fields. All traits of `r` are known.
@@ -178,20 +164,13 @@ bool can_be_const(const Record& r, const AbiFacts& facts) {
     return all;
 }
 
-bool has_members(const Record& r) {
-    for (const Field& f : r.fields)
-        if (is_member(f)) return true;
-    for (const Base& b : r.bases)
-        if (has_members(*b.record)) return true;
-    return false;
+// Itself or from a base.
+template <class Is> bool has_field(const Record& r, const Is& is) {
+    return any_in_hierarchy(r, [&is](const Record& one) { return std::any_of(one.fields.begin(), one.fields.end(), is); });
 }
-
+bool has_members(const Record& r) { return has_field(r, is_member); }
 bool has_overlapping_fields(const Record& r) {
-    for (const Field& f : r.fields)
-        if (f.no_unique_address) return true;
-    for (const Base& b : r.bases)
-        if (has_overlapping_fields(*b.record)) return true;
-    return false;
+    return has_field(r, [](const Field& f) { return f.no_unique_address; });
 }
 
 bool holds_nothing(Records& all, const Record& r);
@@ -312,15 +291,13 @@ bool same_function(const Function& a, const Function& b) {
 }
 
 bool has_virtual_dtor(const Record& r) {
-    for (const Function* m : r.methods)
-        if (m->is_virtual && m->kind == FunctionKind::Destructor) return true;
-    for (const Base& b : r.bases)
-        if (has_virtual_dtor(*b.record)) return true;
-    return false;
+    return any_in_hierarchy(r, [](const Record& one) {
+        return std::any_of(one.methods.begin(), one.methods.end(), [](const Function* f) { return f->is_virtual && f->kind == FunctionKind::Destructor; });
+    });
 }
 
 QualType element_of(QualType type) {
-    while (type.type && type.type->kind == TypeKind::Array) type = type.type->element;
+    while (type.type && type.type->kind == TypeKind::Array) type = QualType(type.type->element.type, type.type->element.quals | type.quals);
     return type;
 }
 
@@ -383,14 +360,7 @@ bool CopyFunctions::may_run_code() const {
 }
 
 const Result<RecordTraits>& Records::traits(const Record& r) {
-    std::unique_ptr<Result<RecordTraits>>& slot = traits_[&r];
-    if (!slot) {
-        // Replaced below; a class that contains itself finds this error.
-        slot.reset(new Result<RecordTraits>(invalid("class '" + r.name + "' contains itself")));
-        const Result<RecordTraits> done = work_out_traits(r);
-        *slot = done;
-    }
-    return *slot;
+    return once(traits_, r, &Records::work_out_traits);
 }
 
 Result<RecordTraits> Records::work_out_traits(const Record& r) {
@@ -411,8 +381,9 @@ Result<RecordTraits> Records::work_out_traits(const Record& r) {
         t.standard_layout &= base->standard_layout;
     }
     t.dynamic |= t.polymorphic;
-    std::set<const Record*> virtual_bases;
-    if (!find_virtual_bases(r, virtual_bases)) return unsupported("a virtual base that another base inherits privately");
+    std::set<const Record*> virtual_bases, reached;
+    find_virtual_bases(r, true, true, virtual_bases, reached);
+    if (virtual_bases != reached) return unsupported("a virtual base that another base inherits privately");
     if (t.polymorphic && !find_final_overriders(r, facts_.overriders_compare_classes, t.abstract))
         return invalid("a virtual function of '" + r.name + "' has no unique final overrider");
 

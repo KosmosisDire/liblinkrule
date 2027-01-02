@@ -17,11 +17,6 @@ const char* const kObjects = R"LR(
 #endif
 #include <stdlib.h>
 #include <string.h>
-#if defined(_MSC_VER) && !defined(__clang__)
-#define LR_NOINLINE __declspec(noinline)
-#else
-#define LR_NOINLINE __attribute__((noinline))
-#endif
 enum { LrFreed = -1, LrDestroyed = -2, LrDeleted = -3, LrDeletedArray = -4, LrNobody = -5 };
 struct LrEvent { int who; const void* self; };
 struct LrLog { int count; LrEvent events[1000]; };
@@ -59,7 +54,7 @@ struct LrFinal { int asked, who; void* (*to)(void*); };
 inline bool lr_is_final(const LrFinal& f, const LrLog& log, void* object) {
     return log.count == 1 && log.events[0].who == f.who && f.to && static_cast<const char*>(log.events[0].self) + LR_SHIFT == f.to(object);
 }
-// Whether cl's own call ran anything else: the wrong slot of cl (docs/verification.md). Behind the end of the table can also be a thunk to
+// Whether cl's own call ran anything else: the wrong slot of cl (docs/compilers.md). Behind the end of the table can also be a thunk to
 // the right function out of another table, which takes `this` elsewhere.
 inline bool lr_misses(const LrFinal& f, const LrLog& log, void* object) {
 #if defined(_MSC_VER) && !defined(__clang__)

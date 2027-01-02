@@ -12,10 +12,7 @@ bool may_return_instead(QualType own, QualType overridden) {
     if (same_type(own, overridden)) return true;
     const Record* const from = covariant_class(own);
     const Record* const to = covariant_class(overridden);
-    std::set<const Record*> bases;
-    if (!from || !to || own.type->kind != overridden.type->kind) return false;
-    collect_bases(*from, bases);
-    return bases.count(to) != 0;
+    return from && to && own.type->kind == overridden.type->kind && is_or_has_base(*from, *to);
 }
 } // namespace
 
@@ -31,7 +28,7 @@ Result<DerivedClass> derived_class(const Session& session, Context& context, con
     const Subobjects all(base);
     std::vector<const Function*> last; // for each asked, the one that the new one replaces
     for (const Function* f : functions) {
-        if (!f) return invalid("no function given");
+        if (!f) return invalid("a function is missing");
         const std::string what = "'" + f->name + "'";
         if (f->kind == FunctionKind::Destructor) return invalid("the class has a destructor by itself");
         if (!f->is_virtual) return invalid(what + " is not virtual");

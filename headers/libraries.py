@@ -85,16 +85,16 @@ LIBRARIES = [
                  "template Numbers::ImVector(); template Numbers::~ImVector(); template void Numbers::push_back(const int&); template int* Numbers::insert(const int*, const int&);"
                  "template int Numbers::find_index(const int&) const; template int& Numbers::back();",  # not all of them: clear_delete() is for pointers only
             own=["/include/imgui", "/include/imconfig", "/include/imstb"], libs=["imgui*"]),
+    Library("opencv", "source", 17, ["opencv2/core.hpp", "opencv2/imgproc.hpp"],
+            code="typedef int* Int; typedef cv::_InputArray In; typedef cv::_OutputArray Out; typedef cv::_InputOutputArray InOut;"  # in another namespace with /MDd
+                 "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);",
+            own=["/opencv2/"], libs=["opencv_*", "zlib*"]),
     Library("qt", "prebuilt", 17, ["QtCore/QtCore", "QtGui/QtGui", "QtWidgets/QtWidgets"],
             # connect() takes the function by value in Qt 6.4 and by reference in 6.8.
             code="typedef void (*Gone)(QObject*); typedef void (*Clicked)(bool); template <class F> using Given = std::conditional_t<(QT_VERSION < 0x060500), F, F&&>;"
                  "template QMetaObject::Connection QObject::connect<void (QObject::*)(QObject*), Gone>(const QObject*, void (QObject::*)(QObject*), const QObject*, Given<Gone>, Qt::ConnectionType);"
                  "template QMetaObject::Connection QObject::connect<void (QAbstractButton::*)(bool), Clicked>(const QAbstractButton*, void (QAbstractButton::*)(bool), const QObject*, Given<Clicked>, Qt::ConnectionType);",
             own=["/QtCore/", "/QtGui/", "/QtWidgets/"], libs=["Qt6Core", "Qt6Gui", "Qt6Widgets"], strict=True),
-    Library("opencv", "source", 17, ["opencv2/core.hpp", "opencv2/imgproc.hpp"],
-            code="typedef int* Int; typedef cv::_InputArray In; typedef cv::_OutputArray Out; typedef cv::_InputOutputArray InOut;"  # in another namespace with /MDd
-                 "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);",
-            own=["/opencv2/"], libs=["opencv_*", "zlib*"]),
     Library("juce", "source", 17, [f"juce_{m}/juce_{m}.h" for m in ("core", "events", "data_structures", "graphics", "gui_basics", "audio_basics", "audio_processors_headless")],
             code="typedef float* Float; typedef unsigned int* Pixels; typedef std::unique_ptr<juce::AudioProcessor> Owner; typedef std::optional<juce::AudioProcessorGraph::NodeID> Number;"
                  "template class juce::AudioBuffer<float>; template class juce::NormalisableRange<float>; template juce::ParameterID::ParameterID(juce::String&, int);"

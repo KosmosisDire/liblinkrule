@@ -34,11 +34,11 @@ OUT = run.OUT / "headers"
 OUT.mkdir(parents=True, exist_ok=True)
 WORK = [OUT]  # main() gives each version of Clang a folder of its own, so that two can run at once
 
-# Why something may have no answer: by the reader, or by the core about what the reader gave it.
 KINDS = ("classes", "functions", "variables", "typedefs", "enumerations", "tables")  # what check_clang.cpp counts; tables: virtual ones
 ASKED = ("types", "slots", "functions")  # what check_compilers.cpp has questions about; slots: of virtual tables
 # Private typedefs of LLVM's library that stand for what a builtin of the reading Clang says; its next version may say another thing.
 BY_VERSION = re.compile(r"::__trivially_relocatable$")
+# Why something may have no answer: by the reader, or by the core about what the reader gave it.
 DECLINED = [
     "one of more than 1000 classes that only functions of such classes need",
     "a function template with an argument that does not show its parameter",
@@ -524,7 +524,7 @@ def by_macros(tool, gcc, triple):
         except ValueError:
             problems.append(f"C++{std}: no answer: {said.stderr[-300:]}")
         asked += len(real)
-    return problems + ([] if asked else ["GCC said nothing"]), asked, version
+    return problems + ([] if asked else ["GCC said nothing"]), f"{asked} seen as GCC {version} has them"
 
 
 SHOP = """
@@ -579,7 +579,7 @@ def link_with_a_dll(tool, version):
     done = subprocess.run([str(tool), "--target", "x86_64-windows-msvc", "--compiler", "msvc", "--version", version, "--include", str(there), "--header", "shop.h",
                            "--sample", str(there / "read.json")], capture_output=True, text=True)
     if done.returncode:
-        return [f"not read: {done.stderr[-300:]}"], 0
+        return [f"not read: {done.stderr[-300:]}"], "nothing"
     names = json.loads((there / "read.json").read_text(encoding="utf-8"))["linked"]
     imported = [n for n in names if n["dll_import"]]
     # A constructor or destructor has no address in C++: those are only linked.
@@ -610,7 +610,7 @@ def link_with_a_dll(tool, version):
     for command in (["/LD", "/DMAKING_THE_DLL", "shop.cpp"], ["/c", "here.cpp"], ["good.cpp", "shop.lib"], ["plain.cpp", "here.obj", "shop.lib"]):
         code, text = build(*command)
         if code:
-            return [f"{' '.join(command)}: {text[-900:]}"], 0
+            return [f"{' '.join(command)}: {text[-900:]}"], "nothing"
     for exe in ("good.exe", "plain.exe"):
         code, text = run.output_of([str(there / exe)], cwd=there)
         if code:
@@ -620,7 +620,7 @@ def link_with_a_dll(tool, version):
     counts = (len(imported), len(variables), len(names) - len(imported))
     if counts != SHOP_COUNTS:
         problems.append(f"imported, variables among them, and the others: {counts} instead of {SHOP_COUNTS}")
-    return problems, len(names)
+    return problems, f"{len(names)} names linked with a DLL and an object file"
 
 
 def reader_hash(root):
@@ -741,7 +741,6 @@ def main():
     parser.add_argument("--tool", default=None, help="linkrule-headers-check; found in build*/ otherwise")
     parser.add_argument("--only", default="")
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--skip", default=None, help="and not this")
     parser.add_argument("--problems", type=int, default=25, help="how many of them to print for each row")
     parser.add_argument("--jobs", type=int, default=6)
     options = parser.parse_args()
@@ -753,44 +752,26 @@ def main():
     WORK[0] = OUT / f"clang-{clang}"
     WORK[0].mkdir(exist_ok=True)
     found, missing = rows(clang)
-    wanted = [row for row in found if row.small == options.self_test and options.only in row.name and not (options.skip and options.skip in row.name)]
-    dlls = [v for v in sorted({row.version for row in found if row.compiler == "msvc"})
-            if options.only in f"dll {v}" and not (options.skip and options.skip in f"dll {v}")]
-    dlls_and_more = len(dlls)
+    wanted = [row for row in found if row.small == options.self_test and options.only in row.name]
     gnu = next((row for row in found if row.compiler == "gcc"), None)
-    if gnu and (options.only not in "macros of GCC" or (options.skip and options.skip in "macros of GCC")):
-        gnu = None
-    if not wanted and (options.self_test or not (dlls or gnu or options.only in "surroundings" or options.only in "saved model")):
+    # The rows that are more than reading headers: each answers with its problems and what it looked at.
+    more = {"saved model": lambda: (saved_model(tool), "taken from its file as long as it holds"),
+            "surroundings": lambda: (by_surroundings(tool), "nothing of the environment or the current folder is read")}
+    if gnu:
+        more["macros of GCC"] = lambda: by_macros(tool, lambda *words: on_linux("g++", *words), gnu.target)
+    for version in sorted({row.version for row in found if row.compiler == "msvc"}):
+        more[f"dll {version}"] = lambda version=version: link_with_a_dll(tool, version)
+    more = {name: ask for name, ask in more.items() if options.only in name}
+    if not wanted and (options.self_test or not more):
         sys.exit("nothing to read here has such a name")
     if options.self_test:
         sys.exit(1 if self_test(tool, wanted) + saved_model_mistakes(tool) else 0)
-    dll_failed = 0
-    if options.only in "saved model" and not (options.skip and options.skip in "saved model"):
-        problems = saved_model(tool)
-        dll_failed += bool(problems)
-        dlls_and_more += 1
-        print(f"{'FAILED' if problems else 'passed'} saved model: taken from its file as long as it holds")
+    more_failed = 0
+    for name, ask in more.items():
+        problems, words = ask()
+        more_failed += bool(problems)
+        print(f"{'FAILED' if problems else 'passed'} {name}: {words}")
         for p in problems[:options.problems]:
-            print(f"       ! {p}")
-    if options.only in "surroundings" and not (options.skip and options.skip in "surroundings"):
-        problems = by_surroundings(tool)
-        dll_failed += bool(problems)
-        dlls_and_more += 1
-        print(f"{'FAILED' if problems else 'passed'} surroundings: nothing of the environment or the current folder is read")
-        for p in problems:
-            print(f"       ! {p}")
-    if gnu:
-        problems, asked, version = by_macros(tool, lambda *words: on_linux("g++", *words), gnu.target)
-        dll_failed += bool(problems)
-        dlls_and_more += 1
-        print(f"{'FAILED' if problems else 'passed'} macros of GCC {version}: {asked} seen as it has them")
-        for p in problems:
-            print(f"       ! {p}")
-    for version in dlls:
-        problems, names = link_with_a_dll(tool, version)
-        dll_failed += bool(problems)
-        print(f"{'FAILED' if problems else 'passed'} dll {version}: {names} names linked with a DLL and an object file")
-        for p in problems:
             print(f"       ! {p}")
     failed, total = 0, {kind: collections.Counter() for kind in KINDS}
     real = {kind: collections.Counter() for kind in ASKED}
@@ -849,10 +830,10 @@ def main():
         print(f"all {kind} asked of the real compiler: {c['equal']} of {c['asked']} equal ({c['numbers']} answers), {c['refused']} it does not take")
     for name in missing:
         print(f"not here: {name}")
-    failed += dll_failed
-    if not dlls_and_more and not any(c["compared"] for c in total.values()) and not all(row.reasons is not None for row in wanted):
+    failed += more_failed
+    if not more and not any(c["compared"] for c in total.values()) and not all(row.reasons is not None for row in wanted):
         sys.exit("nothing was compared")
-    print(f"{len(wanted) + dlls_and_more - failed} of {len(wanted) + dlls_and_more} rows passed")
+    print(f"{len(wanted) + len(more) - failed} of {len(wanted) + len(more)} rows passed")
     sys.exit(1 if failed else 0)
 
 

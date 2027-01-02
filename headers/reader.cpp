@@ -71,8 +71,6 @@ std::vector<std::string> abi_tags(const clang::Decl& d) {
     return std::vector<std::string>(all.begin(), all.end());
 }
 
-template <class T> bool failed(const Result<T>& r) { return !r; }
-
 const char* const kItsName = "its type depends on how the compiler writes __PRETTY_FUNCTION__ or __FUNCSIG__, and Clang writes another text than cl and GCC";
 
 // Whether a type or a constant comes from what a function reads in __PRETTY_FUNCTION__ and the like. As a mere text in a message it changes neither.
@@ -630,8 +628,7 @@ private:
             pack.unlike_param = !types || types->hasTypeConstraint();
             return pack;
         }
-        clang::QualType t = value->getType();
-        if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
+        const clang::QualType t = pattern(value->getType());
         declared_type(pack, *value);
         if (pack.deduced_type) return pack;
         clang::MultiLevelTemplateArgumentList all;
@@ -643,10 +640,14 @@ private:
         return with_type(pack, real);
     }
 
+    static clang::QualType pattern(clang::QualType t) { // of a pack, else the type itself
+        const auto* expansion = t->getAs<clang::PackExpansionType>();
+        return expansion ? expansion->getPattern() : t;
+    }
+
     // What the type of a value's parameter is, as it is declared, and not as this argument makes it.
     static void declared_type(TemplateArg& a, const clang::NonTypeTemplateParmDecl& param) {
-        clang::QualType t = param.getType();
-        if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
+        const clang::QualType t = pattern(param.getType());
         a.deduced_type = t->getContainedDeducedType();
         const auto* const plain = clang::dyn_cast<clang::AutoType>(t.getTypePtr());
         a.unlike_param = a.deduced_type ? !plain || plain->isDecltypeAuto() || plain->isConstrained() : t->isInstantiationDependentType();
@@ -713,8 +714,7 @@ private:
         case clang::TemplateArgument::Pack: {
             out.kind = TemplateArg::Pack;
             if (value && !out.deduced_type && !out.unlike_param) {
-                const auto* expansion = value->getType()->getAs<clang::PackExpansionType>();
-                const Result<QualType> of = type(expansion ? expansion->getPattern() : value->getType());
+                const Result<QualType> of = type(pattern(value->getType()));
                 if (!of) return of.error();
                 out.type = *of;
             }
@@ -916,6 +916,7 @@ private:
         unsigned largest = 0;   // which counts for cl, but decltype ends the way
         bool elements = false;  // the outermost is one of the elements of an array
         bool decltypes = false; // it was found behind a decltype
+        bool alias = false;     // `template <class T> using A __attribute__((aligned(16))) = T;`
     };
     Aligned typedef_align(clang::QualType t) const {
         Aligned out;
@@ -928,6 +929,9 @@ private:
                 out.decltypes |= decltype_seen;
             }
             decltype_seen |= clang::isa<clang::DecltypeType>(t.getTypePtr());
+            const auto* made = clang::dyn_cast<clang::TemplateSpecializationType>(t.getTypePtr());
+            const auto* alias = made ? clang::dyn_cast_or_null<clang::TypeAliasTemplateDecl>(made->getTemplateName().getAsTemplateDecl()) : nullptr;
+            out.alias |= alias && alias->getTemplatedDecl()->hasAttr<clang::AlignedAttr>();
             clang::QualType next = clang::QualType(t.getTypePtr(), 0).getSingleStepDesugaredType(ast_);
             if (next.getTypePtr() == t.getTypePtr()) {
                 const auto* array = clang::dyn_cast<clang::ArrayType>(t.getTypePtr());
@@ -961,19 +965,8 @@ private:
         return a.outermost != natural_align(t) ? a.outermost : 0u;
     }
 
-    // `template <class T> using A __attribute__((aligned(16))) = T;`: Clang takes A<int> for int, GCC does not.
-    bool aligned_alias(clang::QualType t) const {
-        for (; !by_clang() && !microsoft();) {
-            const auto* s = clang::dyn_cast<clang::TemplateSpecializationType>(t.getTypePtr());
-            const auto* alias = s ? clang::dyn_cast_or_null<clang::TypeAliasTemplateDecl>(s->getTemplateName().getAsTemplateDecl()) : nullptr;
-            if (alias && alias->getTemplatedDecl()->hasAttr<clang::AlignedAttr>()) return true;
-            const clang::QualType next = clang::QualType(t.getTypePtr(), 0).getSingleStepDesugaredType(ast_);
-            const auto* array = clang::dyn_cast<clang::ArrayType>(t.getTypePtr());
-            if (next.getTypePtr() == t.getTypePtr() && !array) return false;
-            t = next.getTypePtr() == t.getTypePtr() ? array->getElementType() : next;
-        }
-        return false;
-    }
+    // Clang takes an alias template with an alignment, A<int>, for int. GCC does not.
+    bool aligned_alias(clang::QualType t) const { return !by_clang() && !microsoft() && typedef_align(t).alias; }
 
     // Whether Clang could fill it in, if it was not yet.
     static bool is_from_template(const clang::RecordDecl& d) {
@@ -1554,7 +1547,7 @@ private:
 
     // ---- Pointers to members -------------------------------------------------------------------------------------------
 
-    // Looks for what needs the size between the braces, as docs/verification.md lists it for cl.
+    // Looks for what needs the size between the braces, as docs/compilers.md lists it for cl.
     class Inside : public clang::RecursiveASTVisitor<Inside> {
     public:
         Inside(clang::ASTContext& ast, const clang::CXXRecordDecl& of) : ast_(ast), of_(of) {}

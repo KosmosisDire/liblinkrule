@@ -29,6 +29,9 @@ private:
     uint64_t state_;
 };
 
+linkrule::Field& add_field(linkrule::Record& r, const std::string& name, linkrule::QualType type);
+linkrule::Base& add_base(linkrule::Record& r, const linkrule::Record* base, bool is_virtual = false, linkrule::Access access = linkrule::Access::Public);
+
 // Which parts of the language the generated classes use.
 struct Features {
     bool specials = true;  // constructors, assignments and destructors, written, defaulted or deleted
@@ -190,13 +193,14 @@ public:
     const std::vector<const linkrule::Record*>& forbidden() const { return forbidden_; }
     // Classes that the library has to answer, or to decline. Declining is otherwise only noticed by how much it is.
     const std::vector<std::pair<const linkrule::Record*, bool>>& expected() const { return expected_; }
-    // The scalar types that this compiler accepts as fields.
-    const std::vector<linkrule::QualType>& scalars() const { return scalars_; }
 
 private:
     linkrule::Record* start(linkrule::Tag tag);
-    void add_field(linkrule::Record& r, linkrule::QualType type);
+    linkrule::Field& add_field(linkrule::Record& r, linkrule::QualType type);
+    linkrule::Field& add_bits(linkrule::Record& r, linkrule::QualType type, unsigned width, bool named = true);
     bool finish(linkrule::Record* r); // keeps the class if C++ allows it
+    // A struct with these bases and fields and nothing else, finished.
+    linkrule::Record* make_record(const std::vector<const linkrule::Record*>& bases, const std::vector<linkrule::QualType>& fields = {}, bool is_virtual = false);
     void finish(linkrule::Record* r, bool answered); // the same for a class of expected()
     void forbid(const linkrule::Record& r);
     bool leave_out(const std::string& why); // a class that only some compilers take; counted like one that is declined. False
@@ -206,12 +210,10 @@ private:
     linkrule::QualType random_type(unsigned depth);
     bool may_be_unsized(linkrule::QualType element) const;
     void random_record(const Features& features);
-    linkrule::Function* add_virtual(linkrule::Record& r, unsigned name);
+    linkrule::Function* add_virtual(linkrule::Record& r, unsigned name, unsigned quals = 0); // on `this`
     linkrule::Function* add_converting(linkrule::Record& r, const linkrule::Record* result);
     void override_rest(linkrule::Record& r, const linkrule::Record& from);
     std::vector<const linkrule::Record*> results_for(const linkrule::Record& r);
-    void add_base(linkrule::Record& r, const linkrule::Record* base, bool is_virtual,
-                  linkrule::Access access = linkrule::Access::Public);
 
     linkrule::Context& context_;
     const linkrule::Abi& abi_;
@@ -252,6 +254,8 @@ protected:
                                  const std::vector<std::string>& tags);
     linkrule::Function* new_function(const linkrule::Scope* scope, linkrule::FunctionKind kind, const std::string& name,
                                      const linkrule::FunctionType& type);
+    linkrule::Variable* new_variable(const linkrule::Scope* scope, const std::string& name, linkrule::QualType type);
+    linkrule::FunctionType signature(const std::vector<linkrule::QualType>& params = {}, linkrule::QualType result = linkrule::QualType()); // or void
     // The scope of what is declared in a function.
     const linkrule::Scope* inside(const linkrule::Function& f);
 };

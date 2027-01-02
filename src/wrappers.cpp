@@ -5,8 +5,8 @@
 #include <map>
 #include <set>
 
-#include "src/records.hpp"
-#include "src/spelling.hpp"
+#include "records.hpp"
+#include "spelling.hpp"
 
 namespace linkrule {
 
@@ -58,7 +58,8 @@ public:
     Result<Wrapper> write(std::string& source) {
         signature_.result = c_.scalar(TypeKind::Void);
         add("out", c_.pointer(c_.scalar(TypeKind::Void)));
-        if (item_.way == WrapperItem::Defines || item_.way == WrapperItem::DefinesOwn) return implemented(source);
+        if (item_.way == WrapperItem::Defines || item_.way == WrapperItem::DefinesOwn)
+            return item_.function ? implemented(source) : invalid("there is no function to implement");
         std::string call;
         if (item_.function) call = function(*item_.function);
         else if (item_.variable) call = variable(*item_.variable);
@@ -223,10 +224,9 @@ private:
     }
     std::string spell(QualType type) { return speller_.type(type); }
 
-    std::string add(const std::string& name, QualType type) {
+    void add(const std::string& name, QualType type) {
         signature_.params.push_back(type);
         names_.push_back(name);
-        return name;
     }
 
     // A name for a type, and that the compiler has the same idea of it. Without an answer there is nothing to compare, and a name that is

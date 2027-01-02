@@ -117,10 +117,8 @@ public:
             if (d.model->function) add(d, *clang::cast<clang::FunctionDecl>(parsed_.from[i]));
             if (abi_.target.os == OS::Windows && (d.model->function || d.model->variable)) link(d);
         }
-        llvm::json::Object skipped;
-        for (const auto& s : skipped_) skipped[s.first] = s.second;
         return llvm::json::Object{{"prelude", c_ ? "#define LR_ALIGNOF _Alignof" : verify::declaration_prelude()}, {"types", std::move(types_)},
-                                  {"slots", std::move(slots_)}, {"functions", std::move(functions_)}, {"linked", std::move(linked_)}, {"skipped", std::move(skipped)}};
+                                  {"slots", std::move(slots_)}, {"functions", std::move(functions_)}, {"linked", std::move(linked_)}, {"skipped", by_name(skipped_)}};
     }
 
 private:
@@ -177,6 +175,10 @@ private:
         }
         return "";
     }
+    std::string unnameable(const clang::NamedDecl& d, clang::QualType type) const {
+        const std::string why = unnameable(d);
+        return why.empty() ? unnameable(type) : why;
+    }
     std::string unnameable(clang::QualType t) const {
         t = t.getCanonicalType();
         if (const auto* tag = t->getAsTagDecl()) return unnameable(*tag);
@@ -220,9 +222,7 @@ private:
     }
 
     void add(const Declaration& d, const clang::TypedefNameDecl& t) {
-        std::string why = unnameable(t);
-        if (why.empty()) why = unnameable(t.getUnderlyingType());
-        if (!can(why) || t.getUnderlyingType()->isReferenceType()) return;
+        if (!can(unnameable(t, t.getUnderlyingType())) || t.getUnderlyingType()->isReferenceType()) return;
         const std::string question = is_type("(LrT*)0", d.model->type);
         if (!can(question.empty() ? "a type that C spells differently with each compiler" : "")) return;
         Asked a;
@@ -301,9 +301,7 @@ private:
         if (!ordinary || ours.op != Operator::None || ours.is_template || (!ours_ && (f.isDefined() || f.getMostRecentDecl()->isInlined())) || d.symbol == Declaration::InNobody ||
             f.getBuiltinID() || (method && (method->isVirtual() || clang::isa<clang::ClassTemplateSpecializationDecl>(method->getParent()))))
             return;
-        std::string why = unnameable(f);
-        if (why.empty()) why = unnameable(f.getType());
-        if (!can(why)) return;
+        if (!can(unnameable(f, f.getType()))) return;
         const Result<std::string> symbol = symbol_name(abi_, ours, StructorVariant::Complete);
         if (!symbol) return void(can("declined: " + general(symbol.error().message)));
         FunctionType type = *ours.type;
@@ -319,9 +317,7 @@ private:
     // Where the virtual table has a function is in a pointer to it: as a number, or for Microsoft in the name of what it points to.
     void add_slot(const Declaration& d, const clang::CXXMethodDecl& m) {
         const Function& ours = *d.model->function;
-        std::string why = unnameable(m);
-        if (why.empty()) why = unnameable(m.getType());
-        if (!can(why)) return;
+        if (!can(unnameable(m, m.getType()))) return;
         const QualType type(context_.member_pointer(ours.scope->record, QualType(context_.function(*ours.type))));
         const Result<MemberPointerLayout> layout = member_pointer_layout(abi_, type);
         const Result<MemberPointerValue> value = member_pointer_to(abi_, type, ours);

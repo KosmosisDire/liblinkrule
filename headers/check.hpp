@@ -13,6 +13,12 @@
 
 namespace linkrule {
 
+template <class T> llvm::json::Object by_name(const std::map<std::string, T>& values) {
+    llvm::json::Object all;
+    for (const auto& v : values) all[v.first] = v.second;
+    return all;
+}
+
 // Without what is only true of this one: names between quotes.
 std::string general(const std::string& reason);
 

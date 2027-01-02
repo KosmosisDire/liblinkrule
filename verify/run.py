@@ -181,7 +181,7 @@ CHECKS = {
         "msvc_overlapping_fields": NOT_OLD_CL + ".*" + MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["overlapping_fields_take_room", "overlapping_fields_see_inside"], NOT_OLD_CL + ".*" + MSVC),
     }},
-    # Clang 7 to 12 for Windows can crash while they compile the program: docs/verification.md, "Names that crash old Clangs".
+    # Clang 7 to 12 for Windows can crash while they compile the program: docs/verification.md.
     "names": {"targets": "^(?!x86_64-windows-msvc clang ([789]|1[012])\\b)", "object": True, "facts": {
         "templates_dropped": "", "allowed_misnamed": MICROSOFT,
         **dict.fromkeys(["underscore_prefix", "noexcept_in_names"], ""),
@@ -319,7 +319,6 @@ LIMITS = {
         ("skipped", "nothing can point to a deleted function", MSVC, 0.00048),
         ("skipped", "nothing can point to a deleted function", ITANIUM, 0.0012),
     ],
-    "scalars": [],
     "wrappers": [
         ("skipped", "C++ before 17 has no function that returns such a class", "", 0.00067),
     ],
@@ -426,7 +425,6 @@ LIMITS = {
         ("skipped", "a reference to something of a type that only this file knows needs a definition", ITANIUM, 0.0079),
         ("skipped", "the name of an extern \"C\" function with __vectorcall has the size of its parameters", MICROSOFT, 0.0025),
     ],
-    "special": [],
     "calls": [
         ("declined", "Clang cannot compile larger member pointers in sysv_abi functions with the Microsoft C++ ABI, or tears them apart", "-msvc "
          "clang", 0.0051),
@@ -507,10 +505,10 @@ SILENT = {
                     (" gcc [56][.]", "GCC before 7 fails to compile the question for the classes that would show it")),
     "cookies_ignore_aligned_delete": (r" gcc .* C\+\+1[14]$", "a delete that takes the alignment came with C++17"),
 }
-# Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
 # The self-test runs in C++17 (self_test_standard()). What only later standards have shows there, and so does what only classes show that
-# cl before 19.40 refuses before C++20 (docs/verification.md, C2580).
+# cl before 19.40 refuses before C++20 (docs/compilers.md, C2580).
 SELF_TEST_STANDARD = {"beaten_template_said": 20, "last_copy_decides_calls": 20, "implicit_equality_is_first": 20}
+# Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
 UNOPTIMIZED = {"vtt_not_compared": "", "lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
 # work out, or which leaves no answer, is never taken for one that holds. --self-test puts one of each into the program.
@@ -555,8 +553,6 @@ MEMORY = max(5, JOBS * 3 // 2)
 # Programs that share the questions of a check with thousands of classes. In one GCC would take several times the memory, and
 # emulated compilers, Intel Macs and Clang's optimizer more than the time below; the sum of the parts takes no longer.
 # For llvm it is much shorter: what LLVM needs to print its code (-stop-after) grows with the square of the number of functions.
-# 4684, 9368 and 18735 of them took Clang 20 18, 57 and 221 s, and Clang 15 19, 60 and 236 s (one processor, -O2), where an
-# object file of the first two took 3 and 6 s. In parts it is 28 s for all.
 PARTS = 8
 IN_PARTS = ("records", "vtables", "casts", "llvm", "member_pointers")
 TIMEOUT = 400  # seconds for one command; an emulated compiler is slow
@@ -725,17 +721,24 @@ class Container(Elsewhere):
             self.remove(docker, name)
 
 
-class Toolchain:
-    """One real compiler for one target, and the place where it and its programs run."""
-
-    def __init__(self, name, target, compiler, version, stds, command, place, env=None, object_only=False, driver=()):
-        self.driver = driver  # of a GCC or Clang
-        self.name, self.target, self.compiler, self.version = name, target, compiler, version
-        self.stds, self.command, self.place, self.env, self.object_only = stds, command, place, env, object_only
+class Counted:
+    """A compiler that only the generator is asked about: it need not be here."""
+    def __init__(self, target, compiler, version):
+        self.name, self.target, self.compiler, self.version = f"{target}-{compiler}-{version}", target, compiler, version
 
     def __str__(self):
         """What the patterns in CHECKS, LIMITS, SILENT and UNOPTIMIZED are for."""
         return f"{self.target} {self.compiler} {self.version}"
+
+
+class Toolchain(Counted):
+    """One real compiler for one target, and the place where it and its programs run."""
+
+    def __init__(self, name, target, compiler, version, stds, command, place, env=None, object_only=False, driver=()):
+        self.driver = driver  # of a GCC or Clang
+        super().__init__(target, compiler, version)
+        self.name = name
+        self.stds, self.command, self.place, self.env, self.object_only = stds, command, place, env, object_only
 
     def compile(self, src, out, std, kind="program", flags=()):
         """To a program, to an "object" file, or to the assembly that shows what the optimizer made of the comparisons
@@ -1386,7 +1389,7 @@ def left_out_too_much(check, tool, row, fixed):
         for reason, times in row[field].items() if field != "uncompared" else ():
             times -= fixed[field].get(reason, 0)
             fields = {field: whole - always, **({"only_ran": whole} if field == "miscompiled" else {})}
-            most = next((most * fields[f] + 3 for f, known, who, most in LIMITS[check] if f in fields and known == reason and re.search(who, str(tool))), 0)
+            most = next((most * fields[f] + 3 for f, known, who, most in LIMITS.get(check, []) if f in fields and known == reason and re.search(who, str(tool))), 0)
             if times > most:
                 return f"too much is {field}: {times} of the {whole - always} that the seed added to {always}, {most:.1f} allowed. {reason}"
     return ""
@@ -1418,15 +1421,6 @@ def read_counts():
     return counts
 
 
-class Counted:
-    """A compiler that only the generator is asked about: it need not be here."""
-    def __init__(self, target, compiler, version):
-        self.name, self.target, self.compiler, self.version = f"{target}-{compiler}-{version}", target, compiler, version
-
-    def __str__(self):
-        return f"{self.target} {self.compiler} {self.version}"
-
-
 def version_order(version):
     """Sorts 19.9 before 19.50, and one with a flag before the same without."""
     number, slash, flag = version.partition("/")
@@ -1435,6 +1429,13 @@ def version_order(version):
 
 def counted_as(tool):
     return tool.target, tool.compiler, tool.version if tool.compiler == "msvc" else tool.version.split(".")[0]
+
+
+def asked_all(name, ask, lines, wrong):
+    """The row of a check that only asks the generator: what `ask` says is wrong about any of `lines`, and `wrong`."""
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        wrong += filter(None, pool.map(ask, lines.items()))
+    return {"row": name, "check": name, "cases": len(lines), "result": "failed" if wrong else "passed", **({"detail": "\n".join(wrong[:12])} if wrong else {})}
 
 
 def check_counts(gen, checks):
@@ -1457,10 +1458,7 @@ def check_counts(gen, checks):
         other = other_count(check, tool, std, fixed) if fixed else "the generator finds something wrong"
         return f"{check} {tool} C++{std}: {other}" if other else ""
 
-    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
-        wrong += filter(None, pool.map(ask, lines.items()))
-    return {"row": "counts", "check": "counts", "cases": len(lines), "result": "failed" if wrong else "passed",
-            **({"detail": "\n".join(wrong[:12])} if wrong else {})}
+    return asked_all("counts", ask, lines, wrong)
 
 
 def check_seeds(gen, checks):
@@ -1484,9 +1482,7 @@ def check_seeds(gen, checks):
             other = other or asks_for_others({"seen": "compiled", **{"always_" + field: always[field] for field in ALWAYS}, "always_planned": compiled["always"]}, fixed)
         return f"{check} {tool} C++{std} seed {seed}: {other}" if other else ""
 
-    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
-        wrong = list(filter(None, pool.map(ask, asked.items())))
-    return {"row": "seeds", "check": "seeds", "cases": len(asked), "result": "failed" if wrong else "passed", **({"detail": "\n".join(wrong[:12])} if wrong else {})}
+    return asked_all("seeds", ask, asked, [])
 
 
 def write_counts(gen, checks, only, more):
@@ -1688,7 +1684,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             # Its own constructors use aligned SSE stores even on a base that `packed` put at an address that is not aligned.
             flags.append("-mno-sse")
     if check == "records" and tool.compiler == "msvc":
-        flags.append("/Zc:referenceBinding")  # as with /permissive-: `T&` takes no temporary, see docs/verification.md
+        flags.append("/Zc:referenceBinding")  # as with /permissive-: `T&` takes no temporary, see docs/compilers.md
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
         if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:
@@ -1997,7 +1993,7 @@ def main():
                         help="write verify/counts.txt anew: how much each check asks and leaves out in the cases that are always made. "
                              "With --check and --only a part; COMPILER, as in \"x86_64-linux-gnu clang 23.1\", adds one")
     args = parser.parse_args()
-    if os.name == "nt":  # what is started here inherits it: a crash opens no window, the exit code still tells
+    if WINDOWS:  # what is started here inherits it: a crash opens no window, the exit code still tells
         ctypes.windll.kernel32.SetErrorMode(0x8003)
     if args.record:
         return record(args.record[0], args.record[1:], args.thin)

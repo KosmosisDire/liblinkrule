@@ -148,9 +148,8 @@ private:
     // True if something about it is incomplete.
     bool pointer(const Type& t, TypeInfoObject& o) {
         const QualType to = typeid_type(abi_, t.element, c_.made_types());
-        QualType inner = t.element;
-        unsigned quals = inner.quals;
-        for (; inner.type->kind == TypeKind::Array; quals |= inner.quals) inner = inner.type->element;
+        const QualType inner = element_of(t.element);
+        const unsigned quals = inner.quals;
         SpecialSymbol pointee = symbol_of(to);
         int64_t flags = (quals & QualConst ? 1 : 0) | (quals & QualVolatile ? 2 : 0) | (quals & QualRestrict ? 4 : 0);
         if (to.type->kind == TypeKind::FunctionProto) {
@@ -202,12 +201,9 @@ private:
         if (!r.complete || r.tag == Tag::Union) return;
 
         const Subobjects all(r);
-        std::map<const Record*, unsigned> times;
+        const std::map<const Record*, unsigned> times = all.copies();
         unsigned flags = 0;
-        for (const Subobjects::Node& n : all.nodes) {
-            if (++times[n.record] > 1) flags |= 4;
-            if (n.bases.size() > 1) flags |= 1;
-        }
+        for (const Subobjects::Node& n : all.nodes) flags |= (times.at(n.record) > 1 ? 4 : 0) | (n.bases.size() > 1 ? 1 : 0);
         if (flags & 1 && has_virtual_bases(r)) flags |= 2;
         std::vector<TypeInfoObject> descriptors;
         TypeInfoObject array = object(symbol_of(r, SpecialKind::BaseArray), linking);

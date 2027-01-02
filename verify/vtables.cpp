@@ -37,9 +37,8 @@ static bool cl_copies(const Record& r) {
     for (const Base& b : r.bases)
         if (times.at(b.record) != 1 || !cl_copies(*b.record)) return false;
     for (const Field& f : r.fields) {
-        const Type* t = f.type.type;
-        while (t->kind == TypeKind::Array) t = t->element.type;
-        if (t->kind == TypeKind::Record && !cl_copies(*t->record)) return false;
+        const Record* const part = record_of(f.type);
+        if (part && !cl_copies(*part)) return false;
     }
     return true;
 }
@@ -241,22 +240,21 @@ private:
         add_group(tables->vtables, asking);
         for (const ConstructionVtables& c : tables->constructions) add_group(c.tables, asking);
         for (const VbTable& t : tables->vbtables) {
-            const std::string table = name(symbol_name(session_, t.symbol));
+            const std::string table = text_of(symbol_name(session_, t.symbol));
             for (size_t i = 0; i < t.entries.size(); ++i) add_word(table, static_cast<int64_t>(i * 4), std::to_string(t.entries[i]));
         }
         if (!itanium || !has_virtual_bases(r)) return;
         SpecialSymbol vtt;
         vtt.kind = SpecialKind::Vtt;
         vtt.record = &r;
-        const std::string table = name(symbol_name(session_, vtt));
+        const std::string table = text_of(symbol_name(session_, vtt));
         for (size_t i = 0; i < tables->vtt.size(); ++i) {
             const VttEntry& e = tables->vtt[i];
             const Vtable& to = e.construction < 0 ? tables->vtables[e.table] : tables->constructions[static_cast<size_t>(e.construction)].tables[e.table];
-            add_word(table, static_cast<int64_t>(i * abi_.facts.pointer_size), name(symbol_name(session_, to.symbol)) + "+" + std::to_string(to.address_point));
+            add_word(table, static_cast<int64_t>(i * abi_.facts.pointer_size), text_of(symbol_name(session_, to.symbol)) + "+" + std::to_string(to.address_point));
         }
         if (!asked || abstract) unused(vtt);
     }
-    static std::string name(const Result<std::string>& n) { return n ? *n : "<" + n.error().message + ">"; }
     void add_word(const std::string& table, int64_t offset, const std::string& value) {
         std::string line = table + "\t" + std::to_string(offset) + "\t" + value;
         for (char& c : line) c = c == ' ' ? '_' : c == '\t' ? ' ' : c;
@@ -268,18 +266,18 @@ private:
         SpecialSymbol some = e.symbol;
         some.unknown = false;
         some.vtordisp_offset = -4; // any
-        const std::string plain = name(symbol_name(session_, *e.function, e.variant)), thunk = name(symbol_name(session_, some));
+        const std::string plain = text_of(symbol_name(session_, *e.function, e.variant)), thunk = text_of(symbol_name(session_, some));
         const size_t length = std::min(plain.size(), thunk.size());
         return plain.substr(0, static_cast<size_t>(std::mismatch(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(length), thunk.begin()).first - plain.begin())) + "*";
     }
-    void unused(const SpecialSymbol& s) { program_.unused_tables.push_back(name(symbol_name(session_, s))); }
+    void unused(const SpecialSymbol& s) { program_.unused_tables.push_back(text_of(symbol_name(session_, s))); }
     void add_group(const std::vector<Vtable>& tables, Asking& asking) {
         for (const Vtable& t : tables) {
-            const std::string table = name(symbol_name(session_, t.symbol));
+            const std::string table = text_of(symbol_name(session_, t.symbol));
             bool stopped = false;
             for (const VtableEntry& e : t.entries) {
                 std::string value = std::to_string(e.value);
-                if (e.kind >= VtableEntry::TypeInfo && e.kind != VtableEntry::Zero) value = name(symbol_name(session_, e));
+                if (e.kind >= VtableEntry::TypeInfo && e.kind != VtableEntry::Zero) value = text_of(symbol_name(session_, e));
                 // A bug of Clang: behind a pure or deleted function whose thunk it leaves out, it forgets the other thunks.
                 stopped |= abi_.facts.cxx_abi == CxxAbi::Microsoft && abi_.target.compiler == Compiler::Clang &&
                            (e.kind == VtableEntry::Pure || e.kind == VtableEntry::Deleted);
@@ -524,7 +522,7 @@ template <class T> LR_NOINLINE T* lr_some(T* p) {
 }
 )"
 // In two pieces: cl takes no literal above 16 KB.
-R"(// cl can call the slot of another result (docs/verification.md). Only believed where the library's call gives what C++ itself makes
+R"(// cl can call the slot of another result (docs/compilers.md). Only believed where the library's call gives what C++ itself makes
 // of the result of the function that ran, as a pointer to the class that was asked for, and cl's own call does not.
 static bool lr_is_lost(const LrCall& call, bool strayed, void* result, void* got) {
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -816,7 +814,7 @@ public:
         }
         if (!found) return asking.skipped("no function to call through the tables");
         for (const VtorDisp& v : tables->vtordisps) vtordisps += std::to_string(v.offset) + ", ";
-        code_ += "static void lr_make_" + n + "(void* p) { new (LrPlace{p}) " + n + "; }\n";
+        code_ += "static " + making(r, false, false);
         const Result<VirtualCall> destructor = virtual_call(session_, r, nullptr, StructorVariant::Complete);
         const std::string parts = parts_of(r, *tables, times, asking), builts = builts_of(*tables, asking);
         const int part_count = static_cast<int>(std::count(parts.begin(), parts.end(), '\n')), built_count = static_cast<int>(std::count(builts.begin(), builts.end(), '\n'));

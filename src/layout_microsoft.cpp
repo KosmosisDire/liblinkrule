@@ -265,11 +265,10 @@ private:
 
     // Itself or from a base, not from a field.
     bool has_bitfield(const Record& r) const {
-        for (const Field& f : r.fields)
-            if (f.is_bitfield && (!f.name.empty() || !facts_.unnamed_bitfields_are_nothing)) return true;
-        for (const Base& b : r.bases)
-            if (has_bitfield(*b.record)) return true;
-        return false;
+        return any_in_hierarchy(r, [this](const Record& one) {
+            return std::any_of(one.fields.begin(), one.fields.end(),
+                               [this](const Field& f) { return f.is_bitfield && (!f.name.empty() || !facts_.unnamed_bitfields_are_nothing); });
+        });
     }
     // Whether a base has an empty overlapping field, itself or from a base. Or only a virtual one with a vtable pointer.
     bool has_overlapping_base() const {
@@ -285,11 +284,9 @@ private:
         return false;
     }
     bool has_empty_overlapping_field(const Record& r) const {
-        for (const Field& f : r.fields)
-            if (empties_.is_overlapping_empty(f)) return true;
-        for (const Base& b : r.bases)
-            if (has_empty_overlapping_field(*b.record)) return true;
-        return false;
+        return any_in_hierarchy(r, [this](const Record& one) {
+            return std::any_of(one.fields.begin(), one.fields.end(), [this](const Field& f) { return empties_.is_overlapping_empty(f); });
+        });
     }
 
     // Of an array of arrays each one that is empty counts as one.
@@ -317,8 +314,7 @@ private:
             return f.bit_width ? place_bits(f, type.size, align) : place_zero_bits(type.size, align);
         }
         uint64_t required = f.align;
-        QualType element = f.type;
-        while (element.type->kind == TypeKind::Array) element = element.type->element;
+        const QualType element = element_of(f.type);
         // __m128 and its siblings are declared with __declspec(align).
         if (element.type->kind == TypeKind::Vector) {
             if (element.type == f.type.type || !facts_.vector_arrays_lose_alignment) required = std::max(required, type.align);
@@ -387,11 +383,6 @@ private:
         for (const Base& b : r.bases) collect_overlapping(*b.record, out);
     }
 
-    static bool meet(const std::set<const Record*>& a, const std::set<const Record*>& b) {
-        for (const Record* r : a)
-            if (b.count(r)) return true;
-        return false;
-    }
 
     // How Microsoft's own compiler does it, as observed; nothing of this is documented. An empty
     // [[msvc::no_unique_address]] field goes where the first field is that is no bit-field, or if a class of its type is
@@ -572,10 +563,7 @@ static bool has_overlapping_empty(Records& all, const Record& r) {
 }
 
 static bool is_packed(const Record& r) {
-    if (r.packed || (r.pack && r.pack < 8)) return true;
-    for (const Base& b : r.bases)
-        if (is_packed(*b.record)) return true;
-    return false;
+    return any_in_hierarchy(r, [](const Record& one) { return one.packed || (one.pack && one.pack < 8); });
 }
 
 Result<ClassLayout> microsoft_layout(Records& all, const Record& record) {

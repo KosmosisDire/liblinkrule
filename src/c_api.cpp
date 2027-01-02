@@ -1,6 +1,6 @@
 // The C interface. Each function asks one public C++ function and shows its answer. A decision about a target, a compiler or a kind of type
 // belongs into the C++ function, never here.
-#include "src/c_api.hpp"
+#include "c_api.hpp"
 
 #include "linkrule/wrappers.hpp"
 

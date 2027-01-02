@@ -49,11 +49,9 @@ bool has_virtual_bases(const Record& r) {
 }
 
 bool has_virtual_functions(const Record& r) {
-    for (const Function* m : r.methods)
-        if (m->is_virtual) return true;
-    for (const Base& b : r.bases)
-        if (has_virtual_functions(*b.record)) return true;
-    return false;
+    return any_in_hierarchy(r, [](const Record& one) {
+        return std::any_of(one.methods.begin(), one.methods.end(), [](const Function* f) { return f->is_virtual; });
+    });
 }
 
 bool collect_bases(const Record& r, std::set<const Record*>& out) {
@@ -63,11 +61,6 @@ bool collect_bases(const Record& r, std::set<const Record*>& out) {
 }
 
 namespace {
-const Type* without_arrays(const Type* t) {
-    while (t && t->kind == TypeKind::Array) t = t->element.type;
-    return t;
-}
-
 // Whether a class was defined between the braces of another: written there, or made from a template that a field needed.
 bool defined_inside(const Record& holder, const Record& of) {
     for (const Record* r = &holder; r;) {
@@ -84,7 +77,7 @@ MemberPointersNeeded needed_by(const Record& holder, const Record& of, std::set<
     for (const Base& b : holder.bases)
         if (b.record) first = std::max(first, needed_by(*b.record, of, seen));
     for (const Field& f : holder.fields) {
-        const Type* t = without_arrays(f.type.type);
+        const Type* t = element_of(f.type).type;
         if (t && t->kind == TypeKind::MemberPointer && t->member_of == &of) first = std::max(first, MemberPointersNeeded::InsideClass);
         if (t && t->kind == TypeKind::Record && t->record) first = std::max(first, needed_by(*t->record, of, seen));
     }
@@ -127,7 +120,7 @@ Result<SizeAlign> vector(const AbiFacts& f, SizeAlign element, uint64_t count) {
 Result<SizeAlign> Records::size_of(QualType type) {
     const AbiFacts& f = facts_;
     const auto same = [](uint64_t n) { return SizeAlign{n, n}; };
-    if (!type.type) return invalid("no type given");
+    if (!type.type) return invalid("a type is missing");
     if (!exists(f, type.type)) return unsupported("the compiler has no such type for this target");
     switch (type.type->kind) {
     case TypeKind::Bool:
@@ -158,9 +151,13 @@ Result<SizeAlign> Records::size_of(QualType type) {
     case TypeKind::LValueRef: // as a member: a reference is stored as a pointer
     case TypeKind::RValueRef: return same(f.pointer_size);
     case TypeKind::Enum: return size_of(type.type->enumeration->underlying);
-    case TypeKind::Array: {
-        Result<SizeAlign> element = size_of(type.type->element);
+    case TypeKind::Array:
+    case TypeKind::Complex:
+    case TypeKind::Vector: {
+        const Result<SizeAlign> element = size_of(type.type->element);
         if (!element) return element;
+        if (type.type->kind == TypeKind::Complex) return SizeAlign{element->size * 2, element->align};
+        if (type.type->kind == TypeKind::Vector) return vector(f, *element, type.type->count);
         if (type.type->count && element->size > UINT64_MAX / 8 / type.type->count) return invalid("the array is too large");
         return SizeAlign{element->size * type.type->count, element->align};
     }
@@ -168,11 +165,6 @@ Result<SizeAlign> Records::size_of(QualType type) {
         const Result<ClassLayout>& r = layout(*type.type->record);
         if (!r) return r.error();
         return SizeAlign{r->size, r->align};
-    }
-    case TypeKind::Complex: {
-        Result<SizeAlign> element = size_of(type.type->element);
-        if (!element) return element;
-        return SizeAlign{element->size * 2, element->align};
     }
     case TypeKind::Atomic: {
         const QualType of = type.type->element;
@@ -186,11 +178,6 @@ Result<SizeAlign> Records::size_of(QualType type) {
         uint64_t size = 1;
         while (size < value->size) size *= 2;
         return same(size);
-    }
-    case TypeKind::Vector: {
-        Result<SizeAlign> element = size_of(type.type->element);
-        if (!element) return element;
-        return vector(f, *element, type.type->count);
     }
     case TypeKind::MemberPointer: {
         const Result<std::vector<MemberPointerField>> fields =
@@ -209,14 +196,7 @@ Result<SizeAlign> Records::size_of(QualType type) {
 }
 
 const Result<ClassLayout>& Records::layout(const Record& r) {
-    std::unique_ptr<Result<ClassLayout>>& slot = layouts_[&r];
-    if (!slot) {
-        // Replaced below; a class that contains itself finds this error.
-        slot.reset(new Result<ClassLayout>(invalid("class '" + r.name + "' contains itself")));
-        const Result<ClassLayout> done = work_out_layout(r);
-        *slot = done;
-    }
-    return *slot;
+    return once(layouts_, r, &Records::work_out_layout);
 }
 
 Result<ClassLayout> Records::work_out_layout(const Record& r) {
@@ -245,8 +225,7 @@ Result<ClassLayout> Records::work_out_layout(const Record& r) {
 
 Result<SizeAlign> layout_of(const Session& session, QualType type) {
     const Abi& abi = session.abi();
-    const Type* t = type.type;
-    while (t && t->kind == TypeKind::Array) t = t->element.type;
+    const Type* t = element_of(type).type;
     const Question question = !t || t->kind == TypeKind::Pointer || t->kind <= TypeKind::LastScalar ? Question::Scalars : Question::Layout;
     if (!may_answer(abi, question)) return unverified(abi.target, question);
     return session.records().size_of(type);
