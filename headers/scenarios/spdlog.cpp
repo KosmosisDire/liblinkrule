@@ -15,7 +15,7 @@ struct Sink : spdlog::sinks::sink {
     }
     void flush() override { ++flushed; }
     void set_pattern(const std::string& s) override { std::printf("%s\n", s.c_str()); }
-    void set_formatter(std::unique_ptr<spdlog::formatter>) override {}
+    void set_formatter(std::unique_ptr<spdlog::formatter> f) override { print(bool(f)); }
 };
 
 int main() {
@@ -37,6 +37,7 @@ int main() {
     logger.flush();
     print(flushed);
     sink.set_pattern("%v");
+    logger.set_pattern("%v", spdlog::pattern_time_type::utc); // makes a formatter and gives it to the sink, which ends it
     try {
         spdlog::throw_spdlog_ex("no such file", 2);
     } catch (const std::exception& e) {

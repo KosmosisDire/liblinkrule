@@ -1,0 +1,291 @@
+# The same as skia.cpp, for a client that knows no C++.
+room title SkString
+call `SkString::SkString(char const*)` title "Skia"
+call SkString::appendS32 title SK_MILESTONE
+call SkString::appendf title " draws %s %d x %d, %.2f" "a picture of" 24 16 0.5
+call n = SkString::size title
+print n
+call t = SkString::c_str title
+text t
+room other SkString
+call `SkString::SkString(SkString const&)` other title
+call u = SkString::c_str other
+let none = t - u
+let none = none + 1
+print none
+call `SkString::insert(size_t, char const*)` other 0 "> "
+call same = `SkString::equals(SkString const&)` other title
+print same
+call u = SkString::c_str other
+text u
+
+room nowhere sk_sp<SkColorSpace>
+call `sk_sp<SkColorSpace>::sk_sp()` nowhere
+call info = `SkImageInfo::Make(int, int, SkColorType, SkAlphaType)` 24 16 kRGBA_8888_SkColorType kPremul_SkAlphaType
+call surface = `SkSurfaces::Raster(SkImageInfo const&, size_t, SkSurfaceProps const*)` info 0 null
+end info
+call s = sk_sp<SkSurface>::get surface
+call canvas = SkSurface::getCanvas s
+call `SkCanvas::clear(SkColor)` canvas SK_ColorWHITE
+
+# A shader, which the paint holds as well as we do.
+room colors SkColor4f 2
+set colors.0.fR 1.0
+set colors.0.fG 0.25
+set colors.0.fA 1.0
+set colors.1.fG 0.5
+set colors.1.fB 1.0
+set colors.1.fA 0.75
+room ends SkPoint 2
+set ends.0.fX 2.0
+set ends.0.fY 1.0
+set ends.1.fX 20.0
+set ends.1.fY 13.0
+room span Colors4f
+set span.fPtr &colors
+set span.fSize 2
+room among SkGradient::Colors
+call `SkGradient::Colors::Colors(Colors4f, SkTileMode, sk_sp<SkColorSpace>)` among span SkTileMode::kMirror nowhere
+room how SkGradient::Interpolation
+call SkGradient::Interpolation::Interpolation how
+room gradient SkGradient
+call `SkGradient::SkGradient(SkGradient::Colors const&, SkGradient::Interpolation const&)` gradient among how
+call shader = SkShaders::LinearGradient &ends gradient null
+end gradient
+end among
+call shading = sk_sp<SkShader>::get shader
+call alone = SkRefCntBase::unique shading.*
+print alone
+room paint SkPaint
+call `SkPaint::SkPaint()` paint
+call SkPaint::setAntiAlias paint 1
+room given sk_sp<SkShader>
+call `sk_sp<SkShader>::sk_sp(sk_sp<SkShader> const&)` given shader
+call SkPaint::setShader paint given
+call alone = SkRefCntBase::unique shading.*
+print alone
+call its = SkPaint::getShader paint
+let none = shading - its
+let none = none + 1
+print none
+
+room builder SkPathBuilder
+call `SkPathBuilder::SkPathBuilder()` builder
+call `SkPathBuilder::moveTo(SkScalar, SkScalar)` builder 3.0 2.0
+room point SkPoint
+set point.fX 19.5
+set point.fY 4.0
+call `SkPathBuilder::lineTo(SkPoint)` builder point
+call `SkPathBuilder::cubicTo(SkScalar, SkScalar, SkScalar, SkScalar, SkScalar, SkScalar)` builder 22.0 9.0 15.0 15.0 10.25 12.0
+call SkPathBuilder::close builder
+call shape = SkPathBuilder::detach builder null
+call empty = SkPathBuilder::isEmpty builder
+print empty
+call n = SkPath::countPoints shape
+print n
+call bounds = SkPath::getBounds shape
+print bounds.fLeft
+print bounds.fTop
+print bounds.fRight
+print bounds.fBottom
+call n = SkCanvas::save canvas
+print n
+call SkCanvas::translate canvas 1.5 -0.5
+call `SkCanvas::rotate(SkScalar)` canvas 5.0
+room clip SkRect
+set clip.fLeft 2.0
+set clip.fTop 1.0
+set clip.fRight 17.5
+set clip.fBottom 14.0
+call `SkCanvas::clipRect(SkRect const&, SkClipOp, bool)` canvas clip SkClipOp::kIntersect 1
+call SkCanvas::drawPath canvas shape paint
+call SkCanvas::restore canvas
+call n = SkCanvas::getSaveCount canvas
+print n
+
+call turned = `SkMatrix::RotateDeg(SkScalar)` 30.0
+room box SkRect
+call ok = `SkMatrix::mapRect(SkRect*, SkRect const&)` turned &box bounds
+print ok
+print box.fLeft
+print box.fTop
+print box.fRight
+print box.fBottom
+
+call circle = SkPath::Circle 14.0 8.0 5.0 SkPathDirection::kCW
+call both = `Op(SkPath const&, SkPath const&, SkPathOp)` shape circle kIntersect_SkPathOp
+call ok = `MaybePath::operator bool` both
+print ok
+call common = `MaybePath::value()` both
+call n = SkPath::countVerbs common
+print n
+call bounds = SkPath::getBounds common
+print bounds.fLeft
+print bounds.fTop
+print bounds.fRight
+print bounds.fBottom
+room line SkPaint
+call `SkPaint::SkPaint()` line
+call SkPaint::setAntiAlias line 1
+call SkPaint::setStyle line SkPaint::kStroke_Style
+call SkPaint::setStrokeWidth line 1.5
+call `SkPaint::setColor(SkColor)` line 0xff204080
+call SkCanvas::drawPath canvas common line
+end line
+end both
+end circle
+end shape
+end builder
+end paint
+call alone = SkRefCntBase::unique shading.*
+print alone
+
+# Pixels of ours: Skia says when nobody needs them any more.
+room pixels int 4
+set pixels.0 0xff0000ff
+set pixels.1 0xff00ff00
+set pixels.2 0xffff0000
+set pixels.3 0x80808080
+callback gone SkData::ReleaseProc from context
+let none = from - &pixels
+let none = none + 1
+print none
+room n int
+copy &n context 4
+print n
+end
+room mark int
+set mark 7
+call data = SkData::MakeWithProc &pixels 16 gone &mark
+call d = sk_sp<SkData>::get data
+call alone = `SkNVRefCnt<SkData>::unique` d.*
+print alone
+call info = `SkImageInfo::Make(int, int, SkColorType, SkAlphaType)` 2 2 kRGBA_8888_SkColorType kPremul_SkAlphaType
+room lent sk_sp<SkData>
+call `sk_sp<SkData>::sk_sp(sk_sp<SkData> const&)` lent data
+call refused = SkImages::RasterFromData info lent 1
+call i = sk_sp<SkImage>::get refused
+let none = i + 1
+print none
+end refused
+call alone = `SkNVRefCnt<SkData>::unique` d.*
+print alone
+room lent sk_sp<SkData>
+call `sk_sp<SkData>::sk_sp(sk_sp<SkData> const&)` lent data
+call tile = SkImages::RasterFromData info lent 8
+end info
+call alone = `SkNVRefCnt<SkData>::unique` d.*
+print alone
+end data
+set mark 8
+room sampling SkSamplingOptions
+call `SkSamplingOptions::SkSamplingOptions()` sampling
+call i = sk_sp<SkImage>::get tile
+call `SkCanvas::drawImage(SkImage const*, SkScalar, SkScalar, SkSamplingOptions const&, SkPaint const*)` canvas i 19.0 11.0 sampling null
+call n = SkImage::width i
+print n
+end tile
+print mark
+
+# Skia asks it how large it is, and draws it.
+room ink SkPaint
+call `SkPaint::SkPaint()` ink
+call `SkPaint::setColor(SkColor)` ink 0x8000a000
+room area SkRect
+set area.fLeft 1.0
+set area.fTop 2.0
+set area.fRight 9.5
+set area.fBottom 7.0
+derive badge SkDrawable
+method SkDrawable::onGetBounds
+give area
+end
+method SkDrawable::onDraw onto
+call n = SkCanvas::getSaveCount onto
+print n
+call SkCanvas::drawRect onto area ink
+end
+end
+call box = SkDrawable::getBounds badge
+print box.fLeft
+print box.fTop
+print box.fRight
+print box.fBottom
+call `SkCanvas::drawDrawable(SkDrawable*, SkMatrix const*)` canvas &badge null
+call moved = `SkMatrix::Translate(SkScalar, SkScalar)` 9.0 5.0
+call `SkCanvas::drawDrawable(SkDrawable*, SkMatrix const*)` canvas &badge &moved
+call picture = SkDrawable::makePictureSnapshot badge
+call p = sk_sp<SkPicture>::get picture
+call box = SkPicture::cullRect p
+print box.fLeft
+print box.fTop
+print box.fRight
+print box.fBottom
+call `SkCanvas::drawPicture(SkPicture const*, SkMatrix const*, SkPaint const*)` canvas p null null
+end picture
+end badge
+end ink
+
+call image = `SkSurface::makeImageSnapshot()` surface.fPtr.*
+call i = sk_sp<SkImage>::get image
+call n = SkImage::height i
+print n
+room seen SkPixmap
+call `SkPixmap::SkPixmap()` seen
+call ok = SkImage::peekPixels i &seen
+print ok
+call n = SkPixmap::rowBytes seen
+print n
+call at = `SkPixmap::addr()` seen
+room one int
+room sum i64
+repeat 384
+copy &one at 4
+let more = sum + one
+set sum more
+let at = at + 4
+end
+print sum
+call n = SkPixmap::getColor seen 12 8
+print n
+
+# A file in memory.
+room all char 16384
+room count u64
+room yes bool
+set yes 1
+derive file SkWStream
+method SkWStream::write from size
+let to = &all + count
+copy to from size
+let more = count + size
+set count more
+give yes
+end
+method SkWStream::bytesWritten
+give count
+end
+end
+room options SkPngEncoder::Options
+call SkPngEncoder::Options::Options options
+call ok = `SkPngEncoder::Encode(SkWStream*, SkPixmap const&, SkPngEncoder::Options const&)` &file seen options
+print ok
+print count
+let at = &all + 0
+set sum 0
+repeat 64
+copy &one at 4
+let more = sum + one
+set sum more
+let at = at + 4
+end
+print sum
+text &all.1 3
+end options
+end file
+end seen
+end image
+end shader
+end surface
+end other
+end title

@@ -113,27 +113,15 @@ std::string Types::differs(QualType ours, clang::QualType theirs) {
         cxx.MSWChar = false;
         return b && b->getName(cxx) == name ? "" : no(name);
     }
+    const auto inside = [&](const auto* theirs, const char* where, const char* what, const auto& element) {
+        return theirs ? at(where, differs(ours.type->element, element(*theirs))) : no(what);
+    };
     switch (ours.type->kind) {
-    case TypeKind::Pointer: {
-        const auto* p = clang::dyn_cast<clang::PointerType>(t);
-        return p ? at("pointer to", differs(ours.type->element, p->getPointeeType())) : no("a pointer");
-    }
-    case TypeKind::LValueRef: {
-        const auto* p = clang::dyn_cast<clang::LValueReferenceType>(t);
-        return p ? at("reference to", differs(ours.type->element, p->getPointeeType())) : no("a reference");
-    }
-    case TypeKind::RValueRef: {
-        const auto* p = clang::dyn_cast<clang::RValueReferenceType>(t);
-        return p ? at("rvalue reference to", differs(ours.type->element, p->getPointeeType())) : no("an rvalue reference");
-    }
-    case TypeKind::Complex: {
-        const auto* c = clang::dyn_cast<clang::ComplexType>(t);
-        return c ? at("complex", differs(ours.type->element, c->getElementType())) : no("a complex number");
-    }
-    case TypeKind::Atomic: {
-        const auto* a = clang::dyn_cast<clang::AtomicType>(t);
-        return a ? at("_Atomic", differs(ours.type->element, a->getValueType())) : no("an _Atomic type");
-    }
+    case TypeKind::Pointer: return inside(clang::dyn_cast<clang::PointerType>(t), "pointer to", "a pointer", [](const auto& p) { return p.getPointeeType(); });
+    case TypeKind::LValueRef: return inside(clang::dyn_cast<clang::LValueReferenceType>(t), "reference to", "a reference", [](const auto& p) { return p.getPointeeType(); });
+    case TypeKind::RValueRef: return inside(clang::dyn_cast<clang::RValueReferenceType>(t), "rvalue reference to", "an rvalue reference", [](const auto& p) { return p.getPointeeType(); });
+    case TypeKind::Complex: return inside(clang::dyn_cast<clang::ComplexType>(t), "complex", "a complex number", [](const auto& p) { return p.getElementType(); });
+    case TypeKind::Atomic: return inside(clang::dyn_cast<clang::AtomicType>(t), "_Atomic", "an _Atomic type", [](const auto& p) { return p.getValueType(); });
     case TypeKind::Vector: {
         const auto* v = clang::dyn_cast<clang::VectorType>(t);
         return v && v->getNumElements() == ours.type->count ? at("vector of", differs(ours.type->element, v->getElementType())) : no("a vector");

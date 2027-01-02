@@ -71,7 +71,59 @@ std::vector<std::string> abi_tags(const clang::Decl& d) {
     return std::vector<std::string>(all.begin(), all.end());
 }
 
-template <class T> bool failed(const Result<T>& r) { return !r; }
+const char* const kItsName = "its type depends on how the compiler writes __PRETTY_FUNCTION__ or __FUNCSIG__, and Clang writes another text than cl and GCC";
+
+// Whether a type or a constant comes from what a function reads in __PRETTY_FUNCTION__ and the like. As a mere text in a message it changes neither.
+class ReadsItsName : public clang::RecursiveASTVisitor<ReadsItsName> {
+    typedef clang::RecursiveASTVisitor<ReadsItsName> Base;
+
+public:
+    static bool type_of(const clang::Stmt* s) { return s && ReadsItsName(false).finds(s); }
+    static bool constant_of(const clang::Stmt* s) { return s && ReadsItsName(true).finds(s); }
+    static bool result_of(const clang::FunctionDecl& f) { return f.getDeclaredReturnType()->getContainedDeducedType() && ReadsItsName(false).finds(body_of(f)); }
+
+    bool VisitPredefinedExpr(clang::PredefinedExpr* e) {
+        const auto kind = e->getIdentKind();
+        return !(found_ |= constant_ && kind != clang::PredefinedIdentKind::Func);
+    }
+    bool VisitDeclRefExpr(clang::DeclRefExpr* e) { return uses(e->getDecl()); }
+    bool VisitMemberExpr(clang::MemberExpr* e) { return uses(e->getMemberDecl()); }
+    bool TraverseVarDecl(clang::VarDecl* d) { return within(d->isConstexpr(), [&] { return Base::TraverseVarDecl(d); }); }
+    bool TraverseUnaryExprOrTypeTraitExpr(clang::UnaryExprOrTypeTraitExpr* e) { return within(true, [&] { return Base::TraverseUnaryExprOrTypeTraitExpr(e); }); }
+    bool TraverseTemplateArgumentLoc(const clang::TemplateArgumentLoc& a) { return within(true, [&] { return Base::TraverseTemplateArgumentLoc(a); }); }
+
+private:
+    bool constant_, found_ = false; // constant_: here every character counts
+    std::set<std::pair<const clang::Decl*, bool>> seen_;
+
+    explicit ReadsItsName(bool constant) : constant_(constant) {}
+    static const clang::Stmt* body_of(const clang::FunctionDecl& f) {
+        if (const clang::Stmt* const body = f.getBody()) return body;
+        const clang::FunctionDecl* const written = f.getTemplateInstantiationPattern();
+        return written ? written->getBody() : nullptr;
+    }
+    bool finds(const clang::Stmt* s) {
+        TraverseStmt(const_cast<clang::Stmt*>(s));
+        return found_;
+    }
+    template <class Go> bool within(bool constant, Go go) {
+        const bool before = constant_;
+        constant_ |= constant;
+        const bool more = go();
+        constant_ = before;
+        return more;
+    }
+    bool uses(const clang::Decl* d) {
+        if (!seen_.insert({d, constant_}).second) return true;
+        const auto* const f = clang::dyn_cast<clang::FunctionDecl>(d);
+        const auto* const v = clang::dyn_cast<clang::VarDecl>(d);
+        const clang::Stmt* next = nullptr;
+        if (f && (constant_ || f->getDeclaredReturnType()->getContainedDeducedType())) next = body_of(*f);
+        if (v && (v->isConstexpr() || constant_)) next = v->getAnyInitializer();
+        if (next) TraverseStmt(const_cast<clang::Stmt*>(next));
+        return !found_;
+    }
+};
 
 class Reader {
 public:
@@ -240,6 +292,8 @@ private:
             const clang::Qualifiers q = t.getQualifiers();
             if (q.hasAddressSpace() || q.hasUnaligned() || q.hasObjCLifetime() || q.hasObjCGCAttr()) return cannot_say(t);
             quals |= (q.hasConst() ? QualConst : 0) | (q.hasVolatile() ? QualVolatile : 0) | (q.hasRestrict() ? QualRestrict : 0);
+            if (const auto* d = by_clang() ? nullptr : clang::dyn_cast<clang::DecltypeType>(t.getTypePtr()))
+                if (ReadsItsName::type_of(d->getUnderlyingExpr())) return unsupported(kItsName);
             if (const auto* a = clang::dyn_cast<clang::AttributedType>(t.getTypePtr()))
                 if (!is_read(a->getAttrKind()) && !is_harmless(a->getAttrKind())) return unknown_on(t);
             if (const auto* named = clang::dyn_cast<clang::TypedefType>(t.getTypePtr()))
@@ -574,8 +628,7 @@ private:
             pack.unlike_param = !types || types->hasTypeConstraint();
             return pack;
         }
-        clang::QualType t = value->getType();
-        if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
+        const clang::QualType t = pattern(value->getType());
         declared_type(pack, *value);
         if (pack.deduced_type) return pack;
         clang::MultiLevelTemplateArgumentList all;
@@ -587,10 +640,14 @@ private:
         return with_type(pack, real);
     }
 
+    static clang::QualType pattern(clang::QualType t) { // of a pack, else the type itself
+        const auto* expansion = t->getAs<clang::PackExpansionType>();
+        return expansion ? expansion->getPattern() : t;
+    }
+
     // What the type of a value's parameter is, as it is declared, and not as this argument makes it.
     static void declared_type(TemplateArg& a, const clang::NonTypeTemplateParmDecl& param) {
-        clang::QualType t = param.getType();
-        if (const auto* expansion = t->getAs<clang::PackExpansionType>()) t = expansion->getPattern();
+        const clang::QualType t = pattern(param.getType());
         a.deduced_type = t->getContainedDeducedType();
         const auto* const plain = clang::dyn_cast<clang::AutoType>(t.getTypePtr());
         a.unlike_param = a.deduced_type ? !plain || plain->isDecltypeAuto() || plain->isConstrained() : t->isInstantiationDependentType();
@@ -657,8 +714,7 @@ private:
         case clang::TemplateArgument::Pack: {
             out.kind = TemplateArg::Pack;
             if (value && !out.deduced_type && !out.unlike_param) {
-                const auto* expansion = value->getType()->getAs<clang::PackExpansionType>();
-                const Result<QualType> of = type(expansion ? expansion->getPattern() : value->getType());
+                const Result<QualType> of = type(pattern(value->getType()));
                 if (!of) return of.error();
                 out.type = *of;
             }
@@ -713,6 +769,7 @@ private:
 
     Result<const Function*> fill(Function& f, const clang::FunctionDecl& d) {
         const clang::FunctionDecl& last = *d.getMostRecentDecl(); // has the attributes of all
+        if (!by_clang() && ReadsItsName::result_of(last)) return unsupported(kItsName);
         if (last.isInvalidDecl()) return invalid("Clang found a mistake in it");
         const auto* method = clang::dyn_cast<clang::CXXMethodDecl>(&d);
         if (d.hasCXXExplicitFunctionObjectParameter()) return unsupported("a function whose object is a parameter (`this Self self`)");
@@ -833,6 +890,7 @@ private:
         if (d.getMostRecentDecl()->hasAttr<clang::ConstInitAttr>() && v->getTSCSpec() == clang::TSCS_thread_local)
             return unsupported("a thread_local variable with constinit, which may be used without the function that makes it");
         if (clang::isa<clang::VarTemplateSpecializationDecl>(d)) return unsupported("a variable made from a template");
+        if (!by_clang() && d.getType()->getContainedDeducedType() && ReadsItsName::type_of(v->getAnyInitializer())) return unsupported(kItsName);
         const Result<const Scope*> scope = scope_of(*d.getDeclContext(), d);
         if (!scope) return scope.error();
         const Result<QualType> t = type(d.getType());
@@ -858,6 +916,7 @@ private:
         unsigned largest = 0;   // which counts for cl, but decltype ends the way
         bool elements = false;  // the outermost is one of the elements of an array
         bool decltypes = false; // it was found behind a decltype
+        bool alias = false;     // `template <class T> using A __attribute__((aligned(16))) = T;`
     };
     Aligned typedef_align(clang::QualType t) const {
         Aligned out;
@@ -870,6 +929,9 @@ private:
                 out.decltypes |= decltype_seen;
             }
             decltype_seen |= clang::isa<clang::DecltypeType>(t.getTypePtr());
+            const auto* made = clang::dyn_cast<clang::TemplateSpecializationType>(t.getTypePtr());
+            const auto* alias = made ? clang::dyn_cast_or_null<clang::TypeAliasTemplateDecl>(made->getTemplateName().getAsTemplateDecl()) : nullptr;
+            out.alias |= alias && alias->getTemplatedDecl()->hasAttr<clang::AlignedAttr>();
             clang::QualType next = clang::QualType(t.getTypePtr(), 0).getSingleStepDesugaredType(ast_);
             if (next.getTypePtr() == t.getTypePtr()) {
                 const auto* array = clang::dyn_cast<clang::ArrayType>(t.getTypePtr());
@@ -903,19 +965,8 @@ private:
         return a.outermost != natural_align(t) ? a.outermost : 0u;
     }
 
-    // `template <class T> using A __attribute__((aligned(16))) = T;`: Clang takes A<int> for int, GCC does not.
-    bool aligned_alias(clang::QualType t) const {
-        for (; !by_clang() && !microsoft();) {
-            const auto* s = clang::dyn_cast<clang::TemplateSpecializationType>(t.getTypePtr());
-            const auto* alias = s ? clang::dyn_cast_or_null<clang::TypeAliasTemplateDecl>(s->getTemplateName().getAsTemplateDecl()) : nullptr;
-            if (alias && alias->getTemplatedDecl()->hasAttr<clang::AlignedAttr>()) return true;
-            const clang::QualType next = clang::QualType(t.getTypePtr(), 0).getSingleStepDesugaredType(ast_);
-            const auto* array = clang::dyn_cast<clang::ArrayType>(t.getTypePtr());
-            if (next.getTypePtr() == t.getTypePtr() && !array) return false;
-            t = next.getTypePtr() == t.getTypePtr() ? array->getElementType() : next;
-        }
-        return false;
-    }
+    // Clang takes an alias template with an alignment, A<int>, for int. GCC does not.
+    bool aligned_alias(clang::QualType t) const { return !by_clang() && !microsoft() && typedef_align(t).alias; }
 
     // Whether Clang could fill it in, if it was not yet.
     static bool is_from_template(const clang::RecordDecl& d) {
@@ -1496,7 +1547,7 @@ private:
 
     // ---- Pointers to members -------------------------------------------------------------------------------------------
 
-    // Looks for what needs the size between the braces, as docs/verification.md lists it for cl.
+    // Looks for what needs the size between the braces, as docs/compilers.md lists it for cl.
     class Inside : public clang::RecursiveASTVisitor<Inside> {
     public:
         Inside(clang::ASTContext& ast, const clang::CXXRecordDecl& of) : ast_(ast), of_(of) {}
@@ -1649,7 +1700,7 @@ private:
                 for (const clang::EnumConstantDecl* c : def->enumerators())
                     out.constants.push_back({c->getNameAsString(), uint64_t(c->getInitVal().extOrTrunc(64).getZExtValue())});
         if (const auto* v = clang::dyn_cast<clang::VarDecl>(&d))
-            if (v->getType().isConstQualified() && !v->getType().isVolatileQualified()) out.value = value_of(ast_, v->getAnyInitializer());
+            if (v->getType().isConstQualified() && !v->getType().isVolatileQualified() && (by_clang() || !ReadsItsName::constant_of(v->getAnyInitializer()))) out.value = value_of(ast_, v->getAnyInitializer());
         if (const auto* f = clang::dyn_cast<clang::FunctionDecl>(&d)) out.defaults = defaults_of(*f->getMostRecentDecl());
         llvm::raw_string_ostream name(out.name);
         clang::PrintingPolicy policy(ast_.getPrintingPolicy());
@@ -1799,6 +1850,19 @@ private:
 };
 
 } // namespace
+
+std::vector<clang::SourceRange> readers_of_their_name(clang::ASTContext& ast) {
+    class Find : public clang::RecursiveASTVisitor<Find> {
+    public:
+        std::vector<clang::SourceRange> all;
+        bool VisitFunctionDecl(clang::FunctionDecl* f) {
+            if (f->doesThisDeclarationHaveABody() && ReadsItsName::result_of(*f)) all.push_back(f->getSourceRange());
+            return true;
+        }
+    } find;
+    find.TraverseDecl(ast.getTranslationUnitDecl());
+    return find.all;
+}
 
 void read_declarations(Context& context, const std::vector<Message>& said, Parsed& parsed) {
     Reader(context, said, parsed).all();

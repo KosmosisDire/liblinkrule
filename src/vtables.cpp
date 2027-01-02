@@ -22,7 +22,7 @@ bool overrides_assignment(const Record& r, const Record& base) {
     for (const Function* f : base.methods) {
         if (!f->is_virtual || !is_assignment(*f)) continue;
         const Type* t = f->type->params[0].type;
-        if (t->kind == TypeKind::LValueRef || t->kind == TypeKind::RValueRef) t = t->element.type;
+        if (is_reference(f->type->params[0])) t = t->element.type;
         if (t->kind == TypeKind::Record && t->record == &r) return true;
     }
     for (const Base& b : base.bases)
@@ -147,6 +147,15 @@ PlacedSubobjects::PlacedSubobjects(TableContext& context, const Record& r, int64
     }
 }
 
+size_t PlacedSubobjects::primary_of(TableContext& context, size_t node) const {
+    const ClassLayout& layout = context.layout(record(node));
+    if (!layout.primary_base) return 0;
+    if (layout.primary_base_is_virtual) return virtuals.at(layout.primary_base);
+    for (size_t b : nodes[node].bases)
+        if (!nodes[b].is_virtual && nodes[b].record == layout.primary_base) return b;
+    return 0;
+}
+
 size_t PlacedSubobjects::virtual_around(size_t node) const {
     while (node && !nodes[node].is_virtual) node = nodes[node].in;
     return node;
@@ -178,6 +187,7 @@ bool is_microsoft(const Abi& abi) { return abi.facts.cxx_abi == CxxAbi::Microsof
 // Nothing wrong, or why there is no answer about this class.
 Result<bool> check(TableContext& context, const Record& record) {
     if (record.tag == Tag::Union) return invalid("a union has no virtual functions and no bases");
+    if (context.abi.facts.pointer_size != 8) return unsupported("virtual tables of 32-bit targets");
     const Result<RecordTraits>& traits = context.records.traits(record);
     if (!traits) return traits.error();
     const Result<ClassLayout>& layout = context.records.layout(record);

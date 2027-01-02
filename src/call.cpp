@@ -75,7 +75,7 @@ Result<Rules> rules_for(const AbiFacts& f, CallConv conv) {
         r.float_results = first(2);
         r.counts_vectors = true;
         return r;
-    case CallRules::Aapcs64: // AAPCS64, 6.8.2 and 6.9. What confirmed Apple's variant: docs/verification.md
+    case CallRules::Aapcs64: // AAPCS64, 6.8.2 and 6.9. What confirmed Apple's variant: docs/compilers.md
         r.int_regs = first(8);
         r.float_regs = first(8);
         r.int_results = first(2);
@@ -280,8 +280,7 @@ bool has_data(const Type& t, const AbiFacts* facts = nullptr) {
 bool empty_part_counts(const Records& all, const Record& r) {
     const AbiFacts& f = all.facts();
     for (const Field& field : r.fields) {
-        const Type* t = field.type.type;
-        while (t->kind == TypeKind::Array) t = t->element.type;
+        const Type* t = element_of(field.type).type;
         if (t->kind != TypeKind::Record) continue;
         if (!has_data(*t) && ((r.tag == Tag::Union && f.homogeneous_counts_empty) ||
                               (all.overlaps(field) && f.homogeneous_counts_empty_fields)))
@@ -601,7 +600,7 @@ Result<Shape> classify(Records& records, const Rules& rules, QualType type, Use 
     const AbiFacts& f = records.facts();
     const bool result = use == Use::Result;
     Shape s;
-    if (!type.type) return invalid("no type given");
+    if (!type.type) return invalid("a type is missing");
     if (result && type.type->kind == TypeKind::Void) {
         s.how = Shape::Nothing;
         return s;
@@ -753,7 +752,12 @@ public:
         if (s.how == Shape::Address) return address_of(s, place(address_shape(f_), variadic_arg));
         ArgPlan plan;
         plan.callee_destroys = s.callee_destroys;
-        if (rules_.by_position) return place_at(s, position_, floats_twice);
+        if (rules_.by_position) {
+            if (s.never_on_stack && position_ >= ints_.size()) return nowhere(s); // and the position is still free
+            const size_t position = position_;
+            reserve();
+            return at_position(s, position, floats_twice);
+        }
         if ((variadic_arg && f_.variadic_args_on_stack) || !take_registers(s, plan)) {
             if (s.never_on_stack) return nowhere(s);
             plan.parts.push_back(take_stack(s, f_.stack_args_packed && !variadic_arg && !s.whole_slots));
@@ -845,12 +849,6 @@ private:
         part.extend = extended ? s.extend : Part::None;
         part.extend_to = part.extend == Part::None ? 0 : 4;
         return part;
-    }
-
-    ArgPlan place_at(const Shape& s, size_t position, bool floats_twice) {
-        if (s.never_on_stack && position >= ints_.size()) return nowhere(s); // and the position is still free
-        reserve();
-        return at_position(s, position, floats_twice);
     }
 
     ArgPlan at_position(const Shape& s, size_t position, bool floats_twice) {
@@ -950,9 +948,7 @@ private:
     uint64_t stack_;
     uint64_t stack_align_ = 16;
 };
-} // namespace
 
-namespace {
 // What a constructor or destructor takes and returns that its declaration does not show.
 struct Structor {
     std::vector<CallPlan::Hidden> behind_this, last;

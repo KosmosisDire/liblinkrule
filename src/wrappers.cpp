@@ -5,8 +5,8 @@
 #include <map>
 #include <set>
 
-#include "src/records.hpp"
-#include "src/spelling.hpp"
+#include "records.hpp"
+#include "spelling.hpp"
 
 namespace linkrule {
 
@@ -58,7 +58,8 @@ public:
     Result<Wrapper> write(std::string& source) {
         signature_.result = c_.scalar(TypeKind::Void);
         add("out", c_.pointer(c_.scalar(TypeKind::Void)));
-        if (item_.way == WrapperItem::Defines || item_.way == WrapperItem::DefinesOwn) return implemented(source);
+        if (item_.way == WrapperItem::Defines || item_.way == WrapperItem::DefinesOwn)
+            return item_.function ? implemented(source) : invalid("there is no function to implement");
         std::string call;
         if (item_.function) call = function(*item_.function);
         else if (item_.variable) call = variable(*item_.variable);
@@ -223,10 +224,9 @@ private:
     }
     std::string spell(QualType type) { return speller_.type(type); }
 
-    std::string add(const std::string& name, QualType type) {
+    void add(const std::string& name, QualType type) {
         signature_.params.push_back(type);
         names_.push_back(name);
-        return name;
     }
 
     // A name for a type, and that the compiler has the same idea of it. Without an answer there is nothing to compare, and a name that is
@@ -294,11 +294,16 @@ private:
         return "static_cast<" + from + ">(*" + name + ")";
     }
 
-    // Why C++ does not surely find this friend by its arguments, or null. It looks into the class of an argument, its bases and the class around it.
+    // Why C++ does not surely find this friend by its arguments, or null. It looks into the class of an argument, its bases and the class around it,
+    // and for an enumeration into the class around it (Qt's Q_ENUM).
     static const char* unreachable_friend(const Function& f) {
         if (f.is_template) return "a template that only a class declares, as its friend: nobody can say which one is meant";
         for (QualType p : f.type->params) {
             while (p.type && (is_reference(p) || p.type->kind == TypeKind::Pointer)) p = p.type->element;
+            if (p.type && p.type->kind == TypeKind::Enum) {
+                const Scope* const around = p.type->enumeration->scope;
+                if (around && around->kind == ScopeKind::Record && around->record == f.friend_of) return nullptr;
+            }
             if (!p.type || p.type->kind != TypeKind::Record) continue;
             const Record& r = *p.type->record;
             std::set<const Record*> looked_at;
@@ -306,7 +311,7 @@ private:
             if (r.scope && r.scope->kind == ScopeKind::Record) looked_at.insert(r.scope->record);
             if (looked_at.count(f.friend_of)) return nullptr;
         }
-        return "a friend that only its class declares, and that takes neither it nor a class derived from it or inside it: C++ has no way to call it";
+        return "a friend that only its class declares, and that takes neither it, nor a class derived from it, nor a type inside it: C++ has no way to call it";
     }
 
     std::string function(const Function& f) {
@@ -329,7 +334,7 @@ private:
         if (on_object) {
             // First of all, so that a wrong size is said about the class and not about what follows from it.
             identity_ = spell(c_.record(self)) + " ";
-            name_type("Self", c_.record(self), structor);
+            name_type("lr_Self", c_.record(self), structor); // a class may have a member `Self`, which `self->~Self()` would find first
             add("self", c_.pointer(QualType(c_.record(self), type.this_quals)));
         }
         std::string args;
@@ -375,7 +380,7 @@ private:
         if (constructs) {
             std::string params;
             for (size_t i = 2; i < names_.size(); ++i) params += (i > 2 ? ", " : "") + spell(signature_.params[i]) + " " + names_[i];
-            inside = "        Part(" + params + ") : Self(" + args + ") {}\n";
+            inside = "        Part(" + params + ") : lr_Self(" + args + ") {}\n";
         }
         if (has_virtual_functions(self)) {
             const Result<VirtualTables> tables = virtual_tables(session_, self);
@@ -390,7 +395,7 @@ private:
                     if (written.insert(head).second) inside += "        " + head + " override { ::std::abort(); }\n";
                 }
         }
-        asserts_ += "    struct Part : Self {\n" + inside + "    };\n    static_assert(sizeof(Part) == sizeof(Self), \"a part has nothing of its own\");\n";
+        asserts_ += "    struct Part : lr_Self {\n" + inside + "    };\n    static_assert(sizeof(Part) == sizeof(lr_Self), \"a part has nothing of its own\");\n";
         return true;
     }
 
@@ -406,7 +411,7 @@ private:
                 identity_ += "Part ";
                 return "static_cast<Part*>(self)->Part::~Part()";
             }
-            return "static_cast<void>(self), self->~Self()"; // cl calls `self` unused if there is nothing to do
+            return "static_cast<void>(self), self->~lr_Self()"; // cl calls `self` unused if there is nothing to do
         }
         if (item_.way == WrapperItem::CallsForPart) {
             if (!declare_part(self, args, true)) return "";
@@ -416,12 +421,12 @@ private:
             return "::new (static_cast<void*>(self)) Part(" + given + ")";
         }
         if (traits->abstract) return fail(invalid("'" + self.name + "' is abstract: it is only a base")), "";
-        if (f.is_template) return "::new (static_cast<void*>(self)) Self(" + args + ")"; // C++ has no way to say which: it picks by the types
+        if (f.is_template) return "::new (static_cast<void*>(self)) lr_Self(" + args + ")"; // C++ has no way to say which: it picks by the types
         std::string exactly;
         for (const std::string& a : exactly_) exactly += (exactly.empty() ? "" : ", ") + a;
-        asserts_ += "    static_assert(linkrule_text::Makes<Self>::from<" + exactly +
+        asserts_ += "    static_assert(linkrule_text::Makes<lr_Self>::from<" + exactly +
                     ">(0), \"the class has no constructor with exactly these parameters\");\n";
-        return "::new (static_cast<void*>(self)) Self(" + args + ")";
+        return "::new (static_cast<void*>(self)) lr_Self(" + args + ")";
     }
 
     std::string variable(const Variable& v) {

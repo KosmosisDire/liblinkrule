@@ -182,6 +182,31 @@ public:
         globals_ += table + " = internal constant [" + std::to_string(entries.size()) + " x ptr] [" + all + "]\n";
         store_pointer("getelementptr (i8, ptr " + table + ", i64 " + std::to_string(start) + ")", moved(object, vptr));
     }
+    // The linker keeps one of each name, the library's if that is no weak one.
+    Value info_room(const std::string& name, uint64_t, bool, bool&) {
+        const std::string spelled = "@\"\\01" + name + "\"";
+        declared_.insert(spelled);
+        return spelled;
+    }
+    void write_info(const Value& at, const std::string&, bool internal, const std::vector<steps::InfoField<Value>>& fields, const std::string& text) {
+        std::string types, values;
+        const auto add = [&](const std::string& type, const std::string& value) {
+            types += (types.empty() ? "" : ", ") + type;
+            values += (values.empty() ? "" : ", ") + type + " " + value;
+        };
+        uint64_t end = 0;
+        for (const steps::InfoField<Value>& f : fields) {
+            if (f.is.offset > end) add("[" + std::to_string(f.is.offset - end) + " x i8]", "zeroinitializer");
+            end = f.is.offset + f.is.size;
+            const std::string n = std::to_string(f.is.value), to = "ptrtoint (ptr " + f.to + " to i64)";
+            if (f.is.form == LR_FORM_NUMBER) add("i" + std::to_string(f.is.size * 8), n);
+            else if (f.is.form == LR_FORM_ADDRESS) add("i64", "add (i64 " + to + ", i64 " + n + ")");
+            else add("i32", "trunc (i64 sub (i64 " + to + ", i64 ptrtoint (ptr @__ImageBase to i64)) to i32)");
+            if (f.is.form == LR_FORM_IMAGE_RELATIVE && declared_.insert("@__ImageBase").second) globals_ += "@__ImageBase = external global i8\n";
+        }
+        if (!text.empty()) add("[" + std::to_string(text.size() + 1) + " x i8]", "c" + quoted(text + std::string(1, '\0')));
+        globals_ += at + " = " + (internal ? "internal" : "linkonce_odr") + " global <{ " + types + " }> <{ " + values + " }>, align 8\n";
+    }
     struct Taken {
         Ir& ir;
         const lr_call_plan& plan;
@@ -285,6 +310,8 @@ int main(int argc, char** argv) {
             if (opened.wrappers.items[i].status == LR_OK && lr_function_symbol(opened.session, opened.wrappers.items[i].function, LR_COMPLETE, &name) == LR_OK) symbols.insert(name);
         }
         for (const std::string& s : symbols) std::cout << comma << "\"" << s << "\"", comma = ", ";
+        std::cout << "], \"perhaps\": [", comma = "";
+        for (const std::string& s : opened.first.perhaps) std::cout << comma << "\"" << s << "\"", comma = ", ";
         std::cout << "]}\n";
     } catch (const std::exception& e) {
         return std::cerr << e.what() << "\n", 1;

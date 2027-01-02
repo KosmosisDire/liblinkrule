@@ -30,20 +30,14 @@ public:
         out_->push_back(static_cast<char>(n));
     }
     // The objects that were mentioned, and those that they mention.
-    std::string all(const Headers& headers, std::map<std::string, size_t>* parts) {
+    std::string all(const Headers& headers) {
         put(headers);
         for (bool more = true; more;) more = fill(records_) || fill(functions_) || fill(variables_) || fill(enums_) || fill(scopes_);
         std::string whole;
         const std::string body = std::move(headers_);
-        const auto add = [&](const char* name, const std::string& bytes) {
-            whole += bytes;
-            if (parts) (*parts)[name] = bytes.size();
-        };
         out_ = &whole;
         for (const size_t count : {string_count_, records_.all.size(), functions_.all.size(), variables_.all.size(), enums_.all.size(), scopes_.all.size(), type_count_}) number(count);
-        add("texts", strings_), add("types", types_), add("scopes", scopes_.bytes), add("classes", records_.bytes);
-        add("functions", functions_.bytes), add("variables", variables_.bytes), add("enumerations", enums_.bytes), add("declarations", body);
-        return whole;
+        return whole + strings_ + types_ + scopes_.bytes + records_.bytes + functions_.bytes + variables_.bytes + enums_.bytes + body;
     }
 
 private:
@@ -347,7 +341,7 @@ std::string hash_of(const char* data, size_t size) {
 
 const char* const kReader = LINKRULE_READER;
 
-std::string bytes_of(const Headers& headers, std::map<std::string, size_t>* parts) { return Writer().all(headers, parts); }
+std::string bytes_of(const Headers& headers) { return Writer().all(headers); }
 std::optional<Headers> headers_from(Context& context, const std::string& bytes) { return Loader(context, bytes).all(); }
 
 std::optional<Headers> load(Context& context, const HeaderRequest& request, const std::string& file) {

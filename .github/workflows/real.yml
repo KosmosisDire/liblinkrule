@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [spdlog, bullet, yaml-cpp, re2, jolt, json, abseil, imgui, opencv]
+        library: [spdlog, bullet, yaml-cpp, re2, jolt, json, abseil, imgui, opencv, juce]
         with: [GCC, GCC arm64, Clang, Apple arm64, Apple x64]
         include:
           - {with: GCC, os: ubuntu-24.04, compiler: Linux GCC}
@@ -18,15 +18,29 @@ jobs:
           - {with: Apple arm64, os: macos-26, compiler: Apple Clang} # macos-15 has version 17, which was never seen calling anything on arm64
           - {with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
           - {library: llvm, with: GCC, os: ubuntu-24.04, compiler: Linux GCC} # Ubuntu's own build, the one that linkrule has here
+          # What JUCE's sources include; it needs no display.
+          - {library: juce, packages: libfreetype-dev libfontconfig-dev fonts-dejavu-core libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev libxrender-dev libxi-dev}
+          - {library: juce, with: Clang, minutes: 180} # 25000 functions, and Clang there takes ten times as long as GCC
+          - {library: qt, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: qt6-base-dev}
+          # An archive of its makers, who have none for Linux on arm64.
+          - {library: skia, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: libfontconfig-dev libgl-dev}
+          - {library: skia, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libfontconfig-dev libgl-dev}
+          - {library: skia, with: Apple arm64, os: macos-26, compiler: Apple Clang}
+          - {library: skia, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
+          # Dawn's C++ interface, and with "webgpu" the C one, of the same archive ("also": one machine for both). On Linux by Mesa's llvmpipe; the Macs need a Metal device, and say "not here" without one.
+          - {library: dawn, also: webgpu, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: libvulkan1 mesa-vulkan-drivers}
+          - {library: dawn, also: webgpu, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libvulkan1 mesa-vulkan-drivers}
+          - {library: dawn, also: webgpu, with: Apple arm64, os: macos-26, compiler: Apple Clang}
+          - {library: dawn, also: webgpu, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120  # RE2 on an Intel Mac took more than 60
+    timeout-minutes: ${{ matrix.minutes || 120 }} # RE2 on an Intel Mac took more than 60
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build \
-            llvm-18-dev libclang-18-dev clang-18 libc++-18-dev libc++abi-18-dev libzstd-dev zlib1g-dev
+            llvm-18-dev libclang-18-dev clang-18 libc++-18-dev libc++abi-18-dev libzstd-dev zlib1g-dev ${{ matrix.packages }}
           echo "LLVM=/usr/lib/llvm-18" >> "$GITHUB_ENV"
       - if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |
@@ -43,4 +57,4 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINKRULE_HEADERS=ON -DCMAKE_PREFIX_PATH="$LLVM" $LINKER
       - run: cmake --build build --target linkrule-real linkrule-client linkrule-vm
       # LLVM's clang++ and llvm-nm in front: for the client's IR, and for the Linux rows with Clang.
-      - run: PATH="$LLVM/bin:$PATH" python3 headers/real.py --only ${{ matrix.library }} --compiler "${{ matrix.compiler }}" --jobs 3
+      - run: PATH="$LLVM/bin:$PATH" python3 headers/real.py --only ${{ matrix.library }} ${{ matrix.also && format('--only {0}', matrix.also) }} --compiler "${{ matrix.compiler }}" --jobs 3

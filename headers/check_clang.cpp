@@ -51,7 +51,7 @@ public:
     Count classes, functions, variables, typedefs, enumerations, tables; // tables: the virtual ones, one for each class with any
 
     void all() {
-        count();
+        there_.TraverseDecl(ast_.getTranslationUnitDecl());
         for (size_t i = 0; i < parsed_.declarations.size(); ++i) {
             const Declaration& d = parsed_.declarations[i];
             const clang::Decl* const from = parsed_.from[i];
@@ -70,21 +70,13 @@ public:
                     if (with_tables) compare_tables(d, *with_tables);
                 }
             } else if (d.kind == Declaration::Function) {
-                known_.insert(from->getCanonicalDecl());
-                if (!d.model) decline(functions, d, d.model.error(), from);
-                else compare(d, labelled(*clang::cast<clang::FunctionDecl>(from)));
+                one(functions, d, from, [&] { compare(d, labelled(*clang::cast<clang::FunctionDecl>(from))); });
             } else if (d.kind == Declaration::Variable) {
-                known_.insert(from->getCanonicalDecl());
-                if (!d.model) decline(variables, d, d.model.error(), from);
-                else compare(d, labelled(*clang::cast<clang::VarDecl>(from)));
+                one(variables, d, from, [&] { compare(d, labelled(*clang::cast<clang::VarDecl>(from))); });
             } else if (d.kind == Declaration::Typedef) {
-                known_.insert(from->getCanonicalDecl());
-                if (!d.model) decline(typedefs, d, d.model.error());
-                else compare(d, *clang::cast<clang::TypedefNameDecl>(from));
+                one(typedefs, d, from, [&] { compare(d, *clang::cast<clang::TypedefNameDecl>(from)); });
             } else if (d.kind == Declaration::Enumeration) {
-                known_.insert(from->getCanonicalDecl());
-                if (!d.model) decline(enumerations, d, d.model.error());
-                else compare(d, *clang::cast<clang::EnumDecl>(from));
+                one(enumerations, d, from, [&] { compare(d, *clang::cast<clang::EnumDecl>(from)); });
             }
         }
         unseen(classes, there_.classes);
@@ -167,16 +159,13 @@ private:
         }
     } there_;
 
-    void count() {
-        there_.TraverseDecl(ast_.getTranslationUnitDecl());
-        classes.there = static_cast<unsigned>(there_.classes.size());
-        functions.there = static_cast<unsigned>(there_.functions.size());
-        variables.there = static_cast<unsigned>(there_.variables.size());
-        typedefs.there = static_cast<unsigned>(there_.typedefs.size());
-        enumerations.there = static_cast<unsigned>(there_.enumerations.size());
-        tables.there = static_cast<unsigned>(there_.tables.size());
+    template <class Compare> void one(Count& c, const Declaration& d, const clang::Decl* from, const Compare& compared) {
+        known_.insert(from->getCanonicalDecl());
+        if (!d.model) decline(c, d, d.model.error(), from);
+        else compared();
     }
     void unseen(Count& c, const std::set<const clang::Decl*>& all) {
+        c.there = static_cast<unsigned>(all.size());
         for (const clang::Decl* d : all) {
             if (known_.count(d)) continue;
             if (is_left_out(*d)) {
@@ -184,9 +173,7 @@ private:
                 continue;
             }
             if (!c.unseen++ || c.unseen < 4) {
-                std::string name;
-                llvm::raw_string_ostream(name) << clang::cast<clang::NamedDecl>(d)->getQualifiedNameAsString();
-                c.differences.push_back("not in the reader's list: " + name);
+                c.differences.push_back("not in the reader's list: " + clang::cast<clang::NamedDecl>(d)->getQualifiedNameAsString());
             }
         }
     }
@@ -742,14 +729,8 @@ private:
 };
 
 llvm::json::Object to_json(const Count& c) {
-    llvm::json::Object reasons;
-    for (const auto& r : c.reasons) reasons[r.first] = r.second;
-    llvm::json::Object examples;
-    for (const auto& e : c.examples) examples[e.first] = e.second;
-    llvm::json::Object missed;
-    for (const auto& m : c.missed) missed[m.first] = m.second;
-    return llvm::json::Object{{"examples", std::move(examples)}, {"missed", std::move(missed)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unlinked", c.unlinked}, {"left_out", c.left_out}, {"unseen", c.unseen},
-                              {"answers", c.answers}, {"reasons", std::move(reasons)}, {"differences", c.differences}};
+    return llvm::json::Object{{"examples", by_name(c.examples)}, {"missed", by_name(c.missed)}, {"there", c.there}, {"compared", c.compared}, {"equal", c.equal}, {"declined", c.declined}, {"unlinked", c.unlinked}, {"left_out", c.left_out}, {"unseen", c.unseen},
+                              {"answers", c.answers}, {"reasons", by_name(c.reasons)}, {"differences", c.differences}};
 }
 
 } // namespace
@@ -773,9 +754,7 @@ std::string general(const std::string& reason) {
 llvm::json::Object compare_with_clang(const Abi& abi, const Parsed& parsed) {
     Comparison c(abi, parsed);
     c.all();
-    llvm::json::Object not_called;
-    for (const auto& r : c.not_called) not_called[r.first] = r.second;
-    return llvm::json::Object{{"calls", llvm::json::Object{{"answered", c.called}, {"refused", std::move(not_called)}, {"in_code", c.called_in_code}, {"refused_in_code", c.not_called_in_code}}},
+    return llvm::json::Object{{"calls", llvm::json::Object{{"answered", c.called}, {"refused", by_name(c.not_called)}, {"in_code", c.called_in_code}, {"refused_in_code", c.not_called_in_code}}},
                               {"classes", to_json(c.classes)}, {"functions", to_json(c.functions)}, {"variables", to_json(c.variables)},
                               {"typedefs", to_json(c.typedefs)}, {"enumerations", to_json(c.enumerations)}, {"tables", to_json(c.tables)}};
 }

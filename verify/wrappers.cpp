@@ -6,6 +6,7 @@
 #include <map>
 
 #include "linkrule/wrappers.hpp"
+#include "src/records.hpp"
 #include "src/spelling.hpp"
 #include "verify/check.hpp"
 #include "verify/generate.hpp"
@@ -298,10 +299,7 @@ private:
         fields->name = "LrFields";
         fields->complete = true;
         for (const char* name : {"a", "b", "c"}) {
-            Field field;
-            field.name = name;
-            field.type = integer;
-            fields->fields.push_back(field);
+            add_field(*fields, name, integer);
         }
         types_.push_back(c_.pointer(integer));
         types_.push_back(c_.pointer(QualType(c_.scalar(TypeKind::Void), QualConst)));
@@ -332,10 +330,7 @@ private:
         r.align = v.align;
         r.copy_ctor = v.copy, r.move_ctor = v.move, r.dtor = v.dtor;
         const auto field = [&](const char* name, QualType type) {
-            Field f;
-            f.name = name;
-            f.type = type;
-            r.fields.push_back(f);
+            add_field(r, name, type);
         };
         const bool counted = v.dtor == Special::UserProvided;
         field("id", c_.scalar(TypeKind::Int));
@@ -365,7 +360,8 @@ private:
             r.methods.push_back(&f);
             s += "    virtual int more() { return id; }\n";
         }
-        s += "    unsigned long long see() const { return " + std::string(counted ? "self != this ? 999999 : " : "") + "static_cast<unsigned long long>(id); }\n};\n";
+        s += "    unsigned long long see() const { return " + std::string(counted ? "self != this ? 999999 : " : "") + "static_cast<unsigned long long>(id); }\n";
+        s += "private:\n    typedef int Self; // as Qt's lists have: no name that a wrapper uses for itself may be found here\n};\n";
         s += "template <> struct LrValue<" + n + "> { static unsigned long long see(const " + n + "& v) { return v.see(); } };\n";
         if (v.move != Special::Deleted || request_.real.target.cxx_std >= 17) s += "template <> struct LrGive<" + n + "> { static " + n + " give(int n) { return " + n + "(LrSeed{n}); } };\n";
         s += "template <> struct LrHeld<" + n + "> { " + n + " value; explicit LrHeld(int n) : value(LrSeed{n}) {} unsigned long long see() const { return value.see(); } };\n";
@@ -527,10 +523,7 @@ private:
         r.methods.push_back(&pure);
         made_ += "struct Unmade { virtual int later() = 0; int now(int n) { return later() + n; } };\n"
                  "struct LrDone : Unmade { int later() override { return 40; } };\n";
-        Item& i = item(function("now", c_.scope_of(&r), FunctionKind::Method, integer, {integer}));
-        i.by_hand = "LrDone done;\n        lr_arm(0);\n        SYMBOL(room, &done, attempt);\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == "
-                    "lr_number_of(r.returned, r.state_size) && lr_number(r.value, 4) == 40ull + attempt);\n";
-        i.judged = false;
+        by_hand(function("now", c_.scope_of(&r), FunctionKind::Method, integer, {integer}), "LrDone done;", "&done, attempt", "lr_number(r.value, 4) == 40ull + attempt");
     }
     // What a class of the language's own needs of its base: an abstract one with something in it, whose constructor and destructor only
     // derived classes reach. The function that is not overridden has to be in its table.
@@ -541,10 +534,7 @@ private:
         r.complete = r.has_other_ctors = true;
         r.dtor = Special::UserProvided;
         r.dtor_access = Access::Protected;
-        Field field;
-        field.name = "kept";
-        field.type = integer;
-        r.fields.push_back(field);
+        add_field(r, "kept", integer);
         for (const char* name : {"later", "inherited"}) {
             Function& f = function(name, c_.scope_of(&r), FunctionKind::Method, integer, {});
             f.is_virtual = true;
@@ -552,31 +542,23 @@ private:
             r.methods.push_back(&f);
         }
         made_ += "static int lr_ended;\nstruct Based {\n    int kept;\n    virtual int later() = 0;\n    virtual int inherited() { return kept; }\n"
-                 "protected:\n    explicit Based(int n) : kept(n) { lr_point(); }\n    ~Based() { lr_ended += kept; }\n};\n"
+                 "protected:\n    explicit Based(int n) : kept(n) { lr_point(); }\n    ~Based() { lr_ended += kept; }\n    typedef int Self;\n};\n"
                  "struct LrWhole : Based { LrWhole() : Based(5) {} int later() override { return 1; } };\n";
-        const std::string returned = "lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size)";
-        const auto part = [&](FunctionKind kind, const std::vector<QualType>& params, const std::string& test) {
+        const auto part = [&](FunctionKind kind, const std::vector<QualType>& params, const std::string& start, const std::string& call, const std::string& right) {
             Function& f = function("", c_.scope_of(&r), kind, none, params);
             f.access = Access::Protected;
-            Item& i = item(f);
-            i.way = WrapperItem::CallsForPart;
-            i.by_hand = test;
-            i.judged = false;
+            by_hand(f, start, call, right).way = WrapperItem::CallsForPart;
         };
-        part(FunctionKind::Constructor, {integer}, "Based* const made = reinterpret_cast<Based*>(lr_memory);\n        lr_arm(0);\n        SYMBOL(room, made, attempt + 3);\n"
-             "        lr_same(\"answer\", 1, " + returned + " && made->inherited() == attempt + 3);\n");
-        part(FunctionKind::Destructor, {}, "LrWhole* const made = ::new (static_cast<void*>(lr_memory)) LrWhole;\n        const int before = lr_ended;\n        lr_arm(0);\n"
-             "        SYMBOL(room, made);\n        lr_same(\"answer\", 1, " + returned + " && lr_ended == before + 5);\n");
+        part(FunctionKind::Constructor, {integer}, "Based* const made = reinterpret_cast<Based*>(lr_memory);", "made, attempt + 3", "made->inherited() == attempt + 3");
+        part(FunctionKind::Destructor, {}, "LrWhole* const made = ::new (static_cast<void*>(lr_memory)) LrWhole;\n        const int before = lr_ended;",
+             "made", "lr_ended == before + 5");
     }
     void constructor_template() {
         const QualType integer = c_.scalar(TypeKind::Int);
         Record& r = *c_.new_record();
         r.name = "Templated";
         r.complete = r.has_other_ctors = true;
-        Field field;
-        field.name = "got";
-        field.type = integer;
-        r.fields.push_back(field);
+        add_field(r, "got", integer);
         made_ += "struct Templated {\n    int got;\n    template <class T> explicit Templated(T n) : got(static_cast<int>(sizeof(T)) * 100 + static_cast<int>(n)) {}\n};\n";
         Function& f = function("", c_.scope_of(&r), FunctionKind::Constructor, c_.scalar(TypeKind::Void), {integer});
         f.is_template = true;
@@ -584,13 +566,8 @@ private:
         argument.type = integer;
         f.template_args.push_back(argument);
         f.pattern = f.type; // nothing here asks for its name
-        Item& i = item(f);
-        i.by_hand = "lr_arm(0);\n        SYMBOL(room, reinterpret_cast<Templated*>(lr_memory), attempt);\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == "
-                    "lr_number_of(r.returned, r.state_size) && reinterpret_cast<Templated*>(lr_memory)->got == 400 + attempt);\n";
-        i.judged = false;
+        by_hand(f, "", "reinterpret_cast<Templated*>(lr_memory), attempt", "reinterpret_cast<Templated*>(lr_memory)->got == 400 + attempt");
     }
-    // Friends that only a class declares, which C++ finds by their arguments: as in bullet's btAlignedAllocator, and as in fmt (spdlog)
-    // basic_string_view, uint128_fallback and bigint. Beside some of them is another that fits as well or nearly.
     // A class with one field, n, or none.
     Record* made(const char* name, const Scope* scope, QualType field_type, const std::vector<TemplateArg>& args) {
         Record& r = *c_.new_record();
@@ -599,17 +576,17 @@ private:
         r.complete = true;
         r.is_template = !args.empty();
         r.template_args = args;
-        Field field;
-        field.name = "n";
-        field.type = field_type;
-        if (field_type.type) r.fields.push_back(field);
+        if (field_type.type) add_field(r, "n", field_type);
         return &r;
     }
-    void by_hand(const Function& f, const std::string& start, const std::string& call, const std::string& right) {
+    Item& by_hand(const Function& f, const std::string& start, const std::string& call, const std::string& right) {
         Item& i = item(f);
-        i.by_hand = start + "\n        lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size) && " + right + ");\n";
+        i.by_hand = (start.empty() ? "" : start + "\n        ") + "lr_arm(0);\n        SYMBOL(room, " + call + ");\n        lr_same(\"answer\", 1, lr_number(r.state, r.state_size) == lr_number_of(r.returned, r.state_size) && " + right + ");\n";
         i.judged = false;
+        return i;
     }
+    // Friends that only a class declares, which C++ finds by their arguments: as in bullet's btAlignedAllocator, and as in fmt (spdlog)
+    // basic_string_view, uint128_fallback and bigint. Beside some of them is another that fits as well or nearly.
     void friends() {
         const QualType integer = c_.scalar(TypeKind::Int), truth = c_.scalar(TypeKind::Bool), letter = c_.scalar(TypeKind::Char), number = c_.scalar(TypeKind::UInt);
         made_ += "template <class T, unsigned N> struct Allocates {\n    int n;\n    friend bool operator==(const Allocates& a, const Allocates& b) { return a.n == b.n; }\n};\n"
@@ -619,7 +596,8 @@ private:
                  "    friend void reset(Long* a) { a->n = 9; }\n};\n"
                  "inline Long operator*(const Long& a, double) { return a; }\ntemplate <class T> char compare(const T&, const T&) { return 'x'; }\n} }\n"
                  "template <class D> struct Facade {\n    friend D operator+(int n, const D& d) { D r = d; r.n += n; return r; }\n};\nstruct Index : Facade<Index> {\n    int n;\n};\n"
-                 "struct Holder {\n    struct Part { int n; };\n    friend int more_of(const Part& p, int more) { return p.n + more; }\n    int n;\n};\n";
+                 "struct Holder {\n    struct Part { int n; };\n    friend int more_of(const Part& p, int more) { return p.n + more; }\n    int n;\n};\n"
+                 "struct Dial {\n    enum Turn : int { Left, Right };\n    enum class Step : unsigned char { One };\n    friend int degrees(Turn t) { return static_cast<int>(t) + 7; }\n    friend int degrees(Step s) { return static_cast<int>(s) + 70; }\n    int n;\n};\n";
         Scope* const text = c_.new_scope();
         text->name = "text";
         Scope* const inside = c_.new_scope();
@@ -657,6 +635,16 @@ private:
         const Record* const piece = made("Part", c_.scope_of(holder), integer, {});
         wrap(facade.record, "", Operator::Plus, c_.record(index), {integer, constant(index)}, "Index a; a.n = attempt;", "3, &a", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
         wrap(holder, "more_of", Operator::None, integer, {constant(piece), integer}, "Holder::Part a = {attempt};", "&a, 3", "lr_number(r.value, 4) == static_cast<unsigned>(attempt) + 3");
+        // By an enumeration inside it, as Qt's Q_ENUM declares them.
+        const Record* const dial = made("Dial", nullptr, integer, {});
+        for (const bool scoped : {false, true}) {
+            Enum& e = *c_.new_enum();
+            e.name = scoped ? "Step" : "Turn";
+            e.scope = c_.scope_of(dial);
+            e.scoped = scoped;
+            e.underlying = scoped ? c_.scalar(TypeKind::UChar) : integer;
+            wrap(dial, "degrees", Operator::None, integer, {c_.enumeration(&e)}, "", scoped ? "static_cast<unsigned char>(attempt)" : "attempt", std::string("lr_number(r.value, 4) == static_cast<unsigned>(attempt) + ") + (scoped ? "70" : "7"));
+        }
     }
     // Classes that nothing has needed yet. By value one of a template, which the call fills in (LLVM's reverse_iterator, fmt's named_arg);
     // by reference and pointer one that is only declared.
@@ -732,10 +720,7 @@ private:
         r.name = "Made" + std::to_string(made_count_++);
         r.complete = r.has_other_ctors = true;
         r.dtor = Special::UserProvided;
-        Field field;
-        field.name = "id";
-        field.type = c_.scalar(TypeKind::Int);
-        r.fields.push_back(field);
+        add_field(r, "id", c_.scalar(TypeKind::Int));
         std::vector<const Function*> made;
         made_ += "struct " + r.name + " {\n    int id;\n";
         for (const std::vector<QualType>& params : all) {
@@ -1042,12 +1027,12 @@ private:
             const QualType c_type = w.function->type->params[p + (member ? 2 : 1)];
             held += "LrHeld<LrBare<" + spelled + ">::type> a" + n + "(attempt + " + std::to_string(p * 3 + 1) + "); ";
             // An address, or the value, which for an enumeration is an integer.
-            const bool address = type.type->kind == TypeKind::LValueRef || type.type->kind == TypeKind::RValueRef ||
+            const bool address = is_reference(type) ||
                                  (c_type.type->kind == TypeKind::Pointer && type.type->kind != TypeKind::Pointer);
             args += address ? ", &a" + n + ".value" : ", static_cast<" + spell(c_type) + ">(a" + n + ".value)";
             sum += " LrSee<" + spelled + ">::in(sum, a" + n + ".value);";
         }
-        const bool reference = i.value.type && (i.value.type->kind == TypeKind::LValueRef || i.value.type->kind == TypeKind::RValueRef);
+        const bool reference = i.value.type && is_reference(i.value);
         if (reference) s += "lr_kept<LrBare<" + spell(QualType(i.value.type)) + ">::type>(); "; // made now and not in the call
         else if (i.value.type) s += "const unsigned long long value = LrHeld<" + spell(QualType(i.value.type)) + ">(" + std::to_string(i.id % 90) + ").see(); ";
         s += held + "\n        const int before = lr_live; (void)live;\n        " + sum + "\n        lr_arm(attempt);\n        " + symbol + "(" + args + ");\n";
@@ -1082,7 +1067,7 @@ private:
             asked[0].push_back(make(nullptr));
             SizeAlign size = {0, 1};
             if (i.value.type) {
-                const Result<SizeAlign> known = layout_of(request_.session, i.value.type->kind == TypeKind::LValueRef || i.value.type->kind == TypeKind::RValueRef ? QualType(c_.pointer(c_.scalar(TypeKind::Void))) : i.value);
+                const Result<SizeAlign> known = layout_of(request_.session, is_reference(i.value) ? QualType(c_.pointer(c_.scalar(TypeKind::Void))) : i.value);
                 if (known) size = *known; // else write_wrappers() says so as well
             }
             layouts[n] = drawn(size.size, size.align);
@@ -1165,10 +1150,7 @@ private:
             pair.name = "Pair";
             pair.complete = true;
             for (unsigned i = 0; i < fields; ++i) {
-                Field field;
-                field.name = std::string(1, static_cast<char>('a' + i));
-                field.type = integer;
-                pair.fields.push_back(field);
+                add_field(pair, std::string(1, static_cast<char>('a' + i)), integer);
             }
             Variable& v = *c_.new_variable();
             v.name = "v";

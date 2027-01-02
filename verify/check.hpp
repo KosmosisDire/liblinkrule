@@ -61,7 +61,6 @@ struct Program {
     // allow is counted where it is seen.
     std::map<std::string, unsigned> may_leave;
     std::map<std::string, unsigned> known_broken; // of the planned comparisons, those left out as `miscompiled`, and why
-    unsigned miscompiled = 0; // things not asked because this compiler is known to emit broken code for the question
     // What the library says is no C++: a program that the compiler has to refuse, and the same without the last class,
     // which it has to accept.
     std::vector<std::pair<std::string, std::string>> refused;
@@ -146,7 +145,6 @@ public:
     // The compiler is known to emit broken code for so many comparisons.
     void miscompiled(const std::string& reason, unsigned comparisons = 1) {
         compare("", comparisons);
-        program_.miscompiled += comparisons;
         program_.known_broken[reason] += comparisons;
     }
 
@@ -162,6 +160,8 @@ inline bool is_apple(const linkrule::Target& t) { return t.os == linkrule::OS::M
 // How C++ spells a type. Every use can put a name straight after it, because wrapped types go through the alias
 // template Id: Id<int(char)>* is a pointer to function. Aliases are transparent, so they change no symbol.
 std::string spell(linkrule::QualType type);
+const char* access_text(linkrule::Access access); // `public`
+std::string text_of(const linkrule::Result<std::string>& name); // or in < > the reason why there is none
 std::string spell_taken(linkrule::CopyFunction::Takes takes, const std::string& type); // a parameter that takes a class, whose name it gets
 // The head of a function definition, "int name(char p0, long p1)".
 std::string spell_head(const linkrule::FunctionType& type, const std::string& name);
@@ -223,7 +223,7 @@ std::string making(const linkrule::Record& record, bool abstract, bool only_copi
 // Clang for Windows makes broken virtual tables for a class with a deleted function, or a base with one.
 bool has_broken_tables(const linkrule::Abi& abi, const linkrule::Record& record);
 // Clang for Windows can crash when it makes an object of such a class, or of one with it inside: a base with a virtual table is moved by
-// `__declspec(empty_bases)`, and the class puts a new function into that table (docs/verification.md). Whether it does is luck, in every version.
+// `__declspec(empty_bases)`, and the class puts a new function into that table (docs/compilers.md). Whether it does is luck, in every version.
 bool has_new_function_in_moved_table(const linkrule::Abi& abi, const linkrule::Record& record);
 
 // Adds lr_capture and lr_invoke for the target's processor (see stubs.cpp) to the program.

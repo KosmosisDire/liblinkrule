@@ -21,6 +21,12 @@ def reasons_for(odd, place, wanted, version):
 
 
 UNLIKE = "a function template with an argument that does not show its parameter"
+ITS_NAME = "its type depends on how the compiler writes __PRETTY_FUNCTION__ or __FUNCSIG__, and Clang writes another text than cl and GCC"
+# As Qt has it: a name as long as the compiler's text. GCC's is longer than Clang's, which then finds a mistake in `late`; a mere message changes nothing.
+NAMES = ("#ifdef _MSC_VER\n#define ME __FUNCSIG__\n#else\n#define ME __PRETTY_FUNCTION__\n#endif\nstruct S; template <int N> struct Name { char c[N]; }; void say(const char*);\n"
+         "template <class T> constexpr auto name() { constexpr int n = sizeof(ME); return Name<n>(); } template <class T> struct Holds { static const decltype(name<T>()) own; int i; };\n"
+         "inline auto first = name<S>(); inline auto second() { return name<S>(); } Holds<S> holds(); inline auto message() { say(ME); return Name<7>(); }\n"
+         "#if defined(__GNUC__) && !defined(__clang__)\ntemplate <class T> constexpr auto late() { constexpr char c = ME[25]; return Name<(c > 0) + 1>(); } inline auto third() { return late<S>(); }\n#endif\n")
 KEPT = "a class of a template with an aligned typedef as an argument, whose alignment cl keeps"
 # A struct, a field, an enumeration and functions with it, and what has nothing to do with it. Nothing is lost inside of a body or on an enumerator.
 NEW = ("struct NEW S { int i; }; struct H { S s; }; struct G { NEW int i; int j; }; enum NEW E { one }; NEW void f(); NEW extern int v; void takes(S); struct Fine { int i; }; struct Holds { Fine f; }; "
@@ -84,6 +90,11 @@ ODD = [
     Odd("a virtual <=> beside another ==", BOTH, "#include <compare>\nstruct C { int a; bool operator==(int) const; virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("a virtual <=> beside a friend ==", BOTH, "#include <compare>\nstruct C { int a; friend bool operator==(const C&, const C&); virtual std::strong_ordering operator<=>(const C&) const = default; virtual void z(); };", 20),
     Odd("implicit functions that override", BOTH, "struct B { virtual ~B(); virtual B& operator=(const B&); }; struct D : B { virtual void z(); }; struct A { virtual A& operator=(const D&); }; struct E : D, A { virtual void y(); };"),
+
+    # Qt's qRound on arm64: GCC works the value out, Clang does not.
+    Odd("constexpr by a builtin that only GCC works out", GNU, "constexpr int rounded(double d) { return int(__builtin_round(d)); }\nstruct R { int n; }; R around(double);", called=("around",), needs="gcc"),
+
+    Odd("types as long as a function's own name", EVERY, NAMES, called=("holds", "message"), reasons={MICROSOFT: (ITS_NAME,), GNU: (ITS_NAME, "Clang found a mistake in it")}),
 
     Odd("pure and deleted destructors in tables", BOTH, "struct A { virtual ~A() = 0; virtual void f() = 0; }; struct B { virtual ~B() = delete; virtual void g() = delete; }; struct C : A { ~C(); void f(); };"),
 

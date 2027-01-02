@@ -36,8 +36,14 @@ For good: the other `AbiFacts`, which change with every release, and the fields 
 
 ## A host with a library inside that it also loads
 A host can be linked with LLVM itself and load a library that holds another copy of it. On Linux the host's symbols come first, so the two copies mix, and LLVM
-aborts because its options are registered twice: link what you load with `-Wl,-Bsymbolic` and a version script that gives out only the symbols you look up
+aborts because its options are registered twice: link what you load with `-Wl,-Bsymbolic` and a version script that gives out only what you look up
 (`LinuxGnu.private()` in `headers/real.py`). Windows keeps the two apart by itself; macOS was not tried.
+
+## A static library whose symbols are hidden
+Skia and OpenCV are compiled with `-fvisibility=hidden`. A program links with such a static library as with any other, but a `.so` or `.dylib` made of it
+gives none of its symbols out, whatever the linker is told, so `dlsym()` finds none. A language that loads its libraries links a table of its own into
+the `.so`: the names it will ask for, each with its address, under one visible symbol. Code in the same link may name what is hidden
+(`LinuxGnu.loadable()` in `headers/real.py` writes the table, `symbol()` in `headers/vm.cpp` reads it). On Windows a `.def` file with the names is enough.
 
 ## How errors come back
 What can fail returns an `lr_status` and writes `*out` only with `LR_OK`. The others are `LR_UNSUPPORTED`, `LR_UNVERIFIED` and `LR_INVALID_INPUT`, as in

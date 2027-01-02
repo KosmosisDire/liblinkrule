@@ -53,7 +53,8 @@ RecordTraits seen_from_outside(const Record& r, RecordTraits t) {
     return t;
 }
 
-// How many base subobjects of one type a class has: a cast to a type that is there twice is ambiguous.
+// How many base subobjects of one type a class has: a cast to a type that is there twice is ambiguous. Its own count: this checks what the library's
+// Subobjects lead to.
 unsigned count_bases(const Record& r, const Record* wanted, std::set<const Record*>& virtuals) {
     unsigned n = 0;
     for (const Base& b : r.bases) {
@@ -207,11 +208,6 @@ template <class T> constexpr unsigned lr_traits() {
 }
 // Room to build one object in, or to look at one that was never built.
 alignas(4096) static unsigned char lr_room[1 << 16];
-#ifdef _MSC_VER
-#define LR_NOINLINE __declspec(noinline)
-#else
-#define LR_NOINLINE __attribute__((noinline))
-#endif
 #ifdef LR_STATIC
 #define LR_INLINE __attribute__((always_inline)) inline
 #define LR_PROBE __attribute__((noinline))

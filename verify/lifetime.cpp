@@ -485,7 +485,6 @@ private:
         return f;
     }
     QualType align_type() {
-        static_assert(sizeof(int) == 4, "");
         if (!align_) {
             Scope* s = c_.new_scope();
             s->name = "std";
@@ -555,10 +554,7 @@ private:
             }
         }
         for (const Op& op : w.ops) m.operators.push_back(add_operator(*r, op));
-        Field f;
-        f.name = "f";
-        f.type = c_.scalar(TypeKind::Int);
-        r->fields.push_back(f);
+        add_field(*r, "f", c_.scalar(TypeKind::Int));
         const Result<RecordTraits> traits = record_traits(real_, *r);
         const Result<VirtualTables> tables = virtual_tables(real_, *r);
         if (!traits || !tables) {
@@ -1226,10 +1222,7 @@ private:
             Record* r = c_.new_record();
             r->name = name;
             r->complete = true;
-            Field f;
-            f.name = "f";
-            f.type = c_.scalar(TypeKind::Int);
-            r->fields.push_back(f);
+            add_field(*r, "f", c_.scalar(TypeKind::Int));
             return r;
         };
         const Op plain = {Operator::Delete, false, false};
@@ -1251,9 +1244,7 @@ private:
         add_operator(*right, plain);
         r = one("Both");
         for (const Record* b : {left, right}) {
-            Base from;
-            from.record = b;
-            r->bases.push_back(from);
+            add_base(*r, b);
         }
         refused("operators delete from two bases", allocation(session_, c_.record(r), Operator::Delete), Errc::Unsupported);
         const std::string two = "struct L { static void operator delete(void*); }; struct R { static void operator delete(void*); };\nstruct X : L, R {";

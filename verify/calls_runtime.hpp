@@ -20,10 +20,8 @@ const char* const kCallsRuntime = R"LR(
 #include <string.h>
 #ifdef _MSC_VER
 #include <malloc.h>
-#define LR_NOINLINE __declspec(noinline)
 #define LR_ALLOCA _alloca
 #else
-#define LR_NOINLINE __attribute__((noinline))
 #define LR_ALLOCA __builtin_alloca
 #endif
 #if defined(__GNUC__) && !defined(__clang__)

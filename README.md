@@ -8,7 +8,7 @@ called by them. It answers questions; it never makes a call or reads a binary it
 - You describe declarations and a target (processor, system, compiler, version, C++ standard). You get the answer, or
   the reason there is none. It never guesses.
 - For templates, inline functions and exceptions it writes C++ functions that anybody can call as C: see [Wrappers](docs/wrappers.md).
-- Every rule is checked against the real compilers: see [How it is checked](docs/verification.md).
+- Every rule is checked against the real compilers: see [How it is checked](docs/verification.md), and [Where compilers differ](docs/compilers.md) for what came out of it.
 
 ## What it is sure of
 By default you only get answers of a kind that a real compiler confirmed for exactly your target: processor, system, compiler,
@@ -19,7 +19,90 @@ the whole table.
 
 **Status: early.** Layouts, calls, symbol names, virtual tables and type info work; the interface may still change. [PLAN.md](PLAN.md) has the order of work.
 
+## Use it in your project
+With CMake 3.15 or later, in one of three ways:
+
+```cmake
+# installed
+find_package(linkrule CONFIG REQUIRED)
+```
+```cmake
+# a folder of your project
+add_subdirectory(liblinkrule)
+```
+```cmake
+# downloaded by CMake
+include(FetchContent)
+FetchContent_Declare(linkrule GIT_REPOSITORY https://github.com/KosmosisDire/liblinkrule GIT_TAG main)
+FetchContent_MakeAvailable(linkrule)
+```
+To install it, name a folder, and give the same one to your project as `CMAKE_PREFIX_PATH`:
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --config Release
+    cmake --install build --config Release --prefix $HOME/linkrule
+
+| Link | For | Needs |
+|---|---|---|
+| `linkrule::linkrule` | C++11 and later | |
+| `linkrule::c` | C, and a host that loads one library: `-DLINKRULE_C_LIBRARY=SHARED` | static: C++ among the languages of your `project()` |
+| `linkrule::headers` | reading headers, in C++ | `-DLINKRULE_HEADERS=ON` and the libraries of Clang 18 or 20, also where you link it |
+
+On Windows Debug and Release can be installed into one folder.
+
+## Ask about a declaration
+The core has no dependencies: you describe the declarations yourself. To have them read from headers, see [below](#from-a-header-to-a-call).
+
+```cpp
+// ask.cpp
+#include <iostream>
+#include "linkrule/abi.hpp"
+using namespace linkrule;
+
+int main() {
+    Context c; // struct Shape { virtual void draw(); int id; };
+    Record* shape = c.new_record();
+    shape->name = "Shape";
+    shape->complete = true;
+    FunctionType draws;
+    draws.result = c.scalar(TypeKind::Void);
+    Function* draw = c.new_function();
+    draw->name = "draw";
+    draw->kind = FunctionKind::Method;
+    draw->scope = c.scope_of(shape);
+    draw->type = c.function(draws)->function;
+    draw->is_virtual = true;
+    shape->methods.push_back(draw);
+    Field id;
+    id.name = "id";
+    id.type = c.scalar(TypeKind::Int);
+    shape->fields.push_back(id);
+
+    Target target = *parse_target("x86_64-linux-gnu");
+    target.compiler = Compiler::Gcc;
+    target.compiler_major = 13;
+
+    const Session session(*make_abi(target)); // keep it as long as the classes: it remembers what it worked out
+    std::cout << record_layout(session, *shape)->size << " bytes\n"
+              << *symbol_name(session, *draw, StructorVariant::Complete) << "\n"
+              << "at " << virtual_call(session, *shape, draw)->slot << " in the virtual table\n"
+              << "this in register " << call_plan(session, *draw, StructorVariant::Complete, {})->hidden[0].part.reg << "\n"; // 7 is rdi
+}
+```
+```console
+$ ask
+16 bytes
+_ZN5Shape4drawEv
+at 0 in the virtual table
+this in register 7
+```
+
+Every answer is a `Result`: check it before you use it, `error().message` says why there is none. A class may not change once a
+`Session` was asked about it, and one thread at a time may ask. For a single question, pass the `Abi` itself.
+
 ## From a header to a call
+What can be read, and what is declined: [Reading headers](docs/headers.md).
+
 A C++ library, and a program that knows nothing of it but its header: it writes LLVM IR that calls the library. These four files are a
 whole project.
 
@@ -227,88 +310,7 @@ shop::print is _ZN4shop5printEd, called with xmm0
 shop::with_tax needs a wrapper
 ```
 Link `linkrule::c`; with `-DLINKRULE_C_LIBRARY=SHARED` it is one library to load, with everything in it. What a field means is written at the same
-name in the C++ headers.
-
-## Without Clang
-The core has no dependencies: you describe the declarations yourself.
-
-```cpp
-// ask.cpp
-#include <iostream>
-#include "linkrule/abi.hpp"
-using namespace linkrule;
-
-int main() {
-    Context c; // struct Shape { virtual void draw(); int id; };
-    Record* shape = c.new_record();
-    shape->name = "Shape";
-    shape->complete = true;
-    FunctionType draws;
-    draws.result = c.scalar(TypeKind::Void);
-    Function* draw = c.new_function();
-    draw->name = "draw";
-    draw->kind = FunctionKind::Method;
-    draw->scope = c.scope_of(shape);
-    draw->type = c.function(draws)->function;
-    draw->is_virtual = true;
-    shape->methods.push_back(draw);
-    Field id;
-    id.name = "id";
-    id.type = c.scalar(TypeKind::Int);
-    shape->fields.push_back(id);
-
-    Target target = *parse_target("x86_64-linux-gnu");
-    target.compiler = Compiler::Gcc;
-    target.compiler_major = 13;
-
-    const Session session(*make_abi(target)); // keep it as long as the classes: it remembers what it worked out
-    std::cout << record_layout(session, *shape)->size << " bytes\n"
-              << *symbol_name(session, *draw, StructorVariant::Complete) << "\n"
-              << "at " << virtual_call(session, *shape, draw)->slot << " in the virtual table\n"
-              << "this in register " << call_plan(session, *draw, StructorVariant::Complete, {})->hidden[0].part.reg << "\n"; // 7 is rdi
-}
-```
-```console
-$ ask
-16 bytes
-_ZN5Shape4drawEv
-at 0 in the virtual table
-this in register 7
-```
-
-Every answer is a `Result`: check it before you use it, `error().message` says why there is none. A class may not change once a
-`Session` was asked about it, and one thread at a time may ask. For a single question, pass the `Abi` itself.
-
-## Use it in your project
-With CMake 3.15 or later, in one of three ways:
-
-```cmake
-# installed
-find_package(linkrule CONFIG REQUIRED)
-```
-```cmake
-# a folder of your project
-add_subdirectory(liblinkrule)
-```
-```cmake
-# downloaded by CMake
-include(FetchContent)
-FetchContent_Declare(linkrule GIT_REPOSITORY https://github.com/KosmosisDire/liblinkrule GIT_TAG main)
-FetchContent_MakeAvailable(linkrule)
-```
-To install it, name a folder, and give the same one to your project as `CMAKE_PREFIX_PATH`:
-
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-    cmake --build build --config Release
-    cmake --install build --config Release --prefix $HOME/linkrule
-
-| Link | For | Needs |
-|---|---|---|
-| `linkrule::linkrule` | C++11 and later | |
-| `linkrule::c` | C, and a host that loads one library: `-DLINKRULE_C_LIBRARY=SHARED` | static: C++ among the languages of your `project()` |
-| `linkrule::headers` | reading headers, in C++ | `-DLINKRULE_HEADERS=ON` and the libraries of Clang 18 or 20, also where you link it |
-
-On Windows Debug and Release can be installed into one folder.
+name in the C++ headers, and [The C interface](docs/c-api.md) who owns what and how errors come back.
 
 ## Build
 

@@ -10,83 +10,20 @@ namespace linkrule {
 
 namespace {
 const char* scalar_code(TypeKind kind) {
-    switch (kind) {
-    case TypeKind::Void: return "X";
-    case TypeKind::Bool: return "_N";
-    case TypeKind::Char: return "D";
-    case TypeKind::SChar: return "C";
-    case TypeKind::UChar: return "E";
-    case TypeKind::WChar: return "_W";
-    case TypeKind::Char8: return "_Q";
-    case TypeKind::Char16: return "_S";
-    case TypeKind::Char32: return "_U";
-    case TypeKind::Short: return "F";
-    case TypeKind::UShort: return "G";
-    case TypeKind::Int: return "H";
-    case TypeKind::UInt: return "I";
-    case TypeKind::Long: return "J";
-    case TypeKind::ULong: return "K";
-    case TypeKind::LongLong: return "_J";
-    case TypeKind::ULongLong: return "_K";
-    case TypeKind::Int128: return "_L";
-    case TypeKind::UInt128: return "_M";
-    case TypeKind::Float: return "M";
-    case TypeKind::Double: return "N";
-    case TypeKind::LongDouble: return "O";
-    case TypeKind::NullPtr: return "$$T";
-    default: return nullptr;
-    }
+    static const char* const kCodes[] = { // in the order of TypeKind
+        "X", "_N", "D", "C", "E", "_W", "_Q", "_S", "_U", "F", "G", "H", "I", "J", "K", "_J", "_K", "_L", "_M", nullptr, "M", "N",
+        "O", nullptr, "$$T"};
+    static_assert(sizeof kCodes / sizeof *kCodes == static_cast<size_t>(TypeKind::LastScalar) + 1, "one for each");
+    return kind <= TypeKind::LastScalar ? kCodes[static_cast<int>(kind)] : nullptr;
 }
 
 const char* operator_code(Operator op) {
-    switch (op) {
-    case Operator::None: break;
-    case Operator::New: return "?2";
-    case Operator::Delete: return "?3";
-    case Operator::Equal: return "?4";
-    case Operator::GreaterGreater: return "?5";
-    case Operator::LessLess: return "?6";
-    case Operator::Exclaim: return "?7";
-    case Operator::EqualEqual: return "?8";
-    case Operator::ExclaimEqual: return "?9";
-    case Operator::Subscript: return "?A";
-    case Operator::Arrow: return "?C";
-    case Operator::Star: return "?D";
-    case Operator::PlusPlus: return "?E";
-    case Operator::MinusMinus: return "?F";
-    case Operator::Minus: return "?G";
-    case Operator::Plus: return "?H";
-    case Operator::Amp: return "?I";
-    case Operator::ArrowStar: return "?J";
-    case Operator::Slash: return "?K";
-    case Operator::Percent: return "?L";
-    case Operator::Less: return "?M";
-    case Operator::LessEqual: return "?N";
-    case Operator::Greater: return "?O";
-    case Operator::GreaterEqual: return "?P";
-    case Operator::Comma: return "?Q";
-    case Operator::Call: return "?R";
-    case Operator::Tilde: return "?S";
-    case Operator::Caret: return "?T";
-    case Operator::Pipe: return "?U";
-    case Operator::AmpAmp: return "?V";
-    case Operator::PipePipe: return "?W";
-    case Operator::StarEqual: return "?X";
-    case Operator::PlusEqual: return "?Y";
-    case Operator::MinusEqual: return "?Z";
-    case Operator::SlashEqual: return "?_0";
-    case Operator::PercentEqual: return "?_1";
-    case Operator::GreaterGreaterEqual: return "?_2";
-    case Operator::LessLessEqual: return "?_3";
-    case Operator::AmpEqual: return "?_4";
-    case Operator::PipeEqual: return "?_5";
-    case Operator::CaretEqual: return "?_6";
-    case Operator::NewArray: return "?_U";
-    case Operator::DeleteArray: return "?_V";
-    case Operator::Coawait: return "?__L";
-    case Operator::Spaceship: return "?__M";
-    }
-    return "";
+    static const char* const kCodes[] = { // in the order of Operator
+        "", "?2", "?_U", "?3", "?_V", "?H", "?G", "?D", "?K", "?L", "?T", "?I", "?U", "?S", "?7", "?4", "?M", "?O", "?Y", "?Z",
+        "?X", "?_0", "?_1", "?_6", "?_4", "?_5", "?6", "?5", "?_3", "?_2", "?8", "?9", "?N", "?P", "?__M", "?V", "?W", "?E", "?F",
+        "?Q", "?J", "?C", "?R", "?A", "?__L"};
+    static_assert(sizeof kCodes / sizeof *kCodes == static_cast<size_t>(Operator::Coawait) + 1, "one for each");
+    return kCodes[static_cast<int>(op)];
 }
 
 char tag_code(Tag tag) { return tag == Tag::Union ? 'T' : tag == Tag::Struct ? 'U' : 'V'; }
@@ -258,7 +195,7 @@ public:
             const unsigned lost = abi_.facts.unaligned_follows_spelling ? QualUnaligned : QualNone; // before it is a pointer
             const QualType element(t.element.type, (t.element.quals | v.type.quals) & ~lost);
             if (!element.type) return fail(invalid("an array has no element type"));
-            out_ += "PQRS"[cv(all_quals(element))]; // as a pointer to the first element, but without the E of a pointer
+            out_ += "PQRS"[cv(element_of(element).quals)]; // as a pointer to the first element, but without the E of a pointer
             type(element, Mangle);
             out_ += element.type->kind == TypeKind::Array ? "A" : last_quals(element.quals);
             return;
@@ -269,7 +206,7 @@ public:
         if (member || t.kind == TypeKind::Pointer || is_reference(v.type)) {
             out_ += v.type.quals & QualRestrict ? "EI" : "E";
             const char* const letters = member ? "QRST" : "ABCD";
-            out_ += last_quals(abi_.facts.array_quals_in_variables ? all_quals(t.element) : t.element.quals, letters);
+            out_ += last_quals(abi_.facts.array_quals_in_variables ? element_of(t.element).quals : t.element.quals, letters);
             if (member) name(*t.member_of);
         } else {
             out_ += last_quals(v.type.quals);
@@ -284,12 +221,6 @@ private:
     std::vector<std::string> names_;  // back-references 0 to 9 of names
     std::vector<std::string> params_; // and of parameters
 
-    // The qualifiers of an array are those of its elements.
-    static unsigned all_quals(QualType t) {
-        unsigned quals = t.quals;
-        for (; t.type && t.type->kind == TypeKind::Array; quals |= t.quals) t = t.type->element;
-        return quals;
-    }
     // F for __unaligned, then the letter for const and volatile.
     static std::string pointed_quals(unsigned quals, const char* letters = "ABCD") {
         return (quals & QualUnaligned ? "F" : "") + std::string(1, letters[cv(quals)]);
@@ -438,14 +369,14 @@ private:
     void array(QualType t) {
         std::string dimensions;
         unsigned count = 0;
-        const unsigned quals = all_quals(t);
+        const QualType element = element_of(t);
         while (t.type && t.type->kind == TypeKind::Array) {
             dimensions += microsoft_number(t.type->count, false);
             ++count;
             t = t.type->element;
         }
         out_ += "Y" + microsoft_number(count, false) + dimensions;
-        type(QualType(t.type, quals), Escape);
+        type(element, Escape);
     }
 
     void vector(const Type& t) {
@@ -605,15 +536,19 @@ private:
             if (function && a.function->is_virtual) {
                 for (const NamePiece& p : virtual_call_thunk(abi_, *a.function, value->thunk.offset)) piece(p);
             } else if (function) {
-                as_written_ = !raw_; // a declaration again
-                encoding(*a.function, StructorVariant::Base);
-                as_written_ = false;
+                declaration(*a.function);
             }
         }
         for (size_t i = function ? 1 : 0; i < numbers.size(); ++i) {
             const int64_t n = numbers[i]; // of a function an offset below 0 is written as 32 bits, but the -1 of a null pointer is not
             out_ += n >= 0 || null || !function ? microsoft_number(static_cast<uint64_t>(n < 0 ? -n : n), n < 0) : microsoft_number(static_cast<uint32_t>(n), false);
         }
+    }
+    // In full, even for extern "C", and with what is seen only outside template arguments.
+    void declaration(const Function& f) {
+        as_written_ = !raw_;
+        encoding(f, StructorVariant::Base);
+        as_written_ = false;
     }
     // What a value starts with: $ and `code`, between them its type if the parameter is declared with auto.
     void value_code(const TemplateArg& a, const std::string& code) {
@@ -653,9 +588,7 @@ private:
             // As a signed 64-bit number whatever the type: the highest unsigned long long is -1.
             const linkrule::Result<bool> fits = check_integral(all_, a);
             if (!fits) return fail(fits.error());
-            const bool negative = a.value < 0;
-            const uint64_t bits = static_cast<uint64_t>(a.value);
-            value_code(a, "0" + microsoft_number(negative ? 0 - bits : bits, negative));
+            value_code(a, "0" + signed_number(a.value));
             return;
         }
         case TemplateArg::NullPointer:
@@ -667,9 +600,7 @@ private:
             if (a.type.type && a.type.type->kind == TypeKind::MemberPointer) return member_pointer(a, of_function);
             if (a.function->kind == FunctionKind::Method) return fail(invalid("a pointer to a member function that is not of such a type"));
             value_code(a, "1?");
-            as_written_ = !raw_; // a declaration again
-            encoding(*a.function, StructorVariant::Base); // in full, even for extern "C"
-            as_written_ = false;
+            declaration(*a.function);
             return;
         case TemplateArg::VariableAddress:
             if (!a.variable) return fail(invalid("a template argument points to nothing"));
@@ -708,6 +639,9 @@ std::string microsoft_number(uint64_t magnitude, bool negative) {
         magnitude >>= 4;
     } while (magnitude);
     return sign + digits + "@";
+}
+std::string signed_number(int64_t n) {
+    return microsoft_number(n < 0 ? 0 - static_cast<uint64_t>(n) : static_cast<uint64_t>(n), n < 0);
 }
 
 Result<std::string> microsoft_name(Records& all, const std::vector<NamePiece>& pieces) {

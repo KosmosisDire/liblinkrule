@@ -30,12 +30,8 @@ struct Arguments {
         for (int i = 1; i < argc; ++i) {
             const std::string name = argv[i];
             if (name == "--clang-version") return std::cout << CLANG_VERSION_MAJOR << "." << CLANG_VERSION_MINOR << "\n", -1;
-            if (name == "--macros") {
-                request.macros = true;
-                continue;
-            }
-            if (name == "--c") {
-                request.c = true;
+            if (name == "--macros" || name == "--c") {
+                (name == "--c" ? request.c : request.macros) = true;
                 continue;
             }
             if (++i == argc) return std::cerr << name << " needs a value\n", 2;

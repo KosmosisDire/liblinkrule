@@ -75,11 +75,8 @@ bool is_integer(QualType t) {
 std::vector<const Record*> parts_of(const Record& r) {
     std::vector<const Record*> parts;
     for (const Base& b : r.bases) parts.push_back(b.record);
-    for (const Field& f : r.fields) {
-        QualType t = f.type;
-        while (t.type->kind == TypeKind::Array) t = t.type->element;
-        if (is_record(t)) parts.push_back(t.type->record);
-    }
+    for (const Field& f : r.fields)
+        if (const Record* part = record_of(f.type)) parts.push_back(part);
     return parts;
 }
 
@@ -731,10 +728,7 @@ void structors(Calls& calls, const Request& request, const std::vector<QualType>
         r->name = of_seed ? "LrBelowSeed" : virtual_base ? "LrBelowVirtual" : "LrBelowPlain";
         r->complete = r->has_other_ctors = true;
         r->dtor = Special::UserProvided;
-        Base b;
-        b.record = base;
-        b.is_virtual = virtual_base;
-        r->bases.push_back(b);
+        add_base(*r, base, virtual_base);
         const auto each = [&](FunctionKind kind, Signature s, std::initializer_list<StructorVariant> variants) {
             Function* const f = c.new_function();
             s.type.result = none;

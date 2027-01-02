@@ -208,8 +208,11 @@ static void without_headers(lr_session* s) {
     memset(&item, 0, sizeof item);
     wrap.items = &item;
     wrap.item_count = 1;
-    FINE(lr_write_wrappers(s, &wrap, &wrappers)); /* one that cannot be written stops no other */
-    HOLDS(wrappers->item_count == 1 && wrappers->items[0].status == LR_INVALID_INPUT && *wrappers->items[0].message && !wrappers->items[0].function);
+    for (int way = 0; way < 2; ++way) { /* nothing, to call and to implement */
+        item.way = way ? LR_WAY_DEFINES : LR_WAY_CALLS;
+        FINE(lr_write_wrappers(s, &wrap, &wrappers)); /* one that cannot be written stops no other */
+        HOLDS(wrappers->item_count == 1 && wrappers->items[0].status == LR_INVALID_INPUT && *wrappers->items[0].message && !wrappers->items[0].function);
+    }
 }
 
 /* Traits, memory, type info and pointers to members. */
@@ -351,7 +354,7 @@ static void with_headers(lr_session* s, const lr_headers* h) {
     asked[1] = plain;
     WRONG(LR_INVALID_INPUT, "not virtual", lr_derived_class_of(s, "Own", shape, asked, 2, &derived));
     asked[1] = NULL;
-    WRONG(LR_INVALID_INPUT, "no function", lr_derived_class_of(s, "Own", shape, asked, 2, &derived));
+    WRONG(LR_INVALID_INPUT, "a function is missing", lr_derived_class_of(s, "Own", shape, asked, 2, &derived));
     WRONG(LR_INVALID_INPUT, "no function of", lr_derived_class_of(s, "Own", point, asked, 1, &derived));
     WRONG(LR_INVALID_INPUT, "name", lr_derived_class_of(s, "", shape, asked, 1, &derived));
     WRONG(LR_INVALID_INPUT, "no list", lr_derived_class_of(s, "Own", shape, NULL, 1, &derived));

@@ -176,7 +176,7 @@ void add_stubs(const Abi& abi, Program& program, const std::vector<std::string>&
     if (!arm64) program.source += ".intel_syntax noprefix\n";
     program.source += function("lr_capture", capture) + function("lr_invoke", invoke);
     for (size_t i = 0; i < ours.size(); ++i) {
-        const std::string name = quoted(ours[i]), to = i ? std::to_string(i) : "0";
+        const std::string name = quoted(ours[i]), to = std::to_string(i);
         program.source += ".globl " + name + "\n.p2align 4\n" + name + ":\n" +
                           (arm64 ? "    mov w17, #" + to + "\n    b " : "    mov r11d, " + to + "\n    jmp ") + prefix + "lr_capture\n";
     }

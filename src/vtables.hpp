@@ -76,6 +76,7 @@ struct PlacedSubobjects : Subobjects {
 
     const Record& record(size_t node) const { return *nodes[node].record; }
     size_t virtual_around(size_t node) const; // the nearest virtual base it is in, itself or another; 0 for none
+    size_t primary_of(TableContext& context, size_t node) const; // the base whose vtable pointer the class at `node` shares, 0 for none
     // From a node to a base in it, whichever way.
     Shift shift(size_t from, size_t to) const;
     // Of a function of the class at `node`. For a destructor it is that of the whole class.

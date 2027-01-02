@@ -1,4 +1,4 @@
-"""Builds a library of SOURCES in headers/libraries.py from its own archive, for headers/real.py. Everything stays in out/."""
+"""Builds a library of SOURCES in headers/libraries.py from its own archive, or unpacks one of PREBUILT, for headers/real.py. Everything stays in out/."""
 import hashlib
 import io
 import os
@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 import urllib.request
 
-from libraries import LISTS, SOURCES
+from libraries import LISTS, PREBUILT, SOURCES
 
 
 class InWsl:
@@ -56,20 +56,41 @@ class InWsl:
             self.said(["rm", "-rf", self.home])
 
 
-def archive_of(name, out):
-    """The archive, with the content that is pinned, or an error: then nothing of it is looked at."""
-    source = SOURCES[name]
-    file = out / "downloads" / f"{name}-{source.version}.tar.gz"
+def archive_of(file, url, sha256):
+    """The file, with the content that is pinned, or an error: then nothing of it is looked at."""
     if not file.exists():
         file.parent.mkdir(parents=True, exist_ok=True)
         part = file.with_suffix(".part")
-        with urllib.request.urlopen(source.url, timeout=120) as answer, open(part, "wb") as to:
+        with urllib.request.urlopen(url, timeout=120) as answer, open(part, "wb") as to:
             shutil.copyfileobj(answer, to)
         part.replace(file)
     found = hashlib.sha256(file.read_bytes()).hexdigest()
-    if found != source.sha256:
-        raise RuntimeError(f"{file} has SHA-256 {found}, and {source.sha256} is expected: nothing was unpacked")
+    if found != sha256:
+        raise RuntimeError(f"{file} has SHA-256 {found}, and {sha256} is expected: nothing was unpacked")
     return file
+
+
+def unpacked(name, triple, out):
+    """The folder with what its makers built for this triple, or None if they did not. Another library is a row in PREBUILT (an Archive per triple, its
+    SHA-256 compared with what the makers publish) and one in LIBRARIES with the place "prebuilt". The archive is anything that `cmake -E tar` reads (7z, zip,
+    tar.*). The defines of its build go into `defines`."""
+    library = PREBUILT[name]
+    if triple not in library.archives:
+        return None
+    url, sha256 = library.archives[triple][:2]
+    prefix = out / "built" / f"{name}-{library.version}-{triple}"
+    if not (prefix / "done").exists() or (prefix / "done").read_text(encoding="utf-8") != sha256:
+        file = archive_of(out / "downloads" / f"{name}-{library.version}-{triple}{pathlib.PurePosixPath(url).suffix}", url, sha256)
+        shutil.rmtree(prefix, ignore_errors=True)
+        prefix.mkdir(parents=True)
+        listed = subprocess.run(["cmake", "-E", "tar", "tf", str(file.resolve())], capture_output=True, text=True, encoding="utf-8", check=True, timeout=600).stdout.splitlines()
+        for inside in listed:  # nothing beside its folder
+            to = (prefix / inside).resolve()
+            if prefix.resolve() not in to.parents and to != prefix.resolve():
+                raise RuntimeError(f"{file}: {inside} leads outside")
+        subprocess.run(["cmake", "-E", "tar", "xf", str(file.resolve())], cwd=prefix, capture_output=True, check=True, timeout=1700)
+        (prefix / "done").write_text(sha256, encoding="utf-8")
+    return prefix
 
 
 def built(name, compiler, cmake, env, out, place=None):
@@ -81,7 +102,7 @@ def built(name, compiler, cmake, env, out, place=None):
     how = repr((source, cmake, [(o / "done").read_text(encoding="utf-8") for o in others])) + LISTS.get(name, "")  # another way to build it is another library
     if (prefix / "done").exists() and (prefix / "done").read_text(encoding="utf-8") == how:
         return prefix
-    archive = archive_of(name, out)
+    archive = archive_of(out / "downloads" / f"{name}-{source.version}.tar.gz", source.url, source.sha256)
     work = out / "work" / f"{name}-{compiler}"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)

@@ -89,16 +89,30 @@ public:
     void print_text(Value at, bool whole, Value length) { print("%.*s\n", whole ? -1 : static_cast<int>(length), reinterpret_cast<const char*>(pointer(at))); }
 
     Value symbol(const std::string& name, bool) { // what a DLL gives is the address itself
+        if (const Value at = found(name)) return at;
+        throw steps::Wrong("no library has the symbol " + name);
+    }
+    Value found(const std::string& name) const {
         for (void* library : libraries_) {
 #ifdef _WIN32
             if (const auto at = GetProcAddress(static_cast<HMODULE>(library), name.c_str())) return address(reinterpret_cast<void*>(at));
-#elif defined(__APPLE__)
+#else
+            struct Entry {
+                const char* name;
+                void* address;
+            };
+            // What a static library hides, dlsym() does not find. LinuxGnu.loadable() in real.py links a table with it.
+            if (auto entry = static_cast<const Entry*>(dlsym(library, "lr_addresses")))
+                for (; entry->name; ++entry)
+                    if (name == entry->name) return address(entry->address);
+#ifdef __APPLE__
             if (void* const at = dlsym(library, name.c_str() + 1)) return address(at); // it adds the '_' itself
 #else
             if (void* const at = dlsym(library, name.c_str())) return address(at);
 #endif
+#endif
         }
-        throw steps::Wrong("no library has the symbol " + name);
+        return 0;
     }
 
     struct Call {
@@ -152,6 +166,25 @@ public:
         for (size_t i = 0; i < entries.size(); ++i) store_pointer(entries[i], table + i * 8);
         store_pointer(table + start, object + vptr);
     }
+    // Microsoft's runtime counts addresses in type info from the start of a DLL, in 32 bits: all of ours are in one block, which stands for one.
+    Value info_room(const std::string& name, uint64_t size, bool in_image, bool& there) {
+        if (!in_image)
+            if (const Value at = found(name)) return there = true, at;
+        if (infos_.empty()) infos_.resize(size_t(1) << 20);
+        const Value at = address(infos_.data()) + infos_used_;
+        infos_used_ += (size + 15) / 16 * 16;
+        if (infos_used_ > infos_.size()) throw steps::Wrong("too much type info");
+        return at;
+    }
+    void write_info(Value at, const std::string&, bool, const std::vector<steps::InfoField<Value>>& fields, const std::string& text) {
+        uint64_t end = 0;
+        for (const steps::InfoField<Value>& f : fields) {
+            const Value n = static_cast<Value>(f.is.value) + f.to;
+            store(f.is.form == LR_FORM_IMAGE_RELATIVE ? n - address(infos_.data()) : n, f.is.size, at + f.is.offset);
+            end = f.is.offset + f.is.size;
+        }
+        std::memcpy(pointer(at + end), text.data(), text.size());
+    }
     struct Taken {
         by_plan::Values& values;
         Value parameter(size_t i, uint64_t) { return address(values.args[i]); }
@@ -194,6 +227,8 @@ private:
 
     std::vector<void*> libraries_;
     std::deque<std::vector<Byte>> rooms_; // zeros, until the end
+    std::vector<Byte> infos_;
+    uint64_t infos_used_ = 0;
 };
 
 } // namespace

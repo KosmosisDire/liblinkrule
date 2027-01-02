@@ -8,7 +8,10 @@
 //   call FUNCTION VALUE...       of a member function, constructor or destructor the first is the object
 //   call NAME = FUNCTION VALUE...
 //                                behind the last parameter of a function with `...` what C makes of it: float is a double there, a number an int if it fits
+//   base [NAME =] FUNCTION VALUE...   in a method: that of the class itself and not the override, as `QObject::event(e)` does
+//                                a class with a destructor that is passed by value is gone then, as with f(std::move(x)): it is a room or a result, without an `end`
 //   fail FUNCTION VALUE...       it has to throw a std::exception, whose text is printed
+//   new NAME TYPE                memory for one from `operator new`, for C++ to delete; its constructor is a call of its own
 //   end PLACE                    its destructor
 //   print VALUE                  integers as they are, floating point by its bits
 //   text VALUE [LENGTH]          the characters there
@@ -19,7 +22,8 @@
 //   method FUNCTION NAME... ... end   the steps of an override and its parameters. `room NAME result` in it is for what it returns, by
 //   give VALUE                   the last step
 //   callback NAME TYPE PARAMETER... ... end   a function of the client's own, for a TYPE that points to functions; its steps are like those of a method
-// PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, or &PLACE.
+//                                an object that either got by value is gone behind its last step, whoever ends it for this compiler: no `end` for it
+// PLACE: a name, also that of a variable in the library, with .fields and .NUMBER for elements; a pointer or reference is followed. VALUE: a number, "text", null, sizeof:TYPE, a constant of the headers, a PLACE, &PLACE, or &CLASS::FUNCTION for a pointer to a member.
 #pragma once
 #include <algorithm>
 #include <cctype>
@@ -45,6 +49,12 @@ template <class T> struct List {
     const T* end() const { return first + count; }
 };
 template <class T> List<T> list(const T* first, size_t count) { return {first, count}; }
+
+// A number or an address in an object of type info.
+template <class Value> struct InfoField {
+    const lr_type_info_field& is;
+    Value to; // what its symbol stands for, if it has one
+};
 
 // Without what people and our own spelling write differently.
 inline std::string plain(std::string s) {
@@ -285,16 +295,61 @@ private:
                 if (e.kind == LR_ENTRY_VCALL_OFFSET || e.kind == LR_ENTRY_VBASE_OFFSET || e.kind == LR_ENTRY_OFFSET_TO_TOP) {
                     entries.push_back(m_.offset_entry(e.value));
                 } else if (e.kind == LR_ENTRY_FUNCTION && (bodies.count(e.function) || look(e.function).kind == LR_FUNCTION_DESTRUCTOR)) {
-                    if (e.this_way_count || e.result_way_count) throw Wrong("a thunk");
+                    if (e.result_way_count) throw Wrong("an override with another result"); // the way to `this` is no matter: the steps know the object by its name
                     entries.push_back(handler(e, bodies.count(e.function) ? bodies[e.function] : 0, lines));
                 } else if (e.kind == LR_ENTRY_FUNCTION) {
                     entries.push_back(m_.inherited(ask<const char*>("what a table holds", lr_vtable_entry_symbol, e.id), object, t.vptr_offset, e.offset));
-                } else { // no type info: only dynamic_cast and typeid would ask for it
+                } else if (e.kind == LR_ENTRY_TYPE_INFO) {
+                    entries.push_back(type_info(own->record, e));
+                } else {
                     entries.push_back(m_.null());
                 }
             }
             m_.set_table(entries, static_cast<uint64_t>(-t.entries[0].offset), object, t.vptr_offset);
         }
+    }
+
+    // ---- Type info: dynamic_cast, typeid and catch in the library ask for it
+
+    Value type_info(const lr_record_id* own, const lr_vtable_entry& e) {
+        if (mistake == "type_info_of_base") { // of that of its base
+            const lr_record_view& base = look(look(own).bases[0].record);
+            if (base.base_count) return write_type_info(type_of(base.bases[0].record));
+        }
+        write_type_info(type_of(own));
+        return infos_.at(ask<const char*>("what a table holds", lr_vtable_entry_symbol, e.id));
+    }
+    // All objects of a class, as each C++ file that needs them has them. What is in a table of the class itself.
+    Value write_type_info(lr_qual_type type) {
+        const lr_type_info& all = *ask<const lr_type_info*>("type info of " + spelled(type), lr_type_info_of, type);
+        const auto relative = [](const lr_type_info_field& f) { return f.form == LR_FORM_IMAGE_RELATIVE; };
+        const bool in_image = std::any_of(all.objects, all.objects + all.object_count, [&](const lr_type_info_object& o) { return std::any_of(o.fields, o.fields + o.field_count, relative); });
+        std::vector<const lr_type_info_object*> ours;
+        Value first = m_.null();
+        for (const lr_type_info_object& o : list(all.objects, all.object_count)) {
+            const std::string name = ask<const char*>("a name", lr_special_symbol_name, &o.symbol);
+            if (!infos_.count(name)) {
+                uint64_t size = o.text_length + 1;
+                for (const lr_type_info_field& f : list(o.fields, o.field_count)) size = std::max<uint64_t>(size, f.offset + f.size + o.text_length + 1);
+                bool there = false; // the library's own, which is as good
+                infos_[name] = m_.info_room(name, size, in_image, there);
+                if (!there) ours.push_back(&o);
+            }
+            if (&o == all.objects || (o.symbol.kind == LR_SPECIAL_OBJECT_LOCATOR && !o.symbol.path_count)) first = infos_[name];
+        }
+        for (const lr_type_info_object* o : ours) {
+            const std::string name = ask<const char*>("a name", lr_special_symbol_name, &o->symbol);
+            std::vector<InfoField<Value>> fields;
+            for (const lr_type_info_field& f : list(o->fields, o->field_count)) fields.push_back({f, f.form == LR_FORM_NUMBER ? m_.null() : info_at(f.symbol)});
+            m_.write_info(infos_.at(name), name, o->linking == LR_LINKING_INTERNAL, fields, std::string(o->text, o->text_length));
+        }
+        return first;
+    }
+    Value info_at(const lr_special_symbol& s) {
+        const std::string name = ask<const char*>("a name", lr_special_symbol_name, &s);
+        if (s.kind == LR_SPECIAL_VTABLE) return m_.symbol(name, false); // of a class of the C++ library
+        if (!infos_.count(name)) write_type_info(s.kind == LR_SPECIAL_TYPE_INFO ? s.type : type_of(s.record)); // of a base
+        return infos_.at(name);
     }
 
     // A function for a table, with our steps in it. Line 0: a destructor that does nothing. The machine says when they are done: a runtime does them
@@ -317,7 +372,7 @@ private:
     // `at`: the line before the steps, whose words from `first` on are the names of the parameters; 0 if there are no steps.
     Value handler(const lr_function_view& f, const lr_call_plan& plan, const std::vector<std::vector<std::string>>& lines, size_t at, size_t first) {
         const std::map<std::string, Var> seen = vars_;
-        return m_.handler(f, plan, [this, f, &lines, at, first, seen](typename Machine::Taken& taken) {
+        return m_.handler(f, plan, [this, f, &plan, &lines, at, first, seen](typename Machine::Taken& taken) {
             const std::map<std::string, Var> outer = vars_;
             const size_t line = line_;
             const lr_function_view* const before = inside_;
@@ -329,7 +384,12 @@ private:
                 const lr_qual_type type = f.type.params[i];
                 vars_[lines[at].at(first + i)] = {taken.parameter(i, is_reference(type) ? 8 : size_of(type).size), type, 1};
             }
-            if (at) run(lines, at + 1, block_end(lines, at));
+            if (at) {
+                run(lines, at + 1, block_end(lines, at));
+                for (size_t i = 0; i < f.type.param_count; ++i)
+                    if (const lr_record_id* const r = to_end(f.type.params[i]))
+                        if (ends(&plan.args[i], true)) call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {lines[at][first + i]}, "", false);
+            }
             taken_ = taken_before;
             inside_ = before;
             line_ = line;
@@ -354,12 +414,22 @@ private:
             const lr_qual_type type = w.at(2) == "result" && inside_ ? inside_->type.result : type_named(w[2]);
             const uint64_t count = w.size() > 3 ? std::stoull(w[3]) : 1;
             vars_[w[1]] = {m_.memory(size_of(type).size * count, size_of(type).align), type, count};
+        } else if (what == "new") {
+            const lr_qual_type type = type_named(w.at(2));
+            const lr_allocation& a = *ask<const lr_allocation*>("operator new", lr_allocation_of, type, LR_OP_NEW);
+            lr_declaration d = {};
+            d.function = a.function;
+            d.symbol = LR_SYMBOL_IN_LIBRARY; // or in the runtime, which every library is linked with
+            std::vector<std::string> values = {std::to_string(a.fixed_size + a.size_per_element)};
+            if (look(a.function).type.param_count > 1) values.push_back(std::to_string(a.align));
+            call(d, "operator new", values, w.at(1), false);
+            vars_[w[1]].type = pointer(type);
         } else if (what == "set") {
             const Place to = place(w.at(1));
             put(value(w.at(2)), to.type, to.address);
-        } else if (what == "call" || what == "fail") {
+        } else if (what == "call" || what == "fail" || what == "base") {
             const bool named = w.size() > 2 && w[2] == "=";
-            call(w.at(named ? 3 : 1), std::vector<std::string>(w.begin() + (named ? 4 : 2), w.end()), named ? w[1] : "", what == "fail");
+            call(w.at(named ? 3 : 1), std::vector<std::string>(w.begin() + (named ? 4 : 2), w.end()), named ? w[1] : "", what == "fail", what == "base");
         } else if (what == "let") {
             const Value a = wide(value(w.at(3))), b = wide(value(w.at(5)));
             const std::string& op = w[4];
@@ -483,6 +553,7 @@ private:
         if (word[0] == '"') return {m_.literal(word.substr(1)), pointer(scalar(LR_TYPE_CHAR)), true};
         if (word == "null") return {m_.null(), pointer(scalar(LR_TYPE_VOID)), true};
         if (word[0] == '&') {
+            if (!vars_.count(word.substr(1, word.find('.') - 1)) && names_function(word.substr(1))) return member_pointer(word.substr(1));
             const Place p = place(word.substr(1));
             return {p.address, pointer(p.type), true};
         }
@@ -499,6 +570,28 @@ private:
             if (t != texts_.end()) return {m_.literal(t->second), pointer(scalar(LR_TYPE_CHAR)), true};
         }
         return place(word);
+    }
+
+    bool names_function(const std::string& name) const {
+        const std::string bare = plain(name.substr(0, name.back() == ')' ? parameters_at(name) : std::string::npos));
+        return std::any_of(declarations_.begin(), declarations_.end(), [&](const lr_declaration& d) { return d.kind == LR_DECLARATION_FUNCTION && name_of(d) == bare; });
+    }
+    Place member_pointer(const std::string& name) {
+        const lr_declaration& d = function(name);
+        const lr_function_view& f = look(d.function);
+        if (f.kind != LR_FUNCTION_METHOD || d.symbol != LR_SYMBOL_IN_LIBRARY) throw Wrong(name + " is no member function in the library");
+        const lr_qual_type type = {lr_member_pointer_type(s_, class_of(f), {lr_function_type_of(s_, &f.type), 0}), 0};
+        const lr_member_pointer_layout& l = *ask<const lr_member_pointer_layout*>(name, lr_member_pointer_layout_of, type);
+        const lr_member_pointer_value& v = *ask<const lr_member_pointer_value*>(name, lr_member_pointer_to_function, type, d.function);
+        if (f.is_virtual) throw Wrong("a pointer to a virtual function, which a client does not make yet");
+        const lr_size_align s = size_of(type);
+        const Value at = m_.memory(s.size, s.align);
+        for (size_t i = 0; i < l.field_count; ++i) {
+            const Value to = m_.moved(at, l.fields[i].offset);
+            if (l.fields[i].kind == LR_MEMBER_POINTER_FUNCTION) m_.store_pointer(m_.symbol(ask<const char*>(name, lr_member_pointer_symbol, v.id), d.dll_import), to);
+            else m_.store(m_.number(v.numbers[i]), l.fields[i].size, to);
+        }
+        return {at, type};
     }
 
     // So many bytes of it, as they are.
@@ -526,7 +619,14 @@ private:
 
     void put(const Place& v, lr_qual_type type, const Value& to) {
         const lr_type_kind k = plain_kind(type);
-        if (is_pointer(type)) return m_.store_pointer(as_pointer(v), to);
+        if (is_pointer(type)) {
+            const Value at = as_pointer(v);
+            const lr_record_id *const from = is_pointer(v.type) ? look(look(v.type).element).record : nullptr, *const wanted = look(look(type).element).record;
+            uint64_t offset = 0;
+            if (!from || !wanted || !base(from, wanted, offset) || !offset) return m_.store_pointer(at, to);
+            if (!v.constant) throw Wrong("a pointer to a base elsewhere in the object, which may be null: write &NAME.*");
+            return m_.store_pointer(m_.moved(at, offset), to);
+        }
         if (k == LR_TYPE_FLOAT || k == LR_TYPE_DOUBLE) {
             const lr_type_kind from = plain_kind(v.type);
             if (from != LR_TYPE_FLOAT && from != LR_TYPE_DOUBLE) throw Wrong("no floating point number");
@@ -692,9 +792,9 @@ private:
         return d;
     }
 
-    void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails) {
+    void call(const std::string& name, const std::vector<std::string>& words, const std::string& result, bool fails, bool part = false) {
         const lr_record_id* const r = without_constructor(name);
-        call(r ? structor(r, LR_FUNCTION_CONSTRUCTOR) : function(name), name, words, result, fails);
+        call(r ? structor(r, LR_FUNCTION_CONSTRUCTOR) : function(name), name, words, result, fails, part);
     }
     // The class, if this names a constructor and nobody wrote any.
     const lr_record_id* without_constructor(const std::string& name) const {
@@ -737,6 +837,7 @@ private:
                     made_.wrapped.push_back({d.function, nullptr, nullptr, part ? LR_WAY_CALLS_FOR_PART : LR_WAY_CALLS});
                 }
                 for (const std::string& w : words) value(w); // the symbols of variables
+                end_passed(f, words, on_object, nullptr);
                 if (!result.empty()) vars_[result] = {m_.memory(1, 1), f.type.result, 1};
                 return;
             }
@@ -789,7 +890,7 @@ private:
             if (one.takes_address(type.param_count + i)) m_.store_pointer(address(behind[i], variadic[i]), to);
             else put(behind[i], mistake == "not_promoted" && plain_kind(variadic[i]) == LR_TYPE_DOUBLE ? scalar(LR_TYPE_FLOAT) : variadic[i], to);
         }
-        if (f.is_virtual && !wraps && !structs) { // by the object's table, as C++ does
+        if (f.is_virtual && !wraps && !structs && !part) { // by the object's table, as C++ does
             const lr_virtual_call& v = *ask<const lr_virtual_call*>(name, lr_virtual_call_of, class_of(f), made, LR_COMPLETE);
             const Value target = m_.load_pointer(m_.moved(m_.load_pointer(walked(self, list(v.to_vptr, v.to_vptr_count))), static_cast<uint64_t>(v.slot)));
             one.self(walked(self, list(v.to_this, v.to_this_count)));
@@ -807,9 +908,34 @@ private:
             out = m_.memory(s.size, s.align);
             one.take_result(out, s.size);
         }
+        end_passed(f, words, on_object, wraps ? nullptr : &plan);
         if (result.empty()) return;
         if (look(f.type.result).kind == LR_TYPE_VOID) throw Wrong(name + " returns nothing");
         vars_[result] = {out, f.type.result, 1};
+    }
+
+    // The class of a parameter by value that somebody has to end.
+    const lr_record_id* to_end(lr_qual_type type) {
+        const lr_record_id* const r = look(type).record;
+        return r && !ask<lr_record_traits>(look(r).name, lr_record_traits_of, r).dtor.trivial ? r : nullptr;
+    }
+    // Whether we end it, called or calling: Microsoft's functions do that themselves, for all others the caller does, also of a wrapper (no argument of a plan),
+    // which only moves from it.
+    bool ends(const lr_arg_plan* arg, bool called) const {
+        return (arg && arg->callee_destroys) == called != (arg && mistake == "ended_by_the_other");
+    }
+
+    // What was passed by value.
+    void end_passed(const lr_function_view& f, const std::vector<std::string>& words, size_t first, const lr_call_plan* plan) {
+        for (size_t i = 0; i < f.type.param_count; ++i) {
+            const lr_record_id* const r = to_end(f.type.params[i]);
+            if (!r) continue;
+            const std::string& word = words[i + first];
+            const auto v = vars_.find(word);
+            if (v == vars_.end() || v->second.count != 1 || look(v->second.type).record != r) throw Wrong(word + " is passed by value and gone then, so it has to be a " + look(r).name + " with a name of its own");
+            if (ends(plan ? &plan->args[i] : nullptr, false)) call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {word}, "", false);
+            vars_.erase(word);
+        }
     }
 
     lr_session* const s_;
@@ -818,6 +944,7 @@ private:
     std::map<std::string, uint64_t> constants_;
     std::map<std::string, std::string> texts_;
     std::map<std::string, Var> vars_;
+    std::map<std::string, Value> infos_; // objects of type info, by their symbols
     std::vector<std::vector<std::string>> lines_;
     const lr_function_view* inside_ = nullptr; // the method or callback whose steps these are
     typename Machine::Taken* taken_ = nullptr;
@@ -843,6 +970,7 @@ struct Nothing {
         Value result() { return {}; }
     };
     std::set<std::string> symbols; // that are not imported
+    std::set<std::string> perhaps; // what a library can have, too, and then its own is the one to take
 
     Value null() { return {}; }
     Value number(int64_t) { return {}; }
@@ -878,6 +1006,12 @@ struct Nothing {
     Value offset_entry(int64_t) { return {}; }
     Value inherited(const std::string&, Value, uint64_t, int64_t) { return {}; } // what the base has at this place of its table
     void set_table(const std::vector<Value>&, uint64_t, Value, uint64_t) {}
+    // `in_image`: its addresses count from the start of a program or DLL.
+    Value info_room(const std::string& name, uint64_t, bool in_image, bool&) {
+        if (!in_image) perhaps.insert(name);
+        return {};
+    }
+    void write_info(Value, const std::string&, bool, const std::vector<InfoField<Value>>&, const std::string&) {}
     Value handler(const lr_function_view&, const lr_call_plan&, const std::function<void(Taken&)>& body) {
         Taken taken;
         body(taken);
