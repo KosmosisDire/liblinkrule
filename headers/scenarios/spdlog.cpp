@@ -1,7 +1,6 @@
 // The same as spdlog.steps, by hand: a logger with a sink of our own.
 #include <cstdio>
 #include <memory>
-#include <spdlog/pattern_formatter.h>
 #include <spdlog/sinks/sink.h>
 #include <spdlog/spdlog.h>
 
@@ -38,9 +37,7 @@ int main() {
     logger.flush();
     print(flushed);
     sink.set_pattern("%v");
-    spdlog::pattern_formatter form(spdlog::pattern_time_type::utc, "");
-    spdlog::sinks::sink& base = sink;
-    base.set_formatter(form.clone()); // the override ends it, and only once
+    logger.set_pattern("%v", spdlog::pattern_time_type::utc); // makes a formatter and gives it to the sink, which ends it
     try {
         spdlog::throw_spdlog_ex("no such file", 2);
     } catch (const std::exception& e) {

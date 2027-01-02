@@ -60,13 +60,10 @@ call spdlog::logger::flush logger
 print flushed
 call `std::string::assign(char const*)` name "%v"
 call spdlog::sinks::sink::set_pattern sink name
-room eol std::string
-call `std::string::basic_string()` eol
-room form spdlog::pattern_formatter
-call `spdlog::pattern_formatter::pattern_formatter(spdlog::pattern_time_type, std::string)` form spdlog::pattern_time_type::utc eol
-call other = spdlog::pattern_formatter::clone form
-call spdlog::sinks::sink::set_formatter sink other
-end form
+room pattern std::string
+call `std::string::basic_string()` pattern
+call `std::string::assign(char const*)` pattern "%v"
+call spdlog::logger::set_pattern logger pattern spdlog::pattern_time_type::utc
 call `std::string::assign(char const*)` name "no such file"
 fail `spdlog::throw_spdlog_ex(std::string const&, int)` name 2
 end logger
