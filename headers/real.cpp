@@ -1,5 +1,6 @@
 // What we say about everything that the public headers of a library declare: its symbol, or a wrapper for it, or why neither. For
 // headers/real.py, which looks the symbols up in the library and gives the wrappers to its compiler.
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -12,16 +13,6 @@
 #include "linkrule/wrappers.hpp"
 
 using namespace linkrule;
-
-namespace {
-
-std::string with_slashes(std::string s) {
-    for (char& c : s)
-        if (c == '\\') c = '/';
-    return s;
-}
-
-} // namespace
 
 int main(int argc, char** argv) {
     Arguments arguments;
@@ -46,7 +37,8 @@ int main(int argc, char** argv) {
     for (const Message& m : read->messages)
         if (m.is_error) errors.push_back(m.text);
     for (const Declaration& d : read->declarations) {
-        const std::string from = with_slashes(d.file);
+        std::string from = d.file;
+        std::replace(from.begin(), from.end(), '\\', '/');
         bool own = false;
         for (const std::string& part : arguments.lists["--own"]) own |= from.find(part) != std::string::npos;
         if (!own) continue;
