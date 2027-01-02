@@ -186,7 +186,7 @@ private:
         return all;
     }
     // No other file can say that it means the same class or enumeration. One in a class or function is known by its place there.
-    static bool nameless(const std::string& name, const Scope* s) { return name.empty() && (!s || s->kind == ScopeKind::Namespace); }
+    static bool nameless(const std::string& name, const Scope* s) { return name.empty() && (!s || (s->kind != ScopeKind::Record && s->kind != ScopeKind::Function)); }
     Files scope(const Scope* s) const {
         Files all = Files::Many;
         for (; s; s = s->parent) {
@@ -216,7 +216,7 @@ private:
         Files all = type(t.type->element);
         if (t.type->record) all = std::max(all, record(*t.type->record));
         if (t.type->member_of) all = std::max(all, record(*t.type->member_of));
-        if (const Enumeration* e = t.type->enumeration) all = std::max(all, nameless(e->name, e->scope) ? Files::One : scope(e->scope));
+        if (const Enum* e = t.type->enumeration) all = std::max(all, nameless(e->name, e->scope) ? Files::One : scope(e->scope));
         if (t.type->function) all = std::max(all, signature(*t.type->function, true));
         return all;
     }
