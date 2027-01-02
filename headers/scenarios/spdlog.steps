@@ -34,6 +34,8 @@ room pointer spdlog::sink_ptr
 call `std::shared_ptr<spdlog::sinks::sink>::shared_ptr<spdlog::sinks::sink>(spdlog::sinks::sink*)` pointer &sink
 room logger spdlog::logger
 call `spdlog::logger::logger(std::string, spdlog::sink_ptr)` logger name pointer
+room name std::string
+call `std::string::basic_string()` name
 call n = spdlog::logger::name logger
 call t = std::string::c_str n
 text t
@@ -60,5 +62,4 @@ call spdlog::sinks::sink::set_pattern sink name
 call `std::string::assign(char const*)` name "no such file"
 fail `spdlog::throw_spdlog_ex(std::string const&, int)` name 2
 end logger
-end pointer
 end name

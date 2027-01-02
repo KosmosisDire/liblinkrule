@@ -19,6 +19,11 @@ jobs:
           - {with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
           - {library: llvm, with: GCC, os: ubuntu-24.04, compiler: Linux GCC} # Ubuntu's own build, the one that linkrule has here
           - {library: qt, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: qt6-base-dev}
+          # An archive of its makers, who have none for Linux on arm64.
+          - {library: skia, with: GCC, os: ubuntu-24.04, compiler: Linux GCC, packages: libfontconfig-dev libgl-dev}
+          - {library: skia, with: Clang, os: ubuntu-24.04, compiler: Linux Clang, packages: libfontconfig-dev libgl-dev}
+          - {library: skia, with: Apple arm64, os: macos-26, compiler: Apple Clang}
+          - {library: skia, with: Apple x64, os: macos-15-intel, compiler: Apple Clang}
     name: ${{ matrix.library }} with ${{ matrix.with }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120  # RE2 on an Intel Mac took more than 60

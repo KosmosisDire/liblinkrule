@@ -24,6 +24,8 @@ text t
 
 # 11 behind the sizes, and a price that was not there.
 call `std::string::assign(char const*)` words "11"
+room nobody `std::function<bool (int, nlohmann::detail::parse_event_t, nlohmann::basic_json<> &)>`
+call `std::function<bool (int, nlohmann::detail::parse_event_t, nlohmann::basic_json<> &)>::function()` nobody
 call more = `nlohmann::basic_json<>::parse<const std::basic_string<char> &>` words nobody 1 0
 call `nlohmann::basic_json<>::push_back(nlohmann::json const&)` sizes more
 call price = `nlohmann::basic_json<>::operator[]<const char>` part "price"
@@ -57,6 +59,8 @@ end
 
 # What C++ throws comes back as a value.
 call `std::string::assign(char const*)` words "{\"name\": bolt}"
+room nobody `std::function<bool (int, nlohmann::detail::parse_event_t, nlohmann::basic_json<> &)>`
+call `std::function<bool (int, nlohmann::detail::parse_event_t, nlohmann::basic_json<> &)>::function()` nobody
 fail `nlohmann::basic_json<>::parse<const std::basic_string<char> &>` words nobody 1 0
 fail `nlohmann::basic_json<>::get<int, int>` name
 call `std::string::assign(char const*)` words "colour"
@@ -66,5 +70,4 @@ end written
 end more
 end s
 end part
-end nobody
 end words

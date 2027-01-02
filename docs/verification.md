@@ -1204,11 +1204,32 @@ it knows the class itself only with an override of it. What goes by index throug
 nothing is unpacked whose SHA-256 is another. What the next one has to know:
 - Its defines and language words must be those of its build. Layouts depend on them, and the archive does not say so: look in its CMake or pkg-config files, or
   in a configuration header. With cl Qt wants `/Zc:__cplusplus /permissive-` (`strict`), else its first header stops the compiler.
-- One archive for cl serves cl and Clang for Windows, and MinGW needs its own: names, tables and exceptions differ. The rows for
-  prebuilt libraries compile with `/MD`; an archive with the static runtime needs `static` of `Cl`, as the place `ours` has it.
+- One archive for cl serves cl and Clang for Windows, and MinGW needs its own: names, tables and exceptions differ. `static` in `PREBUILT` is for an archive of
+  static libraries, which on Windows also want the static runtime (`/MT`); the others are DLLs and compile with `/MD`.
+- `include` and `lib` say where its headers and libraries are, if not in folders of these names. What is so for one of its archives alone stands in that
+  `Archive`: defines, what it needs of the system, and words for the compiler, as `-fno-rtti` where it was built without type info: a class of the C++ program
+  that is derived from one of the library's would ask for the base's.
 - Only release builds are read, so `--debug` leaves these rows out. `loaded()` finds the DLLs beside `lib`, in `bin`, and a plugin has to lie where the library looks.
-- On Linux it is the distribution's package, in `/usr`, so the row runs only on GitHub: `packages` in `real.yml` names it, and `linux` in `PREBUILT` where its headers are.
+- On Linux it is an archive, too, or the distribution's package, in `/usr`, and then the row runs only on GitHub: `packages` in `real.yml` names it, and `linux` in `PREBUILT` where its headers are.
   Its version is another than that of the archives, so the scenario may use only what both have.
+
+**Skia** is built with depot_tools, GN and hundreds of MB of other sources, so the row takes the archives of the makers of Aseprite, who link them themselves: m151, static, for
+Windows x64, Linux x64 and both Macs, each with the `args.gn` of its build. JetBrains' archives (skia-pack) also have Linux on arm64, but are older, hold no `args.gn`, and on Linux have the strings
+from before C++11 (`_GLIBCXX_USE_CXX11_ABI=0`), which programs of today do not. Where its defines were read:
+- `out/Release-*/args.gn` in the archive: `is_official_build`, no PDF, and on Windows `is_trivial_abi = false` and `-MT`. On Linux and the Mac the first is not named there, and its
+  default in `gn/BUILDCONFIG.gn` is `false`, too. That matters most: with it every `sk_sp` would be passed in a register, which only Clang can do.
+- `gn/BUILDCONFIG.gn` of that commit: `NDEBUG` for what is no debug build. `SkTypes.h` makes `SK_DEBUG` or `SK_RELEASE` of it.
+- `skia_public` in `BUILD.gn`, for everybody who includes the headers: `SK_CODEC_DECODES_BMP`, `SK_CODEC_DECODES_WBMP`, `SK_ENABLE_PRECOMPILE`, `SK_GANESH`, and with an official build
+  `SK_DISABLE_TRACING`. On Linux also `SK_R32_SHIFT=16` (which order of colours is the computer's own) and `SK_USE_PERFETTO`; on the Mac the latter, `SK_ASSUME_GL=1` and `SK_ENABLE_API_AVAILABLE`.
+- `gn/skia/BUILD.gn`: C++20, and no type info but on the Mac (`-frtti` in its `args.gn`). `include/config/SkUserConfig.h` in the archive defines nothing.
+
+On Linux and the Mac `libskia.a` lacks the path operations, so the row links `sksg` as well, which has them. Its client paints into memory, without a window or a processor for graphics: a gradient, a path by
+`SkPathBuilder` under a matrix and a clip, where two paths overlap, an image of the client's own pixels, and a picture. A class of its own derived from `SkDrawable` is asked for its size (an `SkRect` by value) and draws
+itself, one derived from `SkWStream` gets the PNG file, and the pixels are summed. `sk_sp` goes there by value and comes back, and after each step Skia says whether ours is the only reference; a function of the client's is called when
+the last one is gone. Not tried: text, as on Windows this build finds fonts only in the system, and what draws with a graphics processor.
+
+**A class that is passed by value** and has a destructor is ended by the function in Microsoft's calls, and by the caller everywhere else (`callee_destroys` in the call plan); a wrapper only moves from it, so its caller ends it, too.
+The steps did neither until Skia refused an image on Linux: it left the `sk_sp` as it was, and the pixels were never given back. Now what is passed so is gone for the client, as after `f(std::move(x))`, and the steps end it where the function does not.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub
