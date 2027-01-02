@@ -1121,7 +1121,7 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | Abseil 20250512.1 | cl 19.43 and 19.50 | 4088 | 836 | 7 | 2942 | 175 | 67 | 61 |
 | | Clang 20 for Windows | 4116 | 835 | 7 | 2944 | 175 | 68 | 87 |
 | | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
-| Qt 6.8.3, Core, Gui and Widgets | cl 19.43 | 53217 | 15912 | 187 | 34170 | 634 | 1317 | 997 |
+| Qt 6.8.3, Core, Gui and Widgets | cl 19.43 | 53217 | 15912 | 187 | 34257 | 634 | 1230 | 997 |
 | | Clang 20 for Windows | 53217 | 15914 | 187 | 34602 | 634 | 1593 | 287 |
 | | GCC 13 for MinGW | 53528 | 12372 | 187 | 37997 | 638 | 1894 | 440 |
 | Qt 6.4.2 of Ubuntu 24.04 | GCC 13 on Linux, x64 (arm64 has 2 wrappers fewer) | 48420 | 12337 | 173 | 33999 | 396 | 1246 | 269 |
