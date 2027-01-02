@@ -75,7 +75,7 @@ Result<Rules> rules_for(const AbiFacts& f, CallConv conv) {
         r.float_results = first(2);
         r.counts_vectors = true;
         return r;
-    case CallRules::Aapcs64: // AAPCS64, 6.8.2 and 6.9. What confirmed Apple's variant: docs/verification.md
+    case CallRules::Aapcs64: // AAPCS64, 6.8.2 and 6.9. What confirmed Apple's variant: docs/compilers.md
         r.int_regs = first(8);
         r.float_regs = first(8);
         r.int_results = first(2);

@@ -3072,7 +3072,7 @@ void Generator::every_small_table() {
         add_converting(*below, results[3]);
         finish(below);
     }
-    // cl calls the wrong slot in x, also for an x in y, and in twice one behind the end of the table (docs/verification.md).
+    // cl calls the wrong slot in x, also for an x in y, and in twice one behind the end of the table (docs/compilers.md).
     Record *a = start(Tag::Struct), *b = start(Tag::Struct), *m = start(Tag::Struct), *x = start(Tag::Struct);
     Record *y = start(Tag::Struct), *one_way = start(Tag::Struct), *way = start(Tag::Struct), *twice = start(Tag::Struct);
     add_converting(*a, results[2]);
@@ -3698,7 +3698,7 @@ void Generator::every_moved_base() {
         }
     }
     // The second base is at offset zero and has its virtual base from another table then. cl does not see that this changes a
-    // pointer to member (docs/verification.md), in the form that a class has by itself and in the largest one.
+    // pointer to member (docs/compilers.md), in the form that a class has by itself and in the largest one.
     for (MemberPointersNeeded needed : {MemberPointersNeeded::AfterClass, MemberPointersNeeded::BeforeClass}) {
         const auto with = [&](std::initializer_list<Above> bases, std::initializer_list<unsigned> functions) -> const Record* {
             Record* r = start(Tag::Struct);

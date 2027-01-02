@@ -523,7 +523,7 @@ template <class T> LR_NOINLINE T* lr_some(T* p) {
 }
 )"
 // In two pieces: cl takes no literal above 16 KB.
-R"(// cl can call the slot of another result (docs/verification.md). Only believed where the library's call gives what C++ itself makes
+R"(// cl can call the slot of another result (docs/compilers.md). Only believed where the library's call gives what C++ itself makes
 // of the result of the function that ran, as a pointer to the class that was asked for, and cl's own call does not.
 static bool lr_is_lost(const LrCall& call, bool strayed, void* result, void* got) {
 #if defined(_MSC_VER) && !defined(__clang__)

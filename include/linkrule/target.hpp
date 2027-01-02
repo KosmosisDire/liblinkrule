@@ -298,7 +298,7 @@ struct AbiFacts {
     bool constructions_keep_own_slots = false;
     bool converting_slots_follow_their_class = false; // GCC: and in a slot whose result is converted, by the class it is from
     // cl leaves out parts of what a thunk needs while an object is being constructed. Which ones is only known for some, and
-    // the others have no name here (docs/verification.md).
+    // the others have no name here (docs/compilers.md).
     bool vtordisp_thunks_are_partial = false;
     // cl: where a virtual base is reached in several ways and a class off the first one converts a result, a slot is there twice or
     // loses its conversion. Such classes are declined.

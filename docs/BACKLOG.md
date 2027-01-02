@@ -3,15 +3,13 @@
 ## Working now
 - **Everything finished so far is in one tip, `t/everything`**, and goes to main in one step when GitHub has passed it: eleven real libraries used by a
   program that knows no C++ (zlib, SFML, FLAC++, spdlog, Bullet, yaml-cpp, RE2, JoltPhysics, nlohmann/json, LLVM, Abseil), by a compiler and without one at
-  run time; Eigen's headers read in 12 seconds; wrappers; the C API (`include/linkrule/linkrule.h`); saved models; names with `auto`; the README's example
+  run time; Eigen's headers read in 12 seconds; wrappers; the C API (`include/linkrule/linkrule.h`); saved models; names with `auto`; the README's example;
+  `cmake --install`, `find_package` and FetchContent
 - On GitHub: the same libraries on Linux (x64, arm64) and Mac
-- Clang 7: functions with private types are refused, as it does not take the text of their wrappers
 - Dear ImGui and OpenCV as real libraries; Qt 6 (Core, Gui, Widgets), with signals and classes of the language derived from its own
-- The library as others take it into their project (`t/use-it-in-a-project`): `cmake --install`, `find_package`, FetchContent
 
 ## Next
 - A check with random functions for the wrappers in the other direction, C++ that calls the language: so far only real libraries use them
-- "Known inconsistencies" in docs/abstractions.md, in one piece, when no other branch is open in `src/`
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
 
 ## Refused by default, because no compiler was seen
@@ -35,11 +33,11 @@ what counts (`linkrule-gen evidence`):
   `auto` parameters, and what `TemplateArg::unlike_param` marks), Microsoft anonymous namespaces and 32-bit names, vectorcall and
   32-bit conventions in Itanium names, deduced results in Microsoft names of cl before 19.29,
   names in nested blocks, names that have or lose the ABI tags of a deduced result by what comes first in the file
-  (docs/verification.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
+  (docs/compilers.md). With GCC 5 and 6 also some names whose types have ABI tags (several, a tagged
   template, or in local names and conversions). `__unaligned`: `int* __unaligned`, beside `&` or `&&` behind a member function, on a
-  parameter or result itself, in deduced results, behind pointers and references with Clang (whose name depends on typedefs), and with the Itanium ABI (docs/verification.md)
+  parameter or result itself, in deduced results, behind pointers and references with Clang (whose name depends on typedefs), and with the Itanium ABI (docs/compilers.md)
 - `_Atomic(T)`, declined: passed or returned by value itself where T is a class, a complex number, a vector, a pointer to member or has 16 bytes; around a class
-  without a size (docs/verification.md)
+  without a size (docs/compilers.md)
 - LLVM views, the `llvm` check: a small value that is widened is only looked at past its own size where it is one part without padding
   (`lr_check_wide`). For the others the value is compared, the widened bits are not, and the row does not say so.
 - Calls: a class with a copy constructor of its own that holds a `__m256` or `_Float16` is declined, although it always goes
@@ -57,46 +55,46 @@ what counts (`linkrule-gen evidence`):
 
 - Virtual tables, declined: with Microsoft's ABI a function in a virtual base that is reached in several ways, if a class on only some
   of them converts its result (with cl also `struct Second : Named, Circle` with
-  `clone()`, a shape that libraries have: cl writes the last slot twice, which could be answered once a rule for more than this shape is known), and with Clang for Windows a function whose thunk Clang gets wrong (docs/verification.md);
+  `clone()`, a shape that libraries have: cl writes the last slot twice, which could be answered once a rule for more than this shape is known), and with Clang for Windows a function whose thunk Clang gets wrong (docs/compilers.md);
   with cl only the name and the way to `this` of a thunk with a vtordisp, outside the three cases that are known ("What cl leaves out of a thunk"); an assignment operator that
   nobody wrote and that overrides a virtual one
 - Virtual tables, not answered: which file has an Itanium table (the key function). `Function::is_inline` does not say whether
   a function became inline in the class or only at its definition, and compilers and systems treat the second differently
 - Constructors, destructors, new and delete, declined: 32-bit targets; a constructor or destructor with a calling convention of its own;
   operators from several bases; a destroying operator delete (C++20); with GCC the cookie of an array without a destructor whose
-  class has an `operator delete[]` with size and alignment and none without (docs/verification.md)
+  class has an `operator delete[]` with size and alignment and none without (docs/compilers.md)
 - New and delete, not answered: what happens to an array when a constructor throws, the error for a count that is too large, placement
   forms of new, and flags such as `-fsized-deallocation`, or a macOS before 10.12, which turn the size of `delete` on or off
 - Type info, declined: 32-bit targets, a class in a function of a template that is not inline, with GCC an incomplete template
-  specialization, types whose names or layouts are declined (docs/verification.md)
+  specialization, types whose names or layouts are declined (docs/compilers.md)
 - Throw info: which place an empty base that cl 19.51 and later moved has in it, the old one (as in type info) or the new one
 - Type info, not answered: whether a class has a key function, and so its type info in one file only (`Linking::Shared`)
-- Record layout, declined: with Clang 7 for Windows every class that holds a vector outside an array (docs/verification.md)
+- Record layout, declined: with Clang 7 for Windows every class that holds a vector outside an array (docs/compilers.md)
 
 - Pointers to members, declined: to a member of an empty base that cl 19.51 and later moved inside its class
 - Pointers to members whose size cl needed inside the class: declined where the pointer has no room for the way to a base (cl's own is
   wrong there). The headers module has to find such uses and set
   `Record::member_pointers_needed`; the caller has to know of a use before the class
-- Pointers to members, declined for cl with virtual bases: to a virtual function in several tables where cl's choice is not known (docs/verification.md,
+- Pointers to members, declined for cl with virtual bases: to a virtual function in several tables where cl's choice is not known (docs/compilers.md,
   "Which table"; the calls themselves work)
 - Pointers to members, declined with Clang 7 to 16 for Windows: conversions over several levels of bases, and with 7 and 8 those of data
-  pointers with several fields, which these compilers get wrong in constants (docs/verification.md)
+  pointers with several fields, which these compilers get wrong in constants (docs/compilers.md)
 
 ## Later
-- Names of variable templates, of templates with `auto` or dependent parameters and of signatures with decltype: declined, thousands in real
+- Names of variable templates, of templates with dependent parameters and of signatures with decltype: declined, thousands in real
   headers, but no library was seen to have more than three such symbols, all private (standard libraries and real ones, 30 Dec)
 - Run function calls on iOS and Android in a simulator or emulator on GitHub; until then they are refused as unconfirmed
 - Record layout, declined today: C's empty structs, bit-fields with their own alignment, virtual
   bases a base inherits privately, `[[msvc::no_unique_address]]` before fields that cl puts on top of others because of it, or with cl from 19.50 on in an empty class below one with virtual functions, virtual bases or
-  `#pragma pack` (both in docs/verification.md; in C++20 also with `int : 0` instead of such a field), or on an
+  `#pragma pack` (both in docs/compilers.md; in C++20 also with `int : 0` instead of such a field), or on an
   empty class made of several empty ones, or with MSVC before 19.43 (19.29 agrees with the answers for all always-made classes, random ones were not tried); classes above one with only unnamed
   bit-fields with Apple's Clang, whose code contradicts its own layout; with GCC for Windows, packed
   classes with a bit-field wider than its type or with an `alignas` field after a bit-field
 - Virtual tables where programs cannot run: the entries are compared, but not `sub_vtts`, `vtordisps` and `vptr_offset`, which only a
   constructor uses
-- Class traits, declined with Clang: anonymous unions and structs in others that hold a class with a move written by hand (docs/verification.md)
+- Class traits, declined with Clang: anonymous unions and structs in others that hold a class with a move written by hand (docs/compilers.md)
 - Calls: reading `...` in a function of the language's own (`va_arg`): neither the plan nor the LLVM view says how
-- Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/verification.md). The rules of cl, Clang and GCC in C++ were worked
+- Calls, declined: classes with an array without elements that travel by value themselves, not by address (docs/compilers.md). The rules of cl, Clang and GCC in C++ were worked
   out in commit 963e6ae, should anybody need them
 - Calls, declined: a long double from a `sysv_abi` function by Clang on Windows, which LLVM returns in a way of its own
 - Headers module: the names of variables, operators, constructors, destructors and function templates are only compared with Clang; cl and GCC are asked
@@ -108,6 +106,4 @@ what counts (`linkrule-gen evidence`):
   and `stdcall` on x64 are ignored by both. `vector_size`, `regparm` and conventions end in the type, not in an attribute
 - More compiler flags that change the interface, beside /permissive in `Target::flags` (/Zc:referenceBinding, without which `T&` takes a temporary; /vd,
   -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
-- C API
-- Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64

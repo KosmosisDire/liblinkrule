@@ -580,7 +580,7 @@ struct MemberPointerConversion {
 // Both are pointers to data members or both to functions, and one class is a base of the other, which is there once and not
 // virtual or in a virtual one: C++ converts no others (cl does, from a virtual base).
 // If one of the classes has virtual bases, the conversions of the compilers for Windows can be wrong themselves: what cl gives
-// can lead to another field, what Clang gives for a function in a virtual base to another function (docs/verification.md). The
+// can lead to another field, what Clang gives for a function in a virtual base to another function (docs/compilers.md). The
 // answer is what works.
 Result<MemberPointerConversion> member_pointer_conversion(const Session& session, QualType from, QualType to);
 

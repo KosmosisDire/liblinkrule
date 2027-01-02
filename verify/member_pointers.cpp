@@ -197,7 +197,7 @@ static void lr_print(const LrForm& form, const char* who, const unsigned char* p
 }
 // Whether C++'s own pointer, which is not as the library says, is wrong: the library's way to use it does not lead to the member.
 // Only believed of the compilers for Windows, whose conversions between classes with virtual bases forget something
-// (docs/verification.md). That the library's leads there is looked at in the same run.
+// (docs/compilers.md). That the library's leads there is looked at in the same run.
 static bool lr_is_lost(const LrForm& form, void* object, const unsigned char* cpp, const unsigned char* ours) {
 #ifdef _MSC_VER
     void* const wanted = lr_reach(form, object, ours);
@@ -280,7 +280,7 @@ static void lr_check(const LrMember& m) {
     bool slips = false;   // whether cl does that
     long long rights = 0; // the function for the right slot
 #if defined(_MSC_VER) && !defined(__clang__)
-    // cl can call the slot of another result, with a pointer to member and without (docs/verification.md, "The wrong slot of cl").
+    // cl can call the slot of another result, with a pointer to member and without (docs/compilers.md, "The wrong slot of cl").
     // Only believed where the library's pointer gives what C++ makes of the result of the function that ran, and cl's own call does not.
     // That excuses what needs cl's call, and nothing else.
     void* right = wanted.count == 1 ? lr_right(m.last.asked, wanted.events[0].who) : nullptr;

@@ -181,7 +181,7 @@ CHECKS = {
         "msvc_overlapping_fields": NOT_OLD_CL + ".*" + MSVC + "|^x86_64-windows-msvc clang",
         **dict.fromkeys(["overlapping_fields_take_room", "overlapping_fields_see_inside"], NOT_OLD_CL + ".*" + MSVC),
     }},
-    # Clang 7 to 12 for Windows can crash while they compile the program: docs/verification.md, "Names that crash old Clangs".
+    # Clang 7 to 12 for Windows can crash while they compile the program: docs/verification.md.
     "names": {"targets": "^(?!x86_64-windows-msvc clang ([789]|1[012])\\b)", "object": True, "facts": {
         "templates_dropped": "", "allowed_misnamed": MICROSOFT,
         **dict.fromkeys(["underscore_prefix", "noexcept_in_names"], ""),
@@ -509,7 +509,7 @@ SILENT = {
 }
 # Facts that only programs without optimization show to be wrong with these compilers: --self-test builds them that way.
 # The self-test runs in C++17 (self_test_standard()). What only later standards have shows there, and so does what only classes show that
-# cl before 19.40 refuses before C++20 (docs/verification.md, C2580).
+# cl before 19.40 refuses before C++20 (docs/compilers.md, C2580).
 SELF_TEST_STANDARD = {"beaten_template_said": 20, "last_copy_decides_calls": 20, "implicit_equality_is_first": 20}
 UNOPTIMIZED = {"vtt_not_compared": "", "lone_element_aligns_twice": "^aarch64-.* clang (18|19|20)[.]"}
 # No fact of the library, but of the judge of programs that are only compiled: that a comparison which the optimizer cannot
@@ -1688,7 +1688,7 @@ def judge_part(gen, check, tool, std, optimize, seed, count, broken, part, parts
             # Its own constructors use aligned SSE stores even on a base that `packed` put at an address that is not aligned.
             flags.append("-mno-sse")
     if check == "records" and tool.compiler == "msvc":
-        flags.append("/Zc:referenceBinding")  # as with /permissive-: `T&` takes no temporary, see docs/verification.md
+        flags.append("/Zc:referenceBinding")  # as with /permissive-: `T&` takes no temporary, see docs/compilers.md
     if optimize:
         flags.append("/O2" if tool.compiler == "msvc" else "-O2")
         if kind == "program" and tool.compiler == "gcc" and int(tool.version.split(".")[0]) >= 12:

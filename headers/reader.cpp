@@ -1496,7 +1496,7 @@ private:
 
     // ---- Pointers to members -------------------------------------------------------------------------------------------
 
-    // Looks for what needs the size between the braces, as docs/verification.md lists it for cl.
+    // Looks for what needs the size between the braces, as docs/compilers.md lists it for cl.
     class Inside : public clang::RecursiveASTVisitor<Inside> {
     public:
         Inside(clang::ASTContext& ast, const clang::CXXRecordDecl& of) : ast_(ast), of_(of) {}

@@ -194,7 +194,7 @@ struct Field {
     unsigned bit_width = 0;
     unsigned align = 0; // alignas, 0 for none
     bool no_unique_address = false; // the attribute the compiler acts on: [[msvc::no_unique_address]] for Microsoft.
-                                    // Only a class can share its room, so on other types it changes little: docs/verification.md
+                                    // Only a class can share its room, so on other types it changes little: docs/compilers.md
     bool has_initializer = false;   // = value or {value} where it is declared
 };
 
@@ -336,7 +336,7 @@ struct Record {
     // how many bytes all of them have. A wrong value here gives wrong pointers without an error. A field that is one, or a field or
     // base that holds one, is seen here and need not be said, unless the holder is an explicit specialization in front of the class
     // (`template <> struct Hold<C> {...};`): say BeforeClass then.
-    // Which other uses need the size depends on the version of the compiler; docs/verification.md lists examples, not all. To find
+    // Which other uses need the size depends on the version of the compiler; docs/compilers.md lists examples, not all. To find
     // out, ask that compiler for `sizeof(void (C::*)())` behind the class and take the value with which layout_of() says the same: on
     // x64, for the classes where it matters, 8 is InsideClass, 16 AfterClass and 24 BeforeClass.
     MemberPointersNeeded member_pointers_needed = MemberPointersNeeded::AfterClass;
