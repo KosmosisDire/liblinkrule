@@ -354,7 +354,7 @@ static void with_headers(lr_session* s, const lr_headers* h) {
     asked[1] = plain;
     WRONG(LR_INVALID_INPUT, "not virtual", lr_derived_class_of(s, "Own", shape, asked, 2, &derived));
     asked[1] = NULL;
-    WRONG(LR_INVALID_INPUT, "no function", lr_derived_class_of(s, "Own", shape, asked, 2, &derived));
+    WRONG(LR_INVALID_INPUT, "a function is missing", lr_derived_class_of(s, "Own", shape, asked, 2, &derived));
     WRONG(LR_INVALID_INPUT, "no function of", lr_derived_class_of(s, "Own", point, asked, 1, &derived));
     WRONG(LR_INVALID_INPUT, "name", lr_derived_class_of(s, "", shape, asked, 1, &derived));
     WRONG(LR_INVALID_INPUT, "no list", lr_derived_class_of(s, "Own", shape, NULL, 1, &derived));
