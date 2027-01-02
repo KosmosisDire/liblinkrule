@@ -1,7 +1,7 @@
 # Backlog
 
 ## Working now
-- Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows, its Linux row is being repaired
+- Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows and on Linux with GCC
 - JUCE, with audio: done with every compiler on Windows; Linux and Mac are running
 - One clean-up of everything that came in: "Known inconsistencies" in docs/abstractions.md, what is there twice, shorter docs
 
