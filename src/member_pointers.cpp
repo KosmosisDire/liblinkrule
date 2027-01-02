@@ -74,8 +74,8 @@ int levels(const Record& r, const Record& base) {
 MemberPointerConversion conversion(TableContext& context, const Record& from, const Record& to, bool function) {
     MemberPointerConversion out;
     if (!known(context, from) || !known(context, to)) return out;
-    const bool up = &to != &from && is_or_has_base(to, from); // from a base to the class, which is up for an object
-    if (!up && (&to == &from || !is_or_has_base(from, to))) {
+    const bool up = is_or_has_base(to, from); // from a base to the class, which is up for an object
+    if (!up && !is_or_has_base(from, to)) {
         context.fail(invalid("a conversion between pointers to members of '" + from.name + "' and '" + to.name + "', of which none is a base of the other"));
         return out;
     }
