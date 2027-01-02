@@ -1,4 +1,5 @@
 // What is in object files and libraries: which symbols a linker finds there, and which function needs which.
+#include <algorithm>
 #include <functional>
 #include <optional>
 
@@ -204,6 +205,9 @@ std::set<std::string> Uses::leading_to(const std::string& symbol, bool direct) c
             for (const std::string& s : p.uses) users[s].push_back(&p);
     std::set<std::string> found;
     std::vector<std::string> left{symbol};
+    for (const auto& file : files_) // one function can have several names: GCC on Linux calls a constructor C1, and the same code is C2 for the linker
+        for (const Part& p : file.second)
+            if (std::find(p.names.begin(), p.names.end(), symbol) != p.names.end()) left.insert(left.end(), p.names.begin(), p.names.end());
     while (!left.empty()) {
         const auto by = users.find(left.back());
         left.pop_back();

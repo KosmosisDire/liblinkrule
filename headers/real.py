@@ -345,6 +345,41 @@ def tell(compiler, lib, all_of_it):
             "nor C++": nobody, "not": ours, "besides": sum(besides.values())}
 
 
+def two_names():
+    """Objects in which wrappers call C1 of one class and C2 of another. The first has both names and lacks a base, and both have places with cl's names."""
+    made = []
+    for name, text in {"two-names": """.text
+lr_It:
+ call _ZN2ItC1Ev@PLT
+ ret
+lr_other:
+ call _ZN5OtherC2Ev@PLT
+ ret
+.section .text._ZN2ItC2Ev,"ax",@progbits
+.weak _ZN2ItC2Ev
+.weak _ZN2ItC1Ev
+_ZN2ItC1Ev = _ZN2ItC2Ev
+"$LN3":
+_ZN2ItC2Ev:
+ nop
+"$LN4":
+ call _ZN4BaseC2Ev@PLT
+ ret
+""", "other-names": """.text
+.globl _ZN5OtherC2Ev
+"$LN3":
+_ZN5OtherC2Ev:
+ nop
+"$LN4":
+ ret
+"""}.items():
+        source = OUT / f"{name}.s"
+        source.write_text(text, encoding="utf-8", newline="\n")
+        made.append(source.with_suffix(".obj"))
+        subprocess.run(["clang++", "--target=x86_64-unknown-linux-gnu", "-c", str(source), "-o", str(made[-1])], check=True, timeout=60)
+    return made
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", default=[])
@@ -417,6 +452,9 @@ def main():
                     failed += not noticed
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}", flush=True)
+        read = subprocess.run([str(program("bind-check")), *map(str, two_names())], capture_output=True, text=True)
+        failed += read.returncode != 0
+        print(f"what compilers, linkers and object files say: {read.stdout.strip()}")
         sys.exit(1 if failed or len(table) < (1 if options.only else len(tests)) else 0)
     for one in every:
         if (options.only and not any(o in one.name for o in options.only)) or not (one.libs or one.place == "source"):

@@ -146,18 +146,25 @@ std::vector<StringRef> lines_of(StringRef text) {
     for (auto both = text.split('\n'); !both.first.empty() || !both.second.empty(); both = both.second.split('\n')) lines.push_back(both.first);
     return lines;
 }
-// Each error with what stands behind it: cl and Clang.
-std::vector<Refusal> with_notes_behind(const std::string& text, const std::string& source) {
+} // namespace
+
+std::vector<Refusal> refusals_of(Style style, const std::string& text, const std::string& source) {
     std::vector<Refusal> all;
     std::vector<StringRef> surest, about;
     StringRef error;
     const auto end = [&] {
         surest.insert(surest.end(), about.begin(), about.end());
         if (!error.empty()) all.push_back(refusal(error, surest, source));
-        surest.clear(), about.clear();
+        surest.clear(), about.clear(), error = StringRef();
     };
     for (const StringRef line : lines_of(text)) {
-        if (error_in(line) != StringRef::npos) {
+        const bool is_error = error_in(line) != StringRef::npos;
+        if (style == Style::NotesInFront) {
+            if (is_error || !line.contains(" note: ")) about.push_back(line);
+            if (is_error) error = line, end();
+            continue;
+        }
+        if (is_error) {
             end();
             error = line;
         }
@@ -168,6 +175,25 @@ std::vector<Refusal> with_notes_behind(const std::string& text, const std::strin
     return all;
 }
 
+std::vector<std::string> missing_in(const std::string& text) {
+    std::vector<std::string> all;
+    for (const StringRef line : lines_of(text)) {
+        const size_t apple = line.find("\", referenced from:"); // `  "_f", referenced from:`
+        if (apple != StringRef::npos) all.push_back(line.take_front(apple).ltrim(" \t\"").str());
+        for (const char* said : {"unresolved external symbol ", "undefined reference to ", "undefined references to ", "undefined symbol: "}) { // link.exe's, GNU's, LLVM's
+            const size_t at = line.find(said);
+            if (at == StringRef::npos) continue;
+            StringRef name = line.drop_front(at + StringRef(said).size()).ltrim("`'");
+            const size_t meaning = name.starts_with("\"") ? name.find("\" (") : StringRef::npos; // what it means, and the name in ()
+            if (meaning != StringRef::npos) name = name.drop_front(meaning + 3);
+            all.push_back(name.take_until([](char c) { return c == '\'' || c == ' ' || c == ')'; }).str());
+            break;
+        }
+    }
+    return all;
+}
+
+namespace {
 class Cl : public Compiler {
 public:
     std::vector<std::string> first_objects(const std::string& first) const override { return {first + ".obj"}; }
@@ -179,7 +205,7 @@ public:
     Said compile(const std::string& source, const std::string& object, const std::string& first) override {
         return start(source, object, first.empty() ? std::vector<std::string>() : std::vector<std::string>{"/FI" + first, "/Yu" + first, "/Fp" + llvm::sys::path::parent_path(first).str() + "/headers.pch"});
     }
-    std::vector<Refusal> refusals(const std::string& text, const std::string& source) const override { return with_notes_behind(text, source); }
+    std::vector<Refusal> refusals(const std::string& text, const std::string& source) const override { return refusals_of(Style::NotesBehind, text, source); }
 
     Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols) override {
         std::string def = "EXPORTS\n", files;
@@ -195,20 +221,6 @@ public:
             words.push_back(w);
         words.insert(words.end(), more.begin(), more.end());
         return run(words, 3600);
-    }
-    std::vector<std::string> missing(const std::string& text) const override {
-        std::vector<std::string> all;
-        for (StringRef line : lines_of(text)) {
-            size_t at = line.find("unresolved external symbol "); // link.exe: the name, or what it means and the name in ()
-            const size_t size = 27;
-            if (at != StringRef::npos) {
-                StringRef rest = line.drop_front(at + size);
-                if (rest.starts_with("\"")) rest = rest.drop_front(std::min(rest.size(), rest.find("\" (", 1) + 3)).take_until([](char c) { return c == ')'; });
-                else rest = rest.take_until([](char c) { return c == ' '; });
-                all.push_back(rest.str());
-            }
-        }
-        return all;
     }
     std::string loadable(const std::string& name) const override { return name + ".dll"; }
     std::string archive(const std::string& name) const override { return name + ".lib"; }
@@ -231,19 +243,7 @@ public:
     Said precompile(const std::string& first) override { return start(first, first + ".gch", "", c_ ? "-xc-header" : "-xc++-header"); }
     Said compile(const std::string& source, const std::string& object, const std::string& first) override { return start(source, object, first, c_ ? "-xc" : "-xc++"); }
     std::vector<Refusal> refusals(const std::string& text, const std::string& source) const override {
-        if (request_.target.compiler != linkrule::Compiler::Gcc) return with_notes_behind(text, source);
-        std::vector<Refusal> all; // GCC says it in front
-        std::vector<StringRef> before;
-        for (const StringRef line : lines_of(text)) {
-            if (error_in(line) != StringRef::npos) {
-                before.push_back(line);
-                all.push_back(refusal(line, before, source));
-                before.clear();
-            } else if (!line.contains(" note: ")) {
-                before.push_back(line);
-            }
-        }
-        return all;
+        return refusals_of(request_.target.compiler == linkrule::Compiler::Gcc ? Style::NotesInFront : Style::NotesBehind, text, source);
     }
 
     Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out, const std::vector<std::string>& symbols) override {
@@ -285,21 +285,6 @@ public:
         words.insert(words.end(), {"-shared", "-o", out, "@" + out + ".rsp"});
         words.insert(words.end(), own.begin(), own.end());
         return run(words, 3600);
-    }
-    std::vector<std::string> missing(const std::string& text) const override {
-        std::vector<std::string> all;
-        for (const StringRef line : lines_of(text)) {
-            for (const char* said : {"undefined reference to ", "undefined references to ", "undefined symbol: "}) { // GNU's, and LLVM's
-                const size_t at = line.find(said);
-                if (at == StringRef::npos) continue;
-                const StringRef name = line.drop_front(at + StringRef(said).size()).ltrim("`'").take_until([](char c) { return c == '\'' || c == ' '; });
-                all.push_back(name.str());
-                break;
-            }
-            const size_t apple = line.find("\", referenced from:"); // `  "_f", referenced from:`
-            if (apple != StringRef::npos) all.push_back(line.take_front(apple).ltrim(" \t\"").str());
-        }
-        return all;
     }
     std::string loadable(const std::string& name) const override {
         const OS os = request_.target.os;

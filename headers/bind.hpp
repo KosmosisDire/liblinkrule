@@ -25,6 +25,11 @@ struct Refusal {
     unsigned line = 0;       // of the source file that it is about, or 0: nobody says
 };
 
+// Where a compiler says for which use of a template an error is: behind it (cl, Clang) or in front of it (GCC).
+enum class Style { NotesBehind, NotesInFront };
+std::vector<Refusal> refusals_of(Style style, const std::string& text, const std::string& source);
+std::vector<std::string> missing_in(const std::string& text); // the symbols that a linker, whichever it is, did not find
+
 // The compiler of the library with the words that its user gives it, as they were given. One of two command lines: cl's, which clang-cl has too, or GCC's.
 class Compiler {
 public:
@@ -46,7 +51,6 @@ public:
     // A library to load, which gives out `symbols`. `libraries` are searched for what is missing, `more` are words for the linker.
     virtual Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out,
                       const std::vector<std::string>& symbols) = 0;
-    virtual std::vector<std::string> missing(const std::string& text) const = 0; // the symbols that the linker did not find
     virtual std::string loadable(const std::string& name) const = 0;             // the files' names
     virtual std::string archive(const std::string& name) const = 0;
 

@@ -544,7 +544,7 @@ private:
                 l.leave_out(how, why);
                 touched.insert(&parts_[l.part]);
             };
-            const std::vector<std::string> named = compiler_.missing(said.text);
+            const std::vector<std::string> named = bind::missing_in(said.text);
             const std::set<std::string> missing(named.begin(), named.end());
             const auto look = [&] {
                 for (const std::string& symbol : missing) {
