@@ -309,15 +309,21 @@ template <typename T, int n> inline Named<T, n>::Named(const Named<T, n>& o) : R
 
 
 def only_the_refused(compiler, jobs):
-    """Whether linkrule-bind leaves out of SHARED what does not compile, all of it and nothing else, whatever stands in one file: what is wrong, or nothing."""
+    """Whether linkrule-bind leaves out of SHARED what does not compile, all of it and nothing else, whatever stands in one file: what is wrong, or nothing.
+    And whether --own may name a file that declares nothing, as ImGui's imconfig.h, but none that was not read."""
     where, lists = OUT / "shared", []
     where.mkdir(parents=True, exist_ok=True)
-    (where / "rows.hpp").write_text(SHARED, encoding="utf-8")
+    (where / "rows.hpp").write_text('#include "settings.hpp"\n' + SHARED, encoding="utf-8")
+    (where / "settings.hpp").write_text("// #define WIDE\n", encoding="utf-8")
     flag = "/I" if isinstance(compiler, Cl) else "-I"
-    for part in (400, 7):
+    for part, own in ((400, []), (7, ["rows.hpp", "settings.hpp"]), (7, ["rows.hpp", "nowhere.hpp"])):
         shutil.rmtree(where / "made", ignore_errors=True)
-        done = subprocess.run([str(program("bind")), "--out", str(where / "made"), "--header", "rows.hpp", "--part", str(part), "--jobs", str(jobs), "--", *compiler.command(Library("rows", "microsoft", 17, [])), f"{flag}{where}/"],
+        done = subprocess.run([str(program("bind")), "--out", str(where / "made"), "--header", "rows.hpp", "--part", str(part), "--jobs", str(jobs), *(w for o in own for w in ("--own", o)), "--", *compiler.command(Library("rows", "microsoft", 17, [])), f"{flag}{where}/"],
                               env={**os.environ, **compiler.env}, capture_output=True, text=True, errors="replace", timeout=300)
+        if "nowhere.hpp" in own:
+            if done.returncode and "'nowhere.hpp'" in done.stderr and not (where / "made" / "list.txt").exists():
+                continue
+            return f"--own with a file that nobody read: exit code {done.returncode}: {done.stderr[-600:]}"
         if done.returncode:
             return f"exit code {done.returncode}: {done.stderr[-600:]}"
         lists.append((where / "made" / "list.txt").read_text(encoding="utf-8"))
@@ -544,7 +550,10 @@ def main():
         for name, mistake, wanted, ask in tests:
             for one in every:
                 for compiler, lib in rows(one) if one.name == name and (not options.only or name in options.only) else []:
-                    said = ask(compiler, lib)
+                    try:
+                        said = ask(compiler, lib)
+                    except Failed as why:
+                        said = str(why)
                     noticed = re.search(wanted, said)
                     failed += not noticed
                     table.append(mistake)
