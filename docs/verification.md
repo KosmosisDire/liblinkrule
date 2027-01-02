@@ -186,8 +186,8 @@ that this library should be able to answer and does not. Versions and the other 
 | The same, C (`webgpu`), cl 19.50 | 316 | 276 | 0 | 0 | 39 | 1 | 0 | also Clang |
 | RE2 2025-08-12 | 86 | 41 | 0 | 44 | 1 | 0 | 0 | the same |
 
-Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, functions with a lambda or a class from inside a function in their type, and
-functions that are `static` in a header: they have no symbol, and a wrapper for them, which could call them, is not built yet. OpenCV has 380 of those, among them `+` and `==` of `Point` and `Size`. The rows
+Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, and functions with a lambda or a class from inside a function in their type.
+What [each file has for itself](wrappers.md#what-each-file-has-for-itself) has no symbol and goes through a wrapper: 380 in OpenCV, among them `+` and `==` of `Point` and `Size`. The rows
 `..., libraries of ...` mix cl and Clang for Windows, both ways. Clang 20 on Linux runs beside GCC in [WSL](#the-rows-with-gcc-on-linux-in-wsl), and it and Apple's Clang on GitHub (`.github/workflows/real.yml`), where somebody has to start them.
 
 `--self-test` plants mistakes, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
@@ -196,14 +196,14 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.
 - Jolt's own build gives cl `/fp:fast`, and a program that uses it has no such flag. That does no harm, as `linkrule-bind` links the wrappers behind the library. With the wrappers in front the linker took the inline functions from them, and `linkrule-vm` printed 0.4999991 for 0.5000006; so it did with Bullet and `/MDd`.
 - OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`. On Linux it and Skia hide their symbols even in a static library, so `linkrule-bind` links a [table of addresses](c-api.md#a-static-library-whose-symbols-are-hidden) for `linkrule-vm`.
-- JUCE: `LISTS` makes a static library of seven modules, as its own CMakeLists.txt installs none. MinGW is left out, its headers stop it with an `#error`. It is under the AGPLv3: nothing of it belongs into this repository. Left with cl are 147 constants
-  that only the file which includes the header has (`Colours::red`; `Colour(0xffff0000)` works), 68 functions whose result is `auto`, and most of the others need a class that the headers only declare.
+- JUCE: `LISTS` makes a static library of seven modules, as its own CMakeLists.txt installs none. MinGW is left out, its headers stop it with an `#error`. It is under the AGPLv3: nothing of it belongs into this repository. Constants such as
+  `Colours::red`, which each file has for itself, are read through a wrapper. Left with cl are 68 functions whose result is `auto`, and most of the others need a class that the headers only declare.
 - JUCE asks by `dynamic_cast` what the client's own classes are, so `derive` writes their type info (`lr_type_info_of`); the planted mistake `type_info_of_base` gives that of another class. Microsoft's counts addresses from the start of a DLL in 32 bits:
   `linkrule-vm` keeps all of it in one block, which stands for one.
 - Windows reads no manifest beside a DLL. JUCE asks for version 6 of `comctl32` in it, so it is embedded (`/MANIFEST:EMBED`); a runtime that loads a library with windows needs the same, or gets error 182.
 - Skia comes as the archive that the makers of Aseprite link themselves, for Windows x64, Linux x64 and both Macs; to build it takes depot_tools and GN. Its defines are from `out/Release-*/args.gn` in the archive and from `gn/BUILDCONFIG.gn` and
   `skia_public` in `BUILD.gn` of that commit. `is_trivial_abi = false` matters most: with `true` every `sk_sp` would go in a register, which only Clang can do. On Linux and the Mac the path operations are in `sksg`. Not tried: text, and
-  what draws with a graphics processor. Left with Clang are 117 functions and constants that each file has for itself, and 5 others.
+  what draws with a graphics processor. Left with Clang are 5.
 - A class with a destructor that is passed by value is ended by the function in Microsoft's calls and by the caller everywhere else (`callee_destroys` in the call plan); a wrapper only moves from it, so its caller ends it, too. For the steps
   it is gone then, as after `f(std::move(x))`. The same the other way: what a callback or an override of the client got by value, it ends itself in Microsoft's calls (Dawn's callbacks get an adapter and a device so, an override for spdlog a formatter).
   The planted mistake `ended_by_the_other` swaps the two.
