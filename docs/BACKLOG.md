@@ -1,12 +1,16 @@
 # Backlog
 
 ## Working now
-- Qt 6 (Core, Gui, Widgets), with signals and a class of the language that has its own: done on Windows and Linux, goes to main after the big version
-- JUCE, with audio: done with cl 19.43 and with GCC on Linux, the other compilers are running
-- Skia on the CPU, from a prebuilt release
-- One clean-up of everything that came in: "Known inconsistencies" in docs/abstractions.md, what is there twice, shorter docs
+- **For main next, as one version:** bindings made ahead of time, used without Clang (Fern's plan, 2 Jan): a model that was read once can be opened by a
+  build of linkrule without Clang, on a computer that has neither the library's headers nor its compiler (approved). And `linkrule-bind`: all wrappers of a
+  library in one command, nothing by hand (the human, 2 Jan). It works for every library here; its first review asked for changes: nothing may be missing
+  without a word, a function counts as "does not compile" only if it fails alone, and `std::vector<int>*` can be made by the caller
+- Functions that are `static` in a header, and constants only the including file has (145 in JUCE, `Colours::red`), are called through a wrapper, as a C++ program
+  calls them: OpenCV has 380, among them + - == of its points and vectors, and Dawn `wgpu::CreateInstance`
 
 ## Next
+- Libraries built for newer processors (`/arch:AVX2`, `-mavx2`), as many real ones are; `linkrule-bind` refuses them today. The reader has to give Clang the
+  flag, and Target a place for it: with it an `__m256` by value goes in a register on Linux instead of memory. After `linkrule-bind`
 - A check with random functions for the wrappers in the other direction, C++ that calls the language: so far only real libraries use them
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
 
@@ -104,6 +108,4 @@ what counts (`linkrule-gen evidence`):
   and `stdcall` on x64 are ignored by both. `vector_size`, `regparm` and conventions end in the type, not in an attribute
 - More compiler flags that change the interface, beside /permissive in `Target::flags` (/Zc:referenceBinding, without which `T&` takes a temporary; /vd,
   -mavx on macOS, /Zp, /vmg, /vmm, /vms and /vmv with `#pragma pointers_to_members`, -fpack-struct, -fshort-enums...) as part of Target
-- C API
-- Real C++ libraries used end to end
 - wasm32, Windows arm64, x86-32, Android, iOS, arm32, riscv64
