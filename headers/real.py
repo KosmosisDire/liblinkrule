@@ -333,7 +333,7 @@ def tell(compiler, lib, all_of_it):
           f"{nobody} that C++ cannot use either, {ours} not")
     print(f"       classes: {dict(collections.Counter(d['how'] for d in all_of_it if d['kind'] == 'class'))}, templates not made: {sum(d['kind'] == 'template' for d in all_of_it)}")
     besides = collections.Counter(f"{d['kind']}: {d['how']}" for d in all_of_it if " " in d["kind"])
-    print(f"       besides: {dict(besides)}; {sum(d['how'] == 'symbol' and bool(d['wrapper']) for d in all_of_it)} with a symbol have a wrapper, too, as they can throw")
+    print(f"       besides: {dict(besides)}; {sum(d['how'] in ('symbol', 'table') and bool(d['wrapper']) for d in all_of_it)} with a symbol or in a table have a wrapper, too, as they can throw")
     why, example = collections.Counter(), {}
     for d in all_of_it:
         if d["why"] and d["kind"] != "template" and d["how"] != "private":

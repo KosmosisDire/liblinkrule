@@ -232,12 +232,19 @@ private:
         for (const std::string& w : {std::string("/nologo"), std::string("/c"), std::string("/w"), std::string(c_ ? "/TC" : "/TP"), std::string("/Gy"), std::string("/bigobj"), std::string("/FS"),
                                      "/Fd" + llvm::sys::path::parent_path(object).str() + "/objects.pdb", "/Fo" + object, source})
             words.push_back(w);
+        if (!has_word({"O", "RTC"})) words.push_back("/O1");
         if (request_.target.compiler == linkrule::Compiler::Clang) words.insert(words.begin() + 1, {"/clang:-ferror-limit=0", "/clang:-ftemplate-backtrace-limit=0", "/clang:-fno-caret-diagnostics"});
         return run(words, 3600);
     }
 };
 
 class Gnu : public Compiler {
+    static std::string escaped(const std::string& word) { // in a file of words, \ makes the next character plain
+        std::string s;
+        for (const char c : word) s += c == '\\' || c == '"' ? std::string("\\") + c : std::string(1, c);
+        return s;
+    }
+
 public:
     std::vector<std::string> first_objects(const std::string&) const override { return {}; }
     Said precompile(const std::string& first) override { return start(first, first + ".gch", "", c_ ? "-xc-header" : "-xc++-header"); }
@@ -278,7 +285,7 @@ public:
         const bool groups = os != OS::MacOS && os != OS::IOS;
         if (groups) files += "-Wl,--start-group\n";
         for (const std::string& l : libraries) files += quoted(l);
-        for (const std::string& m : more) files += "\"" + m + "\"\n";
+        for (const std::string& m : more) files += "\"" + escaped(m) + "\"\n";
         if (groups) files += "-Wl,--end-group\n", own.push_back("-Wl,--no-demangle");
         if (!write(out + ".rsp", files)) return {-1, "cannot write beside " + out};
         std::vector<std::string> words = words_;
@@ -307,6 +314,7 @@ private:
         if (request_.target.os == OS::Windows) words.push_back("-Wa,-mbig-obj");
         else words.push_back("-fPIC");
         if (request_.target.compiler != linkrule::Compiler::Gcc) words.insert(words.end(), {"-ftemplate-backtrace-limit=0", "-fno-caret-diagnostics"});
+        if (!has_word({"O"})) words.push_back("-Os");
         words.insert(words.end(), {"-w", "-fmax-errors=0", "-ffunction-sections", "-fdata-sections", language});
         if (!first.empty()) words.insert(words.end(), {"-include", first});
         words.insert(words.end(), {"-c", source, "-o", object});

@@ -191,7 +191,9 @@ public:
         const Session session(*abi);
         session_ = &session;
         decide(*read);
-        if (!write(o_.out + "/" + o_.name + ".model", save_model(*read, request.target))) return fail("cannot write into " + o_.out);
+        const Result<std::string> model = save_model(*read, request.target);
+        if (!model) return fail(model.error().message);
+        if (!write(o_.out + "/" + o_.name + ".model", *model)) return fail("cannot write into " + o_.out);
         made_.push_back(o_.out + "/" + o_.name + ".model");
         if (const int wrong = o_.c ? 0 : compile()) return wrong;
         if (const int wrong = link()) return wrong;
@@ -281,6 +283,7 @@ private:
                 else if (f && f->is_pure && f->kind != FunctionKind::Destructor) {
                     l.how = plan ? "table" : "declined";
                     if (!plan) l.why = "call: " + plan.error().message;
+                    else if (!f->type->is_noexcept && !f->type->variadic) wrap(l, f);
                 } else if (!is_in_users && symbol && plan && there) {
                     l.how = "symbol";
                     if (f && !o_.c && !f->type->is_noexcept && !f->type->variadic) wrap(l, f);
@@ -640,7 +643,7 @@ private:
         for (const auto& l : lines_) {
             if (l->same && l->same->wrapped) l->wrapped = true;
             else if (l->same) l->leave_out(l->same->how, l->same->why);
-            ++counts[l->kind][l->how == "symbol" && l->wrapped ? "symbol and wrapper" : l->how];
+            ++counts[l->kind][l->how != "wrapper" && l->wrapped ? l->how + " and wrapper" : l->how];
             list += std::to_string(l->index) + "\t" + l->kind + "\t" + l->how + "\t" + l->symbol + "\t" + (l->wrapped ? l->linked : "") + "\t" + plain(l->name) + "\t" + plain(l->at) + "\t" + plain(l->why) + "\n";
         }
         made_.push_back(o_.out + "/list.txt");

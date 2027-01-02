@@ -586,18 +586,24 @@ template <class T> struct Ended { T* at; ~Ended() { at->~T(); } };
     for (const auto& one : hidden) s += introduce(place(session.abi()), one.first, one.second);
     s += "#ifndef LINKRULE_FREE_ELSEWHERE\nextern \"C\" LINKRULE_EXPORT void " + unit + "_free(void* text) noexcept { ::std::free(text); }\n#endif\n";
     s += "#if defined __cpp_exceptions || defined __EXCEPTIONS || defined _CPPUNWIND\n";
-    s += "static inline void " + unit + R"(_failed(char* text_at, char* length_at, const char* what) noexcept {
+    // One `catch` in each wrapper and the rest here: with cl, a second one takes a third of the room that a small wrapper needs.
+    s += "static inline bool " + unit + R"(_failed(char* text_at, char* length_at) noexcept {
+    const char* what = nullptr;
+    bool is_exception = false;
+    try { throw; } // the one that the wrapper has caught, which keeps it
+    catch (const ::std::exception& e) { what = e.what(); is_exception = true; }
+    catch (...) {}
     ::std::size_t length = what ? ::std::strlen(what) : 0;
     char* const text = what ? static_cast<char*>(::std::malloc(length + 1)) : nullptr;
     if (text) ::std::memcpy(text, what, length + 1);
     else length = 0;
     ::std::memcpy(text_at, &text, sizeof text);
     ::std::memcpy(length_at, &length, sizeof length);
+    return is_exception;
 }
 #define LINKRULE_TRY try
 #define LINKRULE_CATCH(failed, state, on_exception, on_other, text_at, length_at) \
-    catch (const ::std::exception& e) { state = on_exception; failed(text_at, length_at, e.what()); } \
-    catch (...) { state = on_other; failed(text_at, length_at, nullptr); }
+    catch (...) { state = failed(text_at, length_at) ? on_exception : on_other; }
 #else
 #define LINKRULE_TRY
 #define LINKRULE_CATCH(failed, state, on_exception, on_other, text_at, length_at)

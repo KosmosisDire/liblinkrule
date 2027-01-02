@@ -1,6 +1,9 @@
 // Internal: the parts of linkrule-bind. bind_compiler.cpp knows command lines and what compilers and linkers print, bind_objects.cpp what is in
 // object files and libraries, bind.cpp the steps from headers to wrappers that link.
 #pragma once
+#include <algorithm>
+#include <cstring>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <set>
@@ -57,6 +60,12 @@ public:
 
 protected:
     std::vector<std::string> words_; // the compiler, and all behind it
+    // Whether its user gave a flag that begins so. Who says nothing of optimization gets small wrappers.
+    bool has_word(std::initializer_list<const char*> begins) const {
+        return std::any_of(words_.begin() + 1, words_.end(), [&](const std::string& w) {
+            return w.size() > 1 && (w[0] == '-' || w[0] == '/') && std::any_of(begins.begin(), begins.end(), [&](const char* b) { return w.compare(1, std::strlen(b), b) == 0; });
+        });
+    }
     HeaderRequest request_;
     std::string identity_;
     bool c_ = false;
