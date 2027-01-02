@@ -569,7 +569,8 @@ def row(tool, compiler, lib, jobs, mistake=""):
         gone = {}
         for symbol, by in lost:
             name = by if by in by_wrapper else by_symbol.get(by) or by_symbol.get(symbol)  # or the function of the headers that it calls, or the one that is wrapped
-            for name in [name] if name else wrappers_behind(objects, by, by_wrapper) if by else []:
+            # If that one is gone already, others lead to the same function of the headers: the linker names only one.
+            for name in [name] if name and by_wrapper[name]["how"] == "wrapper" else wrappers_behind(objects, by, by_wrapper) if by else []:
                 if by_wrapper[name]["how"] != "wrapper":
                     continue
                 wanted = by_wrapper[name].get("symbol")  # without one we have no name for it: then it is what its wrapper calls and is called like it
