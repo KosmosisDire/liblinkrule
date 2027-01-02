@@ -1164,6 +1164,17 @@ text of an exception. Built are two modules and OpenCV's own zlib, without all t
 Ours: 380 functions that are `static` in the headers (GCC 285), 16 constructors of `Ptr` that are the same function as another, and 2 with `GpuMat`, which these headers only declare.
 With `/MDd` OpenCV has its classes in a namespace `debug_build_guard` of their own, so the row names three of them by typedefs, and it writes a log with times to stdout: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`.
 
+JUCE's own CMakeLists.txt builds a program first and installs no library, so `LISTS` has one that makes a static library of seven modules: core, events, data_structures, graphics, gui_basics, audio_basics and
+audio_processors_headless. MinGW is left out: `juce_TargetPlatform.h` stops it with an `#error`. No window comes up. JUCE is under the AGPLv3: its archive is downloaded below `out/`, and nothing of it belongs into this repository.
+Its client
+- passes texts, JSON and a `ValueTree` there and back, the tree also as XML, and JUCE calls a listener of the client for each change;
+- derives a `Component` whose `paint()` is called for a picture in memory, with a slider of JUCE's and two buttons of its own in it, and sums the pixels;
+- derives an `AudioProcessor` with a parameter and puts it into JUCE's `AudioProcessorGraph`, which owns it and calls `processBlock()` with an `AudioBuffer` and a note; its state goes into a `MemoryBlock` and back.
+
+**Type info of the client's own classes.** JUCE finds out by `dynamic_cast` what a processor in its graph is, and whether a component beside a button is a button of the same group. So `derive` in `headers/steps.hpp` writes the type info that
+`lr_type_info_of` describes, for the class and for those of its bases that the library does not have; until JUCE the place in the table was null, and the first `dynamic_cast` ended the program. The planted mistake `type_info_of_base` gives
+the button the type info of a class further up: then both buttons of the group stay on. Microsoft's type info counts addresses from the start of a program or DLL in 32 bits, so `linkrule-vm` keeps all of it in one block, which stands for one.
+
 **Functions that are `static` in a header** have no symbol, and a wrapper for them is not built yet, though it could call them as every C++ program does: its file includes the header. It needs a mark in `Function`, so that `symbol_name()` refuses.
 OpenCV has most of them, and its users need them: `+`, `-` and `==` of `Point`, `Size`, `Vec` and `Scalar`, `saturate_cast`, `cvRound`. LLVM with Clang has 26 in its headers, Jolt 8, nlohmann/json, Abseil and LLVM alone 2 each, bullet 1, and spdlog 1 with GCC.
 
@@ -1230,8 +1241,8 @@ reader has not ended after two minutes.
 4. `python headers/real.py --only NAME` with cl, MinGW and Clang, then `--version 19.50` (its library needs a reader with LLVM 20) and `--debug`; `MISTAKES` in `real.py`, the matrix in `.github/workflows/real.yml`
    and the table above. Linux and Apple run there.
 
-JUCE 9 (not done): `juce_TargetPlatform.h` stops MinGW with an `#error`, so its row needs a way to leave a compiler out. Its modules are `.cpp` files (`.mm` on Apple) and want `JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1`
-for library, program and reader; `juce_audio_processors_headless` has `AudioProcessor` and needs only `juce_audio_basics` and `juce_events`, while `juce_audio_processors` needs `juce_gui_extra`. It is under the AGPLv3: nothing of it belongs into this repository.
+A library that refuses a compiler says so in its own headers. `refused` in its row leaves that compiler out, and `real.py` prints `left out: NAME with COMPILER` and the reason, so that no row is missing in silence.
+`real_cplusplus` is for headers that ask for the version by `__cplusplus`: cl says 199711 unless it gets `/Zc:__cplusplus`, and so does the reader.
 
 ## The examples in the README
 `cmake --build build --target linkrule-readme` builds the programs in `README.md` from the text that stands there and compares what they print. With
