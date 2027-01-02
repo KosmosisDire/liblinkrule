@@ -98,6 +98,6 @@ set(CMAKE_BUILD_TYPE [[${CMAKE_BUILD_TYPE}]] CACHE STRING \"\")\n")
                     COMMAND ${CMAKE_COMMAND} -E env "PATH=${path}" ${CMAKE_COMMAND} --build ${readme}/shop/build
                     COMMAND ${CMAKE_COMMAND} -DPROGRAM=${readme}/shop/build/shop${CMAKE_EXECUTABLE_SUFFIX} -DEXPECTED=${readme}/shop.txt ${compare}
                     USES_TERMINAL VERBATIM)
-  add_dependencies(linkrule-readme-shop linkrule linkrule-c linkrule-headers) # what is installed
+  add_dependencies(linkrule-readme-shop linkrule linkrule-c linkrule-headers linkrule-bind) # what is installed
   add_dependencies(linkrule-readme linkrule-readme-shop)
 endif()

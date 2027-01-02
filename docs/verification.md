@@ -205,6 +205,11 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
   it is gone then, as after `f(std::move(x))`. The planted mistake `ended_by_the_other` swaps the two.
 - LLVM is built without type info and exceptions, which changes none of our answers ([wrappers](wrappers.md)).
 
+### The rows with GCC on Linux, in WSL
+`wsl -d Ubuntu-22.04 -- sh headers/build_in_wsl.sh LLVM BUILD` builds `linkrule-bind` and the clients there with nothing installed: it wants the distribution's g++, CMake, make and Python, and LLVM's own archive
+`LLVM-20.1.8-Linux-X64.tar.xz` (SHA-256 `1ead36b3dfcb774b57be530df42bec70ab2d239fbce9889447c7a29a4ddc1ae6`), of which it needs `include`, `lib/*.a`, `lib/cmake`, `lib/clang`, `lib/x86_64-unknown-linux-gnu`, and of `bin`
+`clang-20`, `lld` and `llvm-ar`. BUILD has to be on a disk of Linux. Its last lines say how `real.py` is started there.
+
 ### One more library
 1. `SOURCES` in `headers/libraries.py` pins the archive, with options that leave out everything it would load or find on the computer; without a CMakeLists.txt of its own it gets one in `LISTS`. The repr of its
    `Source` decides what is built again. `LIBRARIES` gets the row: `own` are parts of paths that fit the library's headers alone (`/include/im` also took `immintrin.h`), `defines` those of the library's build.

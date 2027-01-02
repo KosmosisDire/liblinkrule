@@ -410,9 +410,9 @@ Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& 
         if (like_cl && StringRef(w).drop_front() == "permissive-") t.flags.permissive = Flag::Off;
         if (like_cl && StringRef(w).drop_front() == "permissive") t.flags.permissive = Flag::On;
     }
-    std::vector<std::string> of_compiler; // in front of the user's own
-    for (const char* n : of_words) of_compiler.push_back(is(n) ? std::string("-D") + n + "=" + macros[n] : std::string("-U") + n);
-    request.flags.insert(request.flags.begin(), of_compiler.begin(), of_compiler.end());
+    std::vector<std::string> given; // in front of the user's own
+    for (const char* n : of_words) given.push_back(is(n) ? std::string("-D") + n + "=" + macros[n] : std::string("-U") + n);
+    request.flags.insert(request.flags.begin(), given.begin(), given.end());
 
     if (like_cl) {
         const std::optional<std::string> folders = llvm::sys::Process::GetEnv("INCLUDE");
