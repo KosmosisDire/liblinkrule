@@ -153,7 +153,9 @@ private:
     struct Place {
         Value address;
         lr_qual_type type;
-        bool constant = false; // no place, but the value itself, of the type
+        bool constant; // no place, but the value itself, of the type
+        // Not left to an aggregate: a debug build with cl then says C4700 (uninitialized) at each assignment.
+        Place(Value a, lr_qual_type t, bool c = false) : address(a), type(t), constant(c) {}
     };
     struct Var {
         Value address;
