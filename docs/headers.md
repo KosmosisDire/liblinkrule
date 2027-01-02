@@ -10,9 +10,12 @@ For a program without Clang, or another computer, `save_model()` writes a file o
 
 It needs the libraries of Clang 18 or 20. LLVM's own archive for Windows needs `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` and, outside a Visual Studio prompt, `-DLINKRULE_DIAGUIDS=<Visual Studio>/DIA SDK/lib/amd64/diaguids.lib`; Microsoft's library from 19.50 on refuses Clang 18.
 
+**What a library only names.** Nobody needs `std::vector<int>` complete to call `f(std::vector<int>*)`, but who calls it has to make one. So classes from templates that the library's own functions and variables name
+behind pointers and references are made as well (`complete_named` in `headers/reader.cpp`), with their members. The library's own is what does not stand in a folder of the system. If Clang cannot make one, the class has the reason, and the function stays.
+
 **Libraries like Eigen.** There nearly every function returns another class made from a template, whose functions do the same, without an end. So at most 1000 such classes are filled in
-(`kMostLeftClosed` in `headers/reader.cpp`), and a function that takes or returns yet another one is declined. A class that `code` mentions does not count. LLVM and Clang need 561, all other libraries
-tried fewer.
+(`kMostLeftClosed` in `headers/reader.cpp`), and a function that takes or returns yet another one is declined. A class that `code` mentions does not count. None of the libraries in
+`headers/libraries.py` comes to that, LLVM and Clang included.
 
 ## What has a reason instead of an answer
 With a reason, also for everything that has it by value: variable templates; template arguments that are alias templates, class values, floating-point numbers or wider

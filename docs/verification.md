@@ -169,18 +169,18 @@ that this library should be able to answer and does not. Versions and the other 
 
 | Library, with cl 19.43 | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Left | The same client as C++ |
 |---|---|---|---|---|---|---|---|---|
-| LLVM and Clang 18 | 68730 | 9963 | 78 | 54918 | 1221 | 1928 | 622 | no client |
-| LLVM 20.1.8, core and passes | 15762 | 2241 | 38 | 12443 | 380 | 503 | 157 | also Clang; GCC 13 on Linux with LLVM 18 |
-| Qt 6.8.3, Core, Gui and Widgets | 53217 | 15912 | 187 | 34266 | 634 | 1227 | 991 | also Clang, MinGW |
-| JUCE 9.0.7, seven modules | 24756 | 6173 | 491 | 17225 | 237 | 229 | 401 | also `/MDd`, Clang; GCC 13 on Linux; Apple's Clang, both Macs |
-| JoltPhysics 5.7.0 | 20283 | 2358 | 170 | 16972 | 306 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
-| OpenCV 4.12.0, core and imgproc | 7599 | 907 | 76 | 5263 | 13 | 957 | 383 | also Clang, MinGW, GCC 11 on Linux |
-| bullet 3.25 | 4628 | 676 | 152 | 3716 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
-| Skia m151, static | 4664 | 1293 | 62 | 3004 | 76 | 34 | 195 | also Clang |
-| Abseil 20250512.1 | 4088 | 836 | 7 | 2949 | 175 | 67 | 54 | also Clang, MinGW, GCC 11 on Linux |
+| LLVM and Clang 18 | 70281 | 9963 | 78 | 56328 | 1221 | 2063 | 628 | no client |
+| LLVM 20.1.8, core and passes | 16326 | 2241 | 38 | 12984 | 380 | 526 | 157 | also Clang; GCC 13 on Linux with LLVM 18 |
+| Qt 6.8.3, Core, Gui and Widgets | 54144 | 15912 | 187 | 35146 | 640 | 1240 | 1019 | also Clang, MinGW |
+| JUCE 9.0.7, seven modules | 25783 | 6173 | 491 | 18217 | 237 | 268 | 397 | also `/MDd`, Clang; GCC 13 on Linux; Apple's Clang, both Macs |
+| JoltPhysics 5.7.0 | 20484 | 2358 | 170 | 17167 | 312 | 458 | 19 | also Clang, MinGW, GCC 11 on Linux |
+| OpenCV 4.12.0, core and imgproc | 7630 | 907 | 76 | 5438 | 13 | 813 | 383 | also Clang, MinGW, GCC 11 on Linux |
+| bullet 3.25 | 4648 | 676 | 152 | 3736 | 4 | 78 | 2 | also Clang, MinGW, GCC 11 on Linux |
+| Skia m151, static | 4664 | 1293 | 62 | 3014 | 76 | 34 | 185 | also Clang |
+| Abseil 20250512.1 | 4088 | 835 | 7 | 2950 | 175 | 67 | 54 | also Clang, MinGW, GCC 11 on Linux |
 | Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW, GCC 11 on Linux |
 | nlohmann/json 3.12.0 | 1086 | 0 | 15 | 803 | 175 | 56 | 37 | also Clang, MinGW, GCC 11 on Linux |
-| SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
+| SFML | 1079 | 841 | 16 | 187 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
 | yaml-cpp 0.8.0 | 539 | 96 | 9 | 366 | 55 | 11 | 2 | the same |
 | Dawn of 23 April 2026, C++ (`dawn`), cl 19.50 | 1639 | 341 | 2 | 1111 | 159 | 2 | 24 | also Clang |
@@ -191,14 +191,14 @@ Clients for zlib and FLAC++ print the same with cl, too. Most of what is left ar
 What [each file has for itself](wrappers.md#what-each-file-has-for-itself) has no symbol and goes through a wrapper: 380 in OpenCV, among them `+` and `==` of `Point` and `Size`. The rows
 `..., libraries of ...` mix cl and Clang for Windows, both ways. Clang 20 on Linux runs beside GCC in [WSL](#the-rows-with-gcc-on-linux-in-wsl), and it and Apple's Clang on GitHub (`.github/workflows/real.yml`), where somebody has to start them.
 
-`--self-test` plants mistakes, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
+`--self-test` plants mistakes, gives `linkrule-bind` good functions beside broken ones in files of two sizes, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
 
 - The defines of a library's build have to be given to the reader, since layouts depend on them (`debug` in `libraries.py`): a client that was not told so stops before its first line.
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.
 - Jolt's own build gives cl `/fp:fast`, and a program that uses it has no such flag. That does no harm, as `linkrule-bind` links the wrappers behind the library. With the wrappers in front the linker took the inline functions from them, and `linkrule-vm` printed 0.4999991 for 0.5000006; so it did with Bullet and `/MDd`.
 - OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`. On Linux it and Skia hide their symbols even in a static library, so `linkrule-bind` links a [table of addresses](c-api.md#a-static-library-whose-symbols-are-hidden) for `linkrule-vm`.
 - JUCE: `LISTS` makes a static library of seven modules, as its own CMakeLists.txt installs none. MinGW is left out, its headers stop it with an `#error`. It is under the AGPLv3: nothing of it belongs into this repository. Constants such as
-  `Colours::red`, which each file has for itself, are read through a wrapper. Left with cl are 68 functions whose result is `auto`, and most of the others need a class that the headers only declare.
+  `Colours::red`, which each file has for itself, are read through a wrapper. Left with cl are 68 functions whose result is `auto`, and most of the others need a class that the headers only declare, or compare elements that have no `==` or `<`.
 - JUCE asks by `dynamic_cast` what the client's own classes are, so `derive` writes their type info (`lr_type_info_of`); the planted mistake `type_info_of_base` gives that of another class. Microsoft's counts addresses from the start of a DLL in 32 bits:
   `linkrule-vm` keeps all of it in one block, which stands for one.
 - Windows reads no manifest beside a DLL. JUCE asks for version 6 of `comctl32` in it, so it is embedded (`/MANIFEST:EMBED`); a runtime that loads a library with windows needs the same, or gets error 182.

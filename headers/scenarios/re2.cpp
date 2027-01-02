@@ -51,4 +51,13 @@ int main() {
     print(set.Compile());
     print(set.Match("two dates", nullptr));
     print(set.Match("no", nullptr));
+    std::vector<int> which;
+    which.push_back(7);
+    print(static_cast<long long>(which.size()));
+    print(set.Match("two dates, three times", &which));
+    print(static_cast<long long>(which.size()));
+    print(which[0]);
+    print(which[1]);
+    const RE2 named("(?P<day>\\d+)\\.(?P<month>\\d+)");
+    print(named.NamedCapturingGroups().at("month"));
 }

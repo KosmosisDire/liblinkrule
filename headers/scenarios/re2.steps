@@ -92,6 +92,30 @@ print ok
 call `std::string_view::basic_string_view(char const*)` rewrite "no"
 call ok = `re2::RE2::Set::Match(std::string_view, std::vector<int, std::allocator<int>>*)` set rewrite null
 print ok
+# What RE2 only names behind a pointer or a reference: who calls it has to make one.
+room which std::vector<int>
+call `std::vector<int>::vector()` which
+room seven int
+set seven 7
+call `std::vector<int>::push_back(int const&)` which &seven
+call n = std::vector<int>::size which
+print n
+call `std::string_view::basic_string_view(char const*)` rewrite "two dates, three times"
+call ok = `re2::RE2::Set::Match(std::string_view, std::vector<int, std::allocator<int>>*)` set rewrite &which
+print ok
+call n = std::vector<int>::size which
+print n
+call p = `std::vector<int>::data()` which
+print p.0
+print p.1
+end which
+room named re2::RE2
+call `re2::RE2::RE2(char const*)` named "(?P<day>\\d+)\\.(?P<month>\\d+)"
+call groups = re2::RE2::NamedCapturingGroups named
+call `std::string::assign(char const*)` problem "month"
+call nth = `std::map<std::basic_string<char>, int>::at` groups problem
+print nth
+end named
 end problem
 end set
 end broken

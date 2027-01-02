@@ -101,7 +101,7 @@ struct Message {
 
 struct Headers {
     // Each once, in the order of the source, but what a template makes behind the template, and at the end the classes that are only there
-    // because a function takes or returns them. The classes that functions of those take or return are there, too, but without their members
+    // because a function takes or returns them, or one of the library, outside the folders of the system, names them behind a pointer or a reference. The classes that functions of those take or return are there, too, but without their members
     // (Declaration::members_left_out).
     std::vector<Declaration> declarations;
     std::vector<Macro> macros; // if HeaderRequest::macros asks for them, in the order of the source

@@ -86,7 +86,7 @@ LIBRARIES = [
             code="typedef int* Int; typedef float* Float; typedef bool* Bool; typedef float (*Height)(void*, int); typedef ImDrawVert* Corner; typedef ImVector<int> Numbers;"
                  "template Numbers::ImVector(); template Numbers::~ImVector(); template void Numbers::push_back(const int&); template int* Numbers::insert(const int*, const int&);"
                  "template int Numbers::find_index(const int&) const; template int& Numbers::back();",  # not all of them: clear_delete() is for pointers only
-            own=["/include/imgui", "/include/imconfig", "/include/imstb"], libs=["imgui*"]),
+            own=["/include/imgui", "/include/imconfig"], libs=["imgui*"]),
     Library("opencv", "source", 17, ["opencv2/core.hpp", "opencv2/imgproc.hpp"],
             code="typedef int* Int; typedef cv::_InputArray In; typedef cv::_OutputArray Out; typedef cv::_InputOutputArray InOut;"  # in another namespace with /MDd
                  "template unsigned char& cv::Mat::at<unsigned char>(int, int); template float& cv::Mat::at<float>(int, int); template cv::Vec3b& cv::Mat::at<cv::Vec3b>(int, int);"

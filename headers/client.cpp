@@ -289,7 +289,7 @@ private:
 
 int main(int argc, char** argv) {
     linkrule::Arguments arguments;
-    if (const int wrong = arguments.take(argc, argv, {"--model", "--steps", "--out", "--mistake"})) return wrong > 0 ? wrong : 0;
+    if (const int wrong = arguments.take_own(argc, argv, {"--model", "--steps", "--out", "--mistake"})) return wrong > 0 ? wrong : 0;
     steps::Opened opened;
     try {
         if (const int wrong = opened.open(arguments.texts["--model"])) return wrong;

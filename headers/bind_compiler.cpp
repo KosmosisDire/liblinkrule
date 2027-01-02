@@ -35,6 +35,56 @@ Said run(const std::vector<std::string>& words, unsigned seconds) {
     return said;
 }
 
+std::string computer_failed(const Said& said) {
+    if (said.code == 0) return "";
+    const StringRef text(said.text);
+    // Fatal errors that are about the code all the same: limits of the language's nesting, too many errors, #error. Any other fatal one is not.
+    static const char* const of_code[] = {"C1003", "C1004", "C1009", "C1010", "C1012", "C1016", "C1017", "C1019", "C1020", "C1021", "C1026", "C1054", "C1055", "C1057", "C1061", "C1063", "C1064", "C1067", "C1070", "C1071", "C1073", "C1075",
+                                          "C1091", "C1126", "C1128", "C1189", "C1201", "C1202", "C1903", "C1001", "template instantiation", "maximum depth", "too many errors", "recursion"};
+    static const char* const of_computer[] = {"No space left on device", "not enough space on the disk", "out of memory", "virtual memory exhausted", "annot allocate memory", "bad_alloc", "Killed signal", "unable to open output file", "ould not write", "error writing to",
+                                              "error: unable to rename temporary", "Permission denied", "Input/output error", "C2471", "C3859", "error creating or communicating with child process", "Disk quota exceeded"};
+    llvm::SmallVector<StringRef, 64> lines;
+    text.split(lines, '\n');
+    for (const StringRef line : lines) {
+        for (const char* one : of_computer)
+            if (line.contains(one)) return line.trim().str();
+        const size_t fatal = line.find("fatal error");
+        if (fatal != StringRef::npos && std::none_of(std::begin(of_code), std::end(of_code), [&](const char* one) { return line.drop_front(fatal).contains(one); })) return line.trim().str();
+    }
+    if (!text.contains_insensitive("error")) return "the compiler ended with " + std::to_string(said.code) + " and no error" + (text.trim().empty() ? "" : ": " + text.trim().substr(0, 300).str());
+    return "";
+}
+
+bool is_within(const std::string& file, const std::string& folder) {
+    const auto parts = [](StringRef path, bool real) {
+        llvm::SmallString<256> whole(path);
+        if (!real || llvm::sys::fs::real_path(path, whole)) whole = path, (void)llvm::sys::fs::make_absolute(whole);
+        llvm::sys::path::remove_dots(whole, /*remove_dot_dot=*/true);
+        std::vector<std::string> all;
+        for (auto i = llvm::sys::path::begin(whole); i != llvm::sys::path::end(whole); ++i) {
+            if (llvm::sys::path::is_separator((*i)[0]) || *i == ".") continue;
+#ifdef _WIN32
+            all.push_back(i->lower());
+#else
+            all.push_back(i->str());
+#endif
+        }
+        return all;
+    };
+    if (folder.empty()) return false;
+    for (const bool real : {false, true}) { // as written first: a folder can hold links to files that are elsewhere
+        const auto f = parts(file, real), d = parts(folder, real);
+        if (f.size() > d.size() && std::equal(d.begin(), d.end(), f.begin())) return true;
+    }
+    return false;
+}
+
+Result<bool> take_away(const std::vector<std::string>& files) {
+    for (const std::string& f : files)
+        if (const std::error_code wrong = llvm::sys::fs::remove(f)) return invalid("cannot take away the old " + f + ": " + wrong.message());
+    return true;
+}
+
 namespace {
 bool write(const std::string& file, const std::string& text) {
     std::error_code wrong;
@@ -48,6 +98,7 @@ struct Word {
     enum Kind {
         Include, // a folder
         Define, Undefine, Before, // as -D, -U and -include
+        Inside,  // hands -D and -U on to the preprocessor, with commas between: -Wp,-DX,-UY
         Fine,    // changes nothing of the interface, or the compiler itself says what follows from it (macros, folders)
         Changes, // the interface, and Target has no place for it
     } kind;
@@ -69,6 +120,7 @@ const Word kClWords[] = {
     {Word::Changes, "arch:*", false, kProcessor}, {Word::Changes, "GL", false, kNoCode}, {Word::Changes, "Zc:wchar_t-", false, kChar}, {Word::Changes, "Zc:char8_t*", false, kChar},
     {Word::Changes, "Zc:alignedNew*", false, kNew}, {Word::Changes, "Zc:sizedDealloc*", false, kNew}, {Word::Changes, "Zc:referenceBinding*", false, "it changes which conversions there are, and with them the traits of classes, and Target has no place for that"},
     {Word::Changes, "fsanitize*", false, "the standard library has other classes then"}, {Word::Changes, "m*", false, kProcessor}, {Word::Changes, "flto*", false, kNoCode},
+    {Word::Inside, "Wp,*", false, ""}, {Word::Inside, "clang:-Wp,*", false, ""}, {Word::Define, "clang:-D*", false, ""}, {Word::Undefine, "clang:-U*", false, ""},
     {Word::Changes, "clang:*", false, "what is behind it is for another command line, which is not looked at here"}, {Word::Changes, "Xclang", false, "what is behind it is for another command line, which is not looked at here"},
     {Word::Fine, "nologo", false, ""}, {Word::Fine, "O*", false, ""}, {Word::Fine, "W*", false, ""}, {Word::Fine, "w*", false, ""}, {Word::Fine, "external:W*", false, ""}, {Word::Fine, "external:anglebrackets", false, ""},
     {Word::Fine, "MD", false, ""}, {Word::Fine, "MT", false, ""}, {Word::Fine, "MDd", false, ""}, {Word::Fine, "MTd", false, ""}, {Word::Fine, "EH*", false, ""}, {Word::Fine, "GR*", false, ""},
@@ -88,7 +140,7 @@ const Word kGnuWords[] = {
     {Word::Changes, "fabi-version*", false, "names and places are then those of another version of the compiler"}, {Word::Changes, "fclang-abi-compat*", false, "names and places are then those of another version of the compiler"},
     {Word::Changes, "fabi-compat-version*", false, "names are then those of another version of the compiler"}, {Word::Changes, "fsized-deallocation", false, kNew}, {Word::Changes, "fno-sized-deallocation", false, kNew},
     {Word::Changes, "faligned-*", false, kNew}, {Word::Changes, "flto*", false, kNoCode}, {Word::Changes, "fsanitize*", false, "the standard library has other classes then"},
-    {Word::Changes, "Wl,*", false, "it is for the linker, so give it with --link"},
+    {Word::Inside, "Wp,*", false, ""}, {Word::Changes, "Wl,*", false, "it is for the linker, so give it with --link"},
     {Word::Fine, "O*", false, ""}, {Word::Fine, "g*", false, ""}, {Word::Fine, "W*", false, ""}, {Word::Fine, "w", false, ""}, {Word::Fine, "std=*", false, ""}, {Word::Fine, "pthread", false, ""}, {Word::Fine, "pipe", false, ""},
     {Word::Fine, "pedantic*", false, ""}, {Word::Fine, "fPIC", false, ""}, {Word::Fine, "fpic", false, ""}, {Word::Fine, "fPIE", false, ""}, {Word::Fine, "fpie", false, ""}, {Word::Fine, "fvisibility*", false, ""},
     {Word::Fine, "fexceptions", false, ""}, {Word::Fine, "fno-exceptions", false, ""}, {Word::Fine, "frtti", false, ""}, {Word::Fine, "fno-rtti", false, ""}, {Word::Fine, "ffunction-sections", false, ""}, {Word::Fine, "fdata-sections", false, ""},
@@ -308,7 +360,8 @@ public:
         if (groups) files += "-Wl,--start-group\n";
         for (const std::string& l : libraries) files += quoted(l);
         for (const std::string& m : more) files += "\"" + escaped(m) + "\"\n";
-        if (groups) files += "-Wl,--end-group\n", own.push_back("-Wl,--no-demangle");
+        if (groups) files += "-Wl,--end-group\n";
+        own.push_back("-Wl,--no-demangle"); // for Apple's linker, which has no such word, Clang takes it itself
         if (!write(out + ".rsp", files)) return {-1, "cannot write beside " + out};
         std::vector<std::string> words = words_;
         words.insert(words.end(), {"-shared", "-o", out, "@" + out + ".rsp"});
@@ -345,24 +398,7 @@ private:
 };
 } // namespace
 
-Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& words, const std::string& folder, bool c, const std::vector<std::string>& harmless) {
-    const auto path = llvm::sys::findProgramByName(words[0]);
-    if (!path) return invalid("the compiler " + words[0] + " was not found");
-    const std::string name = llvm::sys::path::stem(words[0]).lower();
-    const bool like_cl = name == "cl" || name == "clang-cl";
-    if (like_cl)
-        for (const char* more : {"CL", "_CL_"})
-            if (llvm::sys::Process::GetEnv(more)) return invalid(std::string("the environment variable ") + more + " gives cl more words: put them behind -- and take it away");
-    std::unique_ptr<Compiler> out;
-    if (like_cl) out.reset(new Cl);
-    else out.reset(new Gnu);
-    HeaderRequest& request = out->request_;
-    out->words_ = words;
-    out->c_ = request.c = c;
-    request.target.cxx_std = 17;
-
-    // Its words, one by one. What nobody here knows is an error: it could change what the headers mean.
-    std::vector<std::string> asking{words[0]}; // without folders, defines and files in front
+Result<bool> read_words(const std::vector<std::string>& words, bool like_cl, const std::vector<std::string>& harmless, HeaderRequest& request, std::vector<std::string>& other) {
     for (size_t i = 1; i < words.size(); ++i) {
         const StringRef word(words[i]);
         if (word.size() < 2 || (word[0] != '-' && !(like_cl && word[0] == '/'))) return invalid("'" + words[i] + "' is no flag: behind -- stands the compiler with its flags alone. Headers go to --header, libraries to --library and --link");
@@ -381,7 +417,7 @@ Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& 
             next = w.has_value && rest.empty();
         }
         if (std::find(harmless.begin(), harmless.end(), words[i]) != harmless.end()) {
-            asking.push_back(words[i]);
+            other.push_back(words[i]);
             continue;
         }
         if (!found) return unsupported("the flag '" + words[i] + "' is not known here. If it changes nothing in the interface of the library (sizes, names, calls), say so: --harmless " + words[i]);
@@ -393,11 +429,45 @@ Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& 
         case Word::Define: request.flags.push_back("-D" + (like_cl && !value.contains('=') && value.contains('#') ? value.split('#').first.str() + "=" + value.split('#').second.str() : value.str())); break;
         case Word::Undefine: request.flags.push_back("-U" + value.str()); break;
         case Word::Before: request.flags.insert(request.flags.end(), {"-include", value.str()}); break;
+        case Word::Inside: {
+            llvm::SmallVector<StringRef, 8> parts;
+            value.split(parts, ',', -1, /*KeepEmpty=*/false);
+            for (size_t p = 0; p < parts.size(); ++p) {
+                StringRef one = parts[p];
+                const bool defines = one.consume_front("-D");
+                if (!defines && !one.consume_front("-U")) return unsupported("the flag '" + words[i] + "' is not taken: of what it hands on, only -D and -U are known here, and not '" + parts[p].str() + "'");
+                if (one.empty() && ++p < parts.size()) one = parts[p];
+                if (one.empty()) return invalid("the flag '" + words[i] + "' has a -D or -U without a name");
+                request.flags.push_back((defines ? "-D" : "-U") + one.str());
+            }
+            break;
+        }
         default:
-            if (next) asking.push_back(words[i - 1]);
-            asking.push_back(words[i]);
+            if (next) other.push_back(words[i - 1]);
+            other.push_back(words[i]);
         }
     }
+    return true;
+}
+
+Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& words, const std::string& folder, bool c, const std::vector<std::string>& harmless) {
+    const auto path = llvm::sys::findProgramByName(words[0]);
+    if (!path) return invalid("the compiler " + words[0] + " was not found");
+    const std::string name = llvm::sys::path::stem(words[0]).lower();
+    const bool like_cl = name == "cl" || name == "clang-cl";
+    if (like_cl)
+        for (const char* more : {"CL", "_CL_"})
+            if (llvm::sys::Process::GetEnv(more)) return invalid(std::string("the environment variable ") + more + " gives cl more words: put them behind -- and take it away");
+    std::unique_ptr<Compiler> out;
+    if (like_cl) out.reset(new Cl);
+    else out.reset(new Gnu);
+    HeaderRequest& request = out->request_;
+    out->words_ = words;
+    out->c_ = request.c = c;
+    request.target.cxx_std = 17;
+
+    std::vector<std::string> asking{words[0]}; // without folders, defines and files in front
+    if (const auto taken = read_words(words, like_cl, harmless, request, asking); !taken) return taken.error();
 
     const std::string file = folder + "/who" + (c ? ".c" : ".cc");
     std::string text;
@@ -442,6 +512,7 @@ Result<std::unique_ptr<Compiler>> Compiler::ask(const std::vector<std::string>& 
     }
     std::vector<std::string> given; // in front of the user's own
     for (const char* n : of_words) given.push_back(is(n) ? std::string("-D") + n + "=" + macros[n] : std::string("-U") + n);
+    given.insert(given.end(), {"-Wno-builtin-macro-redefined", "-Wno-macro-redefined"}); // the reader's Clang has some of them already
     request.flags.insert(request.flags.begin(), given.begin(), given.end());
 
     if (like_cl) {

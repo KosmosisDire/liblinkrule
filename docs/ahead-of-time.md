@@ -22,7 +22,8 @@ Behind `--` stands the compiler as a program that uses the library calls it. `li
 
 **Ship** the model, one of the two files with wrappers, and the library.
 
-It ends with an error if the headers have errors, if a flag would change the library's interface in a way that the reader cannot be told, or if something fails that it cannot put down to a single function.
+It ends with an error if the headers have errors, if a header is not one of the library's own, if a flag would change the library's interface in a way that the reader cannot be told, or if something fails that says nothing of a single function: no memory, a full disk, a compiler that was ended.
+Then none of these files is there, also none of an earlier run.
 Called again with nothing changed it does nothing.
 
 ### What gets a wrapper
@@ -30,11 +31,11 @@ What has no symbol in the library (templates, inline functions, and what a heade
 - `thread_local` variables, whose symbol is no address: the wrapper returns that of the calling thread;
 - constructors and destructors that nobody wrote, where C++ makes some that do something;
 - constructors and destructors for a part, of classes with virtual functions: a class of the language that derives from one calls these;
-- classes from elsewhere that the library's functions take or give (`std::string`), with their members.
+- classes from elsewhere that the library's functions and variables name (`std::string`, `std::vector<int>*`), with their members: who calls the function has to make one.
 
 The wrappers are compiled for size, unless a flag behind `--` says something of optimization.
 
-The library's compiler is the judge. What it refuses is left out with its message, and so is what the linker finds nowhere.
+The library's compiler is the judge. What it refuses in a file of its own is left out with its message from there, and so is what the linker finds nowhere.
 
 ### `list.txt`
 Columns with a tab between them, and their names in the first line:
@@ -49,9 +50,9 @@ Columns with a tab between them, and their names in the first line:
 | `name`, `at`, `why` | the C++ name, file and line, and the reason if it is not reached |
 
 ### What stays your choice
-- **Which templates with which types.** What a signature or a class of the library names (`std::vector<Shop>`) comes by itself. What no header mentions has to be said: `--code "template class Array<MyType>;"`.
+- **Which templates with which types.** What a signature or a class of the library names (`std::vector<Shop>`), by value or behind pointers and references, comes by itself. What no header mentions has to be said: `--code "template class Array<MyType>;"`. A class that stays `incomplete`, or cannot be made, has the reason in `why`.
 - **`--link`**: what the library needs of the system, as for any program that links with it.
-- **`--own`**, if other headers than the library's stand in the folders of `-I`.
+- **`--own`**, if other headers than the library's stand in the folders of `-I`, or the library's own do not, as in `/usr/include`. Each has to be a part of the path of a file that was read.
 - **`--unit`**, for several libraries in one program: two with the same unit have some names twice.
 - **`--harmless FLAG`** for a flag that the command does not know and that you do.
 

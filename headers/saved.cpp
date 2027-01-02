@@ -65,6 +65,31 @@ std::optional<std::string> content(const std::string& file) {
     return (*read)->getBuffer().str();
 }
 
+// What stands in the file, behind a hash that holds.
+struct Kept {
+    std::string key;
+    std::vector<std::pair<std::string, std::string>> files; // as Inputs::found
+    std::string model;
+};
+std::optional<Kept> kept_in(const std::string& file) {
+    const std::optional<std::string> whole = content(file);
+    if (!whole) return std::nullopt;
+    llvm::StringRef rest = *whole;
+    if (!rest.consume_front(kMagic) || rest.size() < kHash) return std::nullopt;
+    const std::string hash = rest.take_front(kHash).str();
+    rest = rest.drop_front(kHash);
+    if (hash_of(rest.data(), rest.size()) != hash) return std::nullopt;
+    const std::optional<std::string> key = next(rest), files = next(rest);
+    if (!key || !files) return std::nullopt;
+    Kept kept{*key, {}, rest.str()};
+    for (llvm::StringRef left = *files; !left.empty();) {
+        const std::optional<std::string> path = next(left), was = next(left);
+        if (!path || !was) return std::nullopt;
+        kept.files.emplace_back(*path, *was);
+    }
+    return kept;
+}
+
 bool still_there(const std::string& path, const std::string& was) {
     if (was == Inputs::kMissing) return !llvm::sys::fs::exists(path);
     if (was == Inputs::kUnread) return llvm::sys::fs::exists(path);
@@ -83,21 +108,21 @@ std::string hash_of(const char* data, size_t size) {
 const char* const kReader = LINKRULE_READER;
 
 std::optional<Headers> load(Context& context, const HeaderRequest& request, const std::string& file) {
-    const std::optional<std::string> asked = key_of(request), whole = content(file);
-    if (!asked || !whole) return std::nullopt;
-    llvm::StringRef rest = *whole;
-    if (!rest.consume_front(kMagic) || rest.size() < kHash) return std::nullopt;
-    const std::string hash = rest.take_front(kHash).str();
-    rest = rest.drop_front(kHash);
-    if (hash_of(rest.data(), rest.size()) != hash) return std::nullopt;
-    const std::optional<std::string> key = next(rest), files = next(rest);
-    if (!key || *key != *asked || !files) return std::nullopt;
-    for (llvm::StringRef left = *files; !left.empty();) {
-        const std::optional<std::string> path = next(left), was = next(left);
-        if (!path || !was || !still_there(*path, *was)) return std::nullopt;
-    }
-    const Result<Headers> headers = open_model(context, request.target, rest.str());
+    const std::optional<std::string> asked = key_of(request);
+    const std::optional<Kept> kept = asked ? kept_in(file) : std::nullopt;
+    if (!kept || kept->key != *asked) return std::nullopt;
+    for (const auto& one : kept->files)
+        if (!still_there(one.first, one.second)) return std::nullopt;
+    const Result<Headers> headers = open_model(context, request.target, kept->model);
     return headers ? std::optional<Headers>(*headers) : std::nullopt;
+}
+
+std::vector<std::string> files_read(const std::string& file) {
+    std::vector<std::string> files;
+    if (const std::optional<Kept> kept = kept_in(file))
+        for (const auto& one : kept->files)
+            if (one.second != Inputs::kMissing && one.second != Inputs::kUnread) files.push_back(one.first);
+    return files;
 }
 
 bool save(const Headers& headers, const HeaderRequest& request, const Inputs& inputs, const std::string& file) {
