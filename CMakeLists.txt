@@ -119,7 +119,7 @@ if(LINKRULE_HEADERS)
       target_compile_options(${target} PRIVATE /wd4702 /wd4244)
     endif()
     if(NOT LLVM_ENABLE_RTTI)
-      target_compile_options(${target} PRIVATE $<IF:$<CXX_COMPILER_FRONTEND_VARIANT:MSVC>,/GR-,-fno-rtti>)
+      target_compile_options(${target} PRIVATE $<IF:$<BOOL:${MSVC}>,/GR-,-fno-rtti>)
     endif()
   endfunction()
 

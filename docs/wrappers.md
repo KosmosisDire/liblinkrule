@@ -23,6 +23,9 @@ struct { int state, unused; union { double align; char value[32]; struct { char*
 shop_name_5d1c0a97e2b4f683(&r, shop, 3); /* state 0: end r.u.value with the wrapped destructor; else shop_free(r.u.error.text) */
 ```
 
+Whoever calls `write_wrappers()` alone has to expect wrappers that do not compile: a member of a class template can have a body that its type does not allow, and only the library's compiler finds that.
+[`linkrule-bind`](ahead-of-time.md#what-to-make-for-each-target) sorts them out.
+
 ## Results and parameters
 - The caller gives memory. The wrapper writes a state (0 value, 1 C++ exception, 2 anything else thrown) and in the same room either the value, made in place, or a copy of `what()` and its length: null for state 2 or
   without memory. `ResultLayout` has the places, and the caller may choose them, and the three states, to fit a result type of their own.

@@ -186,6 +186,8 @@ public:
 
         for (const std::string& f : o_.libraries)
             if (const Result<bool> found = bind::add_symbols(f, library_); !found) return fail(found.error().message);
+        for (const std::string& f : compiler_.run_time())
+            if (const Result<bool> found = bind::add_symbols(f, library_); !found) return fail(found.error().message);
         const Session session(*abi);
         session_ = &session;
         decide(*read);

@@ -291,6 +291,15 @@ public:
         return os == OS::Windows ? name + ".dll" : "lib" + name + (os == OS::MacOS || os == OS::IOS ? ".dylib" : ".so");
     }
     std::string archive(const std::string& name) const override { return "lib" + name + ".a"; }
+    std::vector<std::string> run_time() const override {
+        std::vector<std::string> files;
+        if (request_.target.os == OS::Windows && !c_)
+            for (const char* name : {"libstdc++.a", "libc++.a"}) {
+                const std::string file = StringRef(run({words_[0], std::string("-print-file-name=") + name}, 60).text).trim().str();
+                if (llvm::sys::path::is_absolute(file) && llvm::sys::fs::exists(file)) files.push_back(file); // only the name comes back if there is none
+            }
+        return files;
+    }
 
 private:
     Said start(const std::string& source, const std::string& object, const std::string& first, const std::string& language) {

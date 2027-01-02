@@ -102,7 +102,7 @@ Every answer is a `Result`: check it before you use it, `error().message` says w
 
 ## From a header to a call
 What can be read, and what is declined: [Reading headers](docs/headers.md).
-How a program without Clang and headers uses what was read once: [Bindings ahead of time](docs/ahead-of-time.md).
+For a whole library, `linkrule-bind` does all of this in one command, and a program without Clang and headers uses what it made: [Bindings ahead of time](docs/ahead-of-time.md).
 
 A C++ library, and a program that knows nothing of it but its header: it writes LLVM IR that calls the library. These four files are a
 whole project.

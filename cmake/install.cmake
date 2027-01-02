@@ -7,8 +7,9 @@ set(public linkrule linkrule-c)
 if(LINKRULE_HEADERS)
   list(APPEND public linkrule-headers)
   # With the headers of Clang that it reads with: it looks for them beside itself, so that the folder works on another computer, too.
+  string(REGEX REPLACE "[^/]+/*$" "" above "${CMAKE_INSTALL_BINDIR}")
   install(TARGETS linkrule-bind RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-  install(DIRECTORY ${LINKRULE_CLANG_HEADERS}/include/ DESTINATION ${CMAKE_INSTALL_BINDIR}/../share/linkrule/clang/include)
+  install(DIRECTORY ${LINKRULE_CLANG_HEADERS}/include/ DESTINATION ${above}share/linkrule/clang/include)
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}) # this folder is the list of public headers
 else()
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} PATTERN headers.hpp EXCLUDE) # its functions are not there

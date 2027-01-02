@@ -6,13 +6,53 @@ computers that have neither the headers nor a C++ compiler, and is itself built 
 ## What to make, for each target
 A target is the system and who compiled the library: compiler, its version, C++ standard, flags. Another one is another model.
 
-1. Read the headers: `read_headers()` or `lr_read_headers()`.
-2. Write the **model**: `save_model()` or `lr_save_model()` gives bytes, for a file or for your own package format.
-3. Write the wrappers with `write_wrappers()` for what has no symbol in the library or can throw, and compile the text with the library's compiler and flags.
-   See [Wrappers](wrappers.md).
+One command makes all of it. It is built and installed with the headers module (`LINKRULE_HEADERS`), and needs the library's headers, its compiler and what was built:
+```
+linkrule-bind --out out/re2 --header re2/re2.h --library lib/re2.lib --library lib/absl_strings.lib -- cl /MD /EHsc /std:c++17 /I include
+```
+Behind `--` stands the compiler as a program that uses the library calls it. `linkrule-bind --help` has the other words. In the folder are then:
 
-**Ship** the model, the compiled wrappers and the library. Nothing has to be written down about the wrappers but which functions you wrapped, if you do not decide that by a rule, and what you gave
-`write_wrappers()` beside them: `unit`, and a `ResultLayout` or `way` of your own.
+| File | What it is |
+|---|---|
+| `wrappers.model` | the **model**: what the headers declare |
+| `wrappers.dll`, `libwrappers.so`, `libwrappers.dylib` | for a language that loads at run time: all wrappers, and everything of a static library that can be asked for by its symbol |
+| `wrappers-static.lib`, `libwrappers-static.a` | the wrappers alone, for a compiler that links. A linker takes only the functions that the program uses |
+| `list.txt` | every declaration of the library, how it is reached, and if it is not, why |
+| `work/` | what makes the next run quick. Not to be shipped |
+
+**Ship** the model, one of the two files with wrappers, and the library.
+
+It ends with an error if the headers have errors, if a flag would change the library's interface in a way that the reader cannot be told, or if something fails that it cannot put down to a single function.
+Called again with nothing changed it does nothing.
+
+### What gets a wrapper
+What has no symbol in the library, and what can throw, as no exception may pass a frame of the language. Besides the library's own declarations also:
+- constructors and destructors that nobody wrote, where C++ makes some that do something;
+- constructors and destructors for a part, of classes with virtual functions: a class of the language that derives from one calls these;
+- classes from elsewhere that the library's functions take or give (`std::string`), with their members.
+
+The library's compiler is the judge. What it refuses is left out with its message, and so is what the linker finds nowhere.
+
+### `list.txt`
+Columns with a tab between them, and their names in the first line:
+
+| Column | |
+|---|---|
+| `declaration` | its place among the declarations of the model |
+| `kind` | `function`, `variable`, `class`, `enumeration`, `typedef`, `template`; with more words for what is listed besides: `unwritten constructor`, `destructor for a part`, `function from elsewhere` |
+| `how` | `symbol`, `wrapper`, `table` (pure virtual: through the virtual table), `value` (a constant that the model has), `answered` (classes and types), `template` (not made with any types) |
+| | not reached: `private`, `incomplete`, `declined` (this library has no answer), `does not compile`, `not in the library`, `does not link` |
+| `symbol`, `wrapper` | the names for a linker. What has both can be called either way; only the wrapper catches exceptions |
+| `name`, `at`, `why` | the C++ name, file and line, and the reason if it is not reached |
+
+### What stays your choice
+- **Which templates with which types.** What a signature or a class of the library names (`std::vector<Shop>`) comes by itself. What no header mentions has to be said: `--code "template class Array<MyType>;"`.
+- **`--link`**: what the library needs of the system, as for any program that links with it.
+- **`--own`**, if other headers than the library's stand in the folders of `-I`.
+- **`--unit`**, for several libraries in one program: two with the same unit have some names twice.
+- **`--harmless FLAG`** for a flag that the command does not know and that you do.
+
+`write_wrappers()` offers more to a host that calls it, which this command does not: a `ResultLayout` and a `way` of your own. Then the steps are `read_headers()`, `save_model()`, and the wrappers compiled by you.
 
 ## What to open
 ```c
@@ -24,7 +64,7 @@ if (lr_open(&target, &session) != LR_OK) return fail(lr_message(NULL));
 if (lr_open_model(session, bytes, size, &headers) != LR_OK) return fail(lr_message(session));
 ```
 In C++ `model_target()`, `make_abi()` and `open_model()`. From here on everything is as after `lr_read_headers()`: symbols, layouts, call plans, LLVM views, virtual tables, classes of your own, type info.
-For a wrapped function ask `lr_write_wrappers()` again, with the same `unit`, and forget the text: the answer has the wrapper's symbol, how to call it and where its result is. It can be asked for one function at a time,
+For a wrapped function ask `lr_write_wrappers()` again, with the same `unit` (`lr`, if you gave `linkrule-bind` none), and forget the text: the answer has the wrapper's symbol, how to call it and where its result is. It can be asked for one function at a time,
 when that is first needed: no wrapper depends on the others.
 
 `headers/vm.cpp` is such a program. It knows a library by its model alone, and runs the scenarios of every [real library](verification.md#real-libraries).

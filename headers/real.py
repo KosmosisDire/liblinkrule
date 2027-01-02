@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "verify"))
@@ -245,7 +246,7 @@ def bind(compiler, lib, jobs, where=None, flags=(), more=()):
     where = where or place_of(compiler, lib)
     words = [("--header", h) for h in headers] + [("--own", o) for o in lib.own] + [("--library", f) for f in files] + [("--link", w) for w in [*needs, *compiler.SYSTEM]]
     command = [str(program("bind")), "--out", str(where), "--code", lib.code, "--jobs", str(jobs), *["--c"] * (lib.std == "c"), *(str(w) for pair in words for w in pair), *more, "--", *compiler.command(lib, lib.std == "c"), *flags]
-    with open(OUT / "bind.txt", "w+b") as said:
+    with tempfile.TemporaryFile() as said:
         started = subprocess.Popen(command, env={**os.environ, **compiler.env}, stdout=subprocess.PIPE, stderr=said)
         for line in started.stdout:
             if step := re.match(rb"\[(\d+)/(\d+)\]", line):

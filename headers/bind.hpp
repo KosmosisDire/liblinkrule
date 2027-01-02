@@ -51,6 +51,7 @@ public:
     // A library to load, which gives out `symbols`. `libraries` are searched for what is missing, `more` are words for the linker.
     virtual Said link(const std::vector<std::string>& objects, const std::vector<std::string>& libraries, const std::vector<std::string>& more, const std::string& out,
                       const std::vector<std::string>& symbols) = 0;
+    virtual std::vector<std::string> run_time() const { return {}; }            // C++'s own library, where a DLL has it inside and has to give it out like the library
     virtual std::string loadable(const std::string& name) const = 0;             // the files' names
     virtual std::string archive(const std::string& name) const = 0;
 

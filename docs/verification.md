@@ -158,7 +158,7 @@ python headers/check.py --self-test    # one planted mistake in the reader at a 
 - On GitHub `.github/workflows/headers.yml` does the same on Ubuntu and on macOS with Apple's SDK.
 
 ## Real libraries
-`python headers/real.py` takes the public headers of a library, asks for everything they declare, looks the symbols up in the library that the compiler built, and compiles and links a wrapper for the rest. Then
+`python headers/real.py` calls [`linkrule-bind`](ahead-of-time.md#what-to-make-for-each-target) for a library as any user does, and counts its `list.txt`. Then
 a client in LLVM IR, made from `headers/scenarios/NAME.steps` and our answers alone, has to print the same as `NAME.cpp`. So has `linkrule-vm` (`headers/vm.cpp`), which does the same steps from the model alone, without headers or a compiler, as the runtime
 of a language: `headers/by_plan.hpp` is the part that a host would copy.
 
@@ -187,9 +187,11 @@ Clients for zlib and FLAC++ print the same with cl, too. Most of what is left ar
 functions that are `static` in a header: they have no symbol, and a wrapper for them, which could call them, is not built yet. OpenCV has 380 of those, among them `+` and `==` of `Point` and `Size`. The rows
 `..., libraries of ...` mix cl and Clang for Windows, both ways. Clang on Linux and Apple's Clang run on GitHub (`.github/workflows/real.yml`), where somebody has to start them.
 
+`--self-test` plants mistakes, and runs `linkrule-bind-check` (`headers/check_bind.cpp`): examples of what each compiler and linker says, and of who uses what in object files.
+
 - The defines of a library's build have to be given to the reader, since layouts depend on them (`debug` in `libraries.py`): a client that was not told so stops before its first line.
 - The reader cannot be told processor flags such as `/arch:AVX2`, so Jolt is built without.
-- OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`. On Linux it and Skia hide their symbols even in a static library, so `real.py` links a [table of addresses](c-api.md#a-static-library-whose-symbols-are-hidden) for `linkrule-vm`.
+- OpenCV with `/MDd` has its classes in a namespace `debug_build_guard` and writes a log with times: the client prints the same with `OPENCV_LOG_LEVEL=ERROR`. On Linux it and Skia hide their symbols even in a static library, so `linkrule-bind` links a [table of addresses](c-api.md#a-static-library-whose-symbols-are-hidden) for `linkrule-vm`.
 - Bullet with `/MDd`: the client prints the same, and `linkrule-vm` 0.49999997 for 0.5. Bullet's own files have two versions of `btVector3::normalize()` then, and the linker takes the exact one for the programs and the other for the DLL.
 - JUCE: `LISTS` makes a static library of seven modules, as its own CMakeLists.txt installs none. MinGW is left out, its headers stop it with an `#error`. It is under the AGPLv3: nothing of it belongs into this repository. Left with cl are 159 functions
   that are the same as another, 145 constants that only the file which includes the header has (`Colours::red`; `Colour(0xffff0000)` works) and 68 whose result is `auto`.

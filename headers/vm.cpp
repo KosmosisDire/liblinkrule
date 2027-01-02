@@ -101,7 +101,7 @@ public:
                 const char* name;
                 void* address;
             };
-            // What a static library hides, dlsym() does not find. LinuxGnu.loadable() in real.py links a table with it.
+            // What a static library hides, dlsym() does not find. linkrule-bind links a table with it.
             if (auto entry = static_cast<const Entry*>(dlsym(library, "lr_addresses")))
                 for (; entry->name; ++entry)
                     if (name == entry->name) return address(entry->address);
