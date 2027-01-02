@@ -934,7 +934,8 @@ python headers/check.py --self-test    # one planted mistake in the reader at a 
 ```
 
 LLVM's own archive for Windows (`clang+llvm-20.1.8-x86_64-pc-windows-msvc`) works; it needs `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` and a
-Visual Studio environment. Microsoft's library from 19.50 on refuses Clang 18.
+Visual Studio environment, or `-DLINKRULE_DIAGUIDS=<Visual Studio>/DIA SDK/lib/amd64/diaguids.lib`. After a configure that failed, delete the build folder: with
+`CMAKE_CXX_COMPILER` given again, CMake drops its cache and with it `LINKRULE_HEADERS`. Microsoft's library from 19.50 on refuses Clang 18.
 
 - **Clang** says what is declared: every type level by level, qualifiers, `noexcept`, conventions, access, deleted, virtual, pure, final, inline,
   special members, bit widths, what a typedef stands for, what is under an enumeration, `thread_local`. And what follows from it: size,
