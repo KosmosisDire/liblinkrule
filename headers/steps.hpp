@@ -46,6 +46,12 @@ template <class T> struct List {
 };
 template <class T> List<T> list(const T* first, size_t count) { return {first, count}; }
 
+// A number or an address in an object of type info.
+template <class Value> struct InfoField {
+    const lr_type_info_field& is;
+    Value to; // what its symbol stands for, if it has one
+};
+
 // Without what people and our own spelling write differently.
 inline std::string plain(std::string s) {
     std::string out;
@@ -285,16 +291,61 @@ private:
                 if (e.kind == LR_ENTRY_VCALL_OFFSET || e.kind == LR_ENTRY_VBASE_OFFSET || e.kind == LR_ENTRY_OFFSET_TO_TOP) {
                     entries.push_back(m_.offset_entry(e.value));
                 } else if (e.kind == LR_ENTRY_FUNCTION && (bodies.count(e.function) || look(e.function).kind == LR_FUNCTION_DESTRUCTOR)) {
-                    if (e.this_way_count || e.result_way_count) throw Wrong("a thunk");
+                    if (bodies.count(e.function) && (e.this_way_count || e.result_way_count)) throw Wrong("a thunk");
                     entries.push_back(handler(e, bodies.count(e.function) ? bodies[e.function] : 0, lines));
                 } else if (e.kind == LR_ENTRY_FUNCTION) {
                     entries.push_back(m_.inherited(ask<const char*>("what a table holds", lr_vtable_entry_symbol, e.id), object, t.vptr_offset, e.offset));
-                } else { // no type info: only dynamic_cast and typeid would ask for it
+                } else if (e.kind == LR_ENTRY_TYPE_INFO) {
+                    entries.push_back(type_info(own->record, e));
+                } else {
                     entries.push_back(m_.null());
                 }
             }
             m_.set_table(entries, static_cast<uint64_t>(-t.entries[0].offset), object, t.vptr_offset);
         }
+    }
+
+    // ---- Type info: dynamic_cast, typeid and catch in the library ask for it
+
+    Value type_info(const lr_record_id* own, const lr_vtable_entry& e) {
+        if (mistake == "type_info_of_base") { // of that of its base
+            const lr_record_view& base = look(look(own).bases[0].record);
+            if (base.base_count) return write_type_info(type_of(base.bases[0].record));
+        }
+        write_type_info(type_of(own));
+        return infos_.at(ask<const char*>("what a table holds", lr_vtable_entry_symbol, e.id));
+    }
+    // All objects of a class, as each C++ file that needs them has them. What is in a table of the class itself.
+    Value write_type_info(lr_qual_type type) {
+        const lr_type_info& all = *ask<const lr_type_info*>("type info of " + spelled(type), lr_type_info_of, type);
+        const auto relative = [](const lr_type_info_field& f) { return f.form == LR_FORM_IMAGE_RELATIVE; };
+        const bool in_image = std::any_of(all.objects, all.objects + all.object_count, [&](const lr_type_info_object& o) { return std::any_of(o.fields, o.fields + o.field_count, relative); });
+        std::vector<const lr_type_info_object*> ours;
+        Value first = m_.null();
+        for (const lr_type_info_object& o : list(all.objects, all.object_count)) {
+            const std::string name = ask<const char*>("a name", lr_special_symbol_name, &o.symbol);
+            if (!infos_.count(name)) {
+                uint64_t size = o.text_length + 1;
+                for (const lr_type_info_field& f : list(o.fields, o.field_count)) size = std::max<uint64_t>(size, f.offset + f.size + o.text_length + 1);
+                bool there = false; // the library's own, which is as good
+                infos_[name] = m_.info_room(name, size, in_image, there);
+                if (!there) ours.push_back(&o);
+            }
+            if (&o == all.objects || (o.symbol.kind == LR_SPECIAL_OBJECT_LOCATOR && !o.symbol.path_count)) first = infos_[name];
+        }
+        for (const lr_type_info_object* o : ours) {
+            const std::string name = ask<const char*>("a name", lr_special_symbol_name, &o->symbol);
+            std::vector<InfoField<Value>> fields;
+            for (const lr_type_info_field& f : list(o->fields, o->field_count)) fields.push_back({f, f.form == LR_FORM_NUMBER ? m_.null() : info_at(f.symbol)});
+            m_.write_info(infos_.at(name), name, o->linking == LR_LINKING_INTERNAL, fields, std::string(o->text, o->text_length));
+        }
+        return first;
+    }
+    Value info_at(const lr_special_symbol& s) {
+        const std::string name = ask<const char*>("a name", lr_special_symbol_name, &s);
+        if (s.kind == LR_SPECIAL_VTABLE) return m_.symbol(name, false); // of a class of the C++ library
+        if (!infos_.count(name)) write_type_info(s.kind == LR_SPECIAL_TYPE_INFO ? s.type : type_of(s.record)); // of a base
+        return infos_.at(name);
     }
 
     // A function for a table, with our steps in it. Line 0: a destructor that does nothing. The machine says when they are done: a runtime does them
@@ -818,6 +869,7 @@ private:
     std::map<std::string, uint64_t> constants_;
     std::map<std::string, std::string> texts_;
     std::map<std::string, Var> vars_;
+    std::map<std::string, Value> infos_; // objects of type info, by their symbols
     std::vector<std::vector<std::string>> lines_;
     const lr_function_view* inside_ = nullptr; // the method or callback whose steps these are
     typename Machine::Taken* taken_ = nullptr;
@@ -843,6 +895,7 @@ struct Nothing {
         Value result() { return {}; }
     };
     std::set<std::string> symbols; // that are not imported
+    std::set<std::string> perhaps; // what a library can have, too, and then its own is the one to take
 
     Value null() { return {}; }
     Value number(int64_t) { return {}; }
@@ -878,6 +931,12 @@ struct Nothing {
     Value offset_entry(int64_t) { return {}; }
     Value inherited(const std::string&, Value, uint64_t, int64_t) { return {}; } // what the base has at this place of its table
     void set_table(const std::vector<Value>&, uint64_t, Value, uint64_t) {}
+    // `in_image`: its addresses count from the start of a program or DLL.
+    Value info_room(const std::string& name, uint64_t, bool in_image, bool&) {
+        if (!in_image) perhaps.insert(name);
+        return {};
+    }
+    void write_info(Value, const std::string&, bool, const std::vector<InfoField<Value>>&, const std::string&) {}
     Value handler(const lr_function_view&, const lr_call_plan&, const std::function<void(Taken&)>& body) {
         Taken taken;
         body(taken);

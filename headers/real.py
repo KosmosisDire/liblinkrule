@@ -32,6 +32,7 @@ from libraries import LIBRARIES, headers_of  # noqa: E402  beside this file
 
 OUT = run.OUT / "real"
 VCPKG = pathlib.Path("C:/tools/vcpkg/installed/x64-windows")
+CPLUSPLUS = {14: 201402, 17: 201703, 20: 202002}
 PART = 400  # wrappers in one file
 
 
@@ -127,7 +128,7 @@ class Compiler:
 class Cl(Compiler):
     """cl with the libraries that vcpkg built. Or, with `clang`, its path and version, Clang with cl's command line, library and linker."""
     suffix, triple = ".lib", "x86_64-pc-windows-msvc"
-    SYSTEM = [f"{n}.lib" for n in "user32 advapi32 shell32 ole32 uuid ws2_32 version ntdll psapi".split()]
+    SYSTEM = [f"{n}.lib" for n in "user32 gdi32 advapi32 comdlg32 shell32 ole32 oleaut32 uuid ws2_32 version ntdll psapi".split()]
 
     def __init__(self, version, cl, env, debug=False, clang=None, builder=None, static=False):
         self.name, self.cl, self.env, self.debug, self.builder, self.static = f"cl {version}{' debug' if debug else ''}", cl, env, debug, builder, static
@@ -146,7 +147,8 @@ class Cl(Compiler):
 
     def reading(self, lib):
         paths = [*self.own_paths(lib), *(a for p in self.env["INCLUDE"].split(";") if p for a in ("--system", p))]
-        return ["--target", "x86_64-windows-msvc", *self.words_to_read, *paths, *([] if self.static else ["--define", "_DLL"]), "--define", "_MT", *(["--define", "_DEBUG"] if self.debug else [])]
+        return ["--target", "x86_64-windows-msvc", *self.words_to_read, *paths, *([] if self.static else ["--define", "_DLL"]), "--define", "_MT", *(["--define", "_DEBUG"] if self.debug else []),
+                *(["--define", f"__cplusplus={CPLUSPLUS[lib.std]}L"] if lib.real_cplusplus and "msvc" in self.words_to_read else [])]
 
     def read_before(self, lib, headers, where):
         """Reads the headers once for all files with wrappers, which is most of the time that each of them takes."""
@@ -161,7 +163,7 @@ class Cl(Compiler):
     def compile(self, lib, source, out, precompiled=None):
         first = source.parent / "headers.hpp"  # `precompiled`: "" for a file that reads its own headers
         before = [] if precompiled == "" else [f"/FI{first}", precompiled or f"/Yu{first}", f"/Fp{source.parent / 'headers.pch'}"]
-        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MDd" if self.debug else "/MT" if self.static else "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *(f"/I{i}" for i in self.includes(lib)),
+        return run.output_of([self.cl, "/nologo", "/c", "/w", "/TP", *before, "/MDd" if self.debug else "/MT" if self.static else "/MD", "/EHsc", "/bigobj", f"/std:c++{max(17, 0 if lib.std == 'c' else lib.std)}", "/utf-8", *["/Zc:__cplusplus"] * lib.real_cplusplus, *(f"/I{i}" for i in self.includes(lib)),
                               *(f"/D{d}" for d in lib.defines), f"/Fo{out}", str(source)], env=self.env, timeout=1500)
 
     def program(self, objects, files, out):
@@ -587,7 +589,7 @@ SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
 MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
-            ("not_promoted", "imgui"), ("answer_dropped", "imgui")]
+            ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("type_info_of_base", "juce")]
 
 
 def scenario(compiler, lib, mistake=""):
@@ -634,7 +636,8 @@ def scenario(compiler, lib, mistake=""):
             return f"{name} does not link: {why}"
         ran(name, [where / f"{name}.exe"])
     if not compiler.place:  # the same steps without a compiler: see vm.cpp
-        if why := compiler.loadable(objects["client"][1:], files, where / "loaded.dll", count["symbols"]):
+        has = symbols_of([*(f for f in files if f.is_file()), *objects["client"][1:]]) if count["perhaps"] else set()
+        if why := compiler.loadable(objects["client"][1:], files, where / "loaded.dll", [*count["symbols"], *(s for s in count["perhaps"] if s in has)]):
             return f"vm: its library does not link: {why}"
         ran("vm", [vm, *words, *(a for f in [where / "loaded.dll", *compiler.loaded(lib)] for a in ("--library", str(f)))])
     theirs = printed["by-hand"]

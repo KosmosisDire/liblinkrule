@@ -34,6 +34,14 @@ struct Panel : juce::Component {
     }
     void resized() override { print(getHeight()); }
 };
+struct Flat : juce::Button {
+    Flat() : juce::Button("flat") {}
+    void paintButton(juce::Graphics& g, bool, bool) override {
+        print(getToggleState());
+        g.setColour(juce::Colour(0xff00ff00));
+        g.fillRect(0, 0, 8, 8);
+    }
+};
 struct Heard : juce::AudioProcessorParameter::Listener {
     void parameterValueChanged(int index, float value) override {
         print(index);
@@ -121,6 +129,15 @@ int main() {
         slider.setValue(7.3, juce::sendNotificationSync);
         slider.setBounds(4, 44, 56, 16);
         panel.addAndMakeVisible(slider);
+        Flat one, two; // in a group of which one can be on: JUCE asks each component beside it whether it is a button
+        for (Flat* b : {&one, &two}) {
+            b->setBounds(b == &one ? 44 : 54, 24, 8, 8);
+            panel.addAndMakeVisible(*b);
+            b->setRadioGroupId(7, juce::dontSendNotification);
+            b->setToggleState(true, juce::dontSendNotification);
+        }
+        print(one.getToggleState());
+        print(two.getToggleState());
         panel.setSize(64, 64);
         juce::SoftwareImageType software;
         juce::Image image(juce::Image::ARGB, 64, 64, true, software);

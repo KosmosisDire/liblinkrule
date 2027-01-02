@@ -7,7 +7,8 @@ import collections
 # in `without`. code: what templates are to be made. own: parts of the paths of its files. libs: what it was built to, below the
 # place's folder for that; none: it is only read, or, if headers/build.py installs it, there is nothing but headers. needs: other libraries that it was built with.
 # debug: what its debug build defines besides, and its users have to. refused: {a part of a compiler's name: why the library cannot be built with it}.
-Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug refused", defaults=("", "", (), (), (), (), (), (), (), {}))
+# real_cplusplus: cl has to say its standard in __cplusplus (/Zc:__cplusplus), since the reader, whose __clang__ stays, sees the library ask for it there.
+Library = collections.namedtuple("Library", "name place std headers folder code more own libs without defines needs debug refused real_cplusplus", defaults=("", "", (), (), (), (), (), (), (), {}, False))
 
 # The components of LLVM that core, support and scalaropts need, by `llvm-config --link-static --libnames core scalaropts`.
 LLVM = [f"LLVM{c}" for c in ("Core Support ScalarOpts InstCombine AggressiveInstCombine TransformUtils Analysis ProfileData Symbolize DebugInfoBTF DebugInfoPDB DebugInfoMSF DebugInfoCodeView "
@@ -92,7 +93,7 @@ LIBRARIES = [
                  "template class juce::AudioBuffer<float>; template class juce::NormalisableRange<float>; template juce::ParameterID::ParameterID(juce::String&, int);"
                  "template void Owner::reset(juce::AudioProcessor*);",
             own=["/include/juce_"], libs=["juce*"], defines=["NDEBUG", "JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "JUCE_USE_CURL=0", "JUCE_USE_WEBP=0"],  # the last three are those of LISTS
-            needs=["-lfreetype", "-lfontconfig"], refused={"MinGW": "juce_TargetPlatform.h has an #error for it"}),
+            needs=["-lfreetype", "-lfontconfig"], refused={"MinGW": "juce_TargetPlatform.h has an #error for it"}, real_cplusplus=True),
 ]
 
 
