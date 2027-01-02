@@ -221,6 +221,10 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
 `LLVM-20.1.8-Linux-X64.tar.xz` (SHA-256 `1ead36b3dfcb774b57be530df42bec70ab2d239fbce9889447c7a29a4ddc1ae6`), of which it needs `include`, `lib/*.a`, `lib/cmake`, `lib/clang`, `lib/x86_64-unknown-linux-gnu`, and of `bin`
 `clang-20`, `lld` and `llvm-ar`. BUILD has to be on a disk of Linux. Its last lines say how `real.py` is started there.
 
+`wsl -d Ubuntu-22.04 -- bash headers/ubuntu24_in_wsl.sh ARCHIVE PLACE --only llvm --compiler "Linux GCC"` runs rows as GitHub's Linux machines do, with Ubuntu 24.04's GCC 13 and LLVM 18: the rows of LLVM, `dawn` and
+`webgpu` need that. It is an Ubuntu of its own in the folder PLACE, again on a disk of Linux, from Ubuntu's base and packages, whose address and SHA-256 are in the script. Nothing is installed in the distribution around it.
+ARCHIVE keeps it packed, and is made the first time.
+
 ### One more library
 1. `SOURCES` in `headers/libraries.py` pins the archive, with options that leave out everything it would load or find on the computer; without a CMakeLists.txt of its own it gets one in `LISTS`. The repr of its
    `Source` decides what is built again. `LIBRARIES` gets the row: `own` are parts of paths that fit the library's headers alone (`/include/im` also took `immintrin.h`), `defines` those of the library's build.
