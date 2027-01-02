@@ -10,83 +10,20 @@ namespace linkrule {
 
 namespace {
 const char* scalar_code(TypeKind kind) {
-    switch (kind) {
-    case TypeKind::Void: return "X";
-    case TypeKind::Bool: return "_N";
-    case TypeKind::Char: return "D";
-    case TypeKind::SChar: return "C";
-    case TypeKind::UChar: return "E";
-    case TypeKind::WChar: return "_W";
-    case TypeKind::Char8: return "_Q";
-    case TypeKind::Char16: return "_S";
-    case TypeKind::Char32: return "_U";
-    case TypeKind::Short: return "F";
-    case TypeKind::UShort: return "G";
-    case TypeKind::Int: return "H";
-    case TypeKind::UInt: return "I";
-    case TypeKind::Long: return "J";
-    case TypeKind::ULong: return "K";
-    case TypeKind::LongLong: return "_J";
-    case TypeKind::ULongLong: return "_K";
-    case TypeKind::Int128: return "_L";
-    case TypeKind::UInt128: return "_M";
-    case TypeKind::Float: return "M";
-    case TypeKind::Double: return "N";
-    case TypeKind::LongDouble: return "O";
-    case TypeKind::NullPtr: return "$$T";
-    default: return nullptr;
-    }
+    static const char* const kCodes[] = { // in the order of TypeKind
+        "X", "_N", "D", "C", "E", "_W", "_Q", "_S", "_U", "F", "G", "H", "I", "J", "K", "_J", "_K", "_L", "_M", nullptr, "M", "N",
+        "O", nullptr, "$$T"};
+    static_assert(sizeof kCodes / sizeof *kCodes == static_cast<size_t>(TypeKind::LastScalar) + 1, "one for each");
+    return kind <= TypeKind::LastScalar ? kCodes[static_cast<int>(kind)] : nullptr;
 }
 
 const char* operator_code(Operator op) {
-    switch (op) {
-    case Operator::None: break;
-    case Operator::New: return "?2";
-    case Operator::Delete: return "?3";
-    case Operator::Equal: return "?4";
-    case Operator::GreaterGreater: return "?5";
-    case Operator::LessLess: return "?6";
-    case Operator::Exclaim: return "?7";
-    case Operator::EqualEqual: return "?8";
-    case Operator::ExclaimEqual: return "?9";
-    case Operator::Subscript: return "?A";
-    case Operator::Arrow: return "?C";
-    case Operator::Star: return "?D";
-    case Operator::PlusPlus: return "?E";
-    case Operator::MinusMinus: return "?F";
-    case Operator::Minus: return "?G";
-    case Operator::Plus: return "?H";
-    case Operator::Amp: return "?I";
-    case Operator::ArrowStar: return "?J";
-    case Operator::Slash: return "?K";
-    case Operator::Percent: return "?L";
-    case Operator::Less: return "?M";
-    case Operator::LessEqual: return "?N";
-    case Operator::Greater: return "?O";
-    case Operator::GreaterEqual: return "?P";
-    case Operator::Comma: return "?Q";
-    case Operator::Call: return "?R";
-    case Operator::Tilde: return "?S";
-    case Operator::Caret: return "?T";
-    case Operator::Pipe: return "?U";
-    case Operator::AmpAmp: return "?V";
-    case Operator::PipePipe: return "?W";
-    case Operator::StarEqual: return "?X";
-    case Operator::PlusEqual: return "?Y";
-    case Operator::MinusEqual: return "?Z";
-    case Operator::SlashEqual: return "?_0";
-    case Operator::PercentEqual: return "?_1";
-    case Operator::GreaterGreaterEqual: return "?_2";
-    case Operator::LessLessEqual: return "?_3";
-    case Operator::AmpEqual: return "?_4";
-    case Operator::PipeEqual: return "?_5";
-    case Operator::CaretEqual: return "?_6";
-    case Operator::NewArray: return "?_U";
-    case Operator::DeleteArray: return "?_V";
-    case Operator::Coawait: return "?__L";
-    case Operator::Spaceship: return "?__M";
-    }
-    return "";
+    static const char* const kCodes[] = { // in the order of Operator
+        "", "?2", "?_U", "?3", "?_V", "?H", "?G", "?D", "?K", "?L", "?T", "?I", "?U", "?S", "?7", "?4", "?M", "?O", "?Y", "?Z",
+        "?X", "?_0", "?_1", "?_6", "?_4", "?_5", "?6", "?5", "?_3", "?_2", "?8", "?9", "?N", "?P", "?__M", "?V", "?W", "?E", "?F",
+        "?Q", "?J", "?C", "?R", "?A", "?__L"};
+    static_assert(sizeof kCodes / sizeof *kCodes == static_cast<size_t>(Operator::Coawait) + 1, "one for each");
+    return kCodes[static_cast<int>(op)];
 }
 
 char tag_code(Tag tag) { return tag == Tag::Union ? 'T' : tag == Tag::Struct ? 'U' : 'V'; }

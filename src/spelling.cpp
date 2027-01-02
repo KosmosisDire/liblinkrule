@@ -4,34 +4,12 @@ namespace linkrule {
 
 namespace {
 const char* scalar_text(TypeKind kind) {
-    switch (kind) {
-    case TypeKind::Void: return "void";
-    case TypeKind::Bool: return "bool";
-    case TypeKind::Char: return "char";
-    case TypeKind::SChar: return "signed char";
-    case TypeKind::UChar: return "unsigned char";
-    case TypeKind::WChar: return "wchar_t";
-    case TypeKind::Char8: return "char8_t";
-    case TypeKind::Char16: return "char16_t";
-    case TypeKind::Char32: return "char32_t";
-    case TypeKind::Short: return "short";
-    case TypeKind::UShort: return "unsigned short";
-    case TypeKind::Int: return "int";
-    case TypeKind::UInt: return "unsigned int";
-    case TypeKind::Long: return "long";
-    case TypeKind::ULong: return "unsigned long";
-    case TypeKind::LongLong: return "long long";
-    case TypeKind::ULongLong: return "unsigned long long";
-    case TypeKind::Int128: return "__int128";
-    case TypeKind::UInt128: return "unsigned __int128";
-    case TypeKind::Float16: return "_Float16";
-    case TypeKind::Float: return "float";
-    case TypeKind::Double: return "double";
-    case TypeKind::LongDouble: return "long double";
-    case TypeKind::Float128: return "__float128";
-    case TypeKind::NullPtr: return "decltype(nullptr)";
-    default: return nullptr;
-    }
+    static const char* const kCodes[] = { // in the order of TypeKind
+        "void", "bool", "char", "signed char", "unsigned char", "wchar_t", "char8_t", "char16_t", "char32_t", "short",
+        "unsigned short", "int", "unsigned int", "long", "unsigned long", "long long", "unsigned long long", "__int128",
+        "unsigned __int128", "_Float16", "float", "double", "long double", "__float128", "decltype(nullptr)"};
+    static_assert(sizeof kCodes / sizeof *kCodes == static_cast<size_t>(TypeKind::LastScalar) + 1, "one for each");
+    return kind <= TypeKind::LastScalar ? kCodes[static_cast<int>(kind)] : nullptr;
 }
 const char* operator_text(Operator op) {
     static const char* const kText[] = {

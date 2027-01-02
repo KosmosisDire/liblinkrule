@@ -10,85 +10,28 @@ namespace linkrule {
 
 namespace {
 const char* scalar_code(TypeKind kind) { // 5.1.5.2
-    switch (kind) {
-    case TypeKind::Void: return "v";
-    case TypeKind::Bool: return "b";
-    case TypeKind::Char: return "c";
-    case TypeKind::SChar: return "a";
-    case TypeKind::UChar: return "h";
-    case TypeKind::WChar: return "w";
-    case TypeKind::Char8: return "Du";
-    case TypeKind::Char16: return "Ds";
-    case TypeKind::Char32: return "Di";
-    case TypeKind::Short: return "s";
-    case TypeKind::UShort: return "t";
-    case TypeKind::Int: return "i";
-    case TypeKind::UInt: return "j";
-    case TypeKind::Long: return "l";
-    case TypeKind::ULong: return "m";
-    case TypeKind::LongLong: return "x";
-    case TypeKind::ULongLong: return "y";
-    case TypeKind::Int128: return "n";
-    case TypeKind::UInt128: return "o";
-    case TypeKind::Float16: return "DF16_";
-    case TypeKind::Float: return "f";
-    case TypeKind::Double: return "d";
-    case TypeKind::LongDouble: return "e";
-    case TypeKind::Float128: return "g";
-    case TypeKind::NullPtr: return "Dn";
-    default: return nullptr;
-    }
+    static const char* const kCodes[] = { // in the order of TypeKind
+        "v", "b", "c", "a", "h", "w", "Du", "Ds", "Di", "s", "t", "i", "j", "l", "m", "x", "y", "n", "o", "DF16_", "f", "d", "e",
+        "g", "Dn"};
+    static_assert(sizeof kCodes / sizeof *kCodes == static_cast<size_t>(TypeKind::LastScalar) + 1, "one for each");
+    return kind <= TypeKind::LastScalar ? kCodes[static_cast<int>(kind)] : nullptr;
 }
 
 const char* operator_code(Operator op, bool unary) { // 5.1.4.1
-    switch (op) {
-    case Operator::None: break;
-    case Operator::New: return "nw";
-    case Operator::NewArray: return "na";
-    case Operator::Delete: return "dl";
-    case Operator::DeleteArray: return "da";
-    case Operator::Plus: return unary ? "ps" : "pl";
-    case Operator::Minus: return unary ? "ng" : "mi";
-    case Operator::Star: return unary ? "de" : "ml";
-    case Operator::Amp: return unary ? "ad" : "an";
-    case Operator::Slash: return "dv";
-    case Operator::Percent: return "rm";
-    case Operator::Caret: return "eo";
-    case Operator::Pipe: return "or";
-    case Operator::Tilde: return "co";
-    case Operator::Exclaim: return "nt";
-    case Operator::Equal: return "aS";
-    case Operator::Less: return "lt";
-    case Operator::Greater: return "gt";
-    case Operator::PlusEqual: return "pL";
-    case Operator::MinusEqual: return "mI";
-    case Operator::StarEqual: return "mL";
-    case Operator::SlashEqual: return "dV";
-    case Operator::PercentEqual: return "rM";
-    case Operator::CaretEqual: return "eO";
-    case Operator::AmpEqual: return "aN";
-    case Operator::PipeEqual: return "oR";
-    case Operator::LessLess: return "ls";
-    case Operator::GreaterGreater: return "rs";
-    case Operator::LessLessEqual: return "lS";
-    case Operator::GreaterGreaterEqual: return "rS";
-    case Operator::EqualEqual: return "eq";
-    case Operator::ExclaimEqual: return "ne";
-    case Operator::LessEqual: return "le";
-    case Operator::GreaterEqual: return "ge";
-    case Operator::Spaceship: return "ss";
-    case Operator::AmpAmp: return "aa";
-    case Operator::PipePipe: return "oo";
-    case Operator::PlusPlus: return "pp";
-    case Operator::MinusMinus: return "mm";
-    case Operator::Comma: return "cm";
-    case Operator::ArrowStar: return "pm";
-    case Operator::Arrow: return "pt";
-    case Operator::Call: return "cl";
-    case Operator::Subscript: return "ix";
-    case Operator::Coawait: return "aw";
-    }
-    return "";
+    static const char* const kCodes[] = { // in the order of Operator
+        "", "nw", "na", "dl", "da", "pl", "mi", "ml", "dv", "rm", "eo", "an", "or", "co", "nt", "aS", "lt", "gt", "pL", "mI",
+        "mL", "dV", "rM", "eO", "aN", "oR", "ls", "rs", "lS", "rS", "eq", "ne", "le", "ge", "ss", "aa", "oo", "pp", "mm", "cm",
+        "pm", "pt", "cl", "ix", "aw"};
+    static_assert(sizeof kCodes / sizeof *kCodes == static_cast<size_t>(Operator::Coawait) + 1, "one for each");
+    if (unary)
+        switch (op) {
+        case Operator::Plus: return "ps";
+        case Operator::Minus: return "ng";
+        case Operator::Star: return "de";
+        case Operator::Amp: return "ad";
+        default: break;
+        }
+    return kCodes[static_cast<int>(op)];
 }
 
 // Whether `args` starts with char and continues with std::NAME<char> for each of `rest`.
