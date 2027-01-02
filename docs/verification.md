@@ -177,7 +177,7 @@ that this library should be able to answer and does not. Versions and the other 
 | Skia m151, static | 4664 | 1293 | 62 | 3004 | 76 | 34 | 195 | also Clang |
 | Abseil 20250512.1 | 4088 | 836 | 7 | 2949 | 175 | 67 | 54 | also Clang, MinGW |
 | Dear ImGui 1.92.5 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 | also Clang, MinGW, GCC 11 on Linux |
-| nlohmann/json 3.12.0 | 1086 | 0 | 15 | 800 | 175 | 56 | 40 | also Clang, MinGW, GCC 11 on Linux |
+| nlohmann/json 3.12.0 | 1086 | 0 | 15 | 803 | 175 | 56 | 37 | also Clang, MinGW, GCC 11 on Linux |
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
 | yaml-cpp 0.8.0 | 539 | 96 | 9 | 366 | 55 | 11 | 2 | the same |
