@@ -47,7 +47,7 @@ def own_llvm():
 
 def symbols_of(files):
     """Everything that these files give to a linker. Kept beside the list of files, as LLVM's take minutes."""
-    kept = OUT / f"symbols-{abs(hash_of(files))}.txt"
+    kept = OUT / f"symbols-{hashlib.sha256(repr([(str(f), f.stat().st_mtime) for f in files]).encode()).hexdigest()[:16]}.txt"
     if not kept.exists():
         found = set()
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -57,11 +57,6 @@ def symbols_of(files):
                 found = {symbol.partition("@")[0] for symbol in found}
         kept.write_text("\n".join(sorted(found)), encoding="utf-8")
     return set(kept.read_text(encoding="utf-8").splitlines())
-
-
-def hash_of(files):
-    import zlib
-    return zlib.crc32(repr([(str(f), f.stat().st_mtime) for f in files]).encode())
 
 
 class Compiler:
@@ -109,6 +104,11 @@ class Compiler:
 
     def own_paths(self, lib):
         return [a for i in self.includes(lib) for a in ("--include", str(i))]
+
+    def request(self, lib):
+        """What the programs that read headers are told about this library."""
+        return [*self.reading(lib), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
+                *(a for h in headers_of(lib, self.folder(lib)) for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d))]
 
     def run(self, lib, exe, *words):
         """Its exit code, what it prints, and apart from that what it or the library says on stderr."""
@@ -215,7 +215,8 @@ class Gnu(Compiler):
     SYSTEM = ["-lws2_32", "-luser32", "-ladvapi32", "-lshell32", "-lole32", "-luuid", "-lbcrypt", "-ldbghelp"]
 
     def __init__(self, version):
-        self.name, self.version, self.env = f"MinGW GCC {version}", version, dict(os.environ)
+        self.name, self.env = f"MinGW GCC {version}", dict(os.environ)
+        self.words_to_read = ["--target", "x86_64-windows-gnu", "--compiler", "gcc", "--version", version]
         self.cmake = ["-DCMAKE_CXX_COMPILER=g++", "-DCMAKE_C_COMPILER=gcc"]
         said = subprocess.run(["g++", "-E", "-v", "-xc++", "NUL"], capture_output=True, text=True).stderr
         paths = [os.path.normpath(p.strip()) for p in said.split("search starts here:\n")[-1].split("End of search")[0].splitlines()]
@@ -230,7 +231,7 @@ class Gnu(Compiler):
         return run.output_of([*(self.place.prefix if self.place else []), *command], timeout=timeout)
 
     def reading(self, lib):
-        return ["--target", "x86_64-windows-gnu", "--compiler", "gcc", "--version", self.version, *self.own_paths(lib), *self.paths]
+        return [*self.words_to_read, *self.own_paths(lib), *self.paths]
 
     def read_before(self, lib, headers, where):
         first = self.first_file(headers, where)
@@ -312,9 +313,6 @@ class LinuxGnu(Gnu):
         if libcxx:
             self.library = ["-stdlib=libc++"]
             self.cmake.append("-DCMAKE_CXX_FLAGS=-stdlib=libc++")
-
-    def reading(self, lib):
-        return [*self.words_to_read, *self.own_paths(lib), *self.paths]
 
     def private(self, listed, symbols):
         """And that uses its own: linkrule-vm can have another LLVM inside, and what a program has comes first."""
@@ -407,6 +405,12 @@ def last_name(name):
     return name.split("::")[-1]
 
 
+def wrappers_in(lines):
+    """{(line, name): the line behind it}, without the helpers' own."""
+    starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line)) and not m[1].endswith("_free")]
+    return dict(zip(starts, [*(i for i, _ in starts[1:]), len(lines)]))
+
+
 def leave_out(lines, first, end):
     for i in range(first, end):  # the lines stay, so that numbers still fit
         last = lines[i].startswith("}")
@@ -442,12 +446,12 @@ def wrappers_behind(users, wanted, wrappers):
     return found
 
 
-def alone(compiler, lib, source, lines, starts, ends):
+def alone(compiler, lib, source, lines, ends):
     """By halves, the wrappers that the compiler refuses without the others, each with the first error then."""
     def refused(numbered):
         number, some = numbered
         rest, attempt = list(lines), source.with_name(f"{source.stem}-half{number}.cc")
-        for s in set(starts) - set(some):
+        for s in set(ends) - set(some):
             leave_out(rest, s[0], ends[s])
         attempt.write_text("\n".join(rest), encoding="utf-8", newline="\n")
         code, text = compiler.compile(lib, attempt, attempt.with_suffix(".obj"))
@@ -456,7 +460,7 @@ def alone(compiler, lib, source, lines, starts, ends):
         return code and next((line for line in text.splitlines() if ERROR.search(line)), "error: " + text[-200:]).replace(attempt.name, source.name)
     if refused((0, [])):
         return {}  # it is none of them
-    found, groups = {}, [starts]
+    found, groups = {}, [list(ends)]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         while groups:
             halves = [half for g in groups for half in ((g[:len(g) // 2], g[len(g) // 2:]) if len(g) > 1 else (g,))]
@@ -478,17 +482,16 @@ def compile_part(compiler, lib, source, seen=""):
             kept.write_text(json.dumps({"asked": asked, "refused": refused}), encoding="utf-8")
             return refused, out
         lines = source.read_text(encoding="utf-8").split("\n")
-        starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line)) and not m[1].endswith("_free")]  # the helpers' own
+        ends = wrappers_in(lines)
         bad = {}
         for error, block in compiler.errors(text):
             for at in re.findall(re.escape(source.name) + r"[:(](\d+)", block):
-                owner = max((s for s in starts if s[0] < int(at)), default=None)
+                owner = max((s for s in ends if s[0] < int(at)), default=None)
                 if owner:
                     bad.setdefault(owner, error)
                     break
-        ends = {s: next((n for n, _ in starts if n > s[0]), len(lines)) for s in starts}
         if not bad:  # the compiler does not say for which one it was: look for one that fails alone
-            bad = alone(compiler, lib, source, lines, starts, ends)
+            bad = alone(compiler, lib, source, lines, ends)
             if not bad:
                 return {**refused, "": f"{source.name}: {run.why_not(code, text)[:600]}"}, None
         for (first, name), why in bad.items():
@@ -532,9 +535,7 @@ def row(tool, compiler, lib, jobs, mistake=""):
     files, more = compiler.files(lib)
     if not headers or (lib.libs and not files):
         return None
-    command = [str(tool), *compiler.reading(lib), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
-               *(a for h in headers for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)), *(a for o in lib.own for a in ("--own", o)),
-               "--saved", str(where / "real.model")]
+    command = [str(tool), *compiler.request(lib), *(a for o in lib.own for a in ("--own", o)), "--saved", str(where / "real.model")]
 
     def ask(*more):
         done = subprocess.run([*command, *more], capture_output=True, encoding="utf-8", errors="replace", timeout=1500)
@@ -602,10 +603,9 @@ def row(tool, compiler, lib, jobs, mistake=""):
         for part, names in gone.items():
             source = where / f"part-{part}.cpp"
             lines = source.read_text(encoding="utf-8").split("\n")
-            starts = [(i, m[1]) for i, line in enumerate(lines) if (m := START.match(line))]
-            for n, (first, name) in enumerate(starts):
+            for (first, name), end in wrappers_in(lines).items():
                 if name in names:
-                    leave_out(lines, first, starts[n + 1][0] if n + 1 < len(starts) else len(lines))
+                    leave_out(lines, first, end)
             source.write_text("\n".join(lines), encoding="utf-8", newline="\n")
             take(*compile_part(compiler, lib, source, seen), source)  # one can have compiled only thanks to another that is gone
     result = {"library": lib.name, "compiler": compiler.name, "linked": linked, "errors": answer["errors"], "absent": len(absent), "all": answer["all"]}
@@ -616,10 +616,10 @@ def row(tool, compiler, lib, jobs, mistake=""):
 SCENARIOS = pathlib.Path(__file__).resolve().parent / "scenarios"
 
 
-# Planted in the client: each has to make another line in the scenario of this library. A crash is not noticing.
 # Planted in the row of a library: what a method of the compiler does then, and what the row has to say.
 WRONG_ROWS = [("re2", "link", lambda real: lambda *a: (1, [], "LINK : fatal error LNK1104: planted"), "do not link"),
               ("re2", "compile", lambda real: lambda lib, source, *a: (1, "planted") if source.name.startswith("part-") else real(lib, source, *a), "errors, as part-0.cpp")]
+# Planted in the client: each has to make another line in the scenario of this library. A crash is not noticing.
 MISTAKES = [("field_further", "zlib"), ("slots_swapped", "sfml"), ("answer_dropped", "sfml"), ("float_widened", "jolt"), ("registers_swapped", "jolt"), ("result_misplaced", "json"), ("slots_swapped", "llvm"), ("result_misplaced", "abseil"),
             ("not_promoted", "imgui"), ("answer_dropped", "imgui"), ("answer_dropped", "qt")]
 
@@ -633,9 +633,7 @@ def scenario(compiler, lib, mistake=""):
     where.mkdir(parents=True, exist_ok=True)
     client, vm = (next(f for f in ROOT.glob(f"build*/linkrule-{name}*") if f.suffix in ("", ".exe")) for name in ("client", "vm"))
     files = sum(compiler.files(lib), [])
-    words = [*compiler.reading(lib), *(["--c"] if lib.std == "c" else ["--std", str(lib.std)]), "--code", lib.code,
-             *(a for h in headers_of(lib, compiler.folder(lib)) for a in ("--header", h)), *(a for d in lib.defines for a in ("--define", d)),
-             "--steps", str(steps), "--mistake", mistake, "--saved", str(where.parent / "client.model")]
+    words = [*compiler.request(lib), "--steps", str(steps), "--mistake", mistake, "--saved", str(where.parent / "client.model")]
     done = subprocess.run([str(client), *words, "--out", str(where / "client")], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
     if done.returncode:
         return f"client: {done.stderr[-600:]}"
@@ -708,10 +706,18 @@ def tell(result):
             "nor C++": nobody, "not": ours, "wrappers linked": result["linked"] or "-"}
 
 
+def with_planted(tool, compiler, lib, jobs, method, instead):
+    """What the row says while this method of the compiler does something else."""
+    setattr(compiler, method, instead(getattr(compiler, method)))
+    try:
+        return wrong_with(row(tool, compiler, lib, jobs, f"-{method}"), None)
+    finally:
+        delattr(compiler, method)  # the one of its class stays
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", default=[])
-    parser.add_argument("--without", action="append", default=[])
     parser.add_argument("--version", default="19.43", help="of cl")
     parser.add_argument("--compiler", default="", help="only those whose name contains this: cl, MinGW, Linux GCC, Clang, Apple")
     parser.add_argument("--debug", action="store_true", help="cl with /MDd, and libraries of SOURCES built so")
@@ -750,30 +756,19 @@ def main():
                                                                                               ("source", microsoft + mixed + gnu), ("prebuilt", [] if options.debug else [*microsoft, *(c for c in mixed if not c.builder), *gnu]))}
     table, failed = [], 0
     if options.self_test:
-        for mistake, name in MISTAKES:
+        tests = [(name, mistake, "^line ", lambda compiler, lib, mistake=mistake: scenario(compiler, lib, mistake)) for mistake, name in MISTAKES]
+        tests += [(name, method, words, lambda *at, planted=(method, instead): with_planted(tool, *at, options.jobs, *planted)) for name, method, instead, words in WRONG_ROWS]
+        for name, mistake, wanted, ask in tests:
             for lib in every:
                 for compiler in compilers.get(lib.place, []) if lib.name == name else []:
-                    said = scenario(compiler, lib, mistake)
-                    noticed = said.startswith("line ")
+                    said = ask(compiler, lib)
+                    noticed = re.search(wanted, said)
                     failed += not noticed
                     table.append(mistake)
                     print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {mistake}: {said[:200]}")
-        for name, method, planted, words in WRONG_ROWS:
-            for lib in every:
-                for compiler in compilers.get(lib.place, []) if lib.name == name else []:
-                    real_one = getattr(compiler, method)
-                    setattr(compiler, method, planted(real_one))
-                    try:
-                        said = wrong_with(row(tool, compiler, lib, options.jobs, f"-{method}"), None)
-                    finally:
-                        setattr(compiler, method, real_one)
-                    noticed = words in said
-                    failed += not noticed
-                    table.append(method)
-                    print(f"{'noticed' if noticed else 'NOT NOTICED'} {compiler.name} {name} {method}: {said[:200]}")
         sys.exit(1 if failed or len(table) < len(MISTAKES) + len(WRONG_ROWS) else 0)
     for lib in every:
-        if (options.only and not any(o in lib.name for o in options.only)) or lib.name in options.without or not (lib.libs or lib.place == "source"):
+        if (options.only and not any(o in lib.name for o in options.only)) or not (lib.libs or lib.place == "source"):
             continue
         for compiler in compilers.get(lib.place, []):
             try:
