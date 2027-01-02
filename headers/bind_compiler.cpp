@@ -405,7 +405,10 @@ public:
         for (const std::string& l : libraries) files += quoted(l);
         for (const std::string& m : more) files += "\"" + escaped(m) + "\"\n";
         if (groups) files += "-Wl,--end-group\n";
-        if (c_ && with_cxx) own.push_back(request_.target.compiler == linkrule::Compiler::Gcc ? "-lstdc++" : "--driver-mode=g++"); // Clang finds the one of this system, or of -stdlib=
+        if (c_ && with_cxx) { // what g++ adds to gcc. Clang finds the library of this system, or of -stdlib=
+            if (request_.target.compiler == linkrule::Compiler::Gcc) own.insert(own.end(), {"-lstdc++", "-lm"});
+            else own.push_back("--driver-mode=g++");
+        }
         own.push_back("-Wl,--no-demangle"); // for Apple's linker, which has no such word, Clang takes it itself
         if (!write(out + ".rsp", files)) return {-1, "cannot write beside " + out};
         std::vector<std::string> words = words_;

@@ -37,7 +37,7 @@ The wrappers are compiled for size, unless a flag behind `--` says something of 
 
 The library's compiler is the judge. What it refuses in a file of its own, with a complaint at a place in the code or twice with an error of the compiler's own, is left out with its message from there, and so is what the linker finds nowhere.
 
-A library with C headers (`--c`) can be written in C++: if a static one has or needs names of C++, its compiler's C++ library is linked, too.
+A library with C headers (`--c`) can be written in C++: if a static one has or needs names of C++, its compiler's C++ library is linked, too, and with it the one for mathematics, as `g++` does.
 
 ### `list.txt`
 Columns with a tab between them, and their names in the first line:

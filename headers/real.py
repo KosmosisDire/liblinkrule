@@ -403,7 +403,7 @@ def cxx_behind_c(compiler, jobs):
     shutil.rmtree(where, ignore_errors=True)
     where.mkdir(parents=True)
     (where / "label.h").write_text('#ifdef __cplusplus\nextern "C"\n#endif\nint label_size(int number);\n', encoding="utf-8")
-    (where / "label.cpp").write_text('#include "label.h"\n#include <sstream>\nint label_size(int number) { std::ostringstream s; s << "number " << number; return (int)s.str().size(); }\n', encoding="utf-8")
+    (where / "label.cpp").write_text('#include "label.h"\n#include <cmath>\n#include <sstream>\nint label_size(int number) { std::ostringstream s; s << "number " << std::acos(number / 100.0); return (int)s.str().size(); }\n', encoding="utf-8")
     code, text = compiler.compile(lib, where / "label.cpp", where / "label.o")
     tool = shutil.which("llvm-ar") or shutil.which("ar")
     if code or subprocess.run([tool, "rcs", str(where / "liblabel.a"), str(where / "label.o")]).returncode:
