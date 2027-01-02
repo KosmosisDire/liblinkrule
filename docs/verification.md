@@ -1229,7 +1229,7 @@ itself, one derived from `SkWStream` gets the PNG file, and the pixels are summe
 the last one is gone. Not tried: text, as on Windows this build finds fonts only in the system, and what draws with a graphics processor.
 
 **A class that is passed by value** and has a destructor is ended by the function in Microsoft's calls, and by the caller everywhere else (`callee_destroys` in the call plan); a wrapper only moves from it, so its caller ends it, too.
-The steps did neither until Skia refused an image on Linux: it left the `sk_sp` as it was, and the pixels were never given back. Now what is passed so is gone for the client, as after `f(std::move(x))`, and the steps end it where the function does not.
+The steps did neither until Skia refused an image on Linux: it left the `sk_sp` as it was, and the pixels were never given back. Now what is passed so is gone for the client, as after `f(std::move(x))`, and the steps end it where the function does not. The planted mistake `ended_by_the_other` swaps the two: nobody ends it on Linux, and on Windows both do.
 
 Clang for Windows has cl's library and linker, and both mix: the rows `..., libraries of ...` take a library that cl built and wrappers, client
 and C++ program from Clang, and the other way around. Clang on Linux (with GNU's library and with LLVM's) and Apple's Clang run on GitHub

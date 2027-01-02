@@ -865,7 +865,8 @@ private:
             const std::string& word = words[i + first];
             const auto v = vars_.find(word);
             if (v == vars_.end() || v->second.count != 1 || look(v->second.type).record != r) throw Wrong(word + " is passed by value and gone then, so it has to be a " + look(r).name + " with a name of its own");
-            if (!plan || !plan->args[i].callee_destroys) call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {word}, "", false);
+            const bool ended = plan && plan->args[i].callee_destroys;
+            if (ended == (plan && mistake == "ended_by_the_other")) call(structor(r, LR_FUNCTION_DESTRUCTOR), "the destructor", {word}, "", false);
             vars_.erase(word);
         }
     }
