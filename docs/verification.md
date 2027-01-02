@@ -177,6 +177,8 @@ that this library should be able to answer and does not. Versions and the other 
 | SFML | 1078 | 841 | 16 | 186 | 9 | 26 | 0 | yes |
 | spdlog 1.15.3 | 669 | 150 | 6 | 464 | 17 | 28 | 4 | also Clang, MinGW, GCC 11 on Linux |
 | yaml-cpp 0.8.0 | 539 | 96 | 9 | 365 | 55 | 11 | 3 | the same |
+| Dawn of 23 April 2026, C++ (`dawn`), cl 19.50 | 1639 | 341 | 2 | 1110 | 159 | 2 | 25 | DAWN_ROW |
+| The same, C (`webgpu`), cl 19.50 | 316 | 276 | 0 | 0 | 39 | 1 | 0 | also Clang |
 | RE2 2025-08-12 | 86 | 42 | 0 | 43 | 1 | 0 | 0 | the same |
 
 Clients for zlib and FLAC++ print the same with cl, too. Most of what is left are overloads that the text of a wrapper cannot tell apart, functions with a lambda or a class from inside a function in their type, and
@@ -196,7 +198,16 @@ functions that are `static` in a header: they have no symbol, and a wrapper for 
   `skia_public` in `BUILD.gn` of that commit. `is_trivial_abi = false` matters most: with `true` every `sk_sp` would go in a register, which only Clang can do. On Linux and the Mac the path operations are in `sksg`. Not tried: text, and
   what draws with a graphics processor. Left with Clang are 105 template constructors that would get the wrapper of the plain one beside them, and 117 functions and constants that each file has for itself.
 - A class with a destructor that is passed by value is ended by the function in Microsoft's calls and by the caller everywhere else (`callee_destroys` in the call plan); a wrapper only moves from it, so its caller ends it, too. For the steps
-  it is gone then, as after `f(std::move(x))`. The planted mistake `ended_by_the_other` swaps the two.
+  it is gone then, as after `f(std::move(x))`. The same the other way: what a callback or an override of the client got by value, it ends itself in Microsoft's calls (Dawn's callbacks get an adapter and a device so).
+  The planted mistake `ended_by_the_other` swaps the two.
+- Dawn comes as the static library that its makers put on GitHub, for Windows x64, Linux x64 and both Macs. A static library needs the C++ library of its compiler or a later one (`least` in its `Archive`): this release, the last on Windows
+  that cl 19.50 links, needs cl 19.44 or GCC 13. So cl 19.43 is left out, `real.py` takes the next cl that is here, and GCC 11 on Linux is left out, too. Later releases need cl 19.51. Linux on arm64 and MinGW are left out: there are no binaries for them.
+- Which adapter Dawn's rows use is in the lines that they print. `dawn` takes the last of `EnumerateAdapters()` for the system's backend: WARP on Windows (in software), llvmpipe on Linux without a graphics processor, the Metal device on a Mac.
+  `webgpu` takes what Dawn prefers, as the C interface cannot ask for WARP: here an RTX 4080. `forceFallbackAdapter` means SwiftShader alone, which is not in the archive. Without an adapter the C++ program ends with code 77, and the row says
+  "not here" with the reason and fails.
+- Dawn looks for `d3dcompiler_47.dll` only in the program's folder, so `real.py` copies that of Windows there (`beside`). The toggle `use_dxc` is off, because `dxil.dll` and `dxcompiler.dll` are neither in Windows nor in the archive.
+  Not read: the backend header for Vulkan, which needs Vulkan's own, that for Metal, which is Objective-C, the wire client, and Tint. Left are 23 functions that are `static` in the header, five of which
+  people call (`wgpu::CreateInstance`, `GetProcAddress` and three about what an instance can do; `wgpuCreateInstance` and so on do the same), one constructor of `OptionalBool` and a second conversion of `StringView` to the same type.
 - LLVM is built without type info and exceptions, which changes none of our answers ([wrappers](wrappers.md)).
 
 ### One more library

@@ -8,9 +8,7 @@
 
 ## Next
 - Functions that are `static` in a header are called through a wrapper, as a C++ program calls them: OpenCV has 380, among them + - == of its points and
-  vectors. Takes a mark on Function that it has no symbol: model, names, C API, saved model, reader. After the clean-up, which touches the same files
-- Real libraries the human asked for (1 Jan), a new thread for each, each used by a program that knows no C++: Google's Dawn, its C++ API
-  as well as the C one
+  vectors, and Dawn `wgpu::CreateInstance`. Takes a mark on Function that it has no symbol: model, names, C API, saved model, reader. After the clean-up, which touches the same files
 - A check with random functions for the wrappers in the other direction, C++ that calls the language: so far only real libraries use them
 - Before the first release: one full run of everything on one commit of main, with `verify/covered.txt` written anew by `--record`
 
