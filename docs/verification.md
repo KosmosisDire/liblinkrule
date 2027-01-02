@@ -1123,9 +1123,11 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | OpenCV 4.12.0, core and imgproc | cl 19.43 and 19.50 | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 |
 | | Clang 20 for Windows | 7599 | 907 | 76 | 5392 | 13 | 813 | 398 |
 | | GCC 13 for MinGW | 7518 | 907 | 76 | 5404 | 13 | 815 | 303 |
+| JUCE 9.0.7, seven modules | cl 19.43 | 24770 | 6173 | 491 | 17077 | 237 | 231 | 561 |
+| | cl 19.43 `/MDd` | 25932 | 6174 | 491 | 18247 | 237 | 230 | 553 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
-SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui and OpenCV with every compiler of their rows. The row with Clang's own headers has no client.
+SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui, OpenCV and JUCE with every compiler of their rows. The row with Clang's own headers has no client.
 
 LLVM's client makes a module with a function that adds and branches, has it verified, prints it, runs the pass SROA over it and prints it again; a stream of
 its own, derived from `raw_ostream`, gets what the verifier says about a block without an end. LLVM is built without type info and exceptions, which changes
@@ -1174,6 +1176,9 @@ Its client
 **Type info of the client's own classes.** JUCE finds out by `dynamic_cast` what a processor in its graph is, and whether a component beside a button is a button of the same group. So `derive` in `headers/steps.hpp` writes the type info that
 `lr_type_info_of` describes, for the class and for those of its bases that the library does not have; until JUCE the place in the table was null, and the first `dynamic_cast` ended the program. The planted mistake `type_info_of_base` gives
 the button the type info of a class further up: then both buttons of the group stay on. Microsoft's type info counts addresses from the start of a program or DLL in 32 bits, so `linkrule-vm` keeps all of it in one block, which stands for one.
+
+JUCE asks for version 6 of `comctl32` in its manifest. Windows reads no manifest beside a DLL, so the one of the DLL for `linkrule-vm` is embedded (`/MANIFEST:EMBED`): without it the debug build did not load, with error 182.
+A runtime that loads a library with windows needs the same.
 
 **Functions that are `static` in a header** have no symbol, and a wrapper for them is not built yet, though it could call them as every C++ program does: its file includes the header. It needs a mark in `Function`, so that `symbol_name()` refuses.
 OpenCV has most of them, and its users need them: `+`, `-` and `==` of `Point`, `Size`, `Vec` and `Scalar`, `saturate_cast`, `cvRound`. LLVM with Clang has 26 in its headers, Jolt 8, nlohmann/json, Abseil and LLVM alone 2 each, bullet 1, and spdlog 1 with GCC.

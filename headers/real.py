@@ -183,7 +183,8 @@ class Cl(Compiler):
         """What the linker does not find: (symbol, the function that wants it)."""
         listed = out.with_suffix(".rsp")
         listed.write_text("\n".join(f'"{f}"' for f in [*objects, *files]), encoding="utf-8")
-        code, text = run.output_of([self.linker, "/NOLOGO", "/DLL", "/IGNORE:4099,4217,4286", f"/OUT:{out}", f"@{listed}", *self.runtime, *self.SYSTEM], env=self.env, timeout=1500)
+        # Embedded, since Windows reads no manifest beside a DLL: JUCE asks for version 6 of comctl32 in it.
+        code, text = run.output_of([self.linker, "/NOLOGO", "/DLL", "/MANIFEST:EMBED", "/IGNORE:4099,4217,4286", f"/OUT:{out}", f"@{listed}", *self.runtime, *self.SYSTEM], env=self.env, timeout=1500)
         lost = re.findall(r"unresolved external symbol (?:\"[^\"]*\" \()?([^\s)]+)\)?(?: referenced in function (?:\"[^\"]*\" \()?([^\s)]+))?", text)
         return code, lost, text
 
