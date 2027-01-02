@@ -167,7 +167,7 @@ that this library should be able to answer and does not. Versions and the other 
 
 | Library, with cl 19.43 | Public | Symbol | Table | Wrapper | Value | Not for C++ either | Left | The same client as C++ |
 |---|---|---|---|---|---|---|---|---|
-| LLVM and Clang 18 | 68730 | 9963 | 78 | 54918 | 1221 | 1928 | 622 | no client |
+| LLVM and Clang 18 | 70281 | 9963 | 78 | 56328 | 1221 | 2063 | 628 | no client |
 | LLVM 20.1.8, core and passes | 16326 | 2241 | 38 | 12984 | 380 | 526 | 157 | also Clang; GCC 13 on Linux with LLVM 18 |
 | Qt 6.8.3, Core, Gui and Widgets | 54144 | 15912 | 187 | 35146 | 640 | 1240 | 1019 | also Clang, MinGW |
 | JUCE 9.0.7, seven modules | 25783 | 6173 | 491 | 18217 | 237 | 268 | 397 | also `/MDd`, Clang; GCC 13 on Linux; Apple's Clang, both Macs |

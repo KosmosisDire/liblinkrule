@@ -14,8 +14,8 @@ It needs the libraries of Clang 18 or 20. LLVM's own archive for Windows needs `
 behind pointers and references are made as well (`complete_named` in `headers/reader.cpp`), with their members. The library's own is what does not stand in a folder of the system. If Clang cannot make one, the class has the reason, and the function stays.
 
 **Libraries like Eigen.** There nearly every function returns another class made from a template, whose functions do the same, without an end. So at most 1000 such classes are filled in
-(`kMostLeftClosed` in `headers/reader.cpp`), and a function that takes or returns yet another one is declined. A class that `code` mentions does not count. LLVM and Clang need 561, all other libraries
-tried fewer.
+(`kMostLeftClosed` in `headers/reader.cpp`), and a function that takes or returns yet another one is declined. A class that `code` mentions does not count. None of the libraries
+tried comes to that, LLVM and Clang included.
 
 ## What has a reason instead of an answer
 With a reason, also for everything that has it by value: variable templates; template arguments that are alias templates, class values, floating-point numbers or wider
