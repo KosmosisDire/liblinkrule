@@ -1119,10 +1119,10 @@ first of several questions about the same headers reads them. 1 January 2027, fu
 | | Clang 20 for Windows | 4116 | 835 | 7 | 2944 | 175 | 68 | 87 |
 | | GCC 13 for MinGW | 4253 | 832 | 7 | 3109 | 175 | 66 | 64 |
 | Dear ImGui 1.92.5 | cl 19.43 and 19.50 | 4019 | 1106 | 0 | 2592 | 0 | 311 | 10 |
-| | Clang 20 for Windows, GCC 13 for MinGW | 4019 | 1106 | 0 | 2592 | 0 | 321 | 0 |
+| | Clang 20 for Windows, GCC 13 for MinGW, GCC 11 on Linux | 4019 | 1106 | 0 | 2592 | 0 | 321 | 0 |
 | OpenCV 4.12.0, core and imgproc | cl 19.43 and 19.50 | 7599 | 907 | 76 | 5247 | 13 | 958 | 398 |
 | | Clang 20 for Windows | 7599 | 907 | 76 | 5392 | 13 | 813 | 398 |
-| | GCC 13 for MinGW | 7518 | 907 | 76 | 5404 | 13 | 815 | 303 |
+| | GCC 13 for MinGW, GCC 11 on Linux | 7518 | 907 | 76 | 5404 | 13 | 815 | 303 |
 
 FLAC, FLAC++, zlib, zstd, brotli, libpng, bzip2 and FreeType with cl 19.43 have none of ours, Vorbis 5. Clients that print the same: zlib,
 SFML and FLAC++ with cl 19.43, LLVM as in its four rows, and spdlog, bullet, yaml-cpp, RE2, Jolt, nlohmann/json, Abseil, Dear ImGui and OpenCV with every compiler of their rows. The row with Clang's own headers has no client.
@@ -1166,6 +1166,8 @@ With `/MDd` OpenCV has its classes in a namespace `debug_build_guard` of their o
 
 **Functions that are `static` in a header** have no symbol, and a wrapper for them is not built yet, though it could call them as every C++ program does: its file includes the header. It needs a mark in `Function`, so that `symbol_name()` refuses.
 OpenCV has most of them, and its users need them: `+`, `-` and `==` of `Point`, `Size`, `Vec` and `Scalar`, `saturate_cast`, `cvRound`. LLVM with Clang has 26 in its headers, Jolt 8, nlohmann/json, Abseil and LLVM alone 2 each, bullet 1, and spdlog 1 with GCC.
+
+OpenCV hides its symbols on Linux even in a static library, so a `.so` made of it for the vm gives none of them out; its row sets `OPENCV_SKIP_VISIBILITY_HIDDEN`. GCC and Clang on Linux can give a constructor two names, `C1` and `C2`, at one address: the linker names one as missing where a wrapper calls the other, so `real.py` follows all names of an address to find the wrapper to leave out.
 
 For an error in a member of a class template cl names two places: first who used the class first, and behind that who used the member. Until OpenCV, `real.py` blamed the first, and counted functions that C++ can call as some that it cannot: 869 of OpenCV's.
 
