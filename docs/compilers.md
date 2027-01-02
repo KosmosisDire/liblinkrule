@@ -8,7 +8,7 @@ follows the document of its ABI. *Declined* means `Errc::Unsupported` with the r
 - [Copies and plain data](#copies-and-plain-data) · [Layout](#layout) · [Code that a compiler refuses](#code-that-a-compiler-refuses)
 
 ## Calls
-The library answers with the plan in the first five, which a correct program follows; the program can be wrong all the same, with or without the library:
+Here the library answers with the plan that the document and the callers follow, and the program can be wrong all the same, with or without the library:
 
 | Compiler | What goes wrong | What helps |
 |---|---|---|

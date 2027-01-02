@@ -14,7 +14,6 @@ using namespace linkrule;
 namespace verify {
 
 namespace {
-std::string text_of(const Result<std::string>& name) { return name ? *name : "<" + name.error().message + ">"; }
 
 // Type info and all that it refers to, each object once.
 class Gathered {
@@ -451,11 +450,6 @@ extern "C" void* __dynamic_cast(const void*, const __class_type_info*, const __c
 }
 #endif
 #endif
-#if defined(_MSC_VER) && !defined(__clang__)
-#define LR_NOINLINE __declspec(noinline)
-#else
-#define LR_NOINLINE __attribute__((noinline))
-#endif
 #if defined(__APPLE__) && defined(__x86_64__)
 #define LR_BY_ADDRESS 1
 #else
@@ -812,7 +806,7 @@ public:
             comparisons += (thrown + by_value + 1) * 2 * by_name + (itanium ? (thrown + 1) * (1 + 2 * by_name) : 0);
         }
         const std::string& n = r.name;
-        code_ += "static void lr_make_" + n + "(void* p) { new (LrPlace{p}) " + n + "; }\n";
+        code_ += "static " + making(r, false, false);
         classes_ += "    {\"" + n + "\", " + std::to_string(layout->size) + ", " + place(context_.record(&r)) + ", " + place(context_.pointer(context_.record(&r))) +
                     ", lr_make_" + n + ", lr_static<" + n + ">, " + (thrown ? "lr_raise<" + n + ">" : "nullptr") + ", lr_raise_pointer<" + n + ">, " + std::to_string(puts_) + ", " + std::to_string(put_count) + ", " + std::to_string(casts_) + ", " +
                     std::to_string(cast_count) + ", " + std::to_string(handlers_) + ", " + std::to_string(handler_count) + "},\n";

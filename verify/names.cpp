@@ -310,11 +310,8 @@ private:
     std::vector<TemplateArg> addresses(int) {
         const Type* i = scalar(TypeKind::Int);
         const Type* f = c_.function(nested(*functions_[0]->type));
-        TemplateArg null;
-        null.kind = TemplateArg::NullPointer;
-        null.type = scalar(TypeKind::NullPtr);
         std::vector<TemplateArg> all = {address(c_.pointer(i)), address(c_.lvalue_ref(i)), address(c_.pointer(f)),
-                                        address(c_.lvalue_ref(f)), null};
+                                        address(c_.lvalue_ref(f)), null_pointer(scalar(TypeKind::NullPtr))};
         // GCC 7 in C++17 refuses to instantiate a function template whose signature has a reference to such a function.
         if (params_ && std_ >= 17 && before(Compiler::Gcc, 8) && all[3].function == functions_.back()) all[3].function = functions_[0];
         return all;
@@ -328,10 +325,7 @@ private:
             a.type = c_.member_pointer(simple_, c_.function(nested(*f->type)));
             args.push_back(a);
         }
-        TemplateArg data;
-        data.kind = TemplateArg::NullPointer;
-        data.type = c_.member_pointer(simple_, scalar(TypeKind::Int));
-        args.push_back(data);
+        args.push_back(null_pointer(c_.member_pointer(simple_, scalar(TypeKind::Int))));
         return args;
     }
     std::vector<TemplateArg> a_template(int) { return {one_of(one_type_templates_)}; }
@@ -709,19 +703,18 @@ private:
     // Defines the class with those members whose names are known, and the members after it.
     void close_class(Record* r, const std::vector<Function*>& methods, const std::vector<Variable*>& variables,
                      const std::string& body = kBody) {
-        static const char* const kAccess[] = {"public: ", "protected: ", "private: "};
         std::string inside, after;
         bool polymorphic = false;
         for (Function* f : methods) {
             if (!is_made(*f) || !expect(symbols(*f))) continue;
             polymorphic = polymorphic || f->is_virtual;
             r->methods.push_back(f);
-            inside += kAccess[static_cast<int>(f->access)] + declare(*f, Spelling::InClass) + "; ";
+            inside += access_text(f->access) + (": " + declare(*f, Spelling::InClass)) + "; ";
             after += definition(*f, body);
         }
         for (Variable* v : variables) {
             if (!expect({symbol_name(session_, *v)})) continue;
-            inside += kAccess[static_cast<int>(v->access)] + ("static " + attributes(v->abi_tags)) + spell(v->type) + " " + v->name + "; ";
+            inside += access_text(v->access) + (": static " + attributes(v->abi_tags)) + spell(v->type) + " " + v->name + "; ";
             Variable plain = *v;
             plain.abi_tags.clear();
             after += in_namespaces(v->scope, variable_text(plain, true));
@@ -1373,12 +1366,8 @@ private:
             for (int value : {0, 1}) all.push_back(number(scalar(kind), value));
         all.push_back(number(i, -7));
         for (QualType type : {QualType(scalar(TypeKind::NullPtr)), QualType(c_.pointer(i)), QualType(c_.pointer(constant)), QualType(c_.pointer(types_[0])),
-                              QualType(c_.pointer(instance(templates_[0], {type_arg(i)})))}) {
-            TemplateArg null;
-            null.kind = TemplateArg::NullPointer;
-            null.type = type;
-            all.push_back(null);
-        }
+                              QualType(c_.pointer(instance(templates_[0], {type_arg(i)})))})
+            all.push_back(null_pointer(type));
         for (const Scope* scope : {scopes_[0], scopes_[2]})
             for (QualType type : {i, constant, QualType(c_.array(i, 3)), QualType(c_.array(constant, 2)), QualType(c_.pointer(i)), types_[0]}) {
                 const Variable* v = world_variable(scope, type);
@@ -1389,8 +1378,7 @@ private:
         for (bool quiet : {false, true}) {
             FunctionType type = signature({i, types_[0]});
             type.is_noexcept = quiet;
-            const Function* f = new_function(scopes_[2], FunctionKind::Free, fresh("w"), type);
-            world_ += in_namespaces(f->scope, declare(*f, Spelling::Definition) + ";");
+            const Function* f = world_function(type);
             all.push_back(address_of(c_.pointer(c_.function(nested(type))), nullptr, f));
         }
         for (const Function* f : {method_, const_method_}) all.push_back(address_of(c_.member_pointer(simple_, c_.function(nested(*f->type))), nullptr, f));
@@ -1407,6 +1395,17 @@ private:
         a.variable = v;
         a.function = f;
         return a;
+    }
+    static TemplateArg null_pointer(QualType type) {
+        TemplateArg a;
+        a.kind = TemplateArg::NullPointer;
+        a.type = type;
+        return a;
+    }
+    const Function* world_function(const FunctionType& type) {
+        const Function* f = new_function(scopes_[2], FunctionKind::Free, fresh("w"), type);
+        world_ += in_namespaces(f->scope, declare(*f, Spelling::Definition) + ";");
+        return f;
     }
     const Variable* world_variable(const Scope* scope, QualType type) {
         Variable* v = new_variable(scope, fresh("w"), type);
@@ -1438,8 +1437,7 @@ private:
         // GCC before 10 refuses a reference to a noexcept function in C++17.
         const bool by_reference = !(std_ >= 17 && before(Compiler::Gcc, 10));
         for (const FunctionType& type : {nothing, quiet}) {
-            const Function* f = new_function(scopes_[2], FunctionKind::Free, fresh("w"), type);
-            world_ += in_namespaces(f->scope, declare(*f, Spelling::Definition) + ";");
+            const Function* f = world_function(type);
             argument_everywhere(address_of(c_.pointer(called), nullptr, f), in_pack);
             if (by_reference || !type.is_noexcept) argument_everywhere(address_of(c_.lvalue_ref(called), nullptr, f), in_pack);
         }
@@ -1527,20 +1525,13 @@ private:
                 all.push_back(r);
                 continue;
             }
-            TemplateArg null;
-            null.kind = TemplateArg::NullPointer;
-            null.type = c_.member_pointer(r, called);
-            program_.refuse("a member of a class of unknown layout", taking(address_of(null.type, nullptr, r->methods[0])));
-            program_.refuse("no member of a class of unknown layout", taking(null));
+            const QualType type = c_.member_pointer(r, called);
+            program_.refuse("a member of a class of unknown layout", taking(address_of(type, nullptr, r->methods[0])));
+            program_.refuse("no member of a class of unknown layout", taking(null_pointer(type)));
         }
         for (const Record* r : all) {
             const QualType to_function = c_.member_pointer(r, called), to_data = c_.member_pointer(r, i);
-            TemplateArg null;
-            null.kind = TemplateArg::NullPointer;
-            for (QualType type : {to_function, to_data}) {
-                null.type = type;
-                argument_everywhere(null);
-            }
+            for (QualType type : {to_function, to_data}) argument_everywhere(null_pointer(type));
             const bool in_pack = !(std_ >= 17 && before(Compiler::Clang, 10));
             for (size_t m : {0, 1, 2}) {
                 // cl 19.29 alone has an internal error (C1001) in C++20 when a function template gets the address of a

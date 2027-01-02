@@ -26,7 +26,7 @@ int fail(const std::string& why) {
     return 2;
 }
 
-bool compiler_named(const std::string& name, Compiler& out) { // as compiler_text() in evidence.cpp writes them
+bool compiler_named(const std::string& name, Compiler& out) { // as option_of() in evidence.cpp writes them
     if (name == "msvc") out = Compiler::Msvc;
     else if (name == "clang") out = Compiler::Clang;
     else if (name == "gcc") out = Compiler::Gcc;
@@ -292,12 +292,10 @@ int main(int argc, char** argv) {
         if (!write(stem + ".refused.cpp", program.refused[i].first) || !write(stem + ".parts.cpp", program.refused[i].second))
             return fail("cannot write beside --out");
     }
-    if (!program.strict.empty() && !write(options["--out"] + ".strict.cpp", program.strict)) return fail("cannot write beside --out");
-    if (!program.assembly.empty() && !write(options["--out"] + ".asm", program.assembly)) return fail("cannot write beside --out");
-    if (!program.llvm.empty() && !(write(options["--out"] + ".ll", program.llvm) && write(options["--out"] + ".places", program.places)))
-        return fail("cannot write beside --out");
-    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"miscompiled\":%u,\"declined\":%s,\"skipped\":%s,\"known_broken\":%s%s",
-                program.cases, program.unsupported, static_cast<unsigned>(program.refused.size()), program.miscompiled,
+    for (const auto& file : std::map<std::string, std::string>{{".strict.cpp", program.strict}, {".asm", program.assembly}, {".ll", program.llvm}, {".places", program.places}})
+        if (!file.second.empty() && !write(options["--out"] + file.first, file.second)) return fail("cannot write beside --out");
+    std::printf("{\"cases\":%u,\"unsupported\":%u,\"refused\":%u,\"declined\":%s,\"skipped\":%s,\"known_broken\":%s%s",
+                program.cases, program.unsupported, static_cast<unsigned>(program.refused.size()),
                 json(program.declined).c_str(), json(program.skipped).c_str(), json(program.known_broken).c_str(),
                 same ? ",\"same\":true" : "");
     // Without what the seed adds.

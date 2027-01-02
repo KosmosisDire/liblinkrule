@@ -130,11 +130,13 @@ std::string declare(const Function& f, Spelling how) {
     return said(speller, s + Speller::qualifiers(type));
 }
 
-namespace {
 const char* access_text(Access a) {
     return a == Access::Public ? "public" : a == Access::Protected ? "protected" : "private";
 }
 
+std::string text_of(const Result<std::string>& name) { return name ? *name : "<" + name.error().message + ">"; }
+
+namespace {
 std::string special_text(Special s, const std::string& declaration, const std::string& body) {
     switch (s) {
     case Special::Implicit: return "";
@@ -460,8 +462,10 @@ std::string declaration_prelude() {
 #endif
 #if defined(_MSC_VER) && !defined(__clang__)
 #define LR_PACKED
+#define LR_NOINLINE __declspec(noinline)
 #else
 #define LR_PACKED [[gnu::packed]]
+#define LR_NOINLINE __attribute__((noinline))
 #endif
 #ifdef __GNUC__ // alignof stops at the largest scalar
 #define LR_ALIGNOF(T) __alignof__(T)

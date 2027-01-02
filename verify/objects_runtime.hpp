@@ -17,11 +17,6 @@ const char* const kObjects = R"LR(
 #endif
 #include <stdlib.h>
 #include <string.h>
-#if defined(_MSC_VER) && !defined(__clang__)
-#define LR_NOINLINE __declspec(noinline)
-#else
-#define LR_NOINLINE __attribute__((noinline))
-#endif
 enum { LrFreed = -1, LrDestroyed = -2, LrDeleted = -3, LrDeletedArray = -4, LrNobody = -5 };
 struct LrEvent { int who; const void* self; };
 struct LrLog { int count; LrEvent events[1000]; };

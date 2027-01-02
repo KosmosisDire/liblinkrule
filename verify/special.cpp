@@ -12,7 +12,6 @@ namespace verify {
 
 namespace {
 const char kBody[] = " { for (;;) {} }";
-const char* const kAccess[] = {"public: ", "protected: ", "private: "};
 
 class SpecialNames : private Declarations {
 public:
@@ -95,7 +94,7 @@ private:
 
     // Nothing here may be declined: the reason then stands among the symbols, where no compiler has it.
     void must(const Result<std::string>& name) {
-        program_.symbols.push_back(name ? *name : "<" + name.error().message + ">");
+        program_.symbols.push_back(text_of(name));
     }
     void may(const std::string& what, const Result<std::string>& name) {
         Asking asking(program_, what);
@@ -173,7 +172,7 @@ private:
         std::string after = in_namespaces(r->scope, declare(*ctor, Spelling::Definition) + " {}");
         may(*ctor);
         for (const Function* f : methods) {
-            s += kAccess[static_cast<int>(f->access)] + declare(*f, Spelling::InClass) + "; ";
+            s += access_text(f->access) + (": " + declare(*f, Spelling::InClass)) + "; ";
             after += in_namespaces(r->scope, declare(*f, Spelling::Definition) + (f->kind == FunctionKind::Destructor ? " {}" : kBody));
             may(*f);
         }
@@ -1325,7 +1324,7 @@ private:
             may(*new_function(c_.scope_of(r), FunctionKind::Constructor, "", nothing));
             must(symbol_name(session_, *dtor, StructorVariant::Complete));
             tables(r, false);
-            text_ += "struct " + r->name + " : virtual " + spell(c_.record(first)) + " { static void gone(); " + kAccess[static_cast<int>(access)] +
+            text_ += "struct " + r->name + " : virtual " + spell(c_.record(first)) + " { static void gone(); " + access_text(access) + ": " +
                      "~" + r->name + "(); public: " + r->name + "(); }; " + r->name + "::" + r->name + "() {} void " + r->name + "::gone() { ((" + r->name + "*)nullptr)->" + r->name +
                      "::~" + r->name + "(); } " + r->name + "::~" + r->name + "() {}\n";
         }

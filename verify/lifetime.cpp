@@ -485,7 +485,6 @@ private:
         return f;
     }
     QualType align_type() {
-        static_assert(sizeof(int) == 4, "");
         if (!align_) {
             Scope* s = c_.new_scope();
             s->name = "std";
